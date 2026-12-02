@@ -3,7 +3,7 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::System::Threading::{
     OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
@@ -204,6 +204,35 @@ pub fn activate(hwnd: HWND) {
         }
         let _ = SetForegroundWindow(hwnd);
     }
+}
+
+/// Where `hwnd`, minimized, will be once restored: its normal place, or the whole work area
+/// of its monitor if it was maximized.
+pub fn restored_rect(hwnd: HWND) -> Option<RECT> {
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowPlacement, WINDOWPLACEMENT, WPF_RESTORETOMAXIMIZED,
+    };
+    let mut placement = WINDOWPLACEMENT {
+        length: size_of::<WINDOWPLACEMENT>() as u32,
+        ..Default::default()
+    };
+    unsafe { GetWindowPlacement(hwnd, &mut placement) }.ok()?;
+    let normal = placement.rcNormalPosition;
+    if placement.flags.0 & WPF_RESTORETOMAXIMIZED.0 == 0 {
+        return Some(normal);
+    }
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    unsafe {
+        let monitor = MonitorFromRect(&normal, MONITOR_DEFAULTTONEAREST);
+        GetMonitorInfoW(monitor, &mut info).ok().ok()?;
+    }
+    Some(info.rcWork)
 }
 
 pub fn minimize(hwnd: HWND) {

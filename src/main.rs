@@ -8,6 +8,7 @@ mod running;
 mod shell;
 mod surface;
 mod text;
+mod zoom;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -18,6 +19,7 @@ use surface::Surface;
 use tiny_skia::{Color, Pixmap};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WAIT_OBJECT_0, WPARAM};
 use windows::Win32::Graphics::Dwm::DwmFlush;
+use windows::Win32::Graphics::Gdi::{BLACK_BRUSH, GetStockObject, HBRUSH};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::INFINITE;
@@ -28,14 +30,14 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, Tr
 use windows::Win32::UI::Shell::{ABN_FULLSCREENAPP, ABN_STATECHANGE};
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    DispatchMessageW, GetCursorPos, HWND_TOPMOST, IDC_ARROW, KillTimer, LoadCursorW, MF_STRING,
-    MSG, MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, PostMessageW, PostQuitMessage,
-    QS_ALLINPUT, RegisterClassExW, RegisterWindowMessageW, SW_HIDE, SW_SHOWNOACTIVATE,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetForegroundWindow, SetTimer, SetWindowPos,
-    ShowWindow, TPM_BOTTOMALIGN, TPM_RETURNCMD, TrackPopupMenu, TranslateMessage, WM_APP, WM_CLOSE,
-    WM_DESTROY, WM_DISPLAYCHANGE, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE, WM_QUIT, WM_RBUTTONUP,
-    WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_POPUP, WindowFromPoint,
+    DispatchMessageW, GetCursorPos, GetWindowRect, HWND_TOPMOST, IDC_ARROW, IsIconic, KillTimer,
+    LoadCursorW, MF_STRING, MSG, MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, PostMessageW,
+    PostQuitMessage, QS_ALLINPUT, RegisterClassExW, RegisterWindowMessageW, SW_HIDE,
+    SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetForegroundWindow, SetTimer,
+    SetWindowPos, ShowWindow, TPM_BOTTOMALIGN, TPM_RETURNCMD, TrackPopupMenu, TranslateMessage,
+    WM_APP, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE,
+    WM_QUIT, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WindowFromPoint,
 };
 use windows::core::{PCWSTR, w};
 
@@ -110,6 +112,11 @@ struct Dock {
     /// How far the dock has slid into view: 1 is fully shown, 0 is out of sight.
     reveal: Animated,
     animating: bool,
+    /// A window shrinking into or growing out of its icon.
+    zoom: zoom::Zoom,
+    /// Apps that were just launched from the dock, bouncing until their window appears,
+    /// by app key.
+    launches: HashMap<String, Launch>,
     /// The pointer moved since the last frame was drawn.
     dirty: bool,
     last_tick: Instant,
@@ -161,6 +168,56 @@ impl Animated {
     }
 }
 
+/// One bounce of a launching app's icon, up and back down.
+const BOUNCE_SECONDS: f32 = 0.6;
+/// How high a bounce lifts the icon, as a share of its size.
+const BOUNCE_HEIGHT: f32 = 0.5;
+/// Apps that take longer than this to show a window stop bouncing anyway.
+const BOUNCE_GIVE_UP_SECONDS: f32 = 10.0;
+
+/// An app launched from the dock, bouncing until a new window of it appears.
+struct Launch {
+    started: Instant,
+    /// How many windows the app had when launched, to notice a new one.
+    windows_before: usize,
+    /// Seconds after `started` when the icon comes to rest: the end of the bounce in
+    /// progress when the window appeared, so it lands rather than drops.
+    ends: Option<f32>,
+}
+
+impl Launch {
+    fn seconds(&self, now: Instant) -> f32 {
+        now.duration_since(self.started).as_secs_f32()
+    }
+
+    /// Lets the bounce in progress finish, and no more.
+    fn land(&mut self, now: Instant) {
+        if self.ends.is_none() {
+            self.ends = Some(end_of_bounce(self.seconds(now)));
+        }
+    }
+
+    /// How far up the icon is now, from 0 (resting) to 1 (top of a bounce), or None once
+    /// it has come to rest.
+    fn height(&self, now: Instant) -> Option<f32> {
+        let t = self.seconds(now);
+        let ends = self
+            .ends
+            .unwrap_or_else(|| end_of_bounce(BOUNCE_GIVE_UP_SECONDS));
+        if t >= ends {
+            return None;
+        }
+        let phase = (t / BOUNCE_SECONDS).fract();
+        // A thrown ball: quick up, slowing at the top, quick down.
+        Some(4.0 * phase * (1.0 - phase))
+    }
+}
+
+/// When the bounce under way at `t` seconds lands; at least one whole bounce is shown.
+fn end_of_bounce(t: f32) -> f32 {
+    (t / BOUNCE_SECONDS).ceil().max(1.0) * BOUNCE_SECONDS
+}
+
 /// What a click on an app icon does, worked out while the dock is borrowed and carried out
 /// after, since launching and activating can send messages back to the dock.
 enum Click {
@@ -172,7 +229,97 @@ enum Click {
 impl Dock {
     /// Nothing is moving and nothing is waiting to be drawn.
     fn settled(&self) -> bool {
-        self.magnify.settled() && self.reveal.settled() && !self.dirty
+        self.magnify.settled()
+            && self.reveal.settled()
+            && !self.dirty
+            && self.launches.is_empty()
+            && !self.zoom.active()
+    }
+
+    /// Whether the dock is growing, shrinking or sliding, which a pause would show as a stutter.
+    fn moving(&self) -> bool {
+        self.animating && !(self.magnify.settled() && self.reveal.settled())
+    }
+
+    /// How high each icon is lifted by a launch bounce, in pixels; finished bounces are dropped.
+    fn lifts(&mut self) -> Vec<f32> {
+        let now = Instant::now();
+        self.launches
+            .retain(|_, launch| launch.height(now).is_some());
+        self.apps
+            .iter()
+            .zip(&self.frame.sizes)
+            .map(|(app, &size)| {
+                self.launches
+                    .get(&app.key())
+                    .and_then(|launch| launch.height(now))
+                    .map_or(0.0, |h| h * size * BOUNCE_HEIGHT)
+            })
+            .collect()
+    }
+
+    /// Starts icon `index` bouncing while its app starts up.
+    fn bounce(&mut self, index: usize) {
+        let Some(app) = self.apps.get(index) else {
+            return;
+        };
+        let windows_before = self.windows.iter().filter(|w| app.owns(w)).count();
+        self.launches.insert(
+            app.key(),
+            Launch {
+                started: Instant::now(),
+                windows_before,
+                ends: None,
+            },
+        );
+        self.start_animating();
+    }
+
+    /// Where icon `index` is on screen right now.
+    fn icon_rect(&self, index: usize) -> Option<RECT> {
+        let left = *self.frame.lefts.get(index)?;
+        let size = *self.frame.sizes.get(index)?;
+        let drop = (1.0 - self.reveal.eased()) * self.layout.hidden_drop();
+        let bottom = self.layout.height() as f32 + drop - self.layout.pad as f32;
+        Some(RECT {
+            left: self.position.x + left.round() as i32,
+            top: self.position.y + (bottom - size).round() as i32,
+            right: self.position.x + (left + size).round() as i32,
+            bottom: self.position.y + bottom.round() as i32,
+        })
+    }
+
+    /// Grows minimized `window` out of icon `index` to its place, restoring it at the end.
+    /// Returns false if there's no picture to animate, for the caller to restore it directly.
+    fn zoom_restore(&mut self, index: usize, window: HWND) -> bool {
+        let (Some(icon), Some(place)) = (self.icon_rect(index), running::restored_rect(window))
+        else {
+            return false;
+        };
+        let started = self
+            .zoom
+            .start(window, zoom::Direction::Restore, icon, place, self.hwnd);
+        if started {
+            self.start_animating();
+        }
+        started
+    }
+
+    /// Shrinks `window` into icon `index`; the caller minimizes it right after.
+    fn zoom_minimize(&mut self, index: usize, window: HWND) {
+        let mut place = RECT::default();
+        if unsafe { GetWindowRect(window, &mut place) }.is_err() {
+            return;
+        }
+        let Some(icon) = self.icon_rect(index) else {
+            return;
+        };
+        if self
+            .zoom
+            .start(window, zoom::Direction::Minimize, icon, place, self.hwnd)
+        {
+            self.start_animating();
+        }
     }
 
     fn shown(&self) -> bool {
@@ -183,15 +330,15 @@ impl Dock {
         self.dirty = false;
         self.frame = self.layout.frame(self.cursor, self.magnify.eased());
         let drop = (1.0 - self.reveal.eased()) * self.layout.hidden_drop();
-        render::draw(
-            &mut self.canvas,
-            &self.layout,
-            &self.frame,
-            &self.icons,
-            &self.running,
+        let lifts = self.lifts();
+        let scene = render::Scene {
+            icons: &self.icons,
+            running: &self.running,
+            lifts: &lifts,
             drop,
-            self.autohide,
-        );
+            edge_strip: self.autohide,
+        };
+        render::draw(&mut self.canvas, &self.layout, &self.frame, &scene);
         self.surface.present(self.hwnd, &self.canvas, self.position);
     }
 
@@ -202,16 +349,20 @@ impl Dock {
         }
     }
 
-    fn tick(&mut self) {
+    /// Draws the next frame. Returns a window whose restore animation just finished, for the
+    /// caller to restore once the dock is no longer borrowed.
+    fn tick(&mut self) -> Option<HWND> {
         let now = Instant::now();
         let elapsed = now.duration_since(self.last_tick).as_secs_f32();
         self.last_tick = now;
         self.magnify.step(elapsed);
         self.reveal.step(elapsed);
         self.redraw();
+        let restore = self.zoom.step(now);
         if self.settled() {
             self.animating = false;
         }
+        restore
     }
 
     /// Looks at the taskbar's pins and the open windows again, rebuilding the dock if the set
@@ -222,6 +373,17 @@ impl Dock {
         }
         self.windows = running::taskbar_windows();
         let apps = apps::arrange(&self.pins, &self.windows, &mut self.unpinned_order);
+        // A launched app whose new window has appeared stops bouncing.
+        let now = Instant::now();
+        for (key, launch) in &mut self.launches {
+            let Some(app) = apps.iter().find(|app| app.key() == *key) else {
+                continue;
+            };
+            let count = self.windows.iter().filter(|w| app.owns(w)).count();
+            if count > launch.windows_before {
+                launch.land(now);
+            }
+        }
         let running: Vec<bool> = apps
             .iter()
             .map(|app| self.windows.iter().any(|window| app.owns(window)))
@@ -511,6 +673,29 @@ fn main() -> windows::core::Result<()> {
                 None,
             )
         };
+        // An ordinary window, not a layered one: the window picture fills it completely.
+        RegisterClassExW(&WNDCLASSEXW {
+            cbSize: size_of::<WNDCLASSEXW>() as u32,
+            lpfnWndProc: Some(plain_proc),
+            hInstance: instance.into(),
+            hbrBackground: HBRUSH(GetStockObject(BLACK_BRUSH).0),
+            lpszClassName: w!("LimaniZoom"),
+            ..Default::default()
+        });
+        let zoom_window = CreateWindowExW(
+            WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+            w!("LimaniZoom"),
+            w!("Limani"),
+            WS_POPUP,
+            0,
+            0,
+            0,
+            0,
+            None,
+            None,
+            Some(instance.into()),
+            None,
+        )?;
         let edge = create(w!("LimaniEdge"))?;
         let preview_window = create(w!("LimaniPreview"))?;
         let hwnd = create(w!("LimaniDock"))?;
@@ -546,6 +731,8 @@ fn main() -> windows::core::Result<()> {
                 magnify: Animated::new(0.0, 0.15, 0.2),
                 reveal: Animated::new(1.0, 0.2, 0.25),
                 animating: false,
+                launches: HashMap::new(),
+                zoom: zoom::Zoom::new(zoom_window),
                 dirty: false,
                 last_tick: Instant::now(),
                 autohide: shell::taskbar_autohides(),
@@ -605,11 +792,10 @@ fn run_message_loop(hwnd: HWND) {
                 DispatchMessageW(&msg);
             }
         }
-        with_dock(|d| {
-            if d.animating {
-                d.tick();
-            }
-        });
+        let restore = with_dock(|d| if d.animating { d.tick() } else { None }).flatten();
+        if let Some(window) = restore {
+            running::activate(window);
+        }
     }
 }
 
@@ -812,7 +998,19 @@ fn click_icon(lparam: LPARAM, new_window: bool) {
     let action = with_dock(|d| {
         d.hide_preview();
         let index = d.shown().then(|| d.layout.hit(&d.frame, x, y)).flatten()?;
-        d.click(index, new_window)
+        let action = d.click(index, new_window);
+        match action {
+            Some(Click::Launch(_)) => d.bounce(index),
+            // A minimized window grows out of its icon, and is restored when it arrives.
+            Some(Click::Activate(window))
+                if unsafe { IsIconic(window).as_bool() } && d.zoom_restore(index, window) =>
+            {
+                return None;
+            }
+            Some(Click::Minimize(window)) => d.zoom_minimize(index, window),
+            _ => {}
+        }
+        action
     })
     .flatten();
     match action {
@@ -883,9 +1081,10 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == APPS_TIMER => {
-            // Loading a new app's icon takes a few frames' time, so wait for any animation to
-            // finish rather than stutter it; the timer keeps running until then.
-            if !with_dock(|d| d.animating).unwrap_or(true) {
+            // Loading a new app's icon takes a few frames' time, so wait for the dock to stop
+            // growing or sliding rather than stutter it; the timer keeps running until then.
+            // A launch bounce doesn't wait, since this is what notices the app's window.
+            if !with_dock(|d| d.moving()).unwrap_or(true) {
                 unsafe {
                     let _ = KillTimer(Some(hwnd), APPS_TIMER);
                 }
@@ -1064,5 +1263,71 @@ unsafe extern "system" fn preview_proc(
             LRESULT(0)
         }
         _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
+    }
+}
+
+/// A window that only shows what's drawn onto it.
+unsafe extern "system" fn plain_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn launch(ends: Option<f32>) -> (Launch, Instant) {
+        let started = Instant::now();
+        let launch = Launch {
+            started,
+            windows_before: 0,
+            ends,
+        };
+        (launch, started)
+    }
+
+    fn at(started: Instant, seconds: f32) -> Instant {
+        started + Duration::from_secs_f32(seconds)
+    }
+
+    #[test]
+    fn bounce_rises_and_falls_back() {
+        let (launch, started) = launch(None);
+        assert_eq!(launch.height(started), Some(0.0));
+        let top = launch.height(at(started, BOUNCE_SECONDS / 2.0)).unwrap();
+        assert!((top - 1.0).abs() < 1e-3);
+        let late = launch.height(at(started, BOUNCE_SECONDS * 0.95)).unwrap();
+        assert!(late < 0.25);
+    }
+
+    #[test]
+    fn landing_finishes_the_bounce_in_progress() {
+        let (mut launch, started) = launch(None);
+        launch.land(at(started, BOUNCE_SECONDS * 1.3));
+        assert!(launch.height(at(started, BOUNCE_SECONDS * 1.9)).is_some());
+        assert!(launch.height(at(started, BOUNCE_SECONDS * 2.0)).is_none());
+    }
+
+    #[test]
+    fn an_instant_window_still_gets_one_bounce() {
+        let (mut launch, started) = launch(None);
+        launch.land(started);
+        assert!(launch.height(at(started, BOUNCE_SECONDS * 0.5)).is_some());
+        assert!(launch.height(at(started, BOUNCE_SECONDS)).is_none());
+    }
+
+    #[test]
+    fn slow_apps_stop_bouncing_eventually() {
+        let (launch, started) = launch(None);
+        assert!(
+            launch
+                .height(at(started, BOUNCE_GIVE_UP_SECONDS + BOUNCE_SECONDS))
+                .is_none()
+        );
     }
 }

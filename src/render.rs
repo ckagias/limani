@@ -211,15 +211,27 @@ pub struct Icon {
 /// icon whose app is `running`. With `edge_strip`, an invisible strip along the bottom of the
 /// screen under the dock catches the pointer, so pushing the mouse against the screen edge
 /// reveals a hidden dock.
-pub fn draw(
-    canvas: &mut Pixmap,
-    layout: &Layout,
-    frame: &Frame,
-    icons: &[Rc<Icon>],
-    running: &[bool],
-    drop: f32,
-    edge_strip: bool,
-) {
+/// What one frame of the dock shows, besides where the icons sit.
+pub struct Scene<'a> {
+    pub icons: &'a [Rc<Icon>],
+    /// Which apps have windows open, marked with a dot.
+    pub running: &'a [bool],
+    /// How far each icon is lifted by a launch bounce, in pixels.
+    pub lifts: &'a [f32],
+    /// How far the dock has slid down out of sight, in pixels.
+    pub drop: f32,
+    /// Keep the strip under the bar hit-testable, for revealing a hidden dock.
+    pub edge_strip: bool,
+}
+
+pub fn draw(canvas: &mut Pixmap, layout: &Layout, frame: &Frame, scene: &Scene) {
+    let Scene {
+        icons,
+        running,
+        lifts,
+        drop,
+        edge_strip,
+    } = *scene;
     canvas.fill(Color::TRANSPARENT);
     let height = layout.height() as f32 + drop;
     let pad = layout.pad as f32;
@@ -288,8 +300,16 @@ pub fn draw(
     }
 
     let bottom = height - pad;
-    for ((icon, &left), &size) in icons.iter().zip(&frame.lefts).zip(&frame.sizes) {
-        let top = bottom - size;
+    for (i, ((icon, &left), &size)) in icons.iter().zip(&frame.lefts).zip(&frame.sizes).enumerate()
+    {
+        // A bouncing icon rises at most to the top of the dock's window.
+        let lift = lifts
+            .get(i)
+            .copied()
+            .unwrap_or(0.0)
+            .min(bottom - size)
+            .max(0.0);
+        let top = bottom - size - lift;
         if (size - layout.base()).abs() < 0.01 {
             let Some(small) = &icon.small else { continue };
             let x = left.round() as i32 + (layout.icon as i32 - small.width() as i32) / 2;
