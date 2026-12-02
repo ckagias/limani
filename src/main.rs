@@ -2,6 +2,7 @@
 
 mod apps;
 mod icons;
+mod label;
 mod preview;
 mod render;
 mod running;
@@ -38,7 +39,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetWindowPos, ShowWindow, TPM_BOTTOMALIGN, TPM_RETURNCMD, TrackPopupMenu, TranslateMessage,
     WM_APP, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE,
     WM_QUIT, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WindowFromPoint,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WindowFromPoint,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
@@ -95,6 +96,10 @@ struct Dock {
     preview: preview::Preview,
     /// The icon under the pointer, if any.
     hovered_icon: Option<usize>,
+    /// The hovered app's name, above its icon.
+    label: label::Label,
+    /// How far each icon is lifted by a launch bounce in the frame last drawn.
+    lifts: Vec<f32>,
     /// The pointer is over the previews.
     tracking_preview: bool,
     scale: f32,
@@ -351,6 +356,36 @@ impl Dock {
         };
         render::draw(&mut self.canvas, &self.layout, &self.frame, &scene);
         self.surface.present(self.hwnd, &self.canvas, self.position);
+        self.lifts = lifts;
+        self.update_label();
+    }
+
+    /// Shows the hovered app's name above its icon, following the icon as it grows and
+    /// bounces. The previews show the names of the windows instead, so they replace it.
+    fn update_label(&mut self) {
+        let hovered = self
+            .hovered_icon
+            .filter(|_| self.shown() && !self.preview.visible());
+        let placed = hovered.and_then(|i| {
+            Some((
+                self.apps.get(i)?,
+                *self.frame.lefts.get(i)?,
+                *self.frame.sizes.get(i)?,
+                self.lifts.get(i).copied().unwrap_or(0.0),
+            ))
+        });
+        let Some((app, left, size, lift)) = placed else {
+            self.label.hide();
+            return;
+        };
+        let icon_bottom = (self.layout.height() - self.layout.pad) as f32;
+        let icon_top = (icon_bottom - size - lift.min(icon_bottom - size).max(0.0)).round();
+        let gap = (8.0 * self.scale).round() as i32;
+        let center_x = self.position.x + (left + size / 2.0).round() as i32;
+        let bottom = self.position.y + icon_top as i32 - gap;
+        let screen = shell::primary_screen().monitor;
+        let name = app.name.clone();
+        self.label.show(&name, center_x, bottom, &screen);
     }
 
     fn start_animating(&mut self) {
@@ -531,6 +566,7 @@ impl Dock {
         self.tracking = false;
         self.magnify.target = 0.0;
         self.hovered_icon = None;
+        self.label.hide();
         self.stop_timer(PREVIEW_SHOW_TIMER);
         if self.preview.visible() {
             self.start_timer(PREVIEW_HIDE_TIMER, PREVIEW_HIDE_MS);
@@ -562,6 +598,7 @@ impl Dock {
         } else {
             self.start_timer(PREVIEW_SHOW_TIMER, PREVIEW_SHOW_MS);
         }
+        self.update_label();
     }
 
     /// Opens the previews for icon `index` above it, or closes them if it has no windows.
@@ -584,6 +621,7 @@ impl Dock {
         let icon = self.icons.get(index).and_then(|icon| icon.large.clone());
         self.preview
             .show(index, &windows, icon.as_ref(), anchor_x, bottom, &screen);
+        self.update_label();
     }
 
     fn hide_preview(&mut self) {
@@ -591,6 +629,7 @@ impl Dock {
         self.stop_timer(PREVIEW_HIDE_TIMER);
         self.preview.hide();
         self.tracking_preview = false;
+        self.update_label();
     }
 
     /// The windows of icon `index`, front to back.
@@ -740,6 +779,28 @@ fn main() -> windows::core::Result<()> {
             Some(instance.into()),
             None,
         )?;
+        // The pointer passes straight through the label to whatever is below.
+        RegisterClassExW(&WNDCLASSEXW {
+            cbSize: size_of::<WNDCLASSEXW>() as u32,
+            lpfnWndProc: Some(plain_proc),
+            hInstance: instance.into(),
+            lpszClassName: w!("LimaniLabel"),
+            ..Default::default()
+        });
+        let label_window = CreateWindowExW(
+            style | WS_EX_TRANSPARENT,
+            w!("LimaniLabel"),
+            w!("Limani"),
+            WS_POPUP,
+            0,
+            0,
+            0,
+            0,
+            None,
+            None,
+            Some(instance.into()),
+            None,
+        )?;
         let edge = create(w!("LimaniEdge"))?;
         let preview_window = create(w!("LimaniPreview"))?;
         let hwnd = create(w!("LimaniDock"))?;
@@ -757,6 +818,8 @@ fn main() -> windows::core::Result<()> {
                 edge,
                 preview,
                 hovered_icon: None,
+                label: label::Label::new(label_window, scale),
+                lifts: Vec::new(),
                 tracking_preview: false,
                 scale,
                 settings,

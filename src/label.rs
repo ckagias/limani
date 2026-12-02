@@ -1,0 +1,122 @@
+//! The app's name, shown above the icon under the pointer. It has a window of its own that
+//! the pointer passes straight through, so it can be wider than the dock and never takes the
+//! hover away from the icon below it.
+
+use tiny_skia::{Color, FillRule, Paint, Pixmap, PixmapPaint, Stroke, Transform};
+use windows::Win32::Foundation::{HWND, POINT, RECT};
+use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNOACTIVATE, ShowWindow};
+
+use crate::render::rounded_rect;
+use crate::surface::Surface;
+use crate::text;
+
+pub struct Label {
+    hwnd: HWND,
+    scale: f32,
+    /// The text the current picture shows.
+    text: String,
+    picture: Option<(Pixmap, Surface)>,
+    /// Where the label is on screen, if it's showing.
+    shown_at: Option<POINT>,
+}
+
+impl Label {
+    pub fn new(hwnd: HWND, scale: f32) -> Self {
+        Self {
+            hwnd,
+            scale,
+            text: String::new(),
+            picture: None,
+            shown_at: None,
+        }
+    }
+
+    /// Shows `text` centred above `center_x`, its bottom edge at `bottom`, kept on `screen`.
+    pub fn show(&mut self, text: &str, center_x: i32, bottom: i32, screen: &RECT) {
+        if text.is_empty() {
+            self.hide();
+            return;
+        }
+        let redrawn = text != self.text || self.picture.is_none();
+        if redrawn {
+            self.text = text.to_owned();
+            self.picture = self.draw(text);
+        }
+        let Some((pixmap, surface)) = &self.picture else {
+            self.hide();
+            return;
+        };
+        let (width, height) = (pixmap.width() as i32, pixmap.height() as i32);
+        let margin = (4.0 * self.scale).round() as i32;
+        let left = (center_x - width / 2)
+            .min(screen.right - margin - width)
+            .max(screen.left + margin);
+        let at = POINT {
+            x: left,
+            y: bottom - height,
+        };
+        if redrawn || self.shown_at != Some(at) {
+            surface.present(self.hwnd, pixmap, at);
+        }
+        if self.shown_at.is_none() {
+            unsafe {
+                let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+            }
+        }
+        self.shown_at = Some(at);
+    }
+
+    pub fn hide(&mut self) {
+        if self.shown_at.take().is_some() {
+            unsafe {
+                let _ = ShowWindow(self.hwnd, SW_HIDE);
+            }
+        }
+    }
+
+    fn draw(&self, text: &str) -> Option<(Pixmap, Surface)> {
+        let px = |v: f32| v * self.scale;
+        let style = text::Style {
+            size: px(13.0),
+            bold: false,
+        };
+        let (glyphs, used) = text::render(text, &style, px(320.0).round() as u32)?;
+        let (pad_x, pad_y) = (px(10.0).round(), px(3.0).round());
+        let width = used as f32 + 2.0 * pad_x;
+        let height = glyphs.height() as f32 + 2.0 * pad_y;
+        let mut pixmap = Pixmap::new(width.ceil() as u32, height.ceil() as u32)?;
+
+        let mut paint = Paint {
+            anti_alias: true,
+            ..Paint::default()
+        };
+        let inset = 0.5;
+        let shape = rounded_rect(
+            inset,
+            inset,
+            width - 2.0 * inset,
+            height - 2.0 * inset,
+            px(7.0),
+        )?;
+        // The same look as the bar, a little more solid so the text reads over anything.
+        paint.set_color(Color::from_rgba8(28, 28, 32, 215));
+        pixmap.fill_path(&shape, &paint, FillRule::Winding, Transform::identity(), None);
+        paint.set_color(Color::from_rgba8(255, 255, 255, 40));
+        let stroke = Stroke {
+            width: 1.0,
+            ..Stroke::default()
+        };
+        pixmap.stroke_path(&shape, &paint, &stroke, Transform::identity(), None);
+        pixmap.draw_pixmap(
+            pad_x as i32,
+            pad_y as i32,
+            glyphs.as_ref(),
+            &PixmapPaint::default(),
+            Transform::identity(),
+            None,
+        );
+
+        let surface = Surface::new(pixmap.width(), pixmap.height())?;
+        Some((pixmap, surface))
+    }
+}
