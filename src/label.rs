@@ -10,6 +10,12 @@ use crate::render::rounded_rect;
 use crate::surface::Surface;
 use crate::text;
 
+/// Which edge of the label is pinned, and where.
+enum Edge {
+    Bottom(i32),
+    Top(i32),
+}
+
 pub struct Label {
     hwnd: HWND,
     scale: f32,
@@ -33,6 +39,15 @@ impl Label {
 
     /// Shows `text` centred above `center_x`, its bottom edge at `bottom`, kept on `screen`.
     pub fn show(&mut self, text: &str, center_x: i32, bottom: i32, screen: &RECT) {
+        self.place(text, center_x, Edge::Bottom(bottom), screen);
+    }
+
+    /// Shows `text` centred below `center_x`, its top edge at `top`, kept on `screen`.
+    pub fn show_below(&mut self, text: &str, center_x: i32, top: i32, screen: &RECT) {
+        self.place(text, center_x, Edge::Top(top), screen);
+    }
+
+    fn place(&mut self, text: &str, center_x: i32, edge: Edge, screen: &RECT) {
         if text.is_empty() {
             self.hide();
             return;
@@ -53,7 +68,10 @@ impl Label {
             .max(screen.left + margin);
         let at = POINT {
             x: left,
-            y: bottom - height,
+            y: match edge {
+                Edge::Bottom(bottom) => bottom - height,
+                Edge::Top(top) => top,
+            },
         };
         if redrawn || self.shown_at != Some(at) {
             surface.present(self.hwnd, pixmap, at);

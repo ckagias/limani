@@ -27,6 +27,8 @@ pub enum Item {
     App,
     /// Network, volume and battery.
     Status,
+    /// An app's tray icon, by its place among the icons shown.
+    Tray(usize),
     Clock,
 }
 
@@ -38,6 +40,10 @@ pub struct MenuBar {
     /// The front app's name, in bold after the system menu.
     app_name: String,
     status: Option<Status>,
+    /// The apps' tray icons, in the order shown.
+    tray: Vec<Pixmap>,
+    /// Each tray icon's tooltip, in the same order.
+    tips: Vec<String>,
     clock: String,
     /// Each item's left and right edge, as last drawn.
     items: Vec<(Item, f32, f32)>,
@@ -57,6 +63,8 @@ impl MenuBar {
             canvas: None,
             app_name: String::new(),
             status: None,
+            tray: Vec::new(),
+            tips: Vec::new(),
             clock: clock_text(),
             items: Vec::new(),
             open: None,
@@ -103,6 +111,30 @@ impl MenuBar {
         }
     }
 
+    /// Size of a tray icon in pixels.
+    pub fn tray_icon_size(&self) -> u32 {
+        (16.0 * self.scale).round() as u32
+    }
+
+    pub fn set_tray(&mut self, icons: Vec<(Pixmap, String)>) {
+        (self.tray, self.tips) = icons.into_iter().unzip();
+        self.draw();
+    }
+
+    /// Where an app should open things for tray icon `index`: centred under it, at the
+    /// bottom of the bar.
+    pub fn tray_anchor(&self, index: usize) -> POINT {
+        let centre = self
+            .items
+            .iter()
+            .find(|(item, _, _)| *item == Item::Tray(index))
+            .map_or(0.0, |(_, left, right)| (left + right) / 2.0);
+        POINT {
+            x: self.monitor.left + centre.round() as i32,
+            y: self.monitor.top + self.height(),
+        }
+    }
+
     /// Reads the clock again; redraws only when the text changed.
     pub fn tick_clock(&mut self) {
         let clock = clock_text();
@@ -129,6 +161,14 @@ impl MenuBar {
 
     pub fn hovered(&self) -> Option<Item> {
         self.hovered
+    }
+
+    /// The tooltip of tray icon `index`, if it has one.
+    pub fn tray_tip(&self, index: usize) -> Option<&str> {
+        self.tips
+            .get(index)
+            .map(String::as_str)
+            .filter(|tip| !tip.trim().is_empty())
     }
 
     pub fn hit(&self, x: i32) -> Option<Item> {
@@ -244,7 +284,30 @@ impl MenuBar {
             if let Some(volume) = status.volume {
                 draw_volume(canvas, x + icon / 2.0, mid, s, volume);
             }
+            right = left;
         }
+
+        // The apps' tray icons, right to left so the first added sits nearest the status.
+        let size = self.tray_icon_size() as f32;
+        let slot = size + 10.0 * s;
+        let tray = std::mem::take(&mut self.tray);
+        for (i, picture) in tray.iter().enumerate() {
+            let left = right - slot;
+            if left < width / 2.0 {
+                break;
+            }
+            self.add_item(canvas, Item::Tray(i), left, right);
+            canvas.draw_pixmap(
+                (left + (slot - size) / 2.0).round() as i32,
+                ((height - size) / 2.0).round() as i32,
+                picture.as_ref(),
+                &PixmapPaint::default(),
+                Transform::identity(),
+                None,
+            );
+            right = left;
+        }
+        self.tray = tray;
     }
 
     /// Records `item`'s place and highlights it if its menu is open.

@@ -11,6 +11,7 @@ mod settings;
 mod status;
 mod shell;
 mod surface;
+mod tray;
 mod text;
 mod zoom;
 
@@ -39,9 +40,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     PostQuitMessage, QS_ALLINPUT, RegisterClassExW, RegisterWindowMessageW, SW_HIDE,
     SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetCursor, SetForegroundWindow, SetTimer,
     SetWindowPos, ShowWindow, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_TOPALIGN, TrackPopupMenu, TranslateMessage,
-    WM_APP, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE,
-    WM_QUIT, WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WindowFromPoint,
+    CS_DBLCLKS, WM_APP, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE,
+    WM_QUIT, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_CHILD, WS_EX_TRANSPARENT, WS_POPUP, WindowFromPoint,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
@@ -86,6 +87,9 @@ const MENU_SIZE: usize = 100;
 const MENU_MAGNIFY: usize = 200;
 const CLOCK_TIMER: usize = 20;
 const STATUS_TIMER: usize = 21;
+const TOOLTIP_TIMER: usize = 22;
+/// How long the pointer rests on a tray icon before its tooltip shows.
+const TOOLTIP_MS: u32 = 500;
 /// How often the menu bar looks at the network, volume and battery again.
 const STATUS_MS: u32 = 3000;
 const MENU_ABOUT: usize = 1;
@@ -104,6 +108,8 @@ const WM_APPBAR: u32 = WM_APP + 1;
 /// Posted when windows anywhere appear, disappear, or are cloaked or uncloaked.
 const WM_WINDOWS_CHANGED: u32 = WM_APP + 2;
 const WM_FOCUS_CHANGED: u32 = WM_APP + 3;
+/// Sent to the menu bar when the apps' tray icons change.
+const WM_TRAY_CHANGED: u32 = WM_APP + 4;
 const FOCUS_TIMER: usize = 9;
 /// Focus changes come in small bursts (minimizing hands the front to another window), so the
 /// dock looks once they've settled; short enough to feel immediate.
@@ -142,6 +148,8 @@ struct Dock {
     /// The app whose window is in front, if it's in the dock.
     front: Option<usize>,
     menubar: menubar::MenuBar,
+    /// A tray icon's tooltip, under the menu bar.
+    tooltip: label::Label,
     status: status::Reader,
     layout: render::Layout,
     canvas: Pixmap,
@@ -856,10 +864,46 @@ fn main() -> windows::core::Result<()> {
             lpszClassName: w!("LimaniLabel"),
             ..Default::default()
         });
-        let label_window = CreateWindowExW(
-            style | WS_EX_TRANSPARENT,
-            w!("LimaniLabel"),
-            w!("Limani"),
+        let label_window = || {
+            CreateWindowExW(
+                style | WS_EX_TRANSPARENT,
+                w!("LimaniLabel"),
+                w!("Limani"),
+                WS_POPUP,
+                0,
+                0,
+                0,
+                0,
+                None,
+                None,
+                Some(instance.into()),
+                None,
+            )
+        };
+        let tooltip_window = label_window()?;
+        let label_window = label_window()?;
+        RegisterClassExW(&WNDCLASSEXW {
+            cbSize: size_of::<WNDCLASSEXW>() as u32,
+            style: CS_DBLCLKS,
+            lpfnWndProc: Some(menubar_proc),
+            hInstance: instance.into(),
+            hCursor: cursor,
+            lpszClassName: w!("LimaniMenuBar"),
+            ..Default::default()
+        });
+        let menubar_window = create(w!("LimaniMenuBar"))?;
+        // Named like the taskbar, so apps hand the dock their tray icons. Never shown.
+        RegisterClassExW(&WNDCLASSEXW {
+            cbSize: size_of::<WNDCLASSEXW>() as u32,
+            lpfnWndProc: Some(tray::tray_proc),
+            hInstance: instance.into(),
+            lpszClassName: w!("Shell_TrayWnd"),
+            ..Default::default()
+        });
+        let tray_window = CreateWindowExW(
+            WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+            w!("Shell_TrayWnd"),
+            w!(""),
             WS_POPUP,
             0,
             0,
@@ -870,15 +914,29 @@ fn main() -> windows::core::Result<()> {
             Some(instance.into()),
             None,
         )?;
+        // Explorer's taskbar holds its tray in a child window of this class; some apps look
+        // for it.
         RegisterClassExW(&WNDCLASSEXW {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
-            lpfnWndProc: Some(menubar_proc),
+            lpfnWndProc: Some(tray::tray_proc),
             hInstance: instance.into(),
-            hCursor: cursor,
-            lpszClassName: w!("LimaniMenuBar"),
+            lpszClassName: w!("TrayNotifyWnd"),
             ..Default::default()
         });
-        let menubar_window = create(w!("LimaniMenuBar"))?;
+        let _ = CreateWindowExW(
+            Default::default(),
+            w!("TrayNotifyWnd"),
+            None,
+            WS_CHILD,
+            0,
+            0,
+            0,
+            0,
+            Some(tray_window),
+            None,
+            Some(instance.into()),
+            None,
+        );
         let edge = create(w!("LimaniEdge"))?;
         let preview_window = create(w!("LimaniPreview"))?;
         let hwnd = create(w!("LimaniDock"))?;
@@ -911,6 +969,7 @@ fn main() -> windows::core::Result<()> {
                 active: Vec::new(),
                 front: None,
                 menubar: menubar::MenuBar::new(menubar_window, scale),
+                tooltip: label::Label::new(tooltip_window, scale),
                 status: status::Reader::new(),
                 frame: layout.rest(),
                 layout,
@@ -955,6 +1014,8 @@ fn main() -> windows::core::Result<()> {
             None,
         );
         SetTimer(Some(menubar_window), STATUS_TIMER, STATUS_MS, None);
+        let icon_size = with_dock(|d| d.menubar.tray_icon_size()).unwrap_or(16);
+        tray::start(tray_window, menubar_window, WM_TRAY_CHANGED, icon_size);
         SetTimer(Some(hwnd), STARTUP_HIDE_TIMER, STARTUP_HIDE_MS, None);
 
         run_message_loop(hwnd);
@@ -1501,8 +1562,11 @@ unsafe extern "system" fn window_proc(
             check_soon(hwnd);
             LRESULT(0)
         }
+        // The dock's own announcement, asking apps for their tray icons: nothing to redo.
+        message if message == TASKBAR_CREATED.get() && tray::announcing() => LRESULT(0),
         message if message == TASKBAR_CREATED.get() => {
             // Explorer restarted: it has a new taskbar to hide and has forgotten the app bar.
+            tray::take_front();
             shell::register_appbar(hwnd, WM_APPBAR);
             shell::hide_taskbar();
             schedule_refresh(hwnd, true);
@@ -1626,10 +1690,35 @@ unsafe extern "system" fn menubar_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     match message {
-        WM_LBUTTONDOWN => {
+        WM_LBUTTONDOWN | WM_LBUTTONUP | WM_LBUTTONDBLCLK | WM_RBUTTONDOWN | WM_RBUTTONUP
+        | WM_RBUTTONDBLCLK => {
             let (x, _) = cursor_from(lparam);
-            if let Some(item) = with_dock(|d| d.menubar.hit(x)).flatten() {
-                menubar_click(hwnd, item);
+            let hit = with_dock(|d| {
+                d.tooltip.hide();
+                let item = d.menubar.hit(x)?;
+                let anchor = match item {
+                    menubar::Item::Tray(index) => Some(d.menubar.tray_anchor(index)),
+                    _ => None,
+                };
+                Some((item, anchor))
+            })
+            .flatten();
+            match hit {
+                // Tray icons get every press, as the taskbar passes them on.
+                Some((menubar::Item::Tray(index), Some(at))) => {
+                    let (button, press) = match message {
+                        WM_LBUTTONDOWN => (tray::Button::Left, tray::Press::Down),
+                        WM_LBUTTONUP => (tray::Button::Left, tray::Press::Up),
+                        WM_LBUTTONDBLCLK => (tray::Button::Left, tray::Press::Double),
+                        WM_RBUTTONDOWN => (tray::Button::Right, tray::Press::Down),
+                        WM_RBUTTONUP => (tray::Button::Right, tray::Press::Up),
+                        _ => (tray::Button::Right, tray::Press::Double),
+                    };
+                    tray::press(index, button, press, at.x, at.y);
+                }
+                // The bar's own menus open on press.
+                Some((item, _)) if message == WM_LBUTTONDOWN => menubar_click(hwnd, item),
+                _ => {}
             }
             LRESULT(0)
         }
@@ -1638,7 +1727,12 @@ unsafe extern "system" fn menubar_proc(
             let entered = with_dock(|d| {
                 let entered = d.menubar.hovered().is_none();
                 let item = d.menubar.hit(x);
-                d.menubar.set_hovered(item);
+                if d.menubar.set_hovered(item) {
+                    d.tooltip.hide();
+                    if matches!(item, Some(menubar::Item::Tray(_))) {
+                        unsafe { SetTimer(Some(hwnd), TOOLTIP_TIMER, TOOLTIP_MS, None) };
+                    }
+                }
                 entered
             })
             .unwrap_or(false);
@@ -1666,10 +1760,36 @@ unsafe extern "system" fn menubar_proc(
         WM_MOUSELEAVE => {
             let handled = with_dock(|d| {
                 d.menubar.set_hovered(None);
+                d.tooltip.hide();
             });
             if handled.is_none() {
                 retry_later(hwnd, message);
             }
+            unsafe {
+                let _ = KillTimer(Some(hwnd), TOOLTIP_TIMER);
+            }
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == TOOLTIP_TIMER => {
+            unsafe {
+                let _ = KillTimer(Some(hwnd), TOOLTIP_TIMER);
+            }
+            with_dock(|d| {
+                let Some(menubar::Item::Tray(index)) = d.menubar.hovered() else {
+                    return;
+                };
+                let Some(tip) = d.menubar.tray_tip(index).map(str::to_owned) else {
+                    return;
+                };
+                let at = d.menubar.tray_anchor(index);
+                let gap = (6.0 * d.scale).round() as i32;
+                let screen = shell::primary_screen().monitor;
+                d.tooltip.show_below(&tip, at.x, at.y + gap, &screen);
+            });
+            LRESULT(0)
+        }
+        WM_TRAY_CHANGED => {
+            refresh_tray();
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == CLOCK_TIMER => {
@@ -1682,10 +1802,24 @@ unsafe extern "system" fn menubar_proc(
                 let status = d.status.read();
                 d.menubar.set_status(status);
             });
+            tray::prune();
             LRESULT(0)
         }
         _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
     }
+}
+
+/// Shows the tray icons as they are now.
+fn refresh_tray() {
+    let pictures = tray::with_icons(|icons| {
+        icons
+            .iter()
+            .filter(|icon| icon.visible())
+            .filter_map(|icon| Some((icon.picture.clone()?, icon.tip.clone())))
+            .collect::<Vec<_>>()
+    })
+    .unwrap_or_default();
+    with_dock(|d| d.menubar.set_tray(pictures));
 }
 
 fn menubar_click(hwnd: HWND, item: menubar::Item) {
@@ -1695,6 +1829,7 @@ fn menubar_click(hwnd: HWND, item: menubar::Item) {
         // Windows' own panels, as the taskbar's clock and status icons open them.
         menubar::Item::Status => shell::press_win_key(b'A'),
         menubar::Item::Clock => shell::press_win_key(b'N'),
+        menubar::Item::Tray(_) => {}
     }
 }
 

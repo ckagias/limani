@@ -14,13 +14,14 @@ use windows::Win32::UI::Shell::{
     SHAppBarMessage,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EVENT_OBJECT_SHOW, EnumWindows, FindWindowW, GetWindowRect, GetWindowThreadProcessId,
+    EVENT_OBJECT_SHOW, EnumWindows, FindWindowExW, GetWindowRect, GetWindowThreadProcessId,
     HWND_BROADCAST, IsWindowVisible, IsZoomed, OBJID_WINDOW, PostMessageW, SPI_SETWORKAREA,
     SW_HIDE, SW_SHOWNA, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOZORDER,
     SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetWindowPos, ShowWindow, SystemParametersInfoW,
     WINEVENT_OUTOFCONTEXT, WM_SETTINGCHANGE,
 };
 use windows::Win32::System::Power::SetSuspendState;
+use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::System::Shutdown::{
     EWX_LOGOFF, ExitWindowsEx, LockWorkStation, SHTDN_REASON_FLAG_PLANNED,
 };
@@ -40,7 +41,23 @@ thread_local! {
 }
 
 fn find_tray() -> Option<HWND> {
-    unsafe { FindWindowW(w!("Shell_TrayWnd"), None).ok() }
+    explorer_tray()
+}
+
+/// Explorer's taskbar window. The dock has a window of the same class (to receive tray
+/// icons), so this skips windows belonging to the dock itself.
+pub fn explorer_tray() -> Option<HWND> {
+    let own = unsafe { GetCurrentProcessId() };
+    let mut after = None;
+    loop {
+        let found = unsafe { FindWindowExW(None, after, w!("Shell_TrayWnd"), None) }.ok()?;
+        let mut process = 0;
+        unsafe { GetWindowThreadProcessId(found, Some(&mut process)) };
+        if process != own {
+            return Some(found);
+        }
+        after = Some(found);
+    }
 }
 
 /// Hides the primary taskbar and keeps it hidden: Explorer shows it again on its own now and
