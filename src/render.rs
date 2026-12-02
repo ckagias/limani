@@ -1,89 +1,260 @@
 use tiny_skia::{
-    Color, FillRule, Paint, Path, PathBuilder, Pixmap, PixmapPaint, Stroke, Transform,
+    Color, FillRule, FilterQuality, Paint, Path, PathBuilder, Pixmap, PixmapPaint, Rect, Stroke,
+    Transform,
 };
+
+/// Size of the icon right under the cursor, relative to its resting size.
+pub const MAGNIFY: f32 = 1.75;
+/// How far the magnification reaches either side of the cursor, in icon slots.
+const REACH: f32 = 2.5;
 
 pub struct Layout {
     pub icon: u32,
+    pub big: u32,
     pub gap: u32,
     pub pad: u32,
     pub count: u32,
+    /// Window x of the first icon's left edge when the dock is at rest.
+    origin: u32,
+}
+
+/// Where each icon sits and how big it is for one moment of the animation.
+pub struct Frame {
+    pub lefts: Vec<f32>,
+    pub sizes: Vec<f32>,
+}
+
+impl Frame {
+    fn right(&self) -> f32 {
+        let last = self.lefts.len() - 1;
+        self.lefts[last] + self.sizes[last]
+    }
+
+    fn tallest(&self) -> f32 {
+        self.sizes.iter().copied().fold(0.0, f32::max)
+    }
 }
 
 impl Layout {
     pub fn new(count: usize, scale: f32) -> Self {
         let px = |v: f32| (v * scale).round() as u32;
-        Self {
-            icon: px(48.0),
+        let icon = px(48.0);
+        let mut layout = Self {
+            icon,
+            big: (icon as f32 * MAGNIFY).round() as u32,
             gap: px(10.0),
             pad: px(10.0),
             count: count.max(1) as u32,
+            origin: 0,
+        };
+        layout.origin = layout.widest_reach().ceil() as u32 + 1;
+        layout
+    }
+
+    fn base(&self) -> f32 {
+        self.icon as f32
+    }
+
+    fn slot(&self) -> f32 {
+        (self.icon + self.gap) as f32
+    }
+
+    /// Width of the icon row at rest, first icon's left edge to last icon's right edge.
+    fn row(&self) -> f32 {
+        (self.count * self.icon + (self.count - 1) * self.gap) as f32
+    }
+
+    /// The furthest the bar can reach left of the resting row, so the window has room for it.
+    /// The layout is mirror-symmetric, so the same room is needed on the right.
+    fn widest_reach(&self) -> f32 {
+        let pad = self.pad as f32;
+        let mut reach: f32 = pad;
+        let mut u = -pad;
+        while u <= self.row() + pad {
+            let frame = self.frame_at(u, 1.0);
+            reach = reach.max(pad - frame.lefts[0]);
+            u += 1.0;
         }
+        reach
     }
 
     pub fn width(&self) -> u32 {
-        self.count * self.icon + (self.count - 1) * self.gap + 2 * self.pad
+        2 * self.origin + self.row() as u32
     }
 
     pub fn height(&self) -> u32 {
-        self.icon + 2 * self.pad
+        self.big + 2 * self.pad
     }
 
-    pub fn icon_x(&self, index: u32) -> u32 {
-        self.pad + index * (self.icon + self.gap)
+    pub fn rest(&self) -> Frame {
+        self.frame(0.0, 0.0)
     }
 
-    pub fn hit(&self, x: i32, y: i32) -> Option<usize> {
-        let (x, y) = (x.checked_sub(self.pad as i32)?, y - self.pad as i32);
-        if y < 0 || y >= self.icon as i32 || x < 0 {
-            return None;
+    /// The frame for a cursor at window x `cursor`, with magnification `amount` from 0 to 1.
+    pub fn frame(&self, cursor: f32, amount: f32) -> Frame {
+        let mut frame = self.frame_at(cursor - self.origin as f32, amount);
+        for left in &mut frame.lefts {
+            *left += self.origin as f32;
         }
-        let slot = self.icon + self.gap;
-        let index = x as u32 / slot;
-        (index < self.count && x as u32 % slot < self.icon).then_some(index as usize)
+        frame
+    }
+
+    /// Lays the icons out relative to the resting row, with the cursor at row x `u`.
+    /// The point under the cursor stays under it, so icons never slide away from the pointer.
+    fn frame_at(&self, u: f32, amount: f32) -> Frame {
+        let (base, slot, row) = (self.base(), self.slot(), self.row());
+        let pad = self.pad as f32;
+        let u = u.clamp(-pad, row + pad);
+        let reach = REACH * slot;
+        let n = self.count as usize;
+
+        let sizes: Vec<f32> = (0..n)
+            .map(|i| {
+                let distance = (u - (i as f32 * slot + base / 2.0)).abs();
+                let weight = if distance < reach {
+                    (1.0 + (std::f32::consts::PI * distance / reach).cos()) / 2.0
+                } else {
+                    0.0
+                };
+                base * (1.0 + (MAGNIFY - 1.0) * amount * weight)
+            })
+            .collect();
+
+        let gap = self.gap as f32;
+        let mut lefts = Vec::with_capacity(n);
+        let mut x = 0.0;
+        for size in &sizes {
+            lefts.push(x);
+            x += size + gap;
+        }
+        let end = lefts[n - 1] + sizes[n - 1];
+
+        let mapped = if u <= 0.0 {
+            u
+        } else if u >= row {
+            end + (u - row)
+        } else {
+            let k = ((u / slot) as usize).min(n - 1);
+            let (from, to) = if k == n - 1 {
+                (k as f32 * slot, row)
+            } else {
+                (k as f32 * slot, (k + 1) as f32 * slot)
+            };
+            let (start, stop) = if k == n - 1 {
+                (lefts[k], end)
+            } else {
+                (lefts[k], lefts[k + 1])
+            };
+            start + (u - from) / (to - from) * (stop - start)
+        };
+        let shift = u - mapped;
+        for left in &mut lefts {
+            *left += shift;
+        }
+        Frame { lefts, sizes }
+    }
+
+    pub fn hit(&self, frame: &Frame, x: i32, y: i32) -> Option<usize> {
+        let (x, y) = (x as f32, y as f32);
+        let bottom = (self.height() - self.pad) as f32;
+        frame
+            .lefts
+            .iter()
+            .zip(&frame.sizes)
+            .position(|(&left, &size)| {
+                x >= left && x < left + size && y >= bottom - size && y < bottom
+            })
     }
 }
 
-pub fn draw(layout: &Layout, icons: &[Option<Pixmap>]) -> Option<Pixmap> {
-    let (width, height) = (layout.width(), layout.height());
-    let mut canvas = Pixmap::new(width, height)?;
+pub struct Icon {
+    /// Rendered at the resting size, drawn pixel-for-pixel when an icon isn't magnified.
+    pub small: Option<Pixmap>,
+    /// Rendered at the fully magnified size, scaled down for the sizes in between.
+    pub large: Option<Pixmap>,
+}
 
-    let radius = layout.pad as f32 * 1.6;
-    let inset = 0.5;
-    let shape = rounded_rect(
-        inset,
-        inset,
-        width as f32 - 2.0 * inset,
-        height as f32 - 2.0 * inset,
-        radius,
-    )?;
+pub fn draw(canvas: &mut Pixmap, layout: &Layout, frame: &Frame, icons: &[Icon]) {
+    canvas.fill(Color::TRANSPARENT);
+    let height = layout.height() as f32;
+    let pad = layout.pad as f32;
+    let bar_left = frame.lefts[0] - pad;
+    let bar_right = frame.right() + pad;
+    let bar_top = height - layout.base() - 2.0 * pad;
 
-    let mut paint = Paint::default();
-    paint.anti_alias = true;
-    paint.set_color(Color::from_rgba8(28, 28, 32, 170));
-    canvas.fill_path(&shape, &paint, FillRule::Winding, Transform::identity(), None);
-
-    paint.set_color(Color::from_rgba8(255, 255, 255, 40));
-    let stroke = Stroke {
-        width: 1.0,
-        ..Stroke::default()
+    let mut paint = Paint {
+        anti_alias: true,
+        ..Paint::default()
     };
-    canvas.stroke_path(&shape, &paint, &stroke, Transform::identity(), None);
 
-    for (index, icon) in icons.iter().enumerate() {
-        let Some(icon) = icon else { continue };
-        let x = layout.icon_x(index as u32) as i32
-            + (layout.icon as i32 - icon.width() as i32) / 2;
-        let y = layout.pad as i32 + (layout.icon as i32 - icon.height() as i32) / 2;
-        canvas.draw_pixmap(
-            x,
-            y,
-            icon.as_ref(),
-            &PixmapPaint::default(),
+    // While icons stand above the bar, cover that area with a barely-there fill so the
+    // pointer doesn't fall through to the desktop between icons and end the hover.
+    let reach_top = height - pad - frame.tallest();
+    if reach_top < bar_top
+        && let Some(area) = Rect::from_ltrb(bar_left, reach_top, bar_right, bar_top + pad)
+    {
+        paint.set_color(Color::from_rgba8(0, 0, 0, 1));
+        canvas.fill_rect(area, &paint, Transform::identity(), None);
+    }
+
+    let inset = 0.5;
+    if let Some(shape) = rounded_rect(
+        bar_left + inset,
+        bar_top + inset,
+        bar_right - bar_left - 2.0 * inset,
+        height - bar_top - 2.0 * inset,
+        pad * 1.6,
+    ) {
+        paint.set_color(Color::from_rgba8(28, 28, 32, 170));
+        canvas.fill_path(
+            &shape,
+            &paint,
+            FillRule::Winding,
             Transform::identity(),
             None,
         );
+        paint.set_color(Color::from_rgba8(255, 255, 255, 40));
+        let stroke = Stroke {
+            width: 1.0,
+            ..Stroke::default()
+        };
+        canvas.stroke_path(&shape, &paint, &stroke, Transform::identity(), None);
     }
-    Some(canvas)
+
+    let bottom = height - pad;
+    for ((icon, &left), &size) in icons.iter().zip(&frame.lefts).zip(&frame.sizes) {
+        let top = bottom - size;
+        if (size - layout.base()).abs() < 0.01 {
+            let Some(small) = &icon.small else { continue };
+            let x = left.round() as i32 + (layout.icon as i32 - small.width() as i32) / 2;
+            let y = top.round() as i32 + (layout.icon as i32 - small.height() as i32) / 2;
+            canvas.draw_pixmap(
+                x,
+                y,
+                small.as_ref(),
+                &PixmapPaint::default(),
+                Transform::identity(),
+                None,
+            );
+        } else {
+            let Some(large) = &icon.large else { continue };
+            let scale = size / layout.big as f32;
+            let x = left + (size - large.width() as f32 * scale) / 2.0;
+            let y = top + (size - large.height() as f32 * scale) / 2.0;
+            let paint = PixmapPaint {
+                quality: FilterQuality::Bicubic,
+                ..PixmapPaint::default()
+            };
+            canvas.draw_pixmap(
+                0,
+                0,
+                large.as_ref(),
+                &paint,
+                Transform::from_row(scale, 0.0, 0.0, scale, x, y),
+                None,
+            );
+        }
+    }
 }
 
 fn rounded_rect(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<Path> {
@@ -95,11 +266,87 @@ fn rounded_rect(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<Path> {
     pb.line_to(right - r, y);
     pb.cubic_to(right - r + k, y, right, y + r - k, right, y + r);
     pb.line_to(right, bottom - r);
-    pb.cubic_to(right, bottom - r + k, right - r + k, bottom, right - r, bottom);
+    pb.cubic_to(
+        right,
+        bottom - r + k,
+        right - r + k,
+        bottom,
+        right - r,
+        bottom,
+    );
     pb.line_to(x + r, bottom);
     pb.cubic_to(x + r - k, bottom, x, bottom - r + k, x, bottom - r);
     pb.line_to(x, y + r);
     pb.cubic_to(x, y + r - k, x + r - k, y, x + r, y);
     pb.close();
     pb.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn layout(count: usize) -> Layout {
+        Layout::new(count, 1.0)
+    }
+
+    #[test]
+    fn rest_frame_is_centred_and_unscaled() {
+        let l = layout(4);
+        let f = l.rest();
+        assert!(f.sizes.iter().all(|&s| s == 48.0));
+        let left = f.lefts[0] - l.pad as f32;
+        let right = f.right() + l.pad as f32;
+        assert!((left - (l.width() as f32 - right)).abs() < 0.01);
+    }
+
+    #[test]
+    fn magnified_bar_always_fits_the_window() {
+        for count in 1..=12 {
+            let l = layout(count);
+            for x in -50..(l.width() as i32 + 50) {
+                let f = l.frame(x as f32, 1.0);
+                assert!(f.lefts[0] - l.pad as f32 >= 0.0, "count {count} x {x}");
+                assert!(
+                    f.right() + l.pad as f32 <= l.width() as f32,
+                    "count {count} x {x}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn icon_under_cursor_stays_under_cursor() {
+        let l = layout(6);
+        let rest = l.rest();
+        for i in 0..6 {
+            let centre = rest.lefts[i] + 24.0;
+            let f = l.frame(centre, 1.0);
+            let y = l.height() as i32 - l.pad as i32 - 1;
+            assert_eq!(l.hit(&f, centre as i32, y), Some(i));
+            assert!((f.sizes[i] - 48.0 * MAGNIFY).abs() < 0.01);
+        }
+    }
+
+    #[test]
+    fn layout_moves_smoothly_with_the_cursor() {
+        let l = layout(5);
+        let mut previous = l.frame(0.0, 1.0);
+        let mut x = 0.0;
+        while x < l.width() as f32 {
+            x += 0.25;
+            let f = l.frame(x, 1.0);
+            for i in 0..5 {
+                assert!(
+                    (f.lefts[i] - previous.lefts[i]).abs() < 1.0,
+                    "jump at x {x}"
+                );
+                assert!(
+                    (f.sizes[i] - previous.sizes[i]).abs() < 1.0,
+                    "jump at x {x}"
+                );
+            }
+            previous = f;
+        }
+    }
 }
