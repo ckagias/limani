@@ -134,11 +134,20 @@ const FOCUS_TIMER: usize = 9;
 /// Focus changes come in small bursts (minimizing hands the front to another window), so the
 /// dock looks once they've settled; short enough to feel immediate.
 const FOCUS_MS: u32 = 30;
+/// The pointer reached the bottom of another screen: if it's still there after this long, the
+/// dock moves to that screen, as on macOS. The wait keeps passing the edge from moving it.
+const FOLLOW_TIMER: usize = 26;
+const FOLLOW_MS: u32 = 250;
 
 struct Dock {
     hwnd: HWND,
     /// The invisible strip along the bottom edge of the screen that reveals a hidden dock.
     edge: HWND,
+    /// A point on the screen the dock is on (the primary screen at first).
+    home: POINT,
+    /// Invisible strips along the bottom of the other screens: pushing the pointer against
+    /// one moves the dock there.
+    follow: Vec<HWND>,
     /// Live previews of the hovered app's windows.
     preview: preview::Preview,
     /// The icon under the pointer, if any.
@@ -533,7 +542,7 @@ impl Dock {
         if out && from_docked {
             let gap = (8.0 * self.scale).round() as i32;
             let centre = at.x + self.layout.icon as i32 / 2;
-            let screen = shell::primary_screen().monitor;
+            let screen = self.screen().monitor;
             // Above the icon, or below it when there's no room left at the top.
             let room = (32.0 * self.scale).round() as i32;
             if at.y - gap - room < screen.top {
@@ -729,7 +738,7 @@ impl Dock {
         let gap = (8.0 * self.scale).round() as i32;
         let center_x = self.position.x + (left + size / 2.0).round() as i32;
         let bottom = self.position.y + icon_top as i32 - gap;
-        let screen = shell::primary_screen().monitor;
+        let screen = self.screen().monitor;
         let name = app.name.clone();
         self.label.show(&name, center_x, bottom, &screen);
     }
@@ -978,6 +987,11 @@ impl Dock {
         self.hide_unless_pointer_near();
     }
 
+    /// The screen the dock is on.
+    fn screen(&self) -> shell::Screen {
+        shell::screen_at(self.home)
+    }
+
     fn start_timer(&self, id: usize, ms: u32) {
         unsafe { SetTimer(Some(self.hwnd), id, ms, None) };
     }
@@ -1024,7 +1038,7 @@ impl Dock {
         let icon_top = self.layout.height() - self.layout.pad - self.layout.big;
         let gap = (6.0 * self.scale).round() as i32;
         let bottom = self.position.y + icon_top as i32 - gap;
-        let screen = shell::primary_screen().monitor;
+        let screen = self.screen().monitor;
         let icon = self.icons.get(index).and_then(|icon| icon.large.clone());
         self.preview
             .show(index, &windows, icon.as_ref(), anchor_x, bottom, &screen);
@@ -1145,6 +1159,7 @@ fn main() -> windows::core::Result<()> {
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         shell::show_taskbar_now();
+        shell::restore_other_taskbars();
         default_hook(info);
     }));
 
@@ -1158,6 +1173,7 @@ fn main() -> windows::core::Result<()> {
         for (name, procedure) in [
             (w!("LimaniDock"), window_proc as WindowProc),
             (w!("LimaniEdge"), edge_proc as WindowProc),
+            (w!("LimaniFollow"), follow_proc as WindowProc),
             (w!("LimaniPreview"), preview_proc as WindowProc),
         ] {
             RegisterClassExW(&WNDCLASSEXW {
@@ -1355,6 +1371,8 @@ fn main() -> windows::core::Result<()> {
                 dirty: false,
                 last_tick: Instant::now(),
                 autohide: shell::taskbar_autohides(),
+                home: POINT::default(),
+                follow: Vec::new(),
                 fullscreen: false,
                 reserving: false,
                 work_area_retries: 0,
@@ -1369,6 +1387,8 @@ fn main() -> windows::core::Result<()> {
         shell::register_appbar(hwnd, WM_APPBAR);
         running::watch(hwnd, WM_WINDOWS_CHANGED, WM_FOCUS_CHANGED);
         shell::hide_taskbar();
+        // The dock goes to whichever screen the user wants: Windows' taskbar leaves the others.
+        shell::hide_other_taskbars();
         fit_to_screen(hwnd);
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         with_dock(|d| {
@@ -1493,13 +1513,14 @@ fn refresh(hwnd: HWND) {
 /// claims the bottom of the screen for itself instead and maximized windows stop above it.
 fn fit_to_screen(hwnd: HWND) {
     let autohide = shell::taskbar_autohides();
-    let screen = shell::primary_screen();
-    let Some((reserved, top_reserved, width, height, reserving, retries, edge, fullscreen)) =
+    let primary = shell::primary_screen();
+    let Some((home, reserved, top_reserved, width, height, reserving, retries, edge, fullscreen)) =
         with_dock(|d| {
             if d.last_work_area_set.elapsed().as_secs() >= 5 {
                 d.work_area_retries = 0;
             }
             (
+                d.home,
                 d.layout.reserved() as i32,
                 {
                     // A menu bar that hides takes no room from apps.
@@ -1522,34 +1543,52 @@ fn fit_to_screen(hwnd: HWND) {
         return;
     };
 
-    // The menu bar takes the top of the screen unless it hides. With auto-hide on, the shell manages
-    // the bottom of the work area; only undo what the dock took.
-    let wanted_top = screen.monitor.top + top_reserved;
-    let wanted_bottom = if autohide && !reserving {
-        screen.work.bottom
-    } else if autohide {
-        screen.monitor.bottom
-    } else {
-        screen.monitor.bottom - reserved
-    };
-    if (screen.work.top != wanted_top || screen.work.bottom != wanted_bottom)
-        && retries < MAX_WORK_AREA_RETRIES
-    {
+    let screen = shell::screen_at(home);
+    let screens = shell::screens();
+    // The menu bar takes the top of the primary screen unless it hides; the dock the bottom of
+    // its own screen unless it hides. With auto-hide on, the shell manages the bottom of the
+    // primary screen's work area: only undo what the dock took. Other screens are left whole.
+    let mut set_any = false;
+    for each in &screens {
+        let is_primary = each.monitor == primary.monitor;
+        let is_dock = each.monitor == screen.monitor;
+        let wanted_top = each.monitor.top + if is_primary { top_reserved } else { 0 };
+        let wanted_bottom = if is_dock {
+            if autohide && !reserving {
+                each.work.bottom
+            } else if autohide {
+                each.monitor.bottom
+            } else {
+                each.monitor.bottom - reserved
+            }
+        } else if is_primary && autohide {
+            each.work.bottom
+        } else {
+            each.monitor.bottom
+        };
+        if (each.work.top != wanted_top || each.work.bottom != wanted_bottom)
+            && retries < MAX_WORK_AREA_RETRIES
+        {
+            set_any = true;
+            shell::set_work_area(RECT {
+                top: wanted_top,
+                bottom: wanted_bottom,
+                ..each.work
+            });
+        }
+    }
+    if set_any {
         with_dock(|d| {
             d.work_area_retries += 1;
             d.last_work_area_set = Instant::now();
         });
-        shell::set_work_area(RECT {
-            top: wanted_top,
-            bottom: wanted_bottom,
-            ..screen.work
-        });
     }
 
     place_edge(edge, &screen.monitor, autohide && !fullscreen);
+    place_follow_strips(&screens, &screen.monitor);
 
     with_dock(|d| {
-        d.menubar.place(&screen.monitor);
+        d.menubar.place(&primary.monitor);
         let switched = d.autohide != autohide;
         d.autohide = autohide;
         d.reserving = !autohide;
@@ -1575,6 +1614,59 @@ fn fit_to_screen(hwnd: HWND) {
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
         );
     }
+}
+
+/// Lines the bottom of every screen but the dock's with a strip that moves the dock there.
+fn place_follow_strips(screens: &[shell::Screen], dock: &RECT) {
+    let others: Vec<RECT> = screens
+        .iter()
+        .map(|s| s.monitor)
+        .filter(|m| m != dock)
+        .collect();
+    let Some(mut strips) = with_dock(|d| std::mem::take(&mut d.follow)) else {
+        return;
+    };
+    while strips.len() < others.len() {
+        let strip = unsafe {
+            CreateWindowExW(
+                WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+                w!("LimaniFollow"),
+                w!("Limani"),
+                WS_POPUP,
+                0,
+                0,
+                0,
+                0,
+                None,
+                None,
+                GetModuleHandleW(None).ok().map(Into::into),
+                None,
+            )
+        };
+        match strip {
+            Ok(strip) => strips.push(strip),
+            Err(_) => break,
+        }
+    }
+    for (i, &strip) in strips.iter().enumerate() {
+        match others.get(i) {
+            Some(monitor) => place_edge(strip, monitor, true),
+            None => place_edge(strip, &RECT::default(), false),
+        }
+    }
+    with_dock(|d| d.follow = strips);
+}
+
+/// Moves the dock to the screen holding `point`, rising into place there.
+fn move_dock_to(hwnd: HWND, point: POINT) {
+    with_dock(|d| {
+        d.hide_preview();
+        d.home = point;
+        d.reveal.value = 0.0;
+        d.reveal.target = 1.0;
+        d.start_animating();
+    });
+    fit_to_screen(hwnd);
 }
 
 /// Lays the edge strip along the whole bottom row of the screen. It's drawn with the faintest
@@ -1635,6 +1727,17 @@ fn shut_down(hwnd: HWND) {
         bottom,
         ..screen.work
     });
+    // A dock on another screen gives its strip back too, before Windows' taskbars return there.
+    if let Some(dock_screen) = with_dock(|d| d.screen()) {
+        if dock_screen.monitor != screen.monitor {
+            shell::set_work_area(RECT {
+                top: dock_screen.monitor.top,
+                bottom: dock_screen.monitor.bottom,
+                ..dock_screen.work
+            });
+        }
+    }
+    shell::restore_other_taskbars();
 }
 
 /// Reads the settings file again and takes on whatever changed.
@@ -2257,6 +2360,22 @@ unsafe extern "system" fn window_proc(
             });
             LRESULT(0)
         }
+        WM_TIMER if wparam.0 == FOLLOW_TIMER => {
+            unsafe {
+                let _ = KillTimer(Some(hwnd), FOLLOW_TIMER);
+            }
+            let mut pointer = POINT::default();
+            unsafe {
+                let _ = GetCursorPos(&mut pointer);
+            }
+            let there = shell::screen_at(pointer).monitor;
+            let here = with_dock(|d| d.screen().monitor);
+            // Still pressed against the bottom of another screen.
+            if here.is_some_and(|here| here != there) && pointer.y >= there.bottom - 2 {
+                move_dock_to(hwnd, pointer);
+            }
+            LRESULT(0)
+        }
         WM_TIMER if wparam.0 == SETTLE_TIMER => {
             unsafe {
                 let _ = KillTimer(Some(hwnd), SETTLE_TIMER);
@@ -2406,6 +2525,23 @@ unsafe extern "system" fn window_proc(
 }
 
 /// The edge strip only reveals the dock; the dock itself handles everything else.
+/// The strips along the other screens' bottoms: the pointer pushing against one moves the
+/// dock to that screen once it's stayed a moment.
+unsafe extern "system" fn follow_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    if message == WM_MOUSEMOVE {
+        if let Some(dock) = with_dock(|d| d.hwnd) {
+            unsafe { SetTimer(Some(dock), FOLLOW_TIMER, FOLLOW_MS, None) };
+        }
+        return LRESULT(0);
+    }
+    unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+}
+
 unsafe extern "system" fn edge_proc(
     hwnd: HWND,
     message: u32,

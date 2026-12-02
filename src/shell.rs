@@ -5,10 +5,13 @@ use std::cell::Cell;
 
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MONITOR_DEFAULTTONULL, MONITOR_DEFAULTTOPRIMARY, MONITORINFO,
-    MonitorFromPoint, MonitorFromWindow,
+    EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONULL,
+    MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint, MonitorFromWindow,
 };
 use windows::Win32::System::Power::SetSuspendState;
+use windows::Win32::System::Registry::{
+    HKEY_CURRENT_USER, REG_DWORD, RRF_RT_REG_DWORD, RegGetValueW, RegSetKeyValueW,
+};
 use windows::Win32::System::Shutdown::{
     EWX_LOGOFF, ExitWindowsEx, LockWorkStation, SHTDN_REASON_FLAG_PLANNED,
 };
@@ -23,11 +26,11 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::Shell::{SHEmptyRecycleBinW, ShellExecuteW};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EVENT_OBJECT_SHOW, EnumWindows, FindWindowExW, GetWindowRect, GetWindowThreadProcessId,
-    HWND_BROADCAST, IsWindowVisible, IsZoomed, OBJID_WINDOW, PostMessageW, SPI_SETWORKAREA,
-    SW_HIDE, SW_SHOWNA, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOZORDER,
-    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetWindowPos, ShowWindow, SystemParametersInfoW,
-    WINEVENT_OUTOFCONTEXT, WM_SETTINGCHANGE,
+    EVENT_OBJECT_SHOW, EnumWindows, FindWindowExW, FindWindowW, GetWindowRect,
+    GetWindowThreadProcessId, HWND_BROADCAST, IsWindowVisible, IsZoomed, OBJID_WINDOW,
+    PostMessageW, SMTO_ABORTIFHUNG, SPI_SETWORKAREA, SW_HIDE, SW_SHOWNA, SWP_ASYNCWINDOWPOS,
+    SWP_NOACTIVATE, SWP_NOZORDER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SendMessageTimeoutW,
+    SetWindowPos, ShowWindow, SystemParametersInfoW, WINEVENT_OUTOFCONTEXT, WM_SETTINGCHANGE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     IDYES, MB_DEFBUTTON2, MB_ICONQUESTION, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO, MessageBoxW,
@@ -223,12 +226,17 @@ pub struct Screen {
 }
 
 pub fn primary_screen() -> Screen {
+    screen_at(POINT::default())
+}
+
+/// The screen holding `point`, or the primary screen if none does (it was unplugged).
+pub fn screen_at(point: POINT) -> Screen {
     let mut info = MONITORINFO {
         cbSize: size_of::<MONITORINFO>() as u32,
         ..Default::default()
     };
     unsafe {
-        let monitor = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
+        let monitor = MonitorFromPoint(point, MONITOR_DEFAULTTOPRIMARY);
         let _ = GetMonitorInfoW(monitor, &mut info);
     }
     Screen {
@@ -237,10 +245,46 @@ pub fn primary_screen() -> Screen {
     }
 }
 
+/// Every screen connected.
+pub fn screens() -> Vec<Screen> {
+    unsafe extern "system" fn add(
+        monitor: HMONITOR,
+        _dc: HDC,
+        _rect: *mut RECT,
+        list: LPARAM,
+    ) -> BOOL {
+        let list = unsafe { &mut *(list.0 as *mut Vec<Screen>) };
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool() {
+            list.push(Screen {
+                monitor: info.rcMonitor,
+                work: info.rcWork,
+            });
+        }
+        true.into()
+    }
+    let mut list: Vec<Screen> = Vec::new();
+    unsafe {
+        let _ = EnumDisplayMonitors(None, None, Some(add), LPARAM((&raw mut list) as isize));
+    }
+    list
+}
+
+/// A point inside `rect`, naming its screen.
+pub fn centre(rect: &RECT) -> POINT {
+    POINT {
+        x: (rect.left + rect.right) / 2,
+        y: (rect.top + rect.bottom) / 2,
+    }
+}
+
 /// Sets the area maximized windows fill, then tells every window without waiting for answers:
 /// a synchronous broadcast blocks for as long as any window in the system is hung.
 pub fn set_work_area(work: RECT) {
-    let before = primary_screen().work;
+    let before = screen_at(centre(&work)).work;
     let mut work = work;
     unsafe {
         let _ = SystemParametersInfoW(
@@ -260,8 +304,7 @@ pub fn set_work_area(work: RECT) {
 }
 
 /// Windows doesn't move maximized windows when the work area changes (Explorer does that for
-/// its own taskbar), so stretch or shrink the ones on the primary screen to the new top and
-/// bottom.
+/// its own taskbar), so stretch or shrink the ones on that screen to the new top and bottom.
 fn refit_maximized(old: &RECT, new: &RECT) {
     if old.top == new.top && old.bottom == new.bottom {
         return;
@@ -275,10 +318,10 @@ fn refit_maximized(old: &RECT, new: &RECT) {
 unsafe extern "system" fn refit_one(hwnd: HWND, change: LPARAM) -> BOOL {
     let (old, new) = unsafe { *(change.0 as *const (RECT, RECT)) };
     unsafe {
-        let primary = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
+        let screen = MonitorFromPoint(centre(&new), MONITOR_DEFAULTTOPRIMARY);
         if !IsWindowVisible(hwnd).as_bool()
             || !IsZoomed(hwnd).as_bool()
-            || MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL) != primary
+            || MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL) != screen
         {
             return true.into();
         }
@@ -304,6 +347,95 @@ unsafe extern "system" fn refit_one(hwnd: HWND, change: LPARAM) -> BOOL {
         );
     }
     true.into()
+}
+
+const ADVANCED_KEY: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced");
+
+/// Where the user's own "Show my taskbar on all displays" is kept while Limani has it off,
+/// so it's put back even after a crash.
+fn other_taskbars_file() -> Option<std::path::PathBuf> {
+    Some(crate::settings::path()?.with_file_name("taskbar-on-all-displays.txt"))
+}
+
+fn read_other_taskbars() -> Option<u32> {
+    let mut value = 0u32;
+    let mut size = size_of::<u32>() as u32;
+    unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            ADVANCED_KEY,
+            w!("MMTaskbarEnabled"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some((&raw mut value).cast()),
+            Some(&mut size),
+        )
+        .ok()
+        .ok()?;
+    }
+    Some(value)
+}
+
+fn write_other_taskbars(value: u32) {
+    unsafe {
+        let _ = RegSetKeyValueW(
+            HKEY_CURRENT_USER,
+            ADVANCED_KEY,
+            w!("MMTaskbarEnabled"),
+            REG_DWORD.0,
+            Some((&raw const value).cast()),
+            size_of::<u32>() as u32,
+        );
+        // Explorer takes the change from its taskbar's settings message.
+        if let Ok(tray) = FindWindowW(w!("Shell_TrayWnd"), None) {
+            let _ = SendMessageTimeoutW(
+                tray,
+                WM_SETTINGCHANGE,
+                WPARAM(0),
+                LPARAM(w!("TraySettings").as_ptr() as isize),
+                SMTO_ABORTIFHUNG,
+                1000,
+                None,
+            );
+        }
+    }
+}
+
+/// Takes Windows' taskbar off the other screens, as the dock now goes to whichever screen the
+/// user wants it on. Their own setting is noted first, to be put back by
+/// `restore_other_taskbars`.
+pub fn hide_other_taskbars() {
+    let Some(file) = other_taskbars_file() else {
+        return;
+    };
+    // A note left behind means Limani didn't get to put the setting back last time: that's
+    // the user's own, not the 0 Limani set.
+    if !file.exists() {
+        let own = read_other_taskbars().unwrap_or(1);
+        if std::fs::write(&file, own.to_string()).is_err() {
+            return;
+        }
+    }
+    if read_other_taskbars() != Some(0) {
+        write_other_taskbars(0);
+    }
+}
+
+/// Puts the user's own "Show my taskbar on all displays" back. Safe from any thread.
+pub fn restore_other_taskbars() {
+    let Some(file) = other_taskbars_file() else {
+        return;
+    };
+    let Some(own) = std::fs::read_to_string(&file)
+        .ok()
+        .and_then(|text| text.trim().parse::<u32>().ok())
+    else {
+        return;
+    };
+    if read_other_taskbars() != Some(own) {
+        write_other_taskbars(own);
+    }
+    let _ = std::fs::remove_file(file);
 }
 
 /// Presses Windows+`key`, as if typed: Windows+A opens Quick Settings, Windows+N the
