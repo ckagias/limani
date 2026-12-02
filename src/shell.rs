@@ -150,6 +150,41 @@ pub fn unregister_appbar(hwnd: HWND) {
     unsafe { SHAppBarMessage(ABM_REMOVE, &mut data) };
 }
 
+/// Makes Limani start when the user logs in, or stops it doing so, through the same per-user
+/// list Task Manager's Startup apps shows.
+pub fn set_start_at_login(on: bool) {
+    use windows::Win32::System::Registry::{
+        HKEY_CURRENT_USER, KEY_SET_VALUE, REG_SZ, RegCloseKey, RegDeleteValueW, RegOpenKeyExW,
+        RegSetValueExW,
+    };
+    let mut key = Default::default();
+    let opened = unsafe {
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            w!(r"Software\Microsoft\Windows\CurrentVersion\Run"),
+            None,
+            KEY_SET_VALUE,
+            &mut key,
+        )
+    };
+    if opened.is_err() {
+        return;
+    }
+    unsafe {
+        if on {
+            if let Ok(exe) = std::env::current_exe() {
+                let command = format!("\"{}\"", exe.display());
+                let wide: Vec<u16> = command.encode_utf16().chain([0]).collect();
+                let bytes = std::slice::from_raw_parts(wide.as_ptr().cast::<u8>(), wide.len() * 2);
+                let _ = RegSetValueExW(key, w!("Limani"), None, REG_SZ, Some(bytes));
+            }
+        } else {
+            let _ = RegDeleteValueW(key, w!("Limani"));
+        }
+        let _ = RegCloseKey(key);
+    }
+}
+
 /// Whether the user has "Automatically hide the taskbar" turned on.
 pub fn taskbar_autohides() -> bool {
     let mut data = appbar_data(HWND::default(), 0);

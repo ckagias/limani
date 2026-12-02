@@ -1,0 +1,783 @@
+//! Limani's settings window, after macOS's System Settings › Desktop & Dock: grouped rounded
+//! panels on a dark window, with sliders and switches that change the dock as they move.
+
+use std::cell::RefCell;
+use std::time::Instant;
+
+use tiny_skia::{Color, FillRule, Paint, Pixmap, PixmapPaint, Rect, Stroke, Transform};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Dwm::{
+    DWMWA_CAPTION_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute,
+};
+use windows::Win32::Graphics::Gdi::{
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, DIB_RGB_COLORS, EndPaint, InvalidateRect,
+    PAINTSTRUCT, SetDIBitsToDevice,
+};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForSystem};
+use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, IDC_ARROW, IsIconic, LoadCursorW, RegisterClassExW,
+    SW_RESTORE, SW_SHOWNORMAL, SetForegroundWindow, ShowWindow, WINDOW_EX_STYLE, WM_DESTROY,
+    WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WNDCLASSEXW, WS_CAPTION,
+    WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
+};
+use windows::core::w;
+
+use crate::render::rounded_rect;
+use crate::settings::{MAGNIFY_RANGE, SIZE_RANGE};
+use crate::text;
+
+/// What the window shows and changes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Values {
+    pub icon_size: f32,
+    pub magnify: bool,
+    pub magnification: f32,
+    pub dock_hides: bool,
+    pub hide_menu_bar: bool,
+    pub start_at_login: bool,
+}
+
+/// How the window reaches the dock.
+pub struct Host {
+    pub read: fn() -> Values,
+    /// Applies the values; `done` is false while a slider is still being dragged, so the
+    /// dock can follow along without saving each step.
+    pub apply: fn(&Values, done: bool),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Control {
+    Size,
+    Magnify,
+    Amount,
+    DockHides,
+    BarHides,
+    Login,
+}
+
+impl Control {
+    fn is_slider(self) -> bool {
+        matches!(self, Control::Size | Control::Amount)
+    }
+}
+
+struct Row {
+    control: Control,
+    label: &'static str,
+    caption: Option<&'static str>,
+    /// The words at either end of a slider.
+    ends: Option<(&'static str, &'static str)>,
+}
+
+const GROUPS: [(&str, &[Row]); 3] = [
+    (
+        "Dock",
+        &[
+            Row {
+                control: Control::Size,
+                label: "Size",
+                caption: None,
+                ends: Some(("Small", "Large")),
+            },
+            Row {
+                control: Control::Magnify,
+                label: "Magnification",
+                caption: None,
+                ends: None,
+            },
+            Row {
+                control: Control::Amount,
+                label: "Amount",
+                caption: None,
+                ends: Some(("Small", "Large")),
+            },
+            Row {
+                control: Control::DockHides,
+                label: "Automatically hide and show the Dock",
+                caption: None,
+                ends: None,
+            },
+        ],
+    ),
+    (
+        "Menu Bar",
+        &[Row {
+            control: Control::BarHides,
+            label: "Automatically hide and show the menu bar",
+            caption: Some("Always on the desktop; over apps, when the pointer reaches the top."),
+            ends: None,
+        }],
+    ),
+    (
+        "General",
+        &[Row {
+            control: Control::Login,
+            label: "Open Limani at login",
+            caption: None,
+            ends: None,
+        }],
+    ),
+];
+
+/// Window width at 100% scaling.
+const WIDTH: f32 = 560.0;
+
+struct Window {
+    hwnd: HWND,
+    scale: f32,
+    host: Host,
+    values: Values,
+    /// The slider being dragged.
+    dragging: Option<Control>,
+    last_live: Instant,
+}
+
+/// Where a row and its control are, in pixels within the window.
+struct Placed {
+    control: Control,
+    row: Rect,
+    /// A slider's track or a switch.
+    target: Rect,
+}
+
+thread_local! {
+    static WINDOW: RefCell<Option<Window>> = const { RefCell::new(None) };
+}
+
+/// Opens the settings window, or brings it forward if it's open.
+pub fn open(host: Host) {
+    let open = WINDOW.with_borrow(|w| w.as_ref().map(|w| w.hwnd));
+    if let Some(hwnd) = open {
+        unsafe {
+            if IsIconic(hwnd).as_bool() {
+                let _ = ShowWindow(hwnd, SW_RESTORE);
+            }
+            let _ = SetForegroundWindow(hwnd);
+        }
+        return;
+    }
+    register_class();
+    let dpi = unsafe { GetDpiForSystem() };
+    let scale = dpi as f32 / 96.0;
+    let height = content_height(scale);
+    let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+    let mut frame = RECT {
+        left: 0,
+        top: 0,
+        right: (WIDTH * scale).round() as i32,
+        bottom: height,
+    };
+    unsafe {
+        let _ = AdjustWindowRectExForDpi(&mut frame, style, false, WINDOW_EX_STYLE(0), dpi);
+    }
+    let (width, height) = (frame.right - frame.left, frame.bottom - frame.top);
+    let screen = crate::shell::primary_screen().work;
+    let x = screen.left + (screen.right - screen.left - width) / 2;
+    let y = screen.top + (screen.bottom - screen.top - height) / 3;
+    let Ok(hwnd) = (unsafe {
+        CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            w!("LimaniSettings"),
+            w!("Limani Settings"),
+            style,
+            x,
+            y,
+            width,
+            height,
+            None,
+            None,
+            GetModuleHandleW(None).ok().map(Into::into),
+            None,
+        )
+    }) else {
+        return;
+    };
+    unsafe {
+        // A dark title bar the same colour as the window, as in macOS's dark mode.
+        let dark = windows::core::BOOL::from(true);
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            (&raw const dark).cast(),
+            size_of_val(&dark) as u32,
+        );
+        let caption = COLORREF(u32::from_le_bytes([
+            BACKGROUND.0,
+            BACKGROUND.1,
+            BACKGROUND.2,
+            0,
+        ]));
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_CAPTION_COLOR,
+            (&raw const caption).cast(),
+            size_of_val(&caption) as u32,
+        );
+    }
+    let values = (host.read)();
+    WINDOW.with_borrow_mut(|w| {
+        *w = Some(Window {
+            hwnd,
+            scale,
+            host,
+            values,
+            dragging: None,
+            last_live: Instant::now(),
+        })
+    });
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
+        let _ = SetForegroundWindow(hwnd);
+    }
+}
+
+const BACKGROUND: (u8, u8, u8) = (30, 30, 32);
+const PANEL: (u8, u8, u8) = (44, 44, 47);
+const BLUE: (u8, u8, u8) = (10, 132, 255);
+const TRACK: (u8, u8, u8) = (72, 72, 76);
+
+/// How tall the window's content is, in pixels.
+fn content_height(scale: f32) -> i32 {
+    let (rows, bottom) = layout(scale);
+    let _ = rows;
+    bottom.round() as i32
+}
+
+fn row_height(row: &Row) -> f32 {
+    if row.ends.is_some() {
+        58.0
+    } else if row.caption.is_some() {
+        58.0
+    } else {
+        44.0
+    }
+}
+
+/// Places every row and control; returns them and the bottom of the content.
+fn layout(scale: f32) -> (Vec<Placed>, f32) {
+    let s = scale;
+    let margin = 20.0 * s;
+    let width = WIDTH * s;
+    let mut y = 64.0 * s;
+    let mut placed = Vec::new();
+    for (_, rows) in GROUPS {
+        y += 26.0 * s; // the group's heading
+        for row in rows {
+            let h = row_height(row) * s;
+            let rect = Rect::from_xywh(margin, y, width - 2.0 * margin, h).unwrap();
+            let right = rect.right() - 16.0 * s;
+            let target = if row.control.is_slider() {
+                Rect::from_ltrb(margin + 190.0 * s, y + 12.0 * s, right, y + 32.0 * s)
+            } else {
+                Rect::from_xywh(right - 40.0 * s, y + h / 2.0 - 12.0 * s, 40.0 * s, 24.0 * s)
+            }
+            .unwrap();
+            placed.push(Placed {
+                control: row.control,
+                row: rect,
+                target,
+            });
+            y += h;
+        }
+        y += 18.0 * s;
+    }
+    (placed, y + 4.0 * s)
+}
+
+impl Window {
+    fn enabled(&self, control: Control) -> bool {
+        control != Control::Amount || self.values.magnify
+    }
+
+    /// A slider's value as a fraction of its range, and back.
+    fn fraction(&self, control: Control) -> f32 {
+        let (value, (low, high)) = match control {
+            Control::Size => (self.values.icon_size, SIZE_RANGE),
+            _ => (self.values.magnification, MAGNIFY_RANGE),
+        };
+        ((value - low) / (high - low)).clamp(0.0, 1.0)
+    }
+
+    fn set_fraction(&mut self, control: Control, fraction: f32) {
+        let fraction = fraction.clamp(0.0, 1.0);
+        match control {
+            Control::Size => {
+                let (low, high) = SIZE_RANGE;
+                self.values.icon_size = (low + (high - low) * fraction).round();
+            }
+            _ => {
+                let (low, high) = MAGNIFY_RANGE;
+                self.values.magnification =
+                    ((low + (high - low) * fraction) * 100.0).round() / 100.0;
+            }
+        }
+    }
+
+    fn switched_on(&self, control: Control) -> bool {
+        match control {
+            Control::Magnify => self.values.magnify,
+            Control::DockHides => self.values.dock_hides,
+            Control::BarHides => self.values.hide_menu_bar,
+            Control::Login => self.values.start_at_login,
+            _ => false,
+        }
+    }
+
+    fn flip(&mut self, control: Control) {
+        let v = &mut self.values;
+        match control {
+            Control::Magnify => v.magnify = !v.magnify,
+            Control::DockHides => v.dock_hides = !v.dock_hides,
+            Control::BarHides => v.hide_menu_bar = !v.hide_menu_bar,
+            Control::Login => v.start_at_login = !v.start_at_login,
+            _ => {}
+        }
+    }
+
+    /// The pointer went down at `(x, y)`. Returns values to apply, and whether they're final.
+    fn press(&mut self, x: f32, y: f32) -> Option<(Values, bool)> {
+        let (placed, _) = layout(self.scale);
+        let hit = placed.iter().find(|p| {
+            let grow = 6.0 * self.scale;
+            x >= p.target.left() - grow
+                && x <= p.target.right() + grow
+                && y >= p.target.top() - grow
+                && y <= p.target.bottom() + grow
+        })?;
+        if !self.enabled(hit.control) {
+            return None;
+        }
+        if hit.control.is_slider() {
+            self.dragging = Some(hit.control);
+            unsafe { SetCapture(self.hwnd) };
+            return self.drag(x);
+        }
+        self.flip(hit.control);
+        self.redraw();
+        Some((self.values, true))
+    }
+
+    /// The dragged slider follows the pointer to `x`.
+    fn drag(&mut self, x: f32) -> Option<(Values, bool)> {
+        let control = self.dragging?;
+        let (placed, _) = layout(self.scale);
+        let track = placed.iter().find(|p| p.control == control)?.target;
+        let before = self.values;
+        self.set_fraction(control, (x - track.left()) / track.width());
+        if self.values == before {
+            return None;
+        }
+        self.redraw();
+        // The dock rebuilds its icons for each size: follow along a few times a second.
+        if self.last_live.elapsed().as_millis() < 60 {
+            return None;
+        }
+        self.last_live = Instant::now();
+        Some((self.values, false))
+    }
+
+    fn release(&mut self) -> Option<(Values, bool)> {
+        self.dragging.take()?;
+        unsafe {
+            let _ = ReleaseCapture();
+        }
+        Some((self.values, true))
+    }
+
+    fn redraw(&self) {
+        unsafe {
+            let _ = InvalidateRect(Some(self.hwnd), None, false);
+        }
+    }
+
+    fn draw(&self) -> Option<Pixmap> {
+        let s = self.scale;
+        let (placed, bottom) = layout(s);
+        let mut canvas = Pixmap::new((WIDTH * s).round() as u32, bottom.round() as u32)?;
+        let rgb = |(r, g, b): (u8, u8, u8)| Color::from_rgba8(r, g, b, 255);
+        canvas.fill(rgb(BACKGROUND));
+        let mut paint = Paint {
+            anti_alias: true,
+            ..Paint::default()
+        };
+        let id = Transform::identity();
+        let label = |size: f32, bold: bool| text::Style {
+            size: size * s,
+            bold,
+        };
+        let write = |canvas: &mut Pixmap,
+                     text: &str,
+                     style: &text::Style,
+                     x: f32,
+                     mid: f32,
+                     opacity: f32| {
+            if let Some((glyphs, _)) = text::render(text, style, (420.0 * s) as u32) {
+                canvas.draw_pixmap(
+                    x.round() as i32,
+                    (mid - glyphs.height() as f32 / 2.0).round() as i32,
+                    glyphs.as_ref(),
+                    &PixmapPaint {
+                        opacity,
+                        ..PixmapPaint::default()
+                    },
+                    Transform::identity(),
+                    None,
+                );
+            }
+        };
+        let margin = 20.0 * s;
+        write(
+            &mut canvas,
+            "Desktop & Dock",
+            &label(20.0, true),
+            margin,
+            34.0 * s,
+            1.0,
+        );
+
+        let mut index = 0;
+        for (heading, rows) in GROUPS {
+            let first = &placed[index];
+            let last = &placed[index + rows.len() - 1];
+            write(
+                &mut canvas,
+                heading,
+                &label(13.0, true),
+                margin + 4.0 * s,
+                first.row.top() - 13.0 * s,
+                0.6,
+            );
+            // The group's panel, with a hairline between its rows.
+            if let Some(panel) = rounded_rect(
+                first.row.left(),
+                first.row.top(),
+                first.row.width(),
+                last.row.bottom() - first.row.top(),
+                10.0 * s,
+            ) {
+                paint.set_color(rgb(PANEL));
+                canvas.fill_path(&panel, &paint, FillRule::Winding, id, None);
+                paint.set_color(Color::from_rgba8(255, 255, 255, 18));
+                canvas.stroke_path(&panel, &paint, &Stroke::default(), id, None);
+            }
+            for (i, row) in rows.iter().enumerate() {
+                let p = &placed[index + i];
+                if i > 0 {
+                    if let Some(rule) = Rect::from_xywh(
+                        p.row.left() + 14.0 * s,
+                        p.row.top(),
+                        p.row.width() - 28.0 * s,
+                        1.0,
+                    ) {
+                        paint.set_color(Color::from_rgba8(255, 255, 255, 20));
+                        canvas.fill_rect(rule, &paint, id, None);
+                    }
+                }
+                let enabled = self.enabled(row.control);
+                let dim = if enabled { 1.0 } else { 0.4 };
+                let x = p.row.left() + 14.0 * s;
+                let mid = if row.control.is_slider() {
+                    (p.target.top() + p.target.bottom()) / 2.0
+                } else if row.caption.is_some() {
+                    p.row.top() + 20.0 * s
+                } else {
+                    (p.row.top() + p.row.bottom()) / 2.0
+                };
+                write(&mut canvas, row.label, &label(13.0, false), x, mid, dim);
+                if let Some(caption) = row.caption {
+                    write(
+                        &mut canvas,
+                        caption,
+                        &label(11.0, false),
+                        x,
+                        mid + 18.0 * s,
+                        0.55,
+                    );
+                }
+                if row.control.is_slider() {
+                    self.draw_slider(&mut canvas, p.target, self.fraction(row.control), dim);
+                    if let Some((low, high)) = row.ends {
+                        let small = label(11.0, false);
+                        let y = p.target.bottom() + 8.0 * s;
+                        write(&mut canvas, low, &small, p.target.left(), y, 0.55 * dim);
+                        if let Some((_, used)) = text::render(high, &small, (200.0 * s) as u32) {
+                            write(
+                                &mut canvas,
+                                high,
+                                &small,
+                                p.target.right() - used as f32,
+                                y,
+                                0.55 * dim,
+                            );
+                        }
+                    }
+                } else {
+                    self.draw_switch(&mut canvas, p.target, self.switched_on(row.control));
+                }
+            }
+            index += rows.len();
+        }
+        Some(canvas)
+    }
+
+    fn draw_slider(&self, canvas: &mut Pixmap, area: Rect, fraction: f32, opacity: f32) {
+        let s = self.scale;
+        let mid = (area.top() + area.bottom()) / 2.0;
+        let mut paint = Paint {
+            anti_alias: true,
+            ..Paint::default()
+        };
+        let id = Transform::identity();
+        let alpha = (opacity * 255.0) as u8;
+        let x = area.left() + area.width() * fraction;
+        let bar = |canvas: &mut Pixmap, left: f32, right: f32, color: (u8, u8, u8)| {
+            if let Some(track) = rounded_rect(
+                left,
+                mid - 2.0 * s,
+                (right - left).max(0.1),
+                4.0 * s,
+                2.0 * s,
+            ) {
+                let mut paint = Paint {
+                    anti_alias: true,
+                    ..Paint::default()
+                };
+                paint.set_color(Color::from_rgba8(color.0, color.1, color.2, alpha));
+                canvas.fill_path(
+                    &track,
+                    &paint,
+                    FillRule::Winding,
+                    Transform::identity(),
+                    None,
+                );
+            }
+        };
+        bar(canvas, area.left(), area.right(), TRACK);
+        bar(canvas, area.left(), x, BLUE);
+        // The knob: white, with a faint shadow.
+        let r = 10.0 * s;
+        for (grow, a) in [(1.5 * s, 50u8), (0.0, 255)] {
+            if let Some(knob) = tiny_skia::PathBuilder::from_circle(
+                x,
+                mid + if a == 255 { 0.0 } else { 1.0 * s },
+                r + grow,
+            ) {
+                paint.set_color(if a == 255 {
+                    Color::from_rgba8(255, 255, 255, alpha)
+                } else {
+                    Color::from_rgba8(0, 0, 0, (a as f32 * opacity) as u8)
+                });
+                canvas.fill_path(&knob, &paint, FillRule::Winding, id, None);
+            }
+        }
+    }
+
+    fn draw_switch(&self, canvas: &mut Pixmap, area: Rect, on: bool) {
+        let s = self.scale;
+        let mut paint = Paint {
+            anti_alias: true,
+            ..Paint::default()
+        };
+        let id = Transform::identity();
+        if let Some(pill) = rounded_rect(
+            area.left(),
+            area.top(),
+            area.width(),
+            area.height(),
+            area.height() / 2.0,
+        ) {
+            let (r, g, b) = if on { BLUE } else { TRACK };
+            paint.set_color(Color::from_rgba8(r, g, b, 255));
+            canvas.fill_path(&pill, &paint, FillRule::Winding, id, None);
+        }
+        let r = area.height() / 2.0 - 2.0 * s;
+        let cx = if on {
+            area.right() - 2.0 * s - r
+        } else {
+            area.left() + 2.0 * s + r
+        };
+        if let Some(knob) =
+            tiny_skia::PathBuilder::from_circle(cx, (area.top() + area.bottom()) / 2.0, r)
+        {
+            paint.set_color(Color::WHITE);
+            canvas.fill_path(&knob, &paint, FillRule::Winding, id, None);
+        }
+    }
+
+    fn paint(&self) {
+        let hwnd = self.hwnd;
+        let mut ps = PAINTSTRUCT::default();
+        let dc = unsafe { BeginPaint(hwnd, &mut ps) };
+        if let Some(canvas) = self.draw() {
+            // Windows wants blue, green, red; the picture is opaque, so no alpha to undo.
+            let mut bits = canvas.data().to_vec();
+            for pixel in bits.chunks_exact_mut(4) {
+                pixel.swap(0, 2);
+            }
+            let info = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: canvas.width() as i32,
+                    biHeight: -(canvas.height() as i32),
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            unsafe {
+                SetDIBitsToDevice(
+                    dc,
+                    0,
+                    0,
+                    canvas.width(),
+                    canvas.height(),
+                    0,
+                    0,
+                    0,
+                    canvas.height(),
+                    bits.as_ptr().cast(),
+                    &info,
+                    DIB_RGB_COLORS,
+                );
+            }
+        }
+        unsafe {
+            let _ = EndPaint(hwnd, &ps);
+        }
+    }
+}
+
+unsafe extern "system" fn settings_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    let point = || {
+        let x = (lparam.0 & 0xFFFF) as u16 as i16 as f32;
+        let y = ((lparam.0 >> 16) & 0xFFFF) as u16 as i16 as f32;
+        (x, y)
+    };
+    // Changes go to the dock once this window is no longer borrowed.
+    let apply = |change: Option<Option<(Values, bool)>>, apply: Option<fn(&Values, bool)>| {
+        if let (Some(Some((values, done))), Some(apply)) = (change, apply) {
+            apply(&values, done);
+        }
+    };
+    let host = || WINDOW.with_borrow(|w| w.as_ref().map(|w| w.host.apply));
+    match message {
+        WM_PAINT => {
+            WINDOW.with_borrow(|w| match w {
+                Some(w) => w.paint(),
+                None => unsafe {
+                    let mut ps = PAINTSTRUCT::default();
+                    BeginPaint(hwnd, &mut ps);
+                    let _ = EndPaint(hwnd, &ps);
+                },
+            });
+            LRESULT(0)
+        }
+        WM_ERASEBKGND => LRESULT(1),
+        WM_LBUTTONDOWN => {
+            let (x, y) = point();
+            let change = WINDOW.with_borrow_mut(|w| w.as_mut().map(|w| w.press(x, y)));
+            apply(change, host());
+            LRESULT(0)
+        }
+        WM_MOUSEMOVE => {
+            let (x, _) = point();
+            let change = WINDOW.with_borrow_mut(|w| w.as_mut().map(|w| w.drag(x)));
+            apply(change, host());
+            LRESULT(0)
+        }
+        WM_LBUTTONUP => {
+            let change = WINDOW.with_borrow_mut(|w| w.as_mut().map(|w| w.release()));
+            apply(change, host());
+            LRESULT(0)
+        }
+        WM_DESTROY => {
+            WINDOW.with_borrow_mut(|w| *w = None);
+            LRESULT(0)
+        }
+        _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
+    }
+}
+
+fn register_class() {
+    static REGISTER: std::sync::Once = std::sync::Once::new();
+    REGISTER.call_once(|| unsafe {
+        let Ok(instance) = GetModuleHandleW(None) else {
+            return;
+        };
+        RegisterClassExW(&WNDCLASSEXW {
+            cbSize: size_of::<WNDCLASSEXW>() as u32,
+            lpfnWndProc: Some(settings_proc),
+            hInstance: instance.into(),
+            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            lpszClassName: w!("LimaniSettings"),
+            ..Default::default()
+        });
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn window() -> Window {
+        Window {
+            hwnd: HWND::default(),
+            scale: 1.0,
+            host: Host {
+                read: || unreachable!(),
+                apply: |_, _| {},
+            },
+            values: Values {
+                icon_size: 40.0,
+                magnify: true,
+                magnification: 1.75,
+                dock_hides: false,
+                hide_menu_bar: true,
+                start_at_login: true,
+            },
+            dragging: None,
+            last_live: Instant::now(),
+        }
+    }
+
+    #[test]
+    fn sliders_cover_their_whole_range() {
+        let mut w = window();
+        w.set_fraction(Control::Size, 0.0);
+        assert_eq!(w.values.icon_size, SIZE_RANGE.0);
+        w.set_fraction(Control::Size, 2.0);
+        assert_eq!(w.values.icon_size, SIZE_RANGE.1);
+        w.set_fraction(Control::Amount, 0.5);
+        assert!((w.fraction(Control::Amount) - 0.5).abs() < 0.01);
+    }
+
+    #[test]
+    fn switches_flip_and_magnification_off_greys_its_slider() {
+        let mut w = window();
+        w.flip(Control::Magnify);
+        assert!(!w.values.magnify);
+        assert!(!w.enabled(Control::Amount));
+        w.flip(Control::Login);
+        assert!(!w.values.start_at_login);
+    }
+
+    #[test]
+    fn every_row_fits_in_the_window() {
+        let (placed, bottom) = layout(1.0);
+        assert_eq!(placed.len(), 6);
+        assert!(
+            placed
+                .iter()
+                .all(|p| p.row.bottom() <= bottom && p.target.right() <= WIDTH)
+        );
+    }
+}

@@ -12,6 +12,7 @@ mod preview;
 mod render;
 mod running;
 mod settings;
+mod settings_ui;
 mod shell;
 mod status;
 mod surface;
@@ -38,18 +39,18 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
-use windows::Win32::UI::Shell::{ABN_FULLSCREENAPP, ABN_STATECHANGE, IShellItem, ShellExecuteW};
+use windows::Win32::UI::Shell::{ABN_FULLSCREENAPP, ABN_STATECHANGE, IShellItem};
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_DBLCLKS, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos,
     GetWindowRect, HWND_TOPMOST, IDC_ARROW, IDC_HAND, KillTimer, LoadCursorW, MSG,
     MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, PostMessageW, PostQuitMessage, QS_ALLINPUT,
-    RegisterClassExW, RegisterWindowMessageW, SW_HIDE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetCursor, SetTimer, SetWindowPos, ShowWindow,
-    TranslateMessage, WM_APP, WM_CAPTURECHANGED, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE,
-    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE, WM_QUIT,
-    WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE, WM_TIMER,
-    WNDCLASSEXW, WS_CHILD, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_EX_TRANSPARENT, WS_POPUP, WindowFromPoint,
+    RegisterClassExW, RegisterWindowMessageW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SetCursor, SetTimer, SetWindowPos, ShowWindow, TranslateMessage,
+    WM_APP, WM_CAPTURECHANGED, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_LBUTTONDBLCLK,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE, WM_QUIT, WM_RBUTTONDBLCLK,
+    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WS_CHILD,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    WindowFromPoint,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
@@ -87,12 +88,8 @@ const SETTINGS_TIMER: usize = 8;
 /// Editors often save in several steps, so the file is read once they've finished.
 const SETTINGS_MS: u32 = 200;
 const MENU_AUTOHIDE: usize = 2;
-const MENU_HIDE_BAR: usize = 4;
-const MENU_EDIT_SETTINGS: usize = 3;
-/// Menu ids of the icon size presets, in the order of `settings::ICON_SIZES`.
-const MENU_SIZE: usize = 100;
-/// Menu ids of the magnification presets, in the order of `settings::MAGNIFICATIONS`.
-const MENU_MAGNIFY: usize = 200;
+const MENU_MAGNIFY: usize = 3;
+const MENU_DOCK_SETTINGS: usize = 4;
 const CLOCK_TIMER: usize = 20;
 const STATUS_TIMER: usize = 21;
 const TOOLTIP_TIMER: usize = 22;
@@ -114,6 +111,7 @@ const MENU_RESTART: usize = 5;
 const MENU_SHUT_DOWN: usize = 6;
 const MENU_LOCK: usize = 7;
 const MENU_LOG_OUT: usize = 8;
+const MENU_LIMANI_SETTINGS: usize = 9;
 const MENU_HIDE_APP: usize = 1;
 const MENU_QUIT_APP: usize = 2;
 const WM_MOUSELEAVE: u32 = 0x02A3;
@@ -875,6 +873,9 @@ impl Dock {
         if settings == self.settings {
             return false;
         }
+        if settings.start_at_login != self.settings.start_at_login {
+            shell::set_start_at_login(settings.start_at_login);
+        }
         self.settings = settings;
         self.hide_preview();
         self.rebuild_layout();
@@ -1088,7 +1089,7 @@ fn new_layout(
         count,
         scale,
         settings.icon_size,
-        settings.magnification,
+        settings.magnifying(),
         breaks,
     )
 }
@@ -1290,6 +1291,8 @@ fn main() -> windows::core::Result<()> {
         let scale = GetDpiForSystem() as f32 / 96.0;
         let preview = preview::Preview::new(preview_window, scale);
         let settings = settings::Settings::load();
+        // Kept pointing at this copy of Limani, in case it moved.
+        shell::set_start_at_login(settings.start_at_login);
         let layout = new_layout(0, scale, &settings, &[]);
         let canvas =
             Pixmap::new(layout.width(), layout.window_height()).expect("dock size is valid");
@@ -1636,79 +1639,93 @@ fn change_settings(hwnd: HWND, change: impl FnOnce(&mut settings::Settings)) {
 }
 
 /// A submenu of presets, the one matching `current` ticked.
-fn preset_menu(presets: &[(&str, f32)], first_id: usize, current: f32) -> menu::Menu {
+/// The dock's own menu, as macOS's: hiding and magnification, and the settings window.
+fn show_menu(hwnd: HWND) {
+    let current = with_dock(|d| d.settings).unwrap_or_default();
+    let hides = shell::taskbar_autohides();
     let mut menu = menu::Menu::new();
-    for (i, (name, value)) in presets.iter().enumerate() {
-        menu.add(first_id + i, *name)
-            .checked((value - current).abs() < 0.001);
+    menu.add(
+        MENU_AUTOHIDE,
+        if hides {
+            "Turn Hiding Off"
+        } else {
+            "Turn Hiding On"
+        },
+    );
+    menu.add(
+        MENU_MAGNIFY,
+        if current.magnify {
+            "Turn Magnification Off"
+        } else {
+            "Turn Magnification On"
+        },
+    );
+    menu.separator();
+    menu.add(MENU_DOCK_SETTINGS, "Dock Settings…");
+    menu.separator();
+    menu.add(MENU_QUIT, "Quit Limani");
+    let mut cursor = POINT::default();
+    unsafe {
+        let _ = GetCursorPos(&mut cursor);
     }
-    menu
+    let choice = menu::show(
+        hwnd,
+        &menu,
+        menu::Anchor {
+            point: cursor,
+            align: menu::Align::Left,
+            edge: menu::Edge::Bottom,
+        },
+    );
+    match choice {
+        MENU_QUIT => unsafe {
+            let _ = DestroyWindow(hwnd);
+        },
+        MENU_AUTOHIDE => shell::set_taskbar_autohide(!hides),
+        MENU_MAGNIFY => change_settings(hwnd, |s| s.magnify = !s.magnify),
+        MENU_DOCK_SETTINGS => open_settings(),
+        _ => {}
+    }
 }
 
-fn show_menu(hwnd: HWND) {
-    unsafe {
-        let current = with_dock(|d| d.settings).unwrap_or_default();
-        let mut menu = menu::Menu::new();
-        menu.submenu(
-            "Icon size",
-            preset_menu(&settings::ICON_SIZES, MENU_SIZE, current.icon_size),
-        );
-        menu.submenu(
-            "Magnification",
-            preset_menu(
-                &settings::MAGNIFICATIONS,
-                MENU_MAGNIFY,
-                current.magnification,
-            ),
-        );
-        menu.add(MENU_AUTOHIDE, "Automatically hide")
-            .checked(shell::taskbar_autohides());
-        menu.add(MENU_HIDE_BAR, "Automatically hide menu bar")
-            .checked(current.hide_menu_bar);
-        menu.add(MENU_EDIT_SETTINGS, "Open settings file");
-        menu.separator();
-        menu.add(MENU_QUIT, "Quit Limani");
-        let mut cursor = POINT::default();
-        let _ = GetCursorPos(&mut cursor);
-        let choice = menu::show(
-            hwnd,
-            &menu,
-            menu::Anchor {
-                point: cursor,
-                align: menu::Align::Left,
-                edge: menu::Edge::Bottom,
-            },
-        );
-        let preset = |first: usize, presets: &[(&str, f32)]| {
-            choice
-                .checked_sub(first)
-                .and_then(|i| presets.get(i))
-                .map(|(_, value)| *value)
-        };
-        if choice == MENU_QUIT {
-            let _ = DestroyWindow(hwnd);
-        } else if choice == MENU_HIDE_BAR {
-            change_settings(hwnd, |s| s.hide_menu_bar = !s.hide_menu_bar);
-        } else if choice == MENU_AUTOHIDE {
-            shell::set_taskbar_autohide(!shell::taskbar_autohides());
-        } else if choice == MENU_EDIT_SETTINGS {
-            if let Some(path) = settings::path() {
-                // Make sure there's a file to open.
-                let _ = settings::Settings::load();
-                ShellExecuteW(
-                    None,
-                    w!("open"),
-                    &HSTRING::from(path.as_path()),
-                    None,
-                    None,
-                    SW_SHOWNORMAL,
-                );
-            }
-        } else if let Some(size) = preset(MENU_SIZE, &settings::ICON_SIZES) {
-            change_settings(hwnd, |s| s.icon_size = size);
-        } else if let Some(magnify) = preset(MENU_MAGNIFY, &settings::MAGNIFICATIONS) {
-            change_settings(hwnd, |s| s.magnification = magnify);
+/// Opens Limani's settings window.
+fn open_settings() {
+    settings_ui::open(settings_ui::Host {
+        read: settings_values,
+        apply: apply_settings_values,
+    });
+}
+
+fn settings_values() -> settings_ui::Values {
+    let s = with_dock(|d| d.settings).unwrap_or_default();
+    settings_ui::Values {
+        icon_size: s.icon_size,
+        magnify: s.magnify,
+        magnification: s.magnification,
+        dock_hides: shell::taskbar_autohides(),
+        hide_menu_bar: s.hide_menu_bar,
+        start_at_login: s.start_at_login,
+    }
+}
+
+/// Takes on what the settings window changed; saved once a slider is let go.
+fn apply_settings_values(values: &settings_ui::Values, done: bool) {
+    let Some((hwnd, mut settings)) = with_dock(|d| (d.hwnd, d.settings)) else {
+        return;
+    };
+    settings.icon_size = values.icon_size;
+    settings.magnify = values.magnify;
+    settings.magnification = values.magnification;
+    settings.hide_menu_bar = values.hide_menu_bar;
+    settings.start_at_login = values.start_at_login;
+    if done {
+        settings.save();
+        if values.dock_hides != shell::taskbar_autohides() {
+            shell::set_taskbar_autohide(values.dock_hides);
         }
+    }
+    if with_dock(|d| d.apply_settings(settings)).unwrap_or(false) {
+        fit_to_screen(hwnd);
     }
 }
 
@@ -2628,10 +2645,11 @@ fn menubar_menu(hwnd: HWND, item: menubar::Item, menu: menu::Menu) -> usize {
 
 fn system_menu(hwnd: HWND) {
     let mut menu = menu::Menu::new();
-    let items: [(usize, &str); 11] = [
+    let items: [(usize, &str); 12] = [
         (MENU_ABOUT, "About This PC"),
         (0, ""),
         (MENU_SETTINGS, "System Settings…"),
+        (MENU_LIMANI_SETTINGS, "Limani Settings…"),
         (MENU_TASK_MANAGER, "Task Manager…"),
         (0, ""),
         (MENU_SLEEP, "Sleep"),
@@ -2651,6 +2669,7 @@ fn system_menu(hwnd: HWND) {
     match menubar_menu(hwnd, menubar::Item::System, menu) {
         MENU_ABOUT => shell::open(w!("ms-settings:about")),
         MENU_SETTINGS => shell::open(w!("ms-settings:")),
+        MENU_LIMANI_SETTINGS => open_settings(),
         MENU_TASK_MANAGER => shell::open(w!("taskmgr.exe")),
         MENU_SLEEP => shell::sleep(),
         MENU_RESTART => {

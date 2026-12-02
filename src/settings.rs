@@ -10,13 +10,13 @@ use windows::Win32::Storage::FileSystem::{
 };
 use windows::core::HSTRING;
 
-pub const ICON_SIZES: [(&str, f32); 3] = [("Small", 32.0), ("Medium", 40.0), ("Large", 52.0)];
-pub const MAGNIFICATIONS: [(&str, f32); 3] = [("Off", 1.0), ("Low", 1.35), ("High", 1.75)];
-
 const MIN_ICON: f32 = 16.0;
 const MAX_ICON: f32 = 128.0;
 const MIN_MAGNIFY: f32 = 1.0;
 const MAX_MAGNIFY: f32 = 3.0;
+/// The settings window's sliders: icon size, and magnification while it's on.
+pub const SIZE_RANGE: (f32, f32) = (24.0, 96.0);
+pub const MAGNIFY_RANGE: (f32, f32) = (1.15, 2.5);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Settings {
@@ -24,9 +24,13 @@ pub struct Settings {
     pub icon_size: f32,
     /// Size of the icon under the pointer relative to its resting size; 1 turns it off.
     pub magnification: f32,
+    /// Magnification is on; off keeps the size above for when it's turned back on.
+    pub magnify: bool,
     /// The menu bar shows only on the desktop, sliding down over apps when the pointer
     /// reaches the top of the screen, and takes no room from them.
     pub hide_menu_bar: bool,
+    /// Limani starts when the user logs in.
+    pub start_at_login: bool,
 }
 
 impl Default for Settings {
@@ -34,7 +38,20 @@ impl Default for Settings {
         Self {
             icon_size: 40.0,
             magnification: 1.75,
+            magnify: true,
             hide_menu_bar: true,
+            start_at_login: true,
+        }
+    }
+}
+
+impl Settings {
+    /// How much the icon under the pointer grows, taking the on/off switch into account.
+    pub fn magnifying(&self) -> f32 {
+        if self.magnify {
+            self.magnification
+        } else {
+            1.0
         }
     }
 }
@@ -76,6 +93,8 @@ impl Settings {
                 "icon_size" => settings.icon_size = value.clamp(MIN_ICON, MAX_ICON),
                 "magnification" => settings.magnification = value.clamp(MIN_MAGNIFY, MAX_MAGNIFY),
                 "hide_menu_bar" => settings.hide_menu_bar = value != 0.0,
+                "magnify" => settings.magnify = value != 0.0,
+                "start_at_login" => settings.start_at_login = value != 0.0,
                 _ => {}
             }
         }
@@ -90,15 +109,21 @@ impl Settings {
              icon_size = {}\n\
              \n\
              # Size of the icon under the pointer relative to its resting size\n\
-             # ({MIN_MAGNIFY}-{MAX_MAGNIFY}). 1 turns magnification off.\n\
+             # ({MIN_MAGNIFY}-{MAX_MAGNIFY}), and whether magnification is on (1) or off (0).\n\
              magnification = {}\n\
+             magnify = {}\n\
              \n\
              # 1: the menu bar shows on the desktop, and over apps only when the pointer\n\
              # reaches the top of the screen. 0: it always shows, and windows fit below it.\n\
-             hide_menu_bar = {}\n",
+             hide_menu_bar = {}\n\
+             \n\
+             # 1: Limani starts when you log in. 0: it doesn't.\n\
+             start_at_login = {}\n",
             self.icon_size,
             self.magnification,
-            u8::from(self.hide_menu_bar)
+            u8::from(self.magnify),
+            u8::from(self.hide_menu_bar),
+            u8::from(self.start_at_login)
         )
     }
 
@@ -161,7 +186,9 @@ mod tests {
         let settings = Settings {
             icon_size: 52.0,
             magnification: 1.35,
+            magnify: false,
             hide_menu_bar: false,
+            start_at_login: false,
         };
         assert_eq!(Settings::parse(&settings.to_text()), settings);
     }
