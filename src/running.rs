@@ -244,6 +244,30 @@ pub fn activate(hwnd: HWND) {
             let _ = ShowWindow(hwnd, SW_RESTORE);
         }
         let _ = SetForegroundWindow(hwnd);
+        if GetForegroundWindow() != hwnd {
+            force_foreground(hwnd);
+        }
+    }
+}
+
+/// Brings `hwnd` forward when Windows won't let the dock: after a keyboard shortcut, the key
+/// went to the app in front, not the dock. Sharing that app's input state for a moment lets
+/// the switch through, as the taskbar's own shortcuts do.
+fn force_foreground(hwnd: HWND) {
+    use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+    use windows::Win32::UI::WindowsAndMessaging::BringWindowToTop;
+    unsafe {
+        let front = GetForegroundWindow();
+        let front_thread = GetWindowThreadProcessId(front, None);
+        let own = GetCurrentThreadId();
+        let attached = front_thread != 0
+            && front_thread != own
+            && AttachThreadInput(own, front_thread, true).as_bool();
+        let _ = BringWindowToTop(hwnd);
+        let _ = SetForegroundWindow(hwnd);
+        if attached {
+            let _ = AttachThreadInput(own, front_thread, false);
+        }
     }
 }
 

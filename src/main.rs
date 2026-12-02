@@ -4,6 +4,7 @@ mod apps;
 mod dock_list;
 mod drag;
 mod drop;
+mod hotkeys;
 mod icons;
 mod label;
 mod menu;
@@ -122,6 +123,8 @@ const WM_WINDOWS_CHANGED: u32 = WM_APP + 2;
 const WM_FOCUS_CHANGED: u32 = WM_APP + 3;
 /// Sent to the menu bar when the apps' tray icons change.
 const WM_TRAY_CHANGED: u32 = WM_APP + 4;
+/// Win+number: wParam is the app's place in the dock, lParam 1 for a new window.
+const WM_DOCK_SHORTCUT: u32 = WM_APP + 9;
 const FOCUS_TIMER: usize = 9;
 /// Focus changes come in small bursts (minimizing hands the front to another window), so the
 /// dock looks once they've settled; short enough to feel immediate.
@@ -1378,6 +1381,10 @@ fn main() -> windows::core::Result<()> {
         tray::start(tray_window, menubar_window, WM_TRAY_CHANGED, icon_size);
         SetTimer(Some(hwnd), STARTUP_HIDE_TIMER, STARTUP_HIDE_MS, None);
 
+        // Win+number opens the dock's apps, as it does the taskbar's.
+        if let Some(bar) = with_dock(|d| d.menubar.hwnd) {
+            hotkeys::install(bar, WM_DOCK_SHORTCUT);
+        }
         let _ = RegisterDragDrop(
             hwnd,
             &drop::DockDrop::new(drop::Host {
@@ -1758,10 +1765,38 @@ fn track_leave(hwnd: HWND) {
 
 fn click_icon(lparam: LPARAM, new_window: bool) {
     let (x, y) = cursor_from(lparam);
+    let index = with_dock(|d| d.shown().then(|| d.layout.hit(&d.frame, x, y)).flatten()).flatten();
+    match index {
+        Some(index) => open_icon(index, new_window),
+        None => {
+            with_dock(|d| d.hide_preview());
+        }
+    }
+}
+
+/// Win+number: the app at `place` among the dock's apps (folders not counted) acts as if
+/// its icon were clicked.
+fn dock_shortcut(place: usize, new_window: bool) {
+    let index = with_dock(|d| {
+        d.apps
+            .iter()
+            .enumerate()
+            .filter(|(_, app)| app.kind == apps::Kind::App)
+            .nth(place)
+            .map(|(i, _)| i)
+    })
+    .flatten();
+    if let Some(index) = index {
+        open_icon(index, new_window);
+    }
+}
+
+/// What clicking icon `index` does: open or launch its app, bring its window forward or
+/// minimize it, or open a folder's stack.
+fn open_icon(index: usize, new_window: bool) {
     let mut stack = None;
     let action = with_dock(|d| {
         d.hide_preview();
-        let index = d.shown().then(|| d.layout.hit(&d.frame, x, y)).flatten()?;
         // Downloads opens as a stack of its newest files, as on macOS.
         if d.apps[index].kind == apps::Kind::Downloads {
             stack = Some((d.hwnd, index));
@@ -2569,6 +2604,10 @@ unsafe extern "system" fn menubar_proc(
                 let screen = shell::primary_screen().monitor;
                 d.tooltip.show_below(&tip, at.x, at.y + gap, &screen);
             });
+            LRESULT(0)
+        }
+        WM_DOCK_SHORTCUT => {
+            dock_shortcut(wparam.0, lparam.0 != 0);
             LRESULT(0)
         }
         WM_TRAY_CHANGED => {
