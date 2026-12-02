@@ -8,6 +8,9 @@ use windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc;
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree, IPersistFile, STGM_READ,
 };
+use windows::Win32::Storage::FileSystem::{
+    GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
+};
 use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, KEY_NOTIFY, REG_NOTIFY_CHANGE_LAST_SET, RRF_RT_REG_BINARY,
     RegCloseKey, RegGetValueW, RegNotifyChangeKeyValue, RegOpenKeyExW,
@@ -171,10 +174,15 @@ impl App {
             ))
         });
         let (target, name) = by_id.unwrap_or_else(|| {
-            (
-                Target::Parsing(window.exe.clone().unwrap_or_default()),
-                window.exe_name.clone(),
-            )
+            let exe = window.exe.clone().unwrap_or_default();
+            // Named as the taskbar names it: by the program's own description.
+            let name = program_description(&exe).or_else(|| {
+                window
+                    .exe_name
+                    .as_deref()
+                    .map(|name| name.strip_suffix(".exe").unwrap_or(name).to_owned())
+            });
+            (Target::Parsing(exe), name)
         });
         App {
             name: name.unwrap_or_default(),
@@ -453,6 +461,43 @@ pub fn string_property(store: &IPropertyStore) -> Option<String> {
     }
 }
 
+/// The description a program file carries, such as "Character Map" for charmap.exe.
+fn program_description(path: &str) -> Option<String> {
+    if path.is_empty() {
+        return None;
+    }
+    let path = HSTRING::from(path);
+    unsafe {
+        let size = GetFileVersionInfoSizeW(&path, None);
+        if size == 0 {
+            return None;
+        }
+        let mut data = vec![0u8; size as usize];
+        GetFileVersionInfoW(&path, None, size, data.as_mut_ptr().cast()).ok()?;
+        let block = data.as_ptr().cast();
+        // The language and code page the strings are stored under.
+        let mut pointer = std::ptr::null_mut();
+        let mut len = 0;
+        if !VerQueryValueW(block, w!(r"\VarFileInfo\Translation"), &mut pointer, &mut len)
+            .as_bool()
+            || len < 4
+        {
+            return None;
+        }
+        let language = *(pointer as *const u16);
+        let code_page = *(pointer as *const u16).add(1);
+        let query = HSTRING::from(format!(
+            r"\StringFileInfo\{language:04x}{code_page:04x}\FileDescription"
+        ));
+        if !VerQueryValueW(block, &query, &mut pointer, &mut len).as_bool() || len == 0 {
+            return None;
+        }
+        let text = std::slice::from_raw_parts(pointer as *const u16, len as usize);
+        let description = from_wide(text).trim().to_owned();
+        (!description.is_empty()).then_some(description)
+    }
+}
+
 fn display_name(item: &IShellItem, kind: SIGDN) -> Option<String> {
     unsafe {
         let name = item.GetDisplayName(kind).ok()?;
@@ -476,6 +521,16 @@ fn process_start(arguments: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn programs_are_named_by_their_description() {
+        assert_eq!(
+            program_description(r"C:\Windows\System32\charmap.exe").as_deref(),
+            Some("Character Map")
+        );
+        assert_eq!(program_description(r"C:\no such\program.exe"), None);
+        assert_eq!(program_description(""), None);
+    }
 
     #[test]
     fn finds_the_app_an_updater_starts() {
