@@ -133,8 +133,15 @@ struct Dock {
     settings: settings::Settings,
     /// The taskbar's pinned apps, reloaded when the pin list changes.
     pins: Vec<apps::App>,
-    /// Pins followed by running apps that aren't pinned: what the dock shows.
+    /// Pins, then running apps that aren't pinned, then the Downloads folder and the Recycle
+    /// Bin: what the dock shows.
     apps: Vec<apps::App>,
+    /// Downloads and the Recycle Bin.
+    folders: Vec<apps::App>,
+    /// Where each section after the first starts, marked by a divider.
+    breaks: Vec<usize>,
+    /// Whether the Recycle Bin had anything in it, last time the dock looked.
+    recycle_bin_full: bool,
     /// Keys of running, unpinned apps in the order they first appeared.
     unpinned_order: Vec<String>,
     /// Taskbar windows, front to back, as of the last look.
@@ -273,6 +280,8 @@ fn end_of_bounce(t: f32) -> f32 {
 /// after, since launching and activating can send messages back to the dock.
 enum Click {
     Launch(apps::App),
+    /// A folder at the end of the dock: opened, with no bounce.
+    Open(apps::App),
     Activate(HWND),
     Minimize(HWND),
 }
@@ -495,7 +504,10 @@ impl Dock {
             self.pins = apps::pinned();
         }
         self.windows = running::taskbar_windows();
-        let apps = apps::arrange(&self.pins, &self.windows, &mut self.unpinned_order);
+        let mut apps = apps::arrange(&self.pins, &self.windows, &mut self.unpinned_order);
+        let (pinned, running_end) = (self.pins.len(), apps.len());
+        apps.extend(self.folders.iter().cloned());
+        let breaks = section_breaks(pinned, running_end);
         // A launched app whose new window has appeared stops bouncing.
         let now = Instant::now();
         for (key, launch) in &mut self.launches {
@@ -541,8 +553,9 @@ impl Dock {
                     .clone()
             })
             .collect();
-        let resized = apps.len() != self.apps.len();
+        let resized = apps.len() != self.apps.len() || breaks != self.breaks;
         self.apps = apps;
+        self.breaks = breaks;
         if resized {
             self.rebuild_layout();
         }
@@ -551,13 +564,33 @@ impl Dock {
     }
 
     fn rebuild_layout(&mut self) {
-        self.layout = new_layout(self.apps.len(), self.scale, &self.settings);
+        self.layout = new_layout(self.apps.len(), self.scale, &self.settings, &self.breaks);
         self.canvas = Pixmap::new(self.layout.width(), self.layout.window_height())
             .expect("dock size is valid");
         if let Some(surface) = Surface::new(self.canvas.width(), self.canvas.height()) {
             self.surface = surface;
         }
         self.frame = self.layout.frame(self.cursor, self.magnify.eased());
+    }
+
+    /// Looks whether the Recycle Bin filled up or emptied, and if so redraws its icon.
+    fn check_recycle_bin(&mut self) {
+        let full = apps::recycle_bin_full();
+        if full == self.recycle_bin_full {
+            return;
+        }
+        self.recycle_bin_full = full;
+        let Some(index) = self
+            .apps
+            .iter()
+            .position(|app| app.kind == apps::Kind::RecycleBin)
+        else {
+            return;
+        };
+        let icon = Rc::new(load_icon(&self.apps[index], &self.layout));
+        self.icon_cache.insert(self.apps[index].key(), icon.clone());
+        self.icons[index] = icon;
+        self.redraw();
     }
 
     /// Takes on new settings. Returns whether the dock changed size, so it needs placing again.
@@ -589,6 +622,9 @@ impl Dock {
     /// step through them. `new_window` (shift- or middle-click) always starts another one.
     fn click(&self, index: usize, new_window: bool) -> Option<Click> {
         let app = self.apps.get(index)?;
+        if app.kind != apps::Kind::App {
+            return Some(Click::Open(app.clone()));
+        }
         let mut windows: Vec<HWND> = self
             .windows
             .iter()
@@ -758,8 +794,32 @@ impl Dock {
     }
 }
 
-fn new_layout(count: usize, scale: f32, settings: &settings::Settings) -> render::Layout {
-    render::Layout::new(count, scale, settings.icon_size, settings.magnification)
+fn new_layout(
+    count: usize,
+    scale: f32,
+    settings: &settings::Settings,
+    breaks: &[usize],
+) -> render::Layout {
+    render::Layout::new(
+        count,
+        scale,
+        settings.icon_size,
+        settings.magnification,
+        breaks,
+    )
+}
+
+/// Dividers between the sections: the pinned apps (the first `pinned`), the running apps that
+/// aren't pinned (up to `running_end`), and the folders. An empty section gets no divider.
+fn section_breaks(pinned: usize, running_end: usize) -> Vec<usize> {
+    let mut breaks = Vec::new();
+    if pinned > 0 && running_end > pinned {
+        breaks.push(pinned);
+    }
+    if running_end > 0 {
+        breaks.push(running_end);
+    }
+    breaks
 }
 
 fn load_icon(app: &apps::App, layout: &render::Layout) -> render::Icon {
@@ -944,7 +1004,7 @@ fn main() -> windows::core::Result<()> {
         let scale = GetDpiForSystem() as f32 / 96.0;
         let preview = preview::Preview::new(preview_window, scale);
         let settings = settings::Settings::load();
-        let layout = new_layout(0, scale, &settings);
+        let layout = new_layout(0, scale, &settings, &[]);
         let canvas =
             Pixmap::new(layout.width(), layout.window_height()).expect("dock size is valid");
         let surface = Surface::new(canvas.width(), canvas.height()).expect("drawing surface");
@@ -961,6 +1021,9 @@ fn main() -> windows::core::Result<()> {
                 settings,
                 pins: Vec::new(),
                 apps: Vec::new(),
+                folders: apps::folders(),
+                breaks: Vec::new(),
+                recycle_bin_full: apps::recycle_bin_full(),
                 unpinned_order: Vec::new(),
                 windows: Vec::new(),
                 icons: Vec::new(),
@@ -1399,7 +1462,7 @@ fn click_icon(lparam: LPARAM, new_window: bool) {
     })
     .flatten();
     match action {
-        Some(Click::Launch(app)) => app.launch(),
+        Some(Click::Launch(app)) | Some(Click::Open(app)) => app.launch(),
         Some(Click::Activate(window)) => running::activate(window),
         Some(Click::Minimize(window)) => running::minimize(window),
         None => {}
@@ -1801,6 +1864,7 @@ unsafe extern "system" fn menubar_proc(
             with_dock(|d| {
                 let status = d.status.read();
                 d.menubar.set_status(status);
+                d.check_recycle_bin();
             });
             tray::prune();
             LRESULT(0)
@@ -1972,6 +2036,18 @@ mod tests {
 
     fn at(started: Instant, seconds: f32) -> Instant {
         started + Duration::from_secs_f32(seconds)
+    }
+
+    #[test]
+    fn dividers_only_between_sections_that_have_apps() {
+        // Pinned, running and folders all present.
+        assert_eq!(section_breaks(3, 5), vec![3, 5]);
+        // Nothing running that isn't pinned: one divider before the folders.
+        assert_eq!(section_breaks(3, 3), vec![3]);
+        // No pins: running apps, then the folders.
+        assert_eq!(section_breaks(0, 2), vec![2]);
+        // Only the folders.
+        assert_eq!(section_breaks(0, 0), Vec::<usize>::new());
     }
 
     #[test]

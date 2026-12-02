@@ -16,9 +16,10 @@ use windows::Win32::System::Threading::CreateEventW;
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
 use windows::Win32::UI::Shell::{
-    IShellItem, IShellLinkW, SEE_MASK_FLAG_NO_UI, SEE_MASK_IDLIST, SHCreateItemFromIDList,
-    SHCreateItemFromParsingName, SHELLEXECUTEINFOW, SIGDN, SIGDN_FILESYSPATH, SIGDN_NORMALDISPLAY,
-    SIGDN_PARENTRELATIVEPARSING, ShellExecuteExW, ShellLink,
+    FOLDERID_Downloads, IShellItem, IShellLinkW, KF_FLAG_DEFAULT, SEE_MASK_FLAG_NO_UI,
+    SEE_MASK_IDLIST, SHCreateItemFromIDList, SHCreateItemFromParsingName, SHELLEXECUTEINFOW,
+    SHGetKnownFolderPath, SHQUERYRBINFO, SHQueryRecycleBinW, SIGDN, SIGDN_FILESYSPATH,
+    SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING, ShellExecuteExW, ShellLink,
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{HSTRING, Interface, PCWSTR, w};
@@ -37,6 +38,15 @@ pub struct App {
     /// Lower-case executable file names whose windows belong to this app.
     pub exe_names: Vec<String>,
     pub target: Target,
+    pub kind: Kind,
+}
+
+/// Apps, and the two folders at the end of the dock.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Kind {
+    App,
+    Downloads,
+    RecycleBin,
 }
 
 /// What clicking the app starts, and where its icon comes from.
@@ -51,6 +61,11 @@ pub enum Target {
 impl App {
     /// Identifies the app across refreshes, so icons are loaded only once.
     pub fn key(&self) -> String {
+        match self.kind {
+            Kind::Downloads => return "::downloads".into(),
+            Kind::RecycleBin => return "::recycle-bin".into(),
+            Kind::App => {}
+        }
         self.aumid
             .clone()
             .or_else(|| self.exe.clone())
@@ -130,6 +145,7 @@ impl App {
             exe: window.exe.clone(),
             exe_names: window.exe_name.iter().cloned().collect(),
             target,
+            kind: Kind::App,
         }
     }
 }
@@ -163,6 +179,51 @@ pub fn arrange(pins: &[App], windows: &[Window], unpinned_order: &mut Vec<String
     let mut apps = pins.to_vec();
     apps.extend(extra);
     apps
+}
+
+/// The Downloads folder and the Recycle Bin, which close the dock as on macOS.
+pub fn folders() -> Vec<App> {
+    let downloads = unsafe { SHGetKnownFolderPath(&FOLDERID_Downloads, KF_FLAG_DEFAULT, None) }
+        .ok()
+        .and_then(|path| {
+            let text = unsafe { path.to_string() }.ok();
+            unsafe { CoTaskMemFree(Some(path.0 as *const _)) };
+            text
+        });
+    let folder = |parsing: String, kind: Kind, fallback: &str| {
+        let item: Option<IShellItem> =
+            unsafe { SHCreateItemFromParsingName(&HSTRING::from(&parsing), None).ok() };
+        let name = item
+            .and_then(|item| display_name(&item, SIGDN_NORMALDISPLAY))
+            .unwrap_or_else(|| fallback.to_owned());
+        App {
+            name,
+            aumid: None,
+            exe: None,
+            exe_names: Vec::new(),
+            target: Target::Parsing(parsing),
+            kind,
+        }
+    };
+    let mut folders = Vec::new();
+    if let Some(path) = downloads {
+        folders.push(folder(path, Kind::Downloads, "Downloads"));
+    }
+    folders.push(folder(
+        "shell:RecycleBinFolder".to_owned(),
+        Kind::RecycleBin,
+        "Recycle Bin",
+    ));
+    folders
+}
+
+/// Whether the Recycle Bin holds anything, which changes its icon.
+pub fn recycle_bin_full() -> bool {
+    let mut info = SHQUERYRBINFO {
+        cbSize: size_of::<SHQUERYRBINFO>() as u32,
+        ..Default::default()
+    };
+    unsafe { SHQueryRecycleBinW(PCWSTR::null(), &mut info) }.is_ok() && info.i64NumItems > 0
 }
 
 /// Signals an event whenever the taskbar's pin list changes, so pinning or unpinning an app
@@ -287,6 +348,7 @@ fn pinned_app(id_list: Vec<u8>) -> Option<App> {
         exe: None,
         exe_names: Vec::new(),
         target: Target::Pin(id_list),
+        kind: Kind::App,
     };
     match display_name(&item, SIGDN_FILESYSPATH) {
         Some(path) if path.to_lowercase().ends_with(".lnk") => read_shortcut(&path, &mut app),

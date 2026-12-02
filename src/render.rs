@@ -18,6 +18,10 @@ pub struct Layout {
     /// Space between the bar and the bottom of the screen.
     pub margin: u32,
     pub count: u32,
+    /// Icons with a divider just before them, separating the dock's sections.
+    breaks: Vec<usize>,
+    /// Extra space a divider takes, on top of the usual gap.
+    divider: u32,
     /// Window x of the first icon's left edge when the dock is at rest.
     origin: u32,
 }
@@ -41,10 +45,18 @@ impl Frame {
 
 impl Layout {
     /// `icon_size` is the resting icon size at 100% scaling, and `magnify` the size of the
-    /// icon under the cursor relative to it.
-    pub fn new(count: usize, scale: f32, icon_size: f32, magnify: f32) -> Self {
+    /// icon under the cursor relative to it. A divider goes just before each icon in `breaks`.
+    pub fn new(count: usize, scale: f32, icon_size: f32, magnify: f32, breaks: &[usize]) -> Self {
         let px = |v: f32| (v * scale).round() as u32;
         let icon = px(icon_size);
+        let count = count.max(1);
+        let mut breaks: Vec<usize> = breaks
+            .iter()
+            .copied()
+            .filter(|&b| b > 0 && b < count)
+            .collect();
+        breaks.sort_unstable();
+        breaks.dedup();
         let mut layout = Self {
             icon,
             big: (icon as f32 * magnify).round() as u32,
@@ -53,7 +65,9 @@ impl Layout {
             gap: px(icon_size * 10.0 / 48.0),
             pad: px(icon_size * 10.0 / 48.0),
             margin: px(8.0),
-            count: count.max(1) as u32,
+            count: count as u32,
+            breaks,
+            divider: px(icon_size * 10.0 / 48.0),
             origin: 0,
         };
         layout.origin = layout.widest_reach().ceil() as u32 + 1;
@@ -68,20 +82,39 @@ impl Layout {
         (self.icon + self.gap) as f32
     }
 
-    /// Width of the icon row at rest, first icon's left edge to last icon's right edge.
-    fn row(&self) -> f32 {
-        (self.count * self.icon + (self.count - 1) * self.gap) as f32
+    /// Row x of icon `i`'s left edge at rest.
+    fn rest_left(&self, i: usize) -> f32 {
+        let dividers = self.breaks.iter().filter(|&&b| b <= i).count();
+        i as f32 * self.slot() + dividers as f32 * self.divider as f32
     }
 
-    /// The furthest the bar can reach left of the resting row, so the window has room for it.
-    /// The layout is mirror-symmetric, so the same room is needed on the right.
+    /// Width of the icon row at rest, first icon's left edge to last icon's right edge.
+    fn row(&self) -> f32 {
+        self.rest_left(self.count as usize - 1) + self.base()
+    }
+
+    /// Window x of the middle of each divider in `frame`.
+    pub fn dividers(&self, frame: &Frame) -> Vec<f32> {
+        self.breaks
+            .iter()
+            .filter_map(|&b| {
+                let left_end = frame.lefts.get(b - 1)? + frame.sizes.get(b - 1)?;
+                Some((left_end + frame.lefts.get(b)?) / 2.0)
+            })
+            .collect()
+    }
+
+    /// The furthest the bar can reach past either end of the resting row, so the window has
+    /// room for it. Dividers can make one side reach further; the window keeps the same room
+    /// on both sides so the bar stays centred.
     fn widest_reach(&self) -> f32 {
         let pad = self.pad as f32;
+        let row = self.row();
         let mut reach: f32 = pad;
         let mut u = -pad;
-        while u <= self.row() + pad {
+        while u <= row + pad {
             let frame = self.frame_at(u, 1.0);
-            reach = reach.max(pad - frame.lefts[0]);
+            reach = reach.max(pad - frame.lefts[0]).max(frame.right() + pad - row);
             u += 1.0;
         }
         reach
@@ -135,7 +168,7 @@ impl Layout {
 
         let sizes: Vec<f32> = (0..n)
             .map(|i| {
-                let distance = (u - (i as f32 * slot + base / 2.0)).abs();
+                let distance = (u - (self.rest_left(i) + base / 2.0)).abs();
                 let weight = if distance < reach {
                     (1.0 + (std::f32::consts::PI * distance / reach).cos()) / 2.0
                 } else {
@@ -148,7 +181,10 @@ impl Layout {
         let gap = self.gap as f32;
         let mut lefts = Vec::with_capacity(n);
         let mut x = 0.0;
-        for size in &sizes {
+        for (i, size) in sizes.iter().enumerate() {
+            if self.breaks.contains(&i) {
+                x += self.divider as f32;
+            }
             lefts.push(x);
             x += size + gap;
         }
@@ -159,11 +195,11 @@ impl Layout {
         } else if u >= row {
             end + (u - row)
         } else {
-            let k = ((u / slot) as usize).min(n - 1);
+            let k = (0..n).rev().find(|&i| self.rest_left(i) <= u).unwrap_or(0);
             let (from, to) = if k == n - 1 {
-                (k as f32 * slot, row)
+                (self.rest_left(k), row)
             } else {
-                (k as f32 * slot, (k + 1) as f32 * slot)
+                (self.rest_left(k), self.rest_left(k + 1))
             };
             let (start, stop) = if k == n - 1 {
                 (lefts[k], end)
@@ -294,6 +330,15 @@ pub fn draw(canvas: &mut Pixmap, layout: &Layout, frame: &Frame, scene: &Scene) 
         canvas.stroke_path(&shape, &paint, &stroke, Transform::identity(), None);
     }
 
+    // A thin line between the dock's sections.
+    paint.set_color(Color::from_rgba8(255, 255, 255, 70));
+    for x in layout.dividers(frame) {
+        let x = x.round() + 0.5;
+        if let Some(line) = Rect::from_xywh(x - 0.5, bar_top + pad * 0.6, 1.0, height - bar_top - pad * 1.2) {
+            canvas.fill_rect(line, &paint, Transform::identity(), None);
+        }
+    }
+
     // A dot under each running app; the app in front gets a wider, brighter bar.
     let dot_radius = (pad / 5.0).max(1.0);
     let dot_y = height - pad * 0.4;
@@ -398,66 +443,102 @@ mod tests {
     const MAGNIFY: f32 = 1.75;
 
     fn layout(count: usize) -> Layout {
-        Layout::new(count, 1.0, 48.0, MAGNIFY)
+        Layout::new(count, 1.0, 48.0, MAGNIFY, &[])
+    }
+
+    /// Layouts of `count` icons without dividers, and with dividers in a few places.
+    fn layouts(count: usize) -> Vec<Layout> {
+        let mut all = vec![layout(count)];
+        if count >= 2 {
+            all.push(Layout::new(count, 1.0, 48.0, MAGNIFY, &[1]));
+            all.push(Layout::new(count, 1.0, 48.0, MAGNIFY, &[count - 1]));
+        }
+        if count >= 4 {
+            all.push(Layout::new(count, 1.0, 48.0, MAGNIFY, &[2, count - 1]));
+        }
+        all
     }
 
     #[test]
     fn rest_frame_is_centred_and_unscaled() {
-        let l = layout(4);
+        for l in layouts(4) {
+            let f = l.rest();
+            assert!(f.sizes.iter().all(|&s| s == 48.0));
+            let left = f.lefts[0] - l.pad as f32;
+            let right = f.right() + l.pad as f32;
+            assert!((left - (l.width() as f32 - right)).abs() < 0.01);
+        }
+    }
+
+    #[test]
+    fn dividers_add_space_between_sections() {
+        let plain = layout(4).rest();
+        let l = Layout::new(4, 1.0, 48.0, MAGNIFY, &[2]);
         let f = l.rest();
-        assert!(f.sizes.iter().all(|&s| s == 48.0));
-        let left = f.lefts[0] - l.pad as f32;
-        let right = f.right() + l.pad as f32;
-        assert!((left - (l.width() as f32 - right)).abs() < 0.01);
+        let between = |f: &Frame, i: usize| f.lefts[i] - (f.lefts[i - 1] + f.sizes[i - 1]);
+        assert!((between(&f, 1) - between(&plain, 1)).abs() < 0.01);
+        assert!((between(&f, 2) - between(&plain, 2) - l.divider as f32).abs() < 0.01);
+        let dividers = l.dividers(&f);
+        assert_eq!(dividers.len(), 1);
+        assert!(dividers[0] > f.lefts[1] + f.sizes[1] && dividers[0] < f.lefts[2]);
+    }
+
+    #[test]
+    fn breaks_outside_the_row_are_ignored() {
+        let l = Layout::new(3, 1.0, 48.0, MAGNIFY, &[0, 3, 7, 1, 1]);
+        assert_eq!(l.breaks, vec![1]);
     }
 
     #[test]
     fn magnified_bar_always_fits_the_window() {
         for count in 1..=12 {
-            let l = layout(count);
-            for x in -50..(l.width() as i32 + 50) {
-                let f = l.frame(x as f32, 1.0);
-                assert!(f.lefts[0] - l.pad as f32 >= 0.0, "count {count} x {x}");
-                assert!(
-                    f.right() + l.pad as f32 <= l.width() as f32,
-                    "count {count} x {x}"
-                );
+            for l in layouts(count) {
+                for x in -50..(l.width() as i32 + 50) {
+                    let f = l.frame(x as f32, 1.0);
+                    assert!(f.lefts[0] - l.pad as f32 >= 0.0, "count {count} x {x}");
+                    assert!(
+                        f.right() + l.pad as f32 <= l.width() as f32,
+                        "count {count} x {x}"
+                    );
+                }
             }
         }
     }
 
     #[test]
     fn icon_under_cursor_stays_under_cursor() {
-        let l = layout(6);
-        let rest = l.rest();
-        for i in 0..6 {
-            let centre = rest.lefts[i] + 24.0;
-            let f = l.frame(centre, 1.0);
-            let y = l.height() as i32 - l.pad as i32 - 1;
-            assert_eq!(l.hit(&f, centre as i32, y), Some(i));
-            assert!((f.sizes[i] - 48.0 * MAGNIFY).abs() < 0.01);
+        for l in layouts(6) {
+            let rest = l.rest();
+            for i in 0..6 {
+                let centre = rest.lefts[i] + 24.0;
+                let f = l.frame(centre, 1.0);
+                let y = l.height() as i32 - l.pad as i32 - 1;
+                assert_eq!(l.hit(&f, centre as i32, y), Some(i));
+                assert!((f.sizes[i] - 48.0 * MAGNIFY).abs() < 0.01);
+            }
         }
     }
 
     #[test]
     fn layout_moves_smoothly_with_the_cursor() {
-        let l = layout(5);
-        let mut previous = l.frame(0.0, 1.0);
-        let mut x = 0.0;
-        while x < l.width() as f32 {
-            x += 0.25;
-            let f = l.frame(x, 1.0);
-            for i in 0..5 {
-                assert!(
-                    (f.lefts[i] - previous.lefts[i]).abs() < 1.0,
-                    "jump at x {x}"
-                );
-                assert!(
-                    (f.sizes[i] - previous.sizes[i]).abs() < 1.0,
-                    "jump at x {x}"
-                );
+        for l in layouts(5) {
+            let mut previous = l.frame(0.0, 1.0);
+            let mut x = 0.0;
+            while x < l.width() as f32 {
+                x += 0.25;
+                let f = l.frame(x, 1.0);
+                for i in 0..5 {
+                    assert!(
+                        (f.lefts[i] - previous.lefts[i]).abs() < 1.0,
+                        "jump at x {x}"
+                    );
+                    assert!(
+                        (f.sizes[i] - previous.sizes[i]).abs() < 1.0,
+                        "jump at x {x}"
+                    );
+                }
+                previous = f;
             }
-            previous = f;
         }
     }
 }
