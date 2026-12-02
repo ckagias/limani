@@ -459,6 +459,49 @@ pub fn rounded_rect(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<Path> {
 mod tests {
     use super::*;
 
+    #[test]
+    #[ignore = "timing, not a check: run with --nocapture"]
+    fn time_a_magnified_frame() {
+        let count = 13;
+        let layout = Layout::new(count, 1.0, 40.0, 1.75, &[9, 11]);
+        let filled = |side: u32| {
+            let mut p = Pixmap::new(side, side).unwrap();
+            p.fill(tiny_skia::Color::from_rgba8(200, 80, 40, 255));
+            p
+        };
+        let icon = Rc::new(Icon {
+            small: Some(filled(40)),
+            large: Some(filled(70)),
+        });
+        let icons = vec![icon; count];
+        let flags = vec![true; count];
+        let zeros = vec![0.0; count];
+        let scene = Scene {
+            icons: &icons,
+            running: &flags,
+            active: &zeros,
+            lifts: &zeros,
+            drop: 0.0,
+            edge_strip: false,
+            hidden: None,
+        };
+        let mut canvas = Pixmap::new(layout.width(), layout.window_height()).unwrap();
+        let frames = 300;
+        let start = std::time::Instant::now();
+        for i in 0..frames {
+            let cursor = layout.width() as f32 * (i as f32 / frames as f32);
+            let frame = layout.frame(cursor, 1.0);
+            draw(&mut canvas, &layout, &frame, &scene);
+        }
+        let each = start.elapsed().as_secs_f64() * 1000.0 / frames as f64;
+        println!(
+            "canvas {}x{}: {each:.3} ms a frame, {:.1}% of a 60 Hz frame",
+            canvas.width(),
+            canvas.height(),
+            each / 16.67 * 100.0
+        );
+    }
+
     const MAGNIFY: f32 = 1.75;
 
     fn layout(count: usize) -> Layout {
