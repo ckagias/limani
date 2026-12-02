@@ -236,14 +236,51 @@ pub fn activate(hwnd: HWND) {
     }
 }
 
-/// Where `hwnd`, minimized, will be once restored: its normal place, or the whole work area
-/// of its monitor if it was maximized.
+/// Turns Windows' minimize and restore animation off or on for every window, without saving
+/// the change: some apps put their windows' own setting back, which `set_animations` can't
+/// stop. Returns whether it was on before.
+pub fn set_minimize_animation(on: bool) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        ANIMATIONINFO, SPI_GETANIMATION, SPI_SETANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+        SystemParametersInfoW,
+    };
+    let mut info = ANIMATIONINFO {
+        cbSize: size_of::<ANIMATIONINFO>() as u32,
+        iMinAnimate: 0,
+    };
+    let flags = SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0);
+    unsafe {
+        let was_on = SystemParametersInfoW(
+            SPI_GETANIMATION,
+            info.cbSize,
+            Some((&raw mut info).cast()),
+            flags,
+        )
+        .is_ok()
+            && info.iMinAnimate != 0;
+        if was_on != on {
+            info.iMinAnimate = on.into();
+            let _ = SystemParametersInfoW(
+                SPI_SETANIMATION,
+                info.cbSize,
+                Some((&raw mut info).cast()),
+                flags,
+            );
+        }
+        was_on
+    }
+}
+
+/// Where `hwnd`, minimized, will be on screen once restored, borders included: its normal
+/// place, or its monitor's work area if it was maximized.
 pub fn restored_rect(hwnd: HWND) -> Option<RECT> {
     use windows::Win32::Graphics::Gdi::{
         GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect,
     };
+    use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetWindowPlacement, WINDOWPLACEMENT, WPF_RESTORETOMAXIMIZED,
+        GWL_STYLE, GetWindowPlacement, SM_CXPADDEDBORDER, SM_CXSIZEFRAME, SM_CYSIZEFRAME,
+        WINDOWPLACEMENT, WPF_RESTORETOMAXIMIZED, WS_THICKFRAME,
     };
     let mut placement = WINDOWPLACEMENT {
         length: size_of::<WINDOWPLACEMENT>() as u32,
@@ -251,9 +288,6 @@ pub fn restored_rect(hwnd: HWND) -> Option<RECT> {
     };
     unsafe { GetWindowPlacement(hwnd, &mut placement) }.ok()?;
     let normal = placement.rcNormalPosition;
-    if placement.flags.0 & WPF_RESTORETOMAXIMIZED.0 == 0 {
-        return Some(normal);
-    }
     let mut info = MONITORINFO {
         cbSize: size_of::<MONITORINFO>() as u32,
         ..Default::default()
@@ -262,7 +296,44 @@ pub fn restored_rect(hwnd: HWND) -> Option<RECT> {
         let monitor = MonitorFromRect(&normal, MONITOR_DEFAULTTONEAREST);
         GetMonitorInfoW(monitor, &mut info).ok().ok()?;
     }
-    Some(info.rcWork)
+    if placement.flags.0 & WPF_RESTORETOMAXIMIZED.0 == 0 {
+        // The normal place is counted from the work area's corner, not the screen's (unless
+        // it's a tool window), so a menu bar at the top pushes it down.
+        let tool = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32 & WS_EX_TOOLWINDOW.0 != 0;
+        return Some(if tool {
+            normal
+        } else {
+            let dx = info.rcWork.left - info.rcMonitor.left;
+            let dy = info.rcWork.top - info.rcMonitor.top;
+            RECT {
+                left: normal.left + dx,
+                top: normal.top + dy,
+                right: normal.right + dx,
+                bottom: normal.bottom + dy,
+            }
+        });
+    }
+    // A maximized window's resize borders hang off the work area's edges.
+    let resizable = unsafe { GetWindowLongW(hwnd, GWL_STYLE) } as u32 & WS_THICKFRAME.0 != 0;
+    let (bx, by) = if resizable {
+        unsafe {
+            let dpi = GetDpiForWindow(hwnd);
+            let padded = GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+            (
+                GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + padded,
+                GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + padded,
+            )
+        }
+    } else {
+        (0, 0)
+    };
+    let work = info.rcWork;
+    Some(RECT {
+        left: work.left - bx,
+        top: work.top - by,
+        right: work.right + bx,
+        bottom: work.bottom + by,
+    })
 }
 
 /// Turns Windows' own minimize and restore animations off or on for one window, so the dock's
@@ -288,4 +359,64 @@ pub fn minimize(hwnd: HWND) {
 /// Whether `hwnd` is the window in front and not minimized.
 pub fn is_in_front(hwnd: HWND) -> bool {
     unsafe { GetForegroundWindow() == hwnd && !IsIconic(hwnd).as_bool() }
+}
+
+#[cfg(test)]
+mod restore_tests {
+    use super::*;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, GetWindowRect, SW_MAXIMIZE, SW_SHOWNORMAL,
+        WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW,
+    };
+    use windows::core::w;
+
+    /// Where the window really is after restoring, against where the dock predicted.
+    fn check(hwnd: HWND, show: windows::Win32::UI::WindowsAndMessaging::SHOW_WINDOW_CMD) {
+        unsafe {
+            let _ = ShowWindow(hwnd, show);
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            let _ = ShowWindow(hwnd, SW_MINIMIZE);
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            let predicted = restored_rect(hwnd).unwrap();
+            let was_on = set_minimize_animation(false);
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+            let mut actual = RECT::default();
+            GetWindowRect(hwnd, &mut actual).unwrap();
+            if was_on {
+                set_minimize_animation(true);
+            }
+            println!("{show:?}: predicted {predicted:?}, actual {actual:?}");
+            assert_eq!(
+                (predicted.left, predicted.top, predicted.right, predicted.bottom),
+                (actual.left, actual.top, actual.right, actual.bottom)
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "shows a window"]
+    fn restored_rect_is_where_the_window_reappears() {
+        let x: i32 = std::env::var("LIMANI_TEST_X").ok().and_then(|v| v.parse().ok()).unwrap_or(200);
+        let y: i32 = std::env::var("LIMANI_TEST_Y").ok().and_then(|v| v.parse().ok()).unwrap_or(200);
+        unsafe {
+            let hwnd = CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("STATIC"),
+                w!("Limani restore test"),
+                WS_OVERLAPPEDWINDOW,
+                x,
+                y,
+                500,
+                350,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            check(hwnd, SW_SHOWNORMAL);
+            check(hwnd, SW_MAXIMIZE);
+            let _ = DestroyWindow(hwnd);
+        }
+    }
 }

@@ -187,6 +187,8 @@ struct Dock {
     zoom: zoom::Zoom,
     /// Windows whose own animations are off while the dock's zoom stands in for them.
     quiet_windows: Vec<HWND>,
+    /// Windows' minimize animation was on before the dock turned it off for a zoom.
+    animation_was_on: bool,
     /// Where the left button went down on an icon (its index and the window point), until it
     /// comes up or the press turns into a drag.
     press: Option<(usize, i32, i32)>,
@@ -620,6 +622,9 @@ impl Dock {
     /// zoom already shows the change, and a second animation looks like it opening twice.
     fn quiet(&mut self, window: HWND) {
         running::set_animations(window, false);
+        if self.quiet_windows.is_empty() {
+            self.animation_was_on = running::set_minimize_animation(false);
+        }
         if !self.quiet_windows.contains(&window) {
             self.quiet_windows.push(window);
         }
@@ -628,8 +633,14 @@ impl Dock {
 
     /// Gives every quieted window its own animations back.
     fn restore_animations(&mut self) {
+        if self.quiet_windows.is_empty() {
+            return;
+        }
         for window in self.quiet_windows.drain(..) {
             running::set_animations(window, true);
+        }
+        if self.animation_was_on {
+            running::set_minimize_animation(true);
         }
     }
 
@@ -1323,6 +1334,7 @@ fn main() -> windows::core::Result<()> {
                 launches: HashMap::new(),
                 zoom: zoom::Zoom::new(zoom_window),
                 quiet_windows: Vec::new(),
+                animation_was_on: false,
                 press: None,
                 drag: None,
                 floating: drag::Floating::new(floating_window),
