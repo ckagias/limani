@@ -87,6 +87,11 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 const WM_APPBAR: u32 = WM_APP + 1;
 /// Posted when windows anywhere appear, disappear, or are cloaked or uncloaked.
 const WM_WINDOWS_CHANGED: u32 = WM_APP + 2;
+const WM_FOCUS_CHANGED: u32 = WM_APP + 3;
+const FOCUS_TIMER: usize = 9;
+/// Focus changes come in small bursts (minimizing hands the front to another window), so the
+/// dock looks once they've settled; short enough to feel immediate.
+const FOCUS_MS: u32 = 30;
 
 struct Dock {
     hwnd: HWND,
@@ -116,6 +121,8 @@ struct Dock {
     icon_cache: HashMap<String, Rc<render::Icon>>,
     /// Whether each app has a window open.
     running: Vec<bool>,
+    /// How strongly each app's indicator shows it's the app in front, from 0 to 1.
+    active: Vec<Animated>,
     layout: render::Layout,
     canvas: Pixmap,
     surface: Surface,
@@ -247,6 +254,7 @@ impl Dock {
     fn settled(&self) -> bool {
         self.magnify.settled()
             && self.reveal.settled()
+            && self.active.iter().all(Animated::settled)
             && !self.dirty
             && self.launches.is_empty()
             && !self.zoom.active()
@@ -347,9 +355,11 @@ impl Dock {
         self.frame = self.layout.frame(self.cursor, self.magnify.eased());
         let drop = (1.0 - self.reveal.eased()) * self.layout.hidden_drop();
         let lifts = self.lifts();
+        let active: Vec<f32> = self.active.iter().map(Animated::eased).collect();
         let scene = render::Scene {
             icons: &self.icons,
             running: &self.running,
+            active: &active,
             lifts: &lifts,
             drop,
             edge_strip: self.autohide,
@@ -358,6 +368,31 @@ impl Dock {
         self.surface.present(self.hwnd, &self.canvas, self.position);
         self.lifts = lifts;
         self.update_label();
+    }
+
+    /// Marks the app whose window is in front. A newly built dock shows it straight away;
+    /// otherwise the indicator moves smoothly from one app to the next.
+    fn update_active(&mut self) {
+        let front = running::foreground_window()
+            .and_then(|hwnd| self.windows.iter().find(|window| window.hwnd == hwnd))
+            .and_then(|window| self.apps.iter().position(|app| app.owns(window)));
+        let rebuilt = self.active.len() != self.apps.len();
+        if rebuilt {
+            self.active = (0..self.apps.len())
+                .map(|_| Animated::new(0.0, 0.15, 0.15))
+                .collect();
+        }
+        for (i, active) in self.active.iter_mut().enumerate() {
+            active.target = if Some(i) == front { 1.0 } else { 0.0 };
+            if rebuilt {
+                active.value = active.target;
+            }
+        }
+        if rebuilt {
+            self.redraw();
+        } else {
+            self.start_animating();
+        }
     }
 
     /// Shows the hovered app's name above its icon, following the icon as it grows and
@@ -403,6 +438,9 @@ impl Dock {
         self.last_tick = now;
         self.magnify.step(elapsed);
         self.reveal.step(elapsed);
+        for active in &mut self.active {
+            active.step(elapsed);
+        }
         self.redraw();
         let restore = self.zoom.step(now);
         if self.settled() {
@@ -830,6 +868,7 @@ fn main() -> windows::core::Result<()> {
                 icons: Vec::new(),
                 icon_cache: HashMap::new(),
                 running: Vec::new(),
+                active: Vec::new(),
                 frame: layout.rest(),
                 layout,
                 canvas,
@@ -852,9 +891,12 @@ fn main() -> windows::core::Result<()> {
             })
         });
 
-        with_dock(|d| d.refresh(true));
+        with_dock(|d| {
+            d.refresh(true);
+            d.update_active();
+        });
         shell::register_appbar(hwnd, WM_APPBAR);
-        running::watch(hwnd, WM_WINDOWS_CHANGED);
+        running::watch(hwnd, WM_WINDOWS_CHANGED, WM_FOCUS_CHANGED);
         shell::hide_taskbar();
         fit_to_screen(hwnd);
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
@@ -932,7 +974,12 @@ fn schedule_refresh(hwnd: HWND, pins_changed: bool) {
 
 fn refresh(hwnd: HWND) {
     let reload_pins = PINS_DIRTY.replace(false);
-    if with_dock(|d| d.refresh(reload_pins)).unwrap_or(false) {
+    let resized = with_dock(|d| {
+        let resized = d.refresh(reload_pins);
+        d.update_active();
+        resized
+    });
+    if resized.unwrap_or(false) {
         fit_to_screen(hwnd);
     }
 }
@@ -1290,6 +1337,17 @@ unsafe extern "system" fn window_proc(
         }
         WM_WINDOWS_CHANGED => {
             schedule_refresh(hwnd, false);
+            LRESULT(0)
+        }
+        WM_FOCUS_CHANGED => {
+            unsafe { SetTimer(Some(hwnd), FOCUS_TIMER, FOCUS_MS, None) };
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == FOCUS_TIMER => {
+            unsafe {
+                let _ = KillTimer(Some(hwnd), FOCUS_TIMER);
+            }
+            with_dock(|d| d.update_active());
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == APPS_TIMER => {

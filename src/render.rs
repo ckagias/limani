@@ -220,6 +220,8 @@ pub struct Scene<'a> {
     pub icons: &'a [Rc<Icon>],
     /// Which apps have windows open, marked with a dot.
     pub running: &'a [bool],
+    /// How far each app's dot has stretched into the bar marking the app in front, 0 to 1.
+    pub active: &'a [f32],
     /// How far each icon is lifted by a launch bounce, in pixels.
     pub lifts: &'a [f32],
     /// How far the dock has slid down out of sight, in pixels.
@@ -232,6 +234,7 @@ pub fn draw(canvas: &mut Pixmap, layout: &Layout, frame: &Frame, scene: &Scene) 
     let Scene {
         icons,
         running,
+        active,
         lifts,
         drop,
         edge_strip,
@@ -291,15 +294,31 @@ pub fn draw(canvas: &mut Pixmap, layout: &Layout, frame: &Frame, scene: &Scene) 
         canvas.stroke_path(&shape, &paint, &stroke, Transform::identity(), None);
     }
 
-    paint.set_color(Color::from_rgba8(255, 255, 255, 210));
-    let dot_radius = pad / 5.0;
+    // A dot under each running app; the app in front gets a wider, brighter bar.
+    let dot_radius = (pad / 5.0).max(1.0);
     let dot_y = height - pad * 0.4;
-    for ((&is_running, &left), &size) in running.iter().zip(&frame.lefts).zip(&frame.sizes) {
-        if !is_running {
+    for (i, ((&is_running, &left), &size)) in running
+        .iter()
+        .zip(&frame.lefts)
+        .zip(&frame.sizes)
+        .enumerate()
+    {
+        let front = active.get(i).copied().unwrap_or(0.0);
+        if !is_running && front <= 0.0 {
             continue;
         }
-        if let Some(dot) = PathBuilder::from_circle(left + size / 2.0, dot_y, dot_radius) {
-            canvas.fill_path(&dot, &paint, FillRule::Winding, Transform::identity(), None);
+        let width = 2.0 * dot_radius * (1.0 + 2.5 * front);
+        let alpha = 160.0 + 95.0 * front;
+        paint.set_color(Color::from_rgba8(255, 255, 255, alpha.round() as u8));
+        let centre = left + size / 2.0;
+        if let Some(mark) = rounded_rect(
+            centre - width / 2.0,
+            dot_y - dot_radius,
+            width,
+            2.0 * dot_radius,
+            dot_radius,
+        ) {
+            canvas.fill_path(&mark, &paint, FillRule::Winding, Transform::identity(), None);
         }
     }
 

@@ -12,6 +12,8 @@ use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 use windows::Win32::UI::WindowsAndMessaging::{
     EVENT_OBJECT_CLOAKED, EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, EVENT_OBJECT_UNCLOAKED,
+    EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, GA_ROOTOWNER,
+    GetAncestor,
     EnumWindows, GW_OWNER, GWL_EXSTYLE, GetClassNameW, GetForegroundWindow, GetWindow,
     GetWindowLongW, GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
     OBJID_WINDOW, PostMessageW, SW_MINIMIZE, SW_RESTORE, SetForegroundWindow, ShowWindow,
@@ -28,16 +30,22 @@ const SHELL_CLASSES: [&str; 4] = [
 ];
 
 thread_local! {
-    static NOTIFY: Cell<Option<(HWND, u32)>> = const { Cell::new(None) };
+    /// The window to tell, the message for windows coming and going, and the message for
+    /// the foreground window changing.
+    static NOTIFY: Cell<Option<(HWND, u32, u32)>> = const { Cell::new(None) };
 }
 
 /// Posts `message` to `hwnd` whenever a window anywhere appears, disappears, or is cloaked or
 /// uncloaked. These arrive in bursts, so the receiver should wait for quiet before looking.
-pub fn watch(hwnd: HWND, message: u32) {
-    NOTIFY.set(Some((hwnd, message)));
+/// `focus_message` is posted when another window comes to the front or one is minimized or
+/// restored.
+pub fn watch(hwnd: HWND, message: u32, focus_message: u32) {
+    NOTIFY.set(Some((hwnd, message, focus_message)));
     let ranges = [
         (EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE),
         (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
+        (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
+        (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
     ];
     for (first, last) in ranges {
         unsafe {
@@ -56,7 +64,7 @@ pub fn watch(hwnd: HWND, message: u32) {
 
 unsafe extern "system" fn on_window_event(
     _hook: HWINEVENTHOOK,
-    _event: u32,
+    event: u32,
     _hwnd: HWND,
     object: i32,
     child: i32,
@@ -66,10 +74,30 @@ unsafe extern "system" fn on_window_event(
     if object != OBJID_WINDOW.0 || child != 0 {
         return;
     }
-    if let Some((hwnd, message)) = NOTIFY.get() {
+    if let Some((hwnd, windows_message, focus_message)) = NOTIFY.get() {
+        let message = match event {
+            EVENT_SYSTEM_FOREGROUND | EVENT_SYSTEM_MINIMIZESTART | EVENT_SYSTEM_MINIMIZEEND => {
+                focus_message
+            }
+            _ => windows_message,
+        };
         unsafe {
             let _ = PostMessageW(Some(hwnd), message, WPARAM(0), LPARAM(0));
         }
+    }
+}
+
+/// The top-level window the user is working in: the foreground window, or for a dialog, the
+/// window that owns it. None while it's minimized or there's no foreground window.
+pub fn foreground_window() -> Option<HWND> {
+    unsafe {
+        let foreground = GetForegroundWindow();
+        if foreground.is_invalid() {
+            return None;
+        }
+        let root = GetAncestor(foreground, GA_ROOTOWNER);
+        let root = if root.is_invalid() { foreground } else { root };
+        (!IsIconic(root).as_bool()).then_some(root)
     }
 }
 
