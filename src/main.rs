@@ -3,10 +3,12 @@
 mod apps;
 mod icons;
 mod label;
+mod menubar;
 mod preview;
 mod render;
 mod running;
 mod settings;
+mod status;
 mod shell;
 mod surface;
 mod text;
@@ -21,7 +23,7 @@ use surface::Surface;
 use tiny_skia::{Color, Pixmap};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WAIT_OBJECT_0, WPARAM};
 use windows::Win32::Graphics::Dwm::DwmFlush;
-use windows::Win32::Graphics::Gdi::{BLACK_BRUSH, GetStockObject, HBRUSH};
+use windows::Win32::Graphics::Gdi::{BLACK_BRUSH, GetStockObject, HBRUSH, ScreenToClient};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::INFINITE;
@@ -32,13 +34,13 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, Tr
 use windows::Win32::UI::Shell::{ABN_FULLSCREENAPP, ABN_STATECHANGE, ShellExecuteW};
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    DispatchMessageW, GetCursorPos, GetWindowRect, HWND_TOPMOST, IDC_ARROW, IsIconic, KillTimer,
+    DispatchMessageW, GetCursorPos, GetWindowRect, HWND_TOPMOST, IDC_ARROW, IDC_HAND, IsIconic, KillTimer,
     HMENU, LoadCursorW, MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, PostMessageW,
     PostQuitMessage, QS_ALLINPUT, RegisterClassExW, RegisterWindowMessageW, SW_HIDE,
-    SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetForegroundWindow, SetTimer,
-    SetWindowPos, ShowWindow, TPM_BOTTOMALIGN, TPM_RETURNCMD, TrackPopupMenu, TranslateMessage,
-    WM_APP, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE,
-    WM_QUIT, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED,
+    SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetCursor, SetForegroundWindow, SetTimer,
+    SetWindowPos, ShowWindow, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_TOPALIGN, TrackPopupMenu, TranslateMessage,
+    WM_APP, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE,
+    WM_QUIT, WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED,
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WindowFromPoint,
 };
 use windows::core::{HSTRING, PCWSTR, w};
@@ -82,6 +84,20 @@ const MENU_EDIT_SETTINGS: usize = 3;
 const MENU_SIZE: usize = 100;
 /// Menu ids of the magnification presets, in the order of `settings::MAGNIFICATIONS`.
 const MENU_MAGNIFY: usize = 200;
+const CLOCK_TIMER: usize = 20;
+const STATUS_TIMER: usize = 21;
+/// How often the menu bar looks at the network, volume and battery again.
+const STATUS_MS: u32 = 3000;
+const MENU_ABOUT: usize = 1;
+const MENU_SETTINGS: usize = 2;
+const MENU_TASK_MANAGER: usize = 3;
+const MENU_SLEEP: usize = 4;
+const MENU_RESTART: usize = 5;
+const MENU_SHUT_DOWN: usize = 6;
+const MENU_LOCK: usize = 7;
+const MENU_LOG_OUT: usize = 8;
+const MENU_HIDE_APP: usize = 1;
+const MENU_QUIT_APP: usize = 2;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 /// The shell's app bar notifications arrive as this message.
 const WM_APPBAR: u32 = WM_APP + 1;
@@ -123,6 +139,10 @@ struct Dock {
     running: Vec<bool>,
     /// How strongly each app's indicator shows it's the app in front, from 0 to 1.
     active: Vec<Animated>,
+    /// The app whose window is in front, if it's in the dock.
+    front: Option<usize>,
+    menubar: menubar::MenuBar,
+    status: status::Reader,
     layout: render::Layout,
     canvas: Pixmap,
     surface: Surface,
@@ -384,6 +404,9 @@ impl Dock {
         let front = running::foreground_window()
             .and_then(|hwnd| self.windows.iter().find(|window| window.hwnd == hwnd))
             .and_then(|window| self.apps.iter().position(|app| app.owns(window)));
+        self.front = front;
+        let name = front.map_or("Desktop", |i| self.apps[i].name.as_str()).to_owned();
+        self.menubar.set_app_name(&name);
         let rebuilt = self.active.len() != self.apps.len();
         if rebuilt {
             self.active = (0..self.apps.len())
@@ -847,6 +870,15 @@ fn main() -> windows::core::Result<()> {
             Some(instance.into()),
             None,
         )?;
+        RegisterClassExW(&WNDCLASSEXW {
+            cbSize: size_of::<WNDCLASSEXW>() as u32,
+            lpfnWndProc: Some(menubar_proc),
+            hInstance: instance.into(),
+            hCursor: cursor,
+            lpszClassName: w!("LimaniMenuBar"),
+            ..Default::default()
+        });
+        let menubar_window = create(w!("LimaniMenuBar"))?;
         let edge = create(w!("LimaniEdge"))?;
         let preview_window = create(w!("LimaniPreview"))?;
         let hwnd = create(w!("LimaniDock"))?;
@@ -877,6 +909,9 @@ fn main() -> windows::core::Result<()> {
                 icon_cache: HashMap::new(),
                 running: Vec::new(),
                 active: Vec::new(),
+                front: None,
+                menubar: menubar::MenuBar::new(menubar_window, scale),
+                status: status::Reader::new(),
                 frame: layout.rest(),
                 layout,
                 canvas,
@@ -908,6 +943,18 @@ fn main() -> windows::core::Result<()> {
         shell::hide_taskbar();
         fit_to_screen(hwnd);
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        with_dock(|d| {
+            let status = d.status.read();
+            d.menubar.set_status(status);
+        });
+        let _ = ShowWindow(menubar_window, SW_SHOWNOACTIVATE);
+        SetTimer(
+            Some(menubar_window),
+            CLOCK_TIMER,
+            menubar::ms_to_next_minute(),
+            None,
+        );
+        SetTimer(Some(menubar_window), STATUS_TIMER, STATUS_MS, None);
         SetTimer(Some(hwnd), STARTUP_HIDE_TIMER, STARTUP_HIDE_MS, None);
 
         run_message_loop(hwnd);
@@ -998,12 +1045,13 @@ fn refresh(hwnd: HWND) {
 fn fit_to_screen(hwnd: HWND) {
     let autohide = shell::taskbar_autohides();
     let screen = shell::primary_screen();
-    let Some((reserved, width, height, reserving, retries, edge, fullscreen)) = with_dock(|d| {
+    let Some((reserved, top_reserved, width, height, reserving, retries, edge, fullscreen)) = with_dock(|d| {
         if d.last_work_area_set.elapsed().as_secs() >= 5 {
             d.work_area_retries = 0;
         }
         (
             d.layout.reserved() as i32,
+            d.menubar.height(),
             d.layout.width() as i32,
             d.layout.window_height() as i32,
             d.reserving,
@@ -1015,14 +1063,17 @@ fn fit_to_screen(hwnd: HWND) {
         return;
     };
 
-    let wanted_bottom = if autohide {
+    // The menu bar always takes the top of the screen. With auto-hide on, the shell manages
+    // the bottom of the work area; only undo what the dock took.
+    let wanted_top = screen.monitor.top + top_reserved;
+    let wanted_bottom = if autohide && !reserving {
+        screen.work.bottom
+    } else if autohide {
         screen.monitor.bottom
     } else {
         screen.monitor.bottom - reserved
     };
-    // With auto-hide on, the shell manages the work area; only undo what the dock took.
-    if (!autohide || reserving)
-        && screen.work.bottom != wanted_bottom
+    if (screen.work.top != wanted_top || screen.work.bottom != wanted_bottom)
         && retries < MAX_WORK_AREA_RETRIES
     {
         with_dock(|d| {
@@ -1030,6 +1081,7 @@ fn fit_to_screen(hwnd: HWND) {
             d.last_work_area_set = Instant::now();
         });
         shell::set_work_area(RECT {
+            top: wanted_top,
             bottom: wanted_bottom,
             ..screen.work
         });
@@ -1038,6 +1090,7 @@ fn fit_to_screen(hwnd: HWND) {
     place_edge(edge, &screen.monitor, autohide && !fullscreen);
 
     with_dock(|d| {
+        d.menubar.place(&screen.monitor);
         let switched = d.autohide != autohide;
         d.autohide = autohide;
         d.reserving = !autohide;
@@ -1106,15 +1159,19 @@ fn check(hwnd: HWND) {
 fn shut_down(hwnd: HWND) {
     shell::restore_taskbar();
     shell::unregister_appbar(hwnd);
-    if with_dock(|d| d.reserving).unwrap_or(false) {
-        // Hand back exactly the area the shell itself would leave free.
-        let screen = shell::primary_screen();
-        let bottom = shell::taskbar_top().unwrap_or(screen.monitor.bottom);
-        shell::set_work_area(RECT {
-            bottom,
-            ..screen.work
-        });
-    }
+    // Hand back exactly the area the shell itself would leave free: the menu bar's strip at
+    // the top, and the dock's at the bottom if it took one.
+    let screen = shell::primary_screen();
+    let bottom = if with_dock(|d| d.reserving).unwrap_or(false) {
+        shell::taskbar_top().unwrap_or(screen.monitor.bottom)
+    } else {
+        screen.work.bottom
+    };
+    shell::set_work_area(RECT {
+        top: screen.monitor.top,
+        bottom,
+        ..screen.work
+    });
 }
 
 /// Reads the settings file again and takes on whatever changed.
@@ -1416,6 +1473,7 @@ unsafe extern "system" fn window_proc(
                     with_dock(|d| {
                         d.fullscreen = fullscreen;
                         d.hide_preview();
+                        d.menubar.set_hidden(fullscreen);
                     });
                     unsafe {
                         let _ = ShowWindow(
@@ -1558,6 +1616,197 @@ unsafe extern "system" fn preview_proc(
             LRESULT(0)
         }
         _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
+    }
+}
+
+unsafe extern "system" fn menubar_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    match message {
+        WM_LBUTTONDOWN => {
+            let (x, _) = cursor_from(lparam);
+            if let Some(item) = with_dock(|d| d.menubar.hit(x)).flatten() {
+                menubar_click(hwnd, item);
+            }
+            LRESULT(0)
+        }
+        WM_MOUSEMOVE => {
+            let (x, _) = cursor_from(lparam);
+            let entered = with_dock(|d| {
+                let entered = d.menubar.hovered().is_none();
+                let item = d.menubar.hit(x);
+                d.menubar.set_hovered(item);
+                entered
+            })
+            .unwrap_or(false);
+            if entered {
+                track_leave(hwnd);
+            }
+            LRESULT(0)
+        }
+        // A hand over anything that can be clicked, the arrow elsewhere.
+        WM_SETCURSOR => {
+            let mut point = POINT::default();
+            let over_item = unsafe {
+                let _ = GetCursorPos(&mut point);
+                let _ = ScreenToClient(hwnd, &mut point);
+                with_dock(|d| d.menubar.hit(point.x).is_some()).unwrap_or(false)
+            };
+            let shape = if over_item { IDC_HAND } else { IDC_ARROW };
+            unsafe {
+                if let Ok(cursor) = LoadCursorW(None, shape) {
+                    SetCursor(Some(cursor));
+                }
+            }
+            LRESULT(1)
+        }
+        WM_MOUSELEAVE => {
+            let handled = with_dock(|d| {
+                d.menubar.set_hovered(None);
+            });
+            if handled.is_none() {
+                retry_later(hwnd, message);
+            }
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == CLOCK_TIMER => {
+            with_dock(|d| d.menubar.tick_clock());
+            unsafe { SetTimer(Some(hwnd), CLOCK_TIMER, menubar::ms_to_next_minute(), None) };
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == STATUS_TIMER => {
+            with_dock(|d| {
+                let status = d.status.read();
+                d.menubar.set_status(status);
+            });
+            LRESULT(0)
+        }
+        _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
+    }
+}
+
+fn menubar_click(hwnd: HWND, item: menubar::Item) {
+    match item {
+        menubar::Item::System => system_menu(hwnd),
+        menubar::Item::App => app_menu(hwnd),
+        // Windows' own panels, as the taskbar's clock and status icons open them.
+        menubar::Item::Status => shell::press_win_key(b'A'),
+        menubar::Item::Clock => shell::press_win_key(b'N'),
+    }
+}
+
+/// Opens a menu under menu bar item `item`, highlighting the item meanwhile, and returns the
+/// chosen id. The dock isn't borrowed while the menu is open, so it keeps animating.
+fn menubar_menu(hwnd: HWND, item: menubar::Item, menu: HMENU) -> usize {
+    let Some(at) = with_dock(|d| {
+        d.menubar.set_open(Some(item));
+        d.menubar.menu_point(item)
+    }) else {
+        return 0;
+    };
+    let choice = unsafe {
+        let _ = SetForegroundWindow(hwnd);
+        let choice = TrackPopupMenu(
+            menu,
+            TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN,
+            at.x,
+            at.y,
+            None,
+            hwnd,
+            None,
+        );
+        let _ = DestroyMenu(menu);
+        choice.0 as usize
+    };
+    with_dock(|d| d.menubar.set_open(None));
+    choice
+}
+
+fn system_menu(hwnd: HWND) {
+    let menu = unsafe {
+        let Ok(menu) = CreatePopupMenu() else { return };
+        let items: [(usize, PCWSTR); 10] = [
+            (MENU_ABOUT, w!("About This PC")),
+            (0, PCWSTR::null()),
+            (MENU_SETTINGS, w!("System Settings…")),
+            (MENU_TASK_MANAGER, w!("Task Manager…")),
+            (0, PCWSTR::null()),
+            (MENU_SLEEP, w!("Sleep")),
+            (MENU_RESTART, w!("Restart…")),
+            (MENU_SHUT_DOWN, w!("Shut Down…")),
+            (0, PCWSTR::null()),
+            (MENU_LOCK, w!("Lock Screen")),
+        ];
+        for (id, name) in items {
+            if id == 0 {
+                let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+            } else {
+                let _ = AppendMenuW(menu, MF_STRING, id, name);
+            }
+        }
+        let _ = AppendMenuW(menu, MF_STRING, MENU_LOG_OUT, w!("Log Out…"));
+        menu
+    };
+    match menubar_menu(hwnd, menubar::Item::System, menu) {
+        MENU_ABOUT => shell::open(w!("ms-settings:about")),
+        MENU_SETTINGS => shell::open(w!("ms-settings:")),
+        MENU_TASK_MANAGER => shell::open(w!("taskmgr.exe")),
+        MENU_SLEEP => shell::sleep(),
+        MENU_RESTART => {
+            if shell::confirm(hwnd, w!("Are you sure you want to restart your computer now?")) {
+                shell::run_hidden(w!("shutdown.exe"), w!("/r /t 0"));
+            }
+        }
+        MENU_SHUT_DOWN => {
+            if shell::confirm(hwnd, w!("Are you sure you want to shut down your computer now?")) {
+                shell::run_hidden(w!("shutdown.exe"), w!("/s /t 0"));
+            }
+        }
+        MENU_LOCK => shell::lock(),
+        MENU_LOG_OUT => {
+            if shell::confirm(hwnd, w!("Are you sure you want to log out now?")) {
+                shell::log_out();
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The front app's menu: hide or quit it.
+fn app_menu(hwnd: HWND) {
+    let Some((name, windows)) = with_dock(|d| {
+        let index = d.front?;
+        Some((d.apps[index].name.clone(), d.app_windows(index)))
+    })
+    .flatten() else {
+        return;
+    };
+    let menu = unsafe {
+        let Ok(menu) = CreatePopupMenu() else { return };
+        let hide = HSTRING::from(format!("Hide {name}"));
+        let quit = HSTRING::from(format!("Quit {name}"));
+        let _ = AppendMenuW(menu, MF_STRING, MENU_HIDE_APP, &hide);
+        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+        let _ = AppendMenuW(menu, MF_STRING, MENU_QUIT_APP, &quit);
+        menu
+    };
+    match menubar_menu(hwnd, menubar::Item::App, menu) {
+        MENU_HIDE_APP => {
+            for window in windows {
+                running::minimize(window);
+            }
+        }
+        MENU_QUIT_APP => {
+            for window in windows {
+                unsafe {
+                    let _ = PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0));
+                }
+            }
+        }
+        _ => {}
     }
 }
 

@@ -20,7 +20,19 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetWindowPos, ShowWindow, SystemParametersInfoW,
     WINEVENT_OUTOFCONTEXT, WM_SETTINGCHANGE,
 };
-use windows::core::{BOOL, w};
+use windows::Win32::System::Power::SetSuspendState;
+use windows::Win32::System::Shutdown::{
+    EWX_LOGOFF, ExitWindowsEx, LockWorkStation, SHTDN_REASON_FLAG_PLANNED,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_LWIN,
+};
+use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::WindowsAndMessaging::{
+    IDYES, MB_DEFBUTTON2, MB_ICONQUESTION, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO, MessageBoxW,
+    SW_SHOWNORMAL,
+};
+use windows::core::{BOOL, PCWSTR, w};
 
 thread_local! {
     static TRAY: Cell<Option<HWND>> = const { Cell::new(None) };
@@ -192,23 +204,24 @@ pub fn set_work_area(work: RECT) {
             LPARAM(0),
         );
     }
-    refit_maximized(before.bottom, work.bottom);
+    refit_maximized(&before, &work);
 }
 
 /// Windows doesn't move maximized windows when the work area changes (Explorer does that for
-/// its own taskbar), so stretch or shrink the ones on the primary screen to the new bottom.
-fn refit_maximized(old_bottom: i32, new_bottom: i32) {
-    if old_bottom == new_bottom {
+/// its own taskbar), so stretch or shrink the ones on the primary screen to the new top and
+/// bottom.
+fn refit_maximized(old: &RECT, new: &RECT) {
+    if old.top == new.top && old.bottom == new.bottom {
         return;
     }
-    let mut change = (old_bottom, new_bottom);
+    let mut change = (*old, *new);
     unsafe {
         let _ = EnumWindows(Some(refit_one), LPARAM((&raw mut change) as isize));
     }
 }
 
 unsafe extern "system" fn refit_one(hwnd: HWND, change: LPARAM) -> BOOL {
-    let (old_bottom, new_bottom) = unsafe { *(change.0 as *const (i32, i32)) };
+    let (old, new) = unsafe { *(change.0 as *const (RECT, RECT)) };
     unsafe {
         let primary = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
         if !IsWindowVisible(hwnd).as_bool()
@@ -222,19 +235,82 @@ unsafe extern "system" fn refit_one(hwnd: HWND, change: LPARAM) -> BOOL {
             return true.into();
         }
         // A maximized window hangs a few pixels of invisible frame past the work area.
-        let overhang = rect.bottom - old_bottom;
-        if !(0..=32).contains(&overhang) {
+        let overhang_bottom = rect.bottom - old.bottom;
+        let overhang_top = old.top - rect.top;
+        if !(0..=32).contains(&overhang_bottom) || !(0..=32).contains(&overhang_top) {
             return true.into();
         }
+        let top = new.top - overhang_top;
         let _ = SetWindowPos(
             hwnd,
             None,
             rect.left,
-            rect.top,
+            top,
             rect.right - rect.left,
-            new_bottom + overhang - rect.top,
+            new.bottom + overhang_bottom - top,
             SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
         );
     }
     true.into()
+}
+
+/// Presses Windows+`key`, as if typed: Windows+A opens Quick Settings, Windows+N the
+/// notifications and calendar.
+pub fn press_win_key(key: u8) {
+    let input = |vk: VIRTUAL_KEY, up: bool| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: vk,
+                dwFlags: if up { KEYEVENTF_KEYUP } else { Default::default() },
+                ..Default::default()
+            },
+        },
+    };
+    let key = VIRTUAL_KEY(key as u16);
+    let inputs = [
+        input(VK_LWIN, false),
+        input(key, false),
+        input(key, true),
+        input(VK_LWIN, true),
+    ];
+    unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
+}
+
+/// Opens a file, program or link the way double-clicking it would.
+pub fn open(target: PCWSTR) {
+    unsafe { ShellExecuteW(None, w!("open"), target, None, None, SW_SHOWNORMAL) };
+}
+
+/// Runs a program without a window, such as shutdown.exe.
+pub fn run_hidden(program: PCWSTR, arguments: PCWSTR) {
+    unsafe { ShellExecuteW(None, w!("open"), program, arguments, None, SW_HIDE) };
+}
+
+/// Asks a yes-or-no question, defaulting to no.
+pub fn confirm(owner: HWND, question: PCWSTR) -> bool {
+    unsafe {
+        MessageBoxW(
+            Some(owner),
+            question,
+            w!("Limani"),
+            MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_TOPMOST | MB_SETFOREGROUND,
+        ) == IDYES
+    }
+}
+
+pub fn sleep() {
+    unsafe { SetSuspendState(0, 0, 0) };
+}
+
+pub fn lock() {
+    unsafe {
+        let _ = LockWorkStation();
+    }
+}
+
+pub fn log_out() {
+    unsafe {
+        let _ = ExitWindowsEx(EWX_LOGOFF, SHTDN_REASON_FLAG_PLANNED);
+    }
 }

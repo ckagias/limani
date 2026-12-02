@@ -1,0 +1,495 @@
+//! The bar along the top of the screen, as on macOS: a system menu and the name of the app in
+//! front on the left; status icons and the clock on the right.
+
+use tiny_skia::{Color, FillRule, LineCap, Paint, PathBuilder, Pixmap, PixmapPaint, Rect, Stroke,
+    Transform};
+use windows::Win32::Foundation::{HWND, POINT, RECT, SYSTEMTIME};
+use windows::Win32::Globalization::{
+    GetDateFormatEx, GetTimeFormatEx, TIME_NOSECONDS,
+};
+use windows::Win32::System::SystemInformation::GetLocalTime;
+use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNOACTIVATE, ShowWindow};
+use windows::core::{PCWSTR, w};
+
+use crate::render::rounded_rect;
+use crate::status::{Battery, Network, Status, Volume};
+use crate::surface::Surface;
+use crate::text;
+
+/// Bar height at 100% display scaling.
+const HEIGHT: f32 = 28.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Item {
+    /// The system menu, under the mark at the far left.
+    System,
+    /// The name of the app in front.
+    App,
+    /// Network, volume and battery.
+    Status,
+    Clock,
+}
+
+pub struct MenuBar {
+    pub hwnd: HWND,
+    scale: f32,
+    monitor: RECT,
+    canvas: Option<(Pixmap, Surface)>,
+    /// The front app's name, in bold after the system menu.
+    app_name: String,
+    status: Option<Status>,
+    clock: String,
+    /// Each item's left and right edge, as last drawn.
+    items: Vec<(Item, f32, f32)>,
+    /// The item whose menu is open, drawn highlighted.
+    open: Option<Item>,
+    /// The item under the pointer, drawn lightly highlighted.
+    hovered: Option<Item>,
+    hidden: bool,
+}
+
+impl MenuBar {
+    pub fn new(hwnd: HWND, scale: f32) -> Self {
+        Self {
+            hwnd,
+            scale,
+            monitor: RECT::default(),
+            canvas: None,
+            app_name: String::new(),
+            status: None,
+            clock: clock_text(),
+            items: Vec::new(),
+            open: None,
+            hovered: None,
+            hidden: false,
+        }
+    }
+
+    /// Bar height in pixels: what it takes from the top of the screen.
+    pub fn height(&self) -> i32 {
+        (HEIGHT * self.scale).round() as i32
+    }
+
+    /// Lays the bar along the top of `monitor`.
+    pub fn place(&mut self, monitor: &RECT) {
+        if *monitor != self.monitor {
+            self.monitor = *monitor;
+            self.draw();
+        }
+    }
+
+    /// Hides the bar while a full-screen app is in front.
+    pub fn set_hidden(&mut self, hidden: bool) {
+        self.hidden = hidden;
+        unsafe {
+            let _ = ShowWindow(self.hwnd, if hidden { SW_HIDE } else { SW_SHOWNOACTIVATE });
+        }
+        if !hidden {
+            self.draw();
+        }
+    }
+
+    pub fn set_app_name(&mut self, name: &str) {
+        if name != self.app_name {
+            self.app_name = name.to_owned();
+            self.draw();
+        }
+    }
+
+    pub fn set_status(&mut self, status: Status) {
+        if self.status != Some(status) {
+            self.status = Some(status);
+            self.draw();
+        }
+    }
+
+    /// Reads the clock again; redraws only when the text changed.
+    pub fn tick_clock(&mut self) {
+        let clock = clock_text();
+        if clock != self.clock {
+            self.clock = clock;
+            self.draw();
+        }
+    }
+
+    pub fn set_open(&mut self, item: Option<Item>) {
+        self.open = item;
+        self.draw();
+    }
+
+    /// Highlights `item` as the one under the pointer. Returns whether that changed.
+    pub fn set_hovered(&mut self, item: Option<Item>) -> bool {
+        if item == self.hovered {
+            return false;
+        }
+        self.hovered = item;
+        self.draw();
+        true
+    }
+
+    pub fn hovered(&self) -> Option<Item> {
+        self.hovered
+    }
+
+    pub fn hit(&self, x: i32) -> Option<Item> {
+        let x = x as f32;
+        self.items
+            .iter()
+            .find(|(_, left, right)| x >= *left && x < *right)
+            .map(|(item, _, _)| *item)
+    }
+
+    /// The bottom-left corner of `item` on screen, where its menu opens.
+    pub fn menu_point(&self, item: Item) -> POINT {
+        let left = self
+            .items
+            .iter()
+            .find(|(i, _, _)| *i == item)
+            .map_or(0.0, |(_, left, _)| *left);
+        POINT {
+            x: self.monitor.left + left.round() as i32,
+            y: self.monitor.top + self.height(),
+        }
+    }
+
+    pub fn draw(&mut self) {
+        let width = (self.monitor.right - self.monitor.left).max(0) as u32;
+        let height = self.height() as u32;
+        if width == 0 || height == 0 || self.hidden {
+            return;
+        }
+        let resized = self
+            .canvas
+            .as_ref()
+            .is_none_or(|(pixmap, _)| pixmap.width() != width || pixmap.height() != height);
+        if resized {
+            let (Some(pixmap), Some(surface)) =
+                (Pixmap::new(width, height), Surface::new(width, height))
+            else {
+                return;
+            };
+            self.canvas = Some((pixmap, surface));
+        }
+        let Some((mut pixmap, surface)) = self.canvas.take() else {
+            return;
+        };
+        self.paint(&mut pixmap);
+        let position = POINT {
+            x: self.monitor.left,
+            y: self.monitor.top,
+        };
+        surface.present(self.hwnd, &pixmap, position);
+        self.canvas = Some((pixmap, surface));
+    }
+
+    fn paint(&mut self, canvas: &mut Pixmap) {
+        let s = self.scale;
+        let (width, height) = (canvas.width() as f32, canvas.height() as f32);
+        canvas.fill(Color::TRANSPARENT);
+        let mut paint = Paint {
+            anti_alias: true,
+            ..Paint::default()
+        };
+        paint.set_color(Color::from_rgba8(22, 22, 26, 200));
+        if let Some(bar) = Rect::from_xywh(0.0, 0.0, width, height) {
+            canvas.fill_rect(bar, &paint, Transform::identity(), None);
+        }
+
+        self.items.clear();
+        let pad = 10.0 * s;
+        let edge = 8.0 * s;
+
+        // Left: the system mark, then the app name.
+        let mark = 14.0 * s;
+        let mut x = edge;
+        self.add_item(canvas, Item::System, x, x + mark + 2.0 * pad);
+        draw_mark(canvas, x + pad, (height - mark) / 2.0, mark);
+        x += mark + 2.0 * pad;
+        if let Some((text, used)) = self.text(&self.app_name.clone(), true) {
+            self.add_item(canvas, Item::App, x, x + used + 2.0 * pad);
+            draw_text(canvas, &text, x + pad, height);
+        }
+
+        // Right: the clock, then the status icons to its left.
+        let mut right = width - edge;
+        if let Some((text, used)) = self.text(&self.clock.clone(), false) {
+            let left = right - used - 2.0 * pad;
+            self.add_item(canvas, Item::Clock, left, right);
+            draw_text(canvas, &text, left + pad, height);
+            right = left;
+        }
+        if let Some(status) = self.status {
+            let gap = 12.0 * s;
+            let icon = 18.0 * s;
+            let battery_text = status
+                .battery
+                .and_then(|b| self.text(&format!("{}%", b.percent), false));
+            let battery_width = battery_text
+                .as_ref()
+                .map_or(0.0, |(_, used)| used + 6.0 * s + 24.0 * s + gap);
+            let volume_width = if status.volume.is_some() { icon + gap } else { 0.0 };
+            let total = battery_width + icon + volume_width + 2.0 * pad - gap;
+            let left = right - total;
+            self.add_item(canvas, Item::Status, left, right);
+            let mid = height / 2.0;
+            let mut x = left + pad;
+            if let (Some(battery), Some((text, used))) = (status.battery, battery_text) {
+                draw_text(canvas, &text, x, height);
+                x += used + 6.0 * s;
+                draw_battery(canvas, x, mid, s, battery);
+                x += 24.0 * s + gap;
+            }
+            draw_network(canvas, x + icon / 2.0, mid, s, status.network);
+            x += icon + gap;
+            if let Some(volume) = status.volume {
+                draw_volume(canvas, x + icon / 2.0, mid, s, volume);
+            }
+        }
+    }
+
+    /// Records `item`'s place and highlights it if its menu is open.
+    fn add_item(&mut self, canvas: &mut Pixmap, item: Item, left: f32, right: f32) {
+        self.items.push((item, left, right));
+        let alpha = if self.open == Some(item) {
+            50
+        } else if self.hovered == Some(item) {
+            28
+        } else {
+            return;
+        };
+        let inset = 3.0 * self.scale;
+        let height = canvas.height() as f32;
+        if let Some(shape) = rounded_rect(
+            left,
+            inset,
+            right - left,
+            height - 2.0 * inset,
+            5.0 * self.scale,
+        ) {
+            let mut paint = Paint {
+                anti_alias: true,
+                ..Paint::default()
+            };
+            paint.set_color(Color::from_rgba8(255, 255, 255, alpha));
+            canvas.fill_path(&shape, &paint, FillRule::Winding, Transform::identity(), None);
+        }
+    }
+
+    fn text(&self, text: &str, bold: bool) -> Option<(Pixmap, f32)> {
+        if text.is_empty() {
+            return None;
+        }
+        let style = text::Style {
+            size: 13.0 * self.scale,
+            bold,
+        };
+        let (pixmap, used) = text::render(text, &style, (400.0 * self.scale) as u32)?;
+        Some((pixmap, used as f32))
+    }
+}
+
+fn draw_text(canvas: &mut Pixmap, text: &Pixmap, x: f32, bar_height: f32) {
+    let y = ((bar_height - text.height() as f32) / 2.0).round() as i32;
+    canvas.draw_pixmap(
+        x.round() as i32,
+        y,
+        text.as_ref(),
+        &PixmapPaint::default(),
+        Transform::identity(),
+        None,
+    );
+}
+
+fn white(alpha: u8) -> Paint<'static> {
+    let mut paint = Paint {
+        anti_alias: true,
+        ..Paint::default()
+    };
+    paint.set_color(Color::from_rgba8(255, 255, 255, alpha));
+    paint
+}
+
+/// Limani's mark: four rounded squares, like windows on a screen.
+fn draw_mark(canvas: &mut Pixmap, x: f32, y: f32, size: f32) {
+    let gap = size * 0.14;
+    let cell = (size - gap) / 2.0;
+    let paint = white(235);
+    for (col, row) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
+        if let Some(square) = rounded_rect(
+            x + col * (cell + gap),
+            y + row * (cell + gap),
+            cell,
+            cell,
+            cell * 0.3,
+        ) {
+            canvas.fill_path(&square, &paint, FillRule::Winding, Transform::identity(), None);
+        }
+    }
+}
+
+/// An arc around `(cx, cy)` from angle `from` to `to`, in degrees counter-clockwise from the
+/// right, with y pointing down on screen.
+fn arc(cx: f32, cy: f32, radius: f32, from: f32, to: f32) -> Option<tiny_skia::Path> {
+    let mut path = PathBuilder::new();
+    let steps = 16;
+    for i in 0..=steps {
+        let angle = (from + (to - from) * i as f32 / steps as f32).to_radians();
+        let (x, y) = (cx + radius * angle.cos(), cy - radius * angle.sin());
+        if i == 0 {
+            path.move_to(x, y);
+        } else {
+            path.line_to(x, y);
+        }
+    }
+    path.finish()
+}
+
+fn stroke(width: f32) -> Stroke {
+    Stroke {
+        width,
+        line_cap: LineCap::Round,
+        ..Stroke::default()
+    }
+}
+
+/// Wi-Fi as a dot and three arcs, lit by signal strength; a small screen for a cable; all
+/// dimmed when offline.
+fn draw_network(canvas: &mut Pixmap, cx: f32, mid: f32, s: f32, network: Network) {
+    let lit = white(235);
+    let dim = white(70);
+    if network == Network::Wired {
+        if let Some(screen) = rounded_rect(cx - 7.0 * s, mid - 6.0 * s, 14.0 * s, 9.5 * s, 1.5 * s)
+        {
+            canvas.stroke_path(&screen, &lit, &stroke(1.5 * s), Transform::identity(), None);
+        }
+        let mut stand = PathBuilder::new();
+        stand.move_to(cx - 3.5 * s, mid + 6.0 * s);
+        stand.line_to(cx + 3.5 * s, mid + 6.0 * s);
+        if let Some(stand) = stand.finish() {
+            canvas.stroke_path(&stand, &lit, &stroke(1.5 * s), Transform::identity(), None);
+        }
+        return;
+    }
+    let bars = match network {
+        Network::WiFi(q) if q >= 67 => 3,
+        Network::WiFi(q) if q >= 34 => 2,
+        Network::WiFi(_) => 1,
+        _ => 0,
+    };
+    let base = mid + 6.0 * s;
+    let dot_paint = if bars > 0 { &lit } else { &dim };
+    if let Some(dot) = PathBuilder::from_circle(cx, base - 1.0 * s, 1.6 * s) {
+        canvas.fill_path(&dot, dot_paint, FillRule::Winding, Transform::identity(), None);
+    }
+    for (i, radius) in [5.0, 8.5, 12.0].into_iter().enumerate() {
+        let paint = if i < bars { &lit } else { &dim };
+        if let Some(path) = arc(cx, base - 1.0 * s, radius * s, 45.0, 135.0) {
+            canvas.stroke_path(&path, paint, &stroke(1.8 * s), Transform::identity(), None);
+        }
+    }
+}
+
+/// A speaker with up to two sound waves, or a cross when muted.
+fn draw_volume(canvas: &mut Pixmap, cx: f32, mid: f32, s: f32, volume: Volume) {
+    let lit = white(235);
+    let left = cx - 7.0 * s;
+    let mut body = PathBuilder::new();
+    body.move_to(left, mid - 2.5 * s);
+    body.line_to(left + 3.5 * s, mid - 2.5 * s);
+    body.line_to(left + 7.5 * s, mid - 6.0 * s);
+    body.line_to(left + 7.5 * s, mid + 6.0 * s);
+    body.line_to(left + 3.5 * s, mid + 2.5 * s);
+    body.line_to(left, mid + 2.5 * s);
+    body.close();
+    if let Some(body) = body.finish() {
+        canvas.fill_path(&body, &lit, FillRule::Winding, Transform::identity(), None);
+    }
+    let wave_x = left + 7.5 * s;
+    if volume.muted || volume.level <= 0.001 {
+        let (x, r) = (wave_x + 5.0 * s, 2.5 * s);
+        let mut cross = PathBuilder::new();
+        cross.move_to(x - r, mid - r);
+        cross.line_to(x + r, mid + r);
+        cross.move_to(x + r, mid - r);
+        cross.line_to(x - r, mid + r);
+        if let Some(cross) = cross.finish() {
+            canvas.stroke_path(&cross, &lit, &stroke(1.5 * s), Transform::identity(), None);
+        }
+        return;
+    }
+    let waves = if volume.level > 0.5 { 2 } else { 1 };
+    for radius in [3.5, 7.0].into_iter().take(waves) {
+        if let Some(path) = arc(wave_x, mid, radius * s, -50.0, 50.0) {
+            canvas.stroke_path(&path, &lit, &stroke(1.5 * s), Transform::identity(), None);
+        }
+    }
+}
+
+/// A battery outline filled to the charge: green while charging, red when nearly empty.
+fn draw_battery(canvas: &mut Pixmap, x: f32, mid: f32, s: f32, battery: Battery) {
+    let (width, height) = (21.0 * s, 11.0 * s);
+    let top = mid - height / 2.0;
+    if let Some(body) = rounded_rect(x, top, width, height, 3.0 * s) {
+        canvas.stroke_path(&body, &white(150), &stroke(1.2 * s), Transform::identity(), None);
+    }
+    if let Some(nub) = rounded_rect(x + width + 1.0 * s, mid - 2.0 * s, 1.8 * s, 4.0 * s, 0.8 * s)
+    {
+        canvas.fill_path(&nub, &white(150), FillRule::Winding, Transform::identity(), None);
+    }
+    let inset = 2.0 * s;
+    let level = (battery.percent as f32 / 100.0).clamp(0.05, 1.0);
+    let mut paint = white(235);
+    if battery.charging {
+        paint.set_color(Color::from_rgba8(90, 210, 110, 255));
+    } else if battery.percent <= 20 {
+        paint.set_color(Color::from_rgba8(255, 85, 75, 255));
+    }
+    if let Some(fill) = rounded_rect(
+        x + inset,
+        top + inset,
+        (width - 2.0 * inset) * level,
+        height - 2.0 * inset,
+        1.5 * s,
+    ) {
+        canvas.fill_path(&fill, &paint, FillRule::Winding, Transform::identity(), None);
+    }
+}
+
+/// The date and time in the user's own format, like "Wed 2 Dec  18:49".
+fn clock_text() -> String {
+    let now = unsafe { GetLocalTime() };
+    let date = format_with(|buffer| unsafe {
+        GetDateFormatEx(
+            PCWSTR::null(),
+            Default::default(),
+            Some(&now),
+            w!("ddd d MMM"),
+            buffer,
+            PCWSTR::null(),
+        )
+    });
+    let time = format_with(|buffer| unsafe {
+        GetTimeFormatEx(
+            PCWSTR::null(),
+            TIME_NOSECONDS,
+            Some(&now),
+            PCWSTR::null(),
+            buffer,
+        )
+    });
+    format!("{date}   {time}")
+}
+
+fn format_with(format: impl FnOnce(Option<&mut [u16]>) -> i32) -> String {
+    let mut buffer = [0u16; 64];
+    let written = format(Some(&mut buffer));
+    let len = (written.max(1) - 1) as usize;
+    String::from_utf16_lossy(&buffer[..len.min(buffer.len())])
+}
+
+/// Milliseconds until the clock next changes: the start of the next minute.
+pub fn ms_to_next_minute() -> u32 {
+    let now: SYSTEMTIME = unsafe { GetLocalTime() };
+    let into_minute = now.wSecond as u32 * 1000 + now.wMilliseconds as u32;
+    60_000 - into_minute.min(59_999)
+}
