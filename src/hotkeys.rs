@@ -11,11 +11,11 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
-    VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_S, VK_SHIFT,
+    VIRTUAL_KEY, VK_CONTROL, VK_ESCAPE, VK_LWIN, VK_MENU, VK_RWIN, VK_S, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, HHOOK, KBDLLHOOKSTRUCT, PostMessageW, SetWindowsHookExW, WH_KEYBOARD_LL,
-    WM_KEYDOWN, WM_SYSKEYDOWN,
+    CallNextHookEx, GetForegroundWindow, HHOOK, KBDLLHOOKSTRUCT, PostMessageW, SetWindowsHookExW,
+    WH_KEYBOARD_LL, WM_KEYDOWN, WM_SYSKEYDOWN,
 };
 
 /// A key no keyboard has. Pressed while Win is down, it makes Windows treat Win as part of a
@@ -86,8 +86,8 @@ fn held(key: VIRTUAL_KEY) -> bool {
 }
 
 /// Taps the mask key, so Windows treats the held Win key as used; with `release`, then lets
-/// go of the Windows key `release` names.
-fn mask_win_then(release: Option<u32>) {
+/// go of the Windows key `release` names, and with `escape`, taps Esc after that.
+fn mask_win_then(release: Option<u32>, escape: bool) {
     let key = |flags| INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
@@ -105,11 +105,18 @@ fn mask_win_then(release: Option<u32>) {
         up.Anonymous.ki.wVk = VIRTUAL_KEY(win as u16);
         inputs.push(up);
     }
+    if escape {
+        for flags in [Default::default(), KEYEVENTF_KEYUP] {
+            let mut esc = key(flags);
+            esc.Anonymous.ki.wVk = VK_ESCAPE;
+            inputs.push(esc);
+        }
+    }
     unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
 }
 
 fn mask_win() {
-    mask_win_then(None);
+    mask_win_then(None, false);
 }
 
 fn post(message: fn(&Target) -> u32, wparam: usize, lparam: isize) {
@@ -153,8 +160,11 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
         // mask key instead, so Windows sees a finished shortcut, then open Spotlight.
         let tap = !WIN_USED.get() && WIN_ALONE.get();
         if SPOTLIGHT_PENDING.replace(false) || tap {
-            mask_win_then(Some(vk));
-            post(|t| t.spotlight, 0, 0);
+            // Start or Search (opened with Ctrl+Esc, say) would stay above Spotlight and keep
+            // the keyboard: Esc closes it first, and Spotlight waits for it to go.
+            let flyout = crate::running::is_start_or_search(unsafe { GetForegroundWindow() });
+            mask_win_then(Some(vk), flyout);
+            post(|t| t.spotlight, flyout as usize, 0);
             return LRESULT(1);
         }
         return next();

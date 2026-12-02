@@ -138,6 +138,10 @@ const FOCUS_MS: u32 = 30;
 /// dock moves to that screen, as on macOS. The wait keeps passing the edge from moving it.
 const FOLLOW_TIMER: usize = 26;
 const FOLLOW_MS: u32 = 250;
+/// Spotlight waits this long after Esc closes Start or Search, which would otherwise stay
+/// above it and keep the keyboard.
+const SPOTLIGHT_TIMER: usize = 27;
+const SPOTLIGHT_MS: u32 = 150;
 
 struct Dock {
     hwnd: HWND,
@@ -2760,7 +2764,20 @@ unsafe extern "system" fn menubar_proc(
             dock_shortcut(wparam.0, lparam.0 != 0);
             LRESULT(0)
         }
+        WM_SPOTLIGHT if wparam.0 != 0 => {
+            unsafe { SetTimer(Some(hwnd), SPOTLIGHT_TIMER, SPOTLIGHT_MS, None) };
+            LRESULT(0)
+        }
         WM_SPOTLIGHT => {
+            spotlight::toggle(spotlight::Host {
+                settings: open_settings,
+            });
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == SPOTLIGHT_TIMER => {
+            unsafe {
+                let _ = KillTimer(Some(hwnd), SPOTLIGHT_TIMER);
+            }
             spotlight::toggle(spotlight::Host {
                 settings: open_settings,
             });

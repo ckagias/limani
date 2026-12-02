@@ -148,7 +148,7 @@ fn show(host: Host) {
     }
     let front = unsafe { GetForegroundWindow() };
     let Some(hwnd) = with(|s| {
-        s.previous = (!front.is_invalid() && front != s.hwnd).then_some(front);
+        s.previous = usable_previous(front, s.hwnd);
         s.visible = true;
         s.caret_on = true;
         // The last search stays, marked so typing replaces it, as on macOS.
@@ -181,6 +181,13 @@ fn show(host: Host) {
         with(|s| s.focus_tries = FOCUS_TRIES);
         unsafe { SetTimer(Some(hwnd), FOCUS_TIMER, 40, None) };
     }
+}
+
+/// The window to give the front back to: not Spotlight, nor Start or Search, which close as
+/// Spotlight opens.
+fn usable_previous(front: HWND, own: HWND) -> Option<HWND> {
+    (!front.is_invalid() && front != own && !crate::running::is_start_or_search(front))
+        .then_some(front)
 }
 
 fn hide() {
@@ -890,6 +897,14 @@ unsafe extern "system" fn spotlight_proc(
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == FOCUS_TIMER => {
+            // If Start or Search was in front, the window it gives the front back to is the
+            // one to return to.
+            let front = unsafe { GetForegroundWindow() };
+            with(|s| {
+                if s.previous.is_none() {
+                    s.previous = usable_previous(front, hwnd);
+                }
+            });
             crate::running::activate(hwnd);
             let got = unsafe { GetForegroundWindow() } == hwnd;
             let tries = with(|s| {

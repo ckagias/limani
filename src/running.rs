@@ -208,6 +208,24 @@ pub fn is_own(hwnd: HWND) -> bool {
     process == std::process::id()
 }
 
+/// Whether `hwnd` is the Start menu or Windows Search. They sit above every other window,
+/// topmost ones too, and won't give up the front to another app.
+pub fn is_start_or_search(hwnd: HWND) -> bool {
+    if hwnd.is_invalid() {
+        return false;
+    }
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    exe_path(pid)
+        .and_then(|p| file_name(&p))
+        .is_some_and(|name| {
+            matches!(
+                name.as_str(),
+                "startmenuexperiencehost.exe" | "searchhost.exe" | "searchapp.exe" | "searchui.exe"
+            )
+        })
+}
+
 fn class_name(hwnd: HWND) -> String {
     let mut buffer = [0u16; 64];
     let len = unsafe { GetClassNameW(hwnd, &mut buffer) };
