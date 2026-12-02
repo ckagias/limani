@@ -1,0 +1,438 @@
+//! The apps the dock shows: the taskbar's own pinned list, in its order, followed by running
+//! apps that aren't pinned. Windows belong to an app the way the taskbar groups them: by
+//! app ID when the window or shortcut declares one, otherwise by executable.
+
+use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
+use windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc;
+use windows::Win32::System::Com::{
+    CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree, IPersistFile, STGM_READ,
+};
+use windows::Win32::System::Registry::{
+    HKEY, HKEY_CURRENT_USER, KEY_NOTIFY, REG_NOTIFY_CHANGE_LAST_SET, RRF_RT_REG_BINARY,
+    RegCloseKey, RegGetValueW, RegNotifyChangeKeyValue, RegOpenKeyExW,
+};
+use windows::Win32::System::Threading::CreateEventW;
+use windows::Win32::UI::Shell::Common::ITEMIDLIST;
+use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
+use windows::Win32::UI::Shell::{
+    IShellItem, IShellLinkW, SEE_MASK_FLAG_NO_UI, SEE_MASK_IDLIST, SHCreateItemFromIDList,
+    SHCreateItemFromParsingName, SHELLEXECUTEINFOW, SIGDN, SIGDN_FILESYSPATH, SIGDN_NORMALDISPLAY,
+    SIGDN_PARENTRELATIVEPARSING, ShellExecuteExW, ShellLink,
+};
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows::core::{HSTRING, Interface, PCWSTR, w};
+
+use crate::running::{Window, file_name};
+
+pub const TASKBAND_KEY: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Taskband");
+
+#[derive(Clone)]
+pub struct App {
+    pub name: String,
+    /// Lower-case app ID, when the shortcut or window declares one.
+    pub aumid: Option<String>,
+    /// Lower-case full path of the executable.
+    pub exe: Option<String>,
+    /// Lower-case executable file names whose windows belong to this app.
+    pub exe_names: Vec<String>,
+    pub target: Target,
+}
+
+/// What clicking the app starts, and where its icon comes from.
+#[derive(Clone)]
+pub enum Target {
+    /// A taskbar pin: a shell item, usually a shortcut or a Store app.
+    Pin(Vec<u8>),
+    /// A path or `shell:AppsFolder\<app id>` name.
+    Parsing(String),
+}
+
+impl App {
+    /// Identifies the app across refreshes, so icons are loaded only once.
+    pub fn key(&self) -> String {
+        self.aumid
+            .clone()
+            .or_else(|| self.exe.clone())
+            .unwrap_or_else(|| self.name.to_lowercase())
+    }
+
+    pub fn owns(&self, window: &Window) -> bool {
+        if let (Some(mine), Some(theirs)) = (&self.aumid, &window.aumid) {
+            return mine == theirs;
+        }
+        if self.exe.is_some() && self.exe == window.exe {
+            return true;
+        }
+        window
+            .exe_name
+            .as_ref()
+            .is_some_and(|name| self.exe_names.contains(name))
+    }
+
+    pub fn shell_item(&self) -> Option<IShellItem> {
+        unsafe {
+            match &self.target {
+                Target::Pin(id_list) => {
+                    SHCreateItemFromIDList(id_list.as_ptr().cast::<ITEMIDLIST>()).ok()
+                }
+                Target::Parsing(name) => {
+                    SHCreateItemFromParsingName(&HSTRING::from(name), None).ok()
+                }
+            }
+        }
+    }
+
+    pub fn launch(&self) {
+        let mut info = SHELLEXECUTEINFOW {
+            cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+            fMask: SEE_MASK_FLAG_NO_UI,
+            nShow: SW_SHOWNORMAL.0,
+            ..Default::default()
+        };
+        let parsing;
+        match &self.target {
+            Target::Pin(id_list) => {
+                info.fMask |= SEE_MASK_IDLIST;
+                info.lpIDList = id_list.as_ptr() as *mut _;
+            }
+            Target::Parsing(name) => {
+                parsing = HSTRING::from(name);
+                info.lpFile = PCWSTR(parsing.as_ptr());
+            }
+        }
+        unsafe {
+            let _ = ShellExecuteExW(&mut info);
+        }
+    }
+
+    /// An app for running windows that match no pin, named and launched like the taskbar
+    /// would: through its app ID if Windows knows it, otherwise through its executable.
+    pub fn unpinned(window: &Window) -> App {
+        let by_id = window.aumid.as_ref().and_then(|id| {
+            let name = format!(r"shell:AppsFolder\{id}");
+            let item: IShellItem =
+                unsafe { SHCreateItemFromParsingName(&HSTRING::from(&name), None).ok()? };
+            Some((
+                Target::Parsing(name),
+                display_name(&item, SIGDN_NORMALDISPLAY),
+            ))
+        });
+        let (target, name) = by_id.unwrap_or_else(|| {
+            (
+                Target::Parsing(window.exe.clone().unwrap_or_default()),
+                window.exe_name.clone(),
+            )
+        });
+        App {
+            name: name.unwrap_or_default(),
+            aumid: window.aumid.clone(),
+            exe: window.exe.clone(),
+            exe_names: window.exe_name.iter().cloned().collect(),
+            target,
+        }
+    }
+}
+
+/// The taskbar's pinned apps, in taskbar order.
+pub fn pinned() -> Vec<App> {
+    pin_id_lists(&read_favorites())
+        .into_iter()
+        .filter_map(pinned_app)
+        .collect()
+}
+
+/// Pins followed by every running app that isn't pinned, in the order of `unpinned_order`
+/// (keys of apps seen running before, oldest first). New ones are appended to that order.
+pub fn arrange(pins: &[App], windows: &[Window], unpinned_order: &mut Vec<String>) -> Vec<App> {
+    let mut extra: Vec<App> = Vec::new();
+    for window in windows {
+        if pins.iter().any(|pin| pin.owns(window)) || extra.iter().any(|app| app.owns(window)) {
+            continue;
+        }
+        extra.push(App::unpinned(window));
+    }
+    unpinned_order.retain(|key| extra.iter().any(|app| &app.key() == key));
+    for app in &extra {
+        if !unpinned_order.contains(&app.key()) {
+            unpinned_order.push(app.key());
+        }
+    }
+    extra.sort_by_key(|app| unpinned_order.iter().position(|key| *key == app.key()));
+
+    let mut apps = pins.to_vec();
+    apps.extend(extra);
+    apps
+}
+
+/// Signals an event whenever the taskbar's pin list changes, so pinning or unpinning an app
+/// anywhere (Start, a jump list, File Explorer) shows up in the dock straight away.
+pub struct PinWatch {
+    key: HKEY,
+    pub event: HANDLE,
+}
+
+impl PinWatch {
+    pub fn new() -> Option<Self> {
+        unsafe {
+            let mut key = HKEY::default();
+            RegOpenKeyExW(HKEY_CURRENT_USER, TASKBAND_KEY, None, KEY_NOTIFY, &mut key)
+                .ok()
+                .ok()?;
+            let event = CreateEventW(None, false, false, None).ok()?;
+            let watch = Self { key, event };
+            watch.arm();
+            Some(watch)
+        }
+    }
+
+    /// Asks for the next change. Each notification fires once, so this runs after every one.
+    pub fn arm(&self) {
+        unsafe {
+            let _ = RegNotifyChangeKeyValue(
+                self.key,
+                false,
+                REG_NOTIFY_CHANGE_LAST_SET,
+                Some(self.event),
+                true,
+            );
+        }
+    }
+}
+
+impl Drop for PinWatch {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = RegCloseKey(self.key);
+            let _ = CloseHandle(self.event);
+        }
+    }
+}
+
+fn read_favorites() -> Vec<u8> {
+    unsafe {
+        let mut size = 0u32;
+        let found = RegGetValueW(
+            HKEY_CURRENT_USER,
+            TASKBAND_KEY,
+            w!("Favorites"),
+            RRF_RT_REG_BINARY,
+            None,
+            None,
+            Some(&mut size),
+        );
+        if found.is_err() || size == 0 {
+            return Vec::new();
+        }
+        let mut data = vec![0u8; size as usize];
+        let read = RegGetValueW(
+            HKEY_CURRENT_USER,
+            TASKBAND_KEY,
+            w!("Favorites"),
+            RRF_RT_REG_BINARY,
+            None,
+            Some(data.as_mut_ptr().cast()),
+            Some(&mut size),
+        );
+        if read.is_err() {
+            return Vec::new();
+        }
+        data.truncate(size as usize);
+        data
+    }
+}
+
+/// The pin list is a run of entries: a type byte, a 4-byte length, then that many bytes
+/// holding a shell item ID list. Anything that doesn't parse ends the list.
+fn pin_id_lists(data: &[u8]) -> Vec<Vec<u8>> {
+    let mut lists = Vec::new();
+    let mut pos = 0;
+    while let Some(header) = data.get(pos..pos + 5) {
+        let len = u32::from_le_bytes([header[1], header[2], header[3], header[4]]) as usize;
+        let start = pos + 5;
+        let Some(entry) = data.get(start..start + len) else {
+            break;
+        };
+        let Some(id_list_len) = id_list_len(entry) else {
+            break;
+        };
+        lists.push(entry[..id_list_len].to_vec());
+        pos = start + len;
+    }
+    lists
+}
+
+/// Length of the ID list at the start of `bytes`, including its 2-byte terminator.
+fn id_list_len(bytes: &[u8]) -> Option<usize> {
+    let mut pos = 0;
+    loop {
+        let size = u16::from_le_bytes([*bytes.get(pos)?, *bytes.get(pos + 1)?]) as usize;
+        if size == 0 {
+            return Some(pos + 2);
+        }
+        if size < 2 {
+            return None;
+        }
+        pos += size;
+    }
+}
+
+fn pinned_app(id_list: Vec<u8>) -> Option<App> {
+    let item: IShellItem =
+        unsafe { SHCreateItemFromIDList(id_list.as_ptr().cast::<ITEMIDLIST>()).ok()? };
+    let name = display_name(&item, SIGDN_NORMALDISPLAY).unwrap_or_default();
+    let mut app = App {
+        name,
+        aumid: None,
+        exe: None,
+        exe_names: Vec::new(),
+        target: Target::Pin(id_list),
+    };
+    match display_name(&item, SIGDN_FILESYSPATH) {
+        Some(path) if path.to_lowercase().ends_with(".lnk") => read_shortcut(&path, &mut app),
+        Some(path) => {
+            app.exe = Some(path.to_lowercase());
+            app.exe_names.extend(file_name(&path));
+        }
+        // Store apps and other items that aren't files: their name in the Apps folder is
+        // their app ID.
+        None => {
+            app.aumid = display_name(&item, SIGDN_PARENTRELATIVEPARSING).map(|id| id.to_lowercase())
+        }
+    }
+    Some(app)
+}
+
+/// Reads the app ID, target and launch arguments of a pinned shortcut. Apps that launch
+/// through an updater, like Discord's `Update.exe --processStart Discord.exe`, name the real
+/// app in the arguments. Shortcuts with no file target point at shell folders, which open in
+/// File Explorer.
+fn read_shortcut(path: &str, app: &mut App) {
+    let Ok(link) =
+        (unsafe { CoCreateInstance::<_, IShellLinkW>(&ShellLink, None, CLSCTX_INPROC_SERVER) })
+    else {
+        return;
+    };
+    let loaded = link
+        .cast::<IPersistFile>()
+        .and_then(|file| unsafe { file.Load(&HSTRING::from(path), STGM_READ) });
+    if loaded.is_err() {
+        return;
+    }
+    if let Ok(store) = link.cast::<IPropertyStore>() {
+        app.aumid = string_property(&store);
+    }
+
+    let mut buffer = [0u16; 1024];
+    unsafe {
+        let _ = link.GetArguments(&mut buffer);
+    }
+    app.exe_names.extend(process_start(&from_wide(&buffer)));
+
+    let mut buffer = [0u16; 1024];
+    unsafe {
+        let _ = link.GetPath(&mut buffer, std::ptr::null_mut(), 0);
+    }
+    let target = from_wide(&buffer);
+    if target.trim().is_empty() {
+        app.exe_names.push("explorer.exe".to_owned());
+    } else {
+        app.exe = Some(target.to_lowercase());
+        app.exe_names.extend(file_name(&target));
+    }
+}
+
+pub fn string_property(store: &IPropertyStore) -> Option<String> {
+    unsafe {
+        let value = store.GetValue(&PKEY_AppUserModel_ID).ok()?;
+        let text = PropVariantToStringAlloc(&value).ok()?;
+        let result = text.to_string().ok();
+        CoTaskMemFree(Some(text.0 as *const _));
+        result
+            .map(|id| id.trim().to_lowercase())
+            .filter(|id| !id.is_empty())
+    }
+}
+
+fn display_name(item: &IShellItem, kind: SIGDN) -> Option<String> {
+    unsafe {
+        let name = item.GetDisplayName(kind).ok()?;
+        let result = name.to_string().ok();
+        CoTaskMemFree(Some(name.0 as *const _));
+        result
+    }
+}
+
+fn from_wide(buffer: &[u16]) -> String {
+    let len = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
+    String::from_utf16_lossy(&buffer[..len])
+}
+
+fn process_start(arguments: &str) -> Option<String> {
+    let mut words = arguments.split_whitespace();
+    words.find(|w| w.eq_ignore_ascii_case("--processStart"))?;
+    file_name(words.next()?.trim_matches('"'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_the_app_an_updater_starts() {
+        assert_eq!(
+            process_start("--processStart Discord.exe").as_deref(),
+            Some("discord.exe")
+        );
+        assert_eq!(
+            process_start(r#"--processStart "Slack.exe" --flag"#).as_deref(),
+            Some("slack.exe")
+        );
+        assert_eq!(process_start("--source-shortcut-location=taskbar"), None);
+    }
+
+    #[test]
+    fn splits_the_pin_list_into_id_lists() {
+        // Two entries, each a type byte, a length, and an ID list of one 4-byte item plus
+        // its terminator, followed by a trailing byte that ends the list.
+        let entry = [0u8, 7, 0, 0, 0, 4, 0, 0xAB, 0xCD, 0, 0, 0xEE];
+        let mut data = entry.to_vec();
+        data.extend_from_slice(&entry);
+        data.push(0xFF);
+        let lists = pin_id_lists(&data);
+        assert_eq!(lists.len(), 2);
+        assert_eq!(lists[0], vec![4, 0, 0xAB, 0xCD, 0, 0]);
+    }
+
+    /// Prints what the dock sees on this machine: `cargo test -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn show_taskbar_apps() {
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(
+                None,
+                windows::Win32::System::Com::COINIT_APARTMENTTHREADED,
+            );
+        }
+        let pins = pinned();
+        for app in &pins {
+            println!(
+                "PIN  {:<22} aumid={:?} exe={:?} names={:?}",
+                app.name, app.aumid, app.exe, app.exe_names
+            );
+        }
+        let windows = crate::running::taskbar_windows();
+        for window in &windows {
+            println!(
+                "WIN  aumid={:?} exe={:?} -> {:?}",
+                window.aumid,
+                window.exe_name,
+                pins.iter().find(|p| p.owns(window)).map(|p| &p.name)
+            );
+        }
+        let mut order = Vec::new();
+        for app in arrange(&pins, &windows, &mut order) {
+            println!("DOCK {}", app.name);
+        }
+    }
+}

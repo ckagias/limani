@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use tiny_skia::{
     Color, FillRule, FilterQuality, Paint, Path, PathBuilder, Pixmap, PixmapPaint, Rect, Stroke,
     Transform,
@@ -193,14 +195,16 @@ pub struct Icon {
     pub large: Option<Pixmap>,
 }
 
-/// Draws the dock moved `drop` pixels down from its resting place. With `edge_strip`, an
-/// invisible strip along the bottom of the screen under the dock catches the pointer, so
-/// pushing the mouse against the screen edge reveals a hidden dock.
+/// Draws the dock moved `drop` pixels down from its resting place, with a dot under each
+/// icon whose app is `running`. With `edge_strip`, an invisible strip along the bottom of the
+/// screen under the dock catches the pointer, so pushing the mouse against the screen edge
+/// reveals a hidden dock.
 pub fn draw(
     canvas: &mut Pixmap,
     layout: &Layout,
     frame: &Frame,
-    icons: &[Icon],
+    icons: &[Rc<Icon>],
+    running: &[bool],
     drop: f32,
     edge_strip: bool,
 ) {
@@ -257,6 +261,18 @@ pub fn draw(
             ..Stroke::default()
         };
         canvas.stroke_path(&shape, &paint, &stroke, Transform::identity(), None);
+    }
+
+    paint.set_color(Color::from_rgba8(255, 255, 255, 210));
+    let dot_radius = pad / 5.0;
+    let dot_y = height - pad * 0.4;
+    for ((&is_running, &left), &size) in running.iter().zip(&frame.lefts).zip(&frame.sizes) {
+        if !is_running {
+            continue;
+        }
+        if let Some(dot) = PathBuilder::from_circle(left + size / 2.0, dot_y, dot_radius) {
+            canvas.fill_path(&dot, &paint, FillRule::Winding, Transform::identity(), None);
+        }
     }
 
     let bottom = height - pad;

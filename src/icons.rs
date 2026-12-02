@@ -1,20 +1,15 @@
-use std::path::Path;
-
 use tiny_skia::{IntSize, Pixmap};
 use windows::Win32::Foundation::SIZE;
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits,
     GetObjectW, HBITMAP, HGDIOBJ, ReleaseDC,
 };
-use windows::Win32::UI::Shell::{
-    IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_ICONONLY,
-};
-use windows::core::HSTRING;
+use windows::Win32::UI::Shell::{IShellItem, IShellItemImageFactory, SIIGBF_ICONONLY};
+use windows::core::Interface;
 
-pub fn load(path: &Path, size: u32) -> Option<Pixmap> {
+pub fn load(item: &IShellItem, size: u32) -> Option<Pixmap> {
     unsafe {
-        let factory: IShellItemImageFactory =
-            SHCreateItemFromParsingName(&HSTRING::from(path.as_os_str()), None).ok()?;
+        let factory: IShellItemImageFactory = item.cast().ok()?;
         let side = size as i32;
         let bitmap = factory
             .GetImage(SIZE { cx: side, cy: side }, SIIGBF_ICONONLY)

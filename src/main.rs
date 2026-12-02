@@ -1,40 +1,44 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod apps;
 mod icons;
-mod pins;
 mod render;
+mod running;
 mod shell;
+mod surface;
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
 use std::time::Instant;
 
-use tiny_skia::Pixmap;
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
-use windows::Win32::Graphics::Gdi::{
-    AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION,
-    CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, HBITMAP,
-    HDC, HGDIOBJ, ReleaseDC, SelectObject,
-};
+use surface::Surface;
+use tiny_skia::{Color, Pixmap};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WAIT_OBJECT_0, WPARAM};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::INFINITE;
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForSystem, SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
-use windows::Win32::UI::Shell::{ABN_FULLSCREENAPP, ABN_STATECHANGE, ShellExecuteW};
+use windows::Win32::UI::Shell::{ABN_FULLSCREENAPP, ABN_STATECHANGE};
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    DispatchMessageW, GetCursorPos, GetMessageW, IDC_ARROW, KillTimer, LoadCursorW, MF_STRING, MSG,
-    PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SW_HIDE, SW_SHOWNOACTIVATE,
-    SW_SHOWNORMAL, SetForegroundWindow, SetTimer, ShowWindow, TPM_BOTTOMALIGN, TPM_RETURNCMD,
-    TrackPopupMenu, TranslateMessage, ULW_ALPHA, USER_TIMER_MINIMUM, UpdateLayeredWindow, WM_APP,
-    WM_DESTROY, WM_DISPLAYCHANGE, WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONUP, WM_SETTINGCHANGE,
-    WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_POPUP,
+    DispatchMessageW, GetCursorPos, HWND_TOPMOST, IDC_ARROW, KillTimer, LoadCursorW, MF_STRING,
+    MSG, MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, PostQuitMessage, QS_ALLINPUT,
+    RegisterClassExW, RegisterWindowMessageW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow,
+    TPM_BOTTOMALIGN, TPM_RETURNCMD, TrackPopupMenu, TranslateMessage, USER_TIMER_MINIMUM, WM_APP,
+    WM_DESTROY, WM_DISPLAYCHANGE, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE, WM_QUIT, WM_RBUTTONUP,
+    WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_POPUP, WindowFromPoint,
 };
-use windows::core::{HSTRING, PCWSTR, w};
+use windows::core::{PCWSTR, w};
 
 const MENU_QUIT: usize = 1;
+/// Set in a mouse message's wParam while Shift is held.
+const MK_SHIFT: usize = 0x0004;
 const ANIMATION_TIMER: usize = 1;
 const STARTUP_HIDE_TIMER: usize = 2;
 const CHECK_TIMER: usize = 3;
@@ -51,15 +55,35 @@ const SETTLE_TIMER: usize = 4;
 const SETTLE_MS: u32 = 600;
 /// With auto-hide on, how long the dock stays up after launch so you can see it started.
 const STARTUP_HIDE_MS: u32 = 1500;
+const APPS_TIMER: usize = 5;
+/// Window and pin changes come in bursts (an app opening can show and hide several windows),
+/// so the dock looks once the burst has passed.
+const APPS_MS: u32 = 150;
 /// Defined in Win32_UI_Controls in the windows crate; declared here to avoid that feature.
 const WM_MOUSELEAVE: u32 = 0x02A3;
 /// The shell's app bar notifications arrive as this message.
 const WM_APPBAR: u32 = WM_APP + 1;
+/// Posted when windows anywhere appear, disappear, or are cloaked or uncloaked.
+const WM_WINDOWS_CHANGED: u32 = WM_APP + 2;
 
 struct Dock {
-    pins: Vec<pins::Pin>,
+    hwnd: HWND,
+    /// The invisible strip along the bottom edge of the screen that reveals a hidden dock.
+    edge: HWND,
+    scale: f32,
+    /// The taskbar's pinned apps, reloaded when the pin list changes.
+    pins: Vec<apps::App>,
+    /// Pins followed by running apps that aren't pinned: what the dock shows.
+    apps: Vec<apps::App>,
+    /// Keys of running, unpinned apps in the order they first appeared.
+    unpinned_order: Vec<String>,
+    /// Taskbar windows, front to back, as of the last look.
+    windows: Vec<running::Window>,
+    icons: Vec<Rc<render::Icon>>,
+    icon_cache: HashMap<String, Rc<render::Icon>>,
+    /// Whether each app has a window open.
+    running: Vec<bool>,
     layout: render::Layout,
-    icons: Vec<render::Icon>,
     canvas: Pixmap,
     surface: Surface,
     position: POINT,
@@ -71,9 +95,13 @@ struct Dock {
     /// How far the dock has slid into view: 1 is fully shown, 0 is out of sight.
     reveal: Animated,
     animating: bool,
+    /// The pointer moved since the last frame was drawn.
+    dirty: bool,
     last_tick: Instant,
     /// Follows the user's "Automatically hide the taskbar" setting.
     autohide: bool,
+    /// A full-screen app is in front, so the dock stays out of the way.
+    fullscreen: bool,
     /// Whether the dock has taken the bottom of the work area for itself.
     reserving: bool,
     /// Times in a row the dock has had to set the work area, and when it last did.
@@ -118,16 +146,26 @@ impl Animated {
     }
 }
 
+/// What a click on an app icon does, worked out while the dock is borrowed and carried out
+/// after, since launching and activating can send messages back to the dock.
+enum Click {
+    Launch(apps::App),
+    Activate(HWND),
+    Minimize(HWND),
+}
+
 impl Dock {
+    /// Nothing is moving and nothing is waiting to be drawn.
     fn settled(&self) -> bool {
-        self.magnify.settled() && self.reveal.settled()
+        self.magnify.settled() && self.reveal.settled() && !self.dirty
     }
 
     fn shown(&self) -> bool {
         self.reveal.value == 1.0
     }
 
-    fn redraw(&mut self, hwnd: HWND) {
+    fn redraw(&mut self) {
+        self.dirty = false;
         self.frame = self.layout.frame(self.cursor, self.magnify.eased());
         let drop = (1.0 - self.reveal.eased()) * self.layout.hidden_drop();
         render::draw(
@@ -135,50 +173,161 @@ impl Dock {
             &self.layout,
             &self.frame,
             &self.icons,
+            &self.running,
             drop,
             self.autohide,
         );
-        self.surface.present(hwnd, &self.canvas, self.position);
+        self.surface.present(self.hwnd, &self.canvas, self.position);
     }
 
-    fn start_animating(&mut self, hwnd: HWND) {
+    fn start_animating(&mut self) {
         if !self.animating && !self.settled() {
             self.animating = true;
             self.last_tick = Instant::now();
-            unsafe { SetTimer(Some(hwnd), ANIMATION_TIMER, USER_TIMER_MINIMUM, None) };
+            unsafe { SetTimer(Some(self.hwnd), ANIMATION_TIMER, USER_TIMER_MINIMUM, None) };
         }
     }
 
-    fn tick(&mut self, hwnd: HWND) {
+    fn tick(&mut self) {
         let now = Instant::now();
         let elapsed = now.duration_since(self.last_tick).as_secs_f32();
         self.last_tick = now;
         self.magnify.step(elapsed);
         self.reveal.step(elapsed);
+        self.redraw();
         if self.settled() {
             self.animating = false;
             unsafe {
-                let _ = KillTimer(Some(hwnd), ANIMATION_TIMER);
+                let _ = KillTimer(Some(self.hwnd), ANIMATION_TIMER);
             }
         }
-        self.redraw(hwnd);
     }
 
-    fn pointer_entered(&mut self, hwnd: HWND, x: i32) {
+    /// Looks at the taskbar's pins and the open windows again, rebuilding the dock if the set
+    /// of apps changed. Returns true when the dock changed size and needs placing again.
+    fn refresh(&mut self, reload_pins: bool) -> bool {
+        if reload_pins {
+            self.pins = apps::pinned();
+        }
+        self.windows = running::taskbar_windows();
+        let apps = apps::arrange(&self.pins, &self.windows, &mut self.unpinned_order);
+        let running: Vec<bool> = apps
+            .iter()
+            .map(|app| self.windows.iter().any(|window| app.owns(window)))
+            .collect();
+
+        let keys: Vec<String> = apps.iter().map(apps::App::key).collect();
+        let same_apps = keys == self.apps.iter().map(apps::App::key).collect::<Vec<_>>();
+        if same_apps && running == self.running {
+            return false;
+        }
+        self.running = running;
+        if same_apps {
+            self.redraw();
+            return false;
+        }
+
+        self.icon_cache.retain(|key, _| keys.contains(key));
+        self.icons = apps
+            .iter()
+            .map(|app| {
+                let (layout, cache) = (&self.layout, &mut self.icon_cache);
+                cache
+                    .entry(app.key())
+                    .or_insert_with(|| Rc::new(load_icon(app, layout)))
+                    .clone()
+            })
+            .collect();
+        let resized = apps.len() != self.apps.len();
+        self.apps = apps;
+        if resized {
+            self.layout = render::Layout::new(self.apps.len(), self.scale);
+            self.canvas = Pixmap::new(self.layout.width(), self.layout.window_height())
+                .expect("dock size is valid");
+            if let Some(surface) = Surface::new(self.canvas.width(), self.canvas.height()) {
+                self.surface = surface;
+            }
+        }
+        self.redraw();
+        resized
+    }
+
+    /// Clicking an icon works like the taskbar: start the app if it isn't running, bring its
+    /// window to the front, minimize it if it's already in front, and with several windows
+    /// step through them. `new_window` (shift- or middle-click) always starts another one.
+    fn click(&self, index: usize, new_window: bool) -> Option<Click> {
+        let app = self.apps.get(index)?;
+        let mut windows: Vec<HWND> = self
+            .windows
+            .iter()
+            .filter(|window| app.owns(window))
+            .map(|window| window.hwnd)
+            .collect();
+        if new_window || windows.is_empty() {
+            return Some(Click::Launch(app.clone()));
+        }
+        if windows.len() == 1 {
+            let only = windows[0];
+            return Some(if running::is_in_front(only) {
+                Click::Minimize(only)
+            } else {
+                Click::Activate(only)
+            });
+        }
+        // A fixed order, so repeated clicks visit every window instead of bouncing between
+        // the two most recent.
+        let most_recent = windows[0];
+        windows.sort_by_key(|hwnd| hwnd.0 as usize);
+        let in_front = windows.iter().position(|&hwnd| running::is_in_front(hwnd));
+        Some(Click::Activate(match in_front {
+            Some(i) => windows[(i + 1) % windows.len()],
+            None => most_recent,
+        }))
+    }
+
+    /// Mice can report movement far more often than the screen refreshes, so a move only
+    /// records where the pointer is; the next animation frame draws it.
+    fn pointer_entered(&mut self, x: i32) {
         self.cursor = x as f32;
         self.magnify.target = 1.0;
         self.reveal.target = 1.0;
-        self.start_animating(hwnd);
-        self.redraw(hwnd);
+        self.dirty = true;
+        self.start_animating();
     }
 
-    fn pointer_left(&mut self, hwnd: HWND) {
-        self.tracking = false;
-        self.magnify.target = 0.0;
-        if self.autohide {
+    /// The pointer reached the bottom edge of the screen away from the dock: show it without
+    /// magnifying anything.
+    fn edge_reached(&mut self) {
+        self.reveal.target = 1.0;
+        self.start_animating();
+    }
+
+    /// The pointer left the dock or the bottom edge. Stay up while it's on the other one.
+    fn pointer_gone(&mut self) {
+        let mut cursor = POINT::default();
+        let under = unsafe {
+            let _ = GetCursorPos(&mut cursor);
+            WindowFromPoint(cursor)
+        };
+        let on_dock = under == self.hwnd;
+        if !on_dock {
+            self.tracking = false;
+            self.magnify.target = 0.0;
+        }
+        if self.autohide && !on_dock && under != self.edge {
             self.reveal.target = 0.0;
         }
-        self.start_animating(hwnd);
+        self.start_animating();
+    }
+}
+
+fn load_icon(app: &apps::App, layout: &render::Layout) -> render::Icon {
+    let item = app.shell_item();
+    render::Icon {
+        small: item
+            .as_ref()
+            .and_then(|item| icons::load(item, layout.icon)),
+        large: item.as_ref().and_then(|item| icons::load(item, layout.big)),
     }
 }
 
@@ -208,83 +357,140 @@ fn main() -> windows::core::Result<()> {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
 
-        let scale = GetDpiForSystem() as f32 / 96.0;
-        let pins = pins::taskbar_pins();
-        let layout = render::Layout::new(pins.len(), scale);
-        let icons: Vec<render::Icon> = pins
-            .iter()
-            .map(|pin| render::Icon {
-                small: icons::load(&pin.path, layout.icon),
-                large: icons::load(&pin.path, layout.big),
-            })
-            .collect();
-        let canvas =
-            Pixmap::new(layout.width(), layout.window_height()).expect("dock size is valid");
-        let frame = layout.rest();
-        let surface = Surface::new(canvas.width(), canvas.height()).expect("drawing surface");
-
         let instance = GetModuleHandleW(None)?;
-        let class = WNDCLASSEXW {
-            cbSize: size_of::<WNDCLASSEXW>() as u32,
-            lpfnWndProc: Some(window_proc),
-            hInstance: instance.into(),
-            hCursor: LoadCursorW(None, IDC_ARROW)?,
-            lpszClassName: w!("LimaniDock"),
-            ..Default::default()
-        };
-        RegisterClassExW(&class);
+        let cursor = LoadCursorW(None, IDC_ARROW)?;
+        for (name, procedure) in [
+            (w!("LimaniDock"), window_proc as WindowProc),
+            (w!("LimaniEdge"), edge_proc as WindowProc),
+        ] {
+            RegisterClassExW(&WNDCLASSEXW {
+                cbSize: size_of::<WNDCLASSEXW>() as u32,
+                lpfnWndProc: Some(procedure),
+                hInstance: instance.into(),
+                hCursor: cursor,
+                lpszClassName: name,
+                ..Default::default()
+            });
+        }
         TASKBAR_CREATED.set(RegisterWindowMessageW(w!("TaskbarCreated")));
 
-        let hwnd = CreateWindowExW(
-            WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
-            w!("LimaniDock"),
-            w!("Limani"),
-            WS_POPUP,
-            0,
-            0,
-            0,
-            0,
-            None,
-            None,
-            Some(instance.into()),
-            None,
-        )?;
+        let style = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE;
+        let create = |class: PCWSTR| {
+            CreateWindowExW(
+                style,
+                class,
+                w!("Limani"),
+                WS_POPUP,
+                0,
+                0,
+                0,
+                0,
+                None,
+                None,
+                Some(instance.into()),
+                None,
+            )
+        };
+        let edge = create(w!("LimaniEdge"))?;
+        let hwnd = create(w!("LimaniDock"))?;
 
+        let scale = GetDpiForSystem() as f32 / 96.0;
+        let layout = render::Layout::new(0, scale);
+        let canvas =
+            Pixmap::new(layout.width(), layout.window_height()).expect("dock size is valid");
+        let surface = Surface::new(canvas.width(), canvas.height()).expect("drawing surface");
         DOCK.with_borrow_mut(|dock| {
             *dock = Some(Dock {
-                pins,
+                hwnd,
+                edge,
+                scale,
+                pins: Vec::new(),
+                apps: Vec::new(),
+                unpinned_order: Vec::new(),
+                windows: Vec::new(),
+                icons: Vec::new(),
+                icon_cache: HashMap::new(),
+                running: Vec::new(),
+                frame: layout.rest(),
                 layout,
-                icons,
                 canvas,
                 surface,
                 position: POINT::default(),
-                frame,
                 cursor: 0.0,
                 tracking: false,
                 magnify: Animated::new(0.0, 0.15, 0.2),
                 reveal: Animated::new(1.0, 0.2, 0.25),
                 animating: false,
+                dirty: false,
                 last_tick: Instant::now(),
                 autohide: shell::taskbar_autohides(),
+                fullscreen: false,
                 reserving: false,
                 work_area_retries: 0,
                 last_work_area_set: Instant::now(),
             })
         });
 
+        with_dock(|d| d.refresh(true));
         shell::register_appbar(hwnd, WM_APPBAR);
+        running::watch(hwnd, WM_WINDOWS_CHANGED);
         shell::hide_taskbar();
         fit_to_screen(hwnd);
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         SetTimer(Some(hwnd), STARTUP_HIDE_TIMER, STARTUP_HIDE_MS, None);
 
-        let mut msg = MSG::default();
-        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-            let _ = TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
+        run_message_loop(hwnd);
     }
     Ok(())
+}
+
+type WindowProc = unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT;
+
+/// The usual message loop, but also woken by the pin-list watcher so the dock follows pins
+/// and unpins as they happen. Both wait without using any CPU.
+fn run_message_loop(hwnd: HWND) {
+    let pins = apps::PinWatch::new();
+    let events: Vec<_> = pins.iter().map(|watch| watch.event).collect();
+    let mut msg = MSG::default();
+    loop {
+        let woke =
+            unsafe { MsgWaitForMultipleObjects(Some(&events), false, INFINITE, QS_ALLINPUT) };
+        if woke == WAIT_OBJECT_0 && !events.is_empty() {
+            if let Some(watch) = &pins {
+                watch.arm();
+            }
+            schedule_refresh(hwnd, true);
+            continue;
+        }
+        unsafe {
+            while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                if msg.message == WM_QUIT {
+                    return;
+                }
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+    }
+}
+
+thread_local! {
+    static PINS_DIRTY: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Looks at apps and windows again once the current burst of changes has passed.
+fn schedule_refresh(hwnd: HWND, pins_changed: bool) {
+    if pins_changed {
+        PINS_DIRTY.set(true);
+    }
+    unsafe { SetTimer(Some(hwnd), APPS_TIMER, APPS_MS, None) };
+}
+
+fn refresh(hwnd: HWND) {
+    let reload_pins = PINS_DIRTY.replace(false);
+    if with_dock(|d| d.refresh(reload_pins)).unwrap_or(false) {
+        fit_to_screen(hwnd);
+    }
 }
 
 /// Places the dock on the primary screen and follows the taskbar auto-hide setting. With
@@ -293,7 +499,7 @@ fn main() -> windows::core::Result<()> {
 fn fit_to_screen(hwnd: HWND) {
     let autohide = shell::taskbar_autohides();
     let screen = shell::primary_screen();
-    let Some((reserved, width, height, reserving, retries)) = with_dock(|d| {
+    let Some((reserved, width, height, reserving, retries, edge, fullscreen)) = with_dock(|d| {
         if d.last_work_area_set.elapsed().as_secs() >= 5 {
             d.work_area_retries = 0;
         }
@@ -303,6 +509,8 @@ fn fit_to_screen(hwnd: HWND) {
             d.layout.window_height() as i32,
             d.reserving,
             d.work_area_retries,
+            d.edge,
+            d.fullscreen,
         )
     }) else {
         return;
@@ -328,6 +536,8 @@ fn fit_to_screen(hwnd: HWND) {
         });
     }
 
+    place_edge(edge, &screen.monitor, autohide && !fullscreen);
+
     with_dock(|d| {
         let switched = d.autohide != autohide;
         d.autohide = autohide;
@@ -338,10 +548,43 @@ fn fit_to_screen(hwnd: HWND) {
         };
         if switched {
             d.reveal.target = if autohide && !d.tracking { 0.0 } else { 1.0 };
-            d.start_animating(hwnd);
+            d.start_animating();
         }
-        d.redraw(hwnd);
+        d.redraw();
     });
+    // Keep the dock above the edge strip where they overlap.
+    unsafe {
+        let _ = SetWindowPos(
+            hwnd,
+            Some(HWND_TOPMOST),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        );
+    }
+}
+
+/// Lays the edge strip along the whole bottom row of the screen. It's drawn with the faintest
+/// possible alpha: invisible, but solid enough for the pointer to land on.
+fn place_edge(edge: HWND, monitor: &RECT, visible: bool) {
+    unsafe {
+        if !visible {
+            let _ = ShowWindow(edge, SW_HIDE);
+            return;
+        }
+        let width = (monitor.right - monitor.left) as u32;
+        if let (Some(mut strip), Some(surface)) = (Pixmap::new(width, 1), Surface::new(width, 1)) {
+            strip.fill(Color::from_rgba8(0, 0, 0, 1));
+            let position = POINT {
+                x: monitor.left,
+                y: monitor.bottom - 1,
+            };
+            surface.present(edge, &strip, position);
+        }
+        let _ = ShowWindow(edge, SW_SHOWNOACTIVATE);
+    }
 }
 
 /// Looks at the screen once the current burst of notifications has gone quiet. Setting the
@@ -375,120 +618,6 @@ fn shut_down(hwnd: HWND) {
     }
 }
 
-/// A memory DC holding a DIB section the size of the window, made once and reused for every
-/// frame so hovering doesn't allocate GDI objects on each mouse move.
-struct Surface {
-    memory: HDC,
-    bitmap: HBITMAP,
-    previous: HGDIOBJ,
-    bits: *mut u8,
-    width: i32,
-    height: i32,
-}
-
-impl Surface {
-    fn new(width: u32, height: u32) -> Option<Self> {
-        let (width, height) = (width as i32, height as i32);
-        unsafe {
-            let screen = GetDC(None);
-            let memory = CreateCompatibleDC(Some(screen));
-            ReleaseDC(None, screen);
-            let info = BITMAPINFO {
-                bmiHeader: BITMAPINFOHEADER {
-                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                    biWidth: width,
-                    biHeight: -height,
-                    biPlanes: 1,
-                    biBitCount: 32,
-                    biCompression: BI_RGB.0,
-                    ..Default::default()
-                },
-                ..Default::default()
-            };
-            let mut bits = std::ptr::null_mut();
-            let Ok(bitmap) =
-                CreateDIBSection(Some(memory), &info, DIB_RGB_COLORS, &mut bits, None, 0)
-            else {
-                let _ = DeleteDC(memory);
-                return None;
-            };
-            let previous = SelectObject(memory, HGDIOBJ(bitmap.0));
-            Some(Self {
-                memory,
-                bitmap,
-                previous,
-                bits: bits.cast(),
-                width,
-                height,
-            })
-        }
-    }
-
-    fn present(&self, hwnd: HWND, canvas: &Pixmap, position: POINT) {
-        let len = (self.width * self.height * 4) as usize;
-        let target = unsafe { std::slice::from_raw_parts_mut(self.bits, len) };
-        for (dst, src) in target
-            .chunks_exact_mut(4)
-            .zip(canvas.data().chunks_exact(4))
-        {
-            dst.copy_from_slice(&[src[2], src[1], src[0], src[3]]);
-        }
-
-        let blend = BLENDFUNCTION {
-            BlendOp: AC_SRC_OVER as u8,
-            BlendFlags: 0,
-            SourceConstantAlpha: 255,
-            AlphaFormat: AC_SRC_ALPHA as u8,
-        };
-        let size = SIZE {
-            cx: self.width,
-            cy: self.height,
-        };
-        let source = POINT::default();
-        unsafe {
-            let screen = GetDC(None);
-            let _ = UpdateLayeredWindow(
-                hwnd,
-                Some(screen),
-                Some(&position),
-                Some(&size),
-                Some(self.memory),
-                Some(&source),
-                COLORREF(0),
-                Some(&blend),
-                ULW_ALPHA,
-            );
-            ReleaseDC(None, screen);
-        }
-    }
-}
-
-impl Drop for Surface {
-    fn drop(&mut self) {
-        unsafe {
-            SelectObject(self.memory, self.previous);
-            let _ = DeleteObject(HGDIOBJ(self.bitmap.0));
-            let _ = DeleteDC(self.memory);
-        }
-    }
-}
-
-fn launch(index: usize) {
-    let path = with_dock(|d| d.pins.get(index).map(|pin| pin.path.clone())).flatten();
-    if let Some(path) = path {
-        unsafe {
-            ShellExecuteW(
-                None,
-                w!("open"),
-                &HSTRING::from(path.as_os_str()),
-                PCWSTR::null(),
-                PCWSTR::null(),
-                SW_SHOWNORMAL,
-            );
-        }
-    }
-}
-
 fn show_menu(hwnd: HWND) {
     unsafe {
         let Ok(menu) = CreatePopupMenu() else { return };
@@ -518,6 +647,33 @@ fn cursor_from(lparam: LPARAM) -> (i32, i32) {
     (x, y)
 }
 
+fn track_leave(hwnd: HWND) {
+    let mut track = TRACKMOUSEEVENT {
+        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+        dwFlags: TME_LEAVE,
+        hwndTrack: hwnd,
+        dwHoverTime: 0,
+    };
+    unsafe {
+        let _ = TrackMouseEvent(&mut track);
+    }
+}
+
+fn click_icon(lparam: LPARAM, new_window: bool) {
+    let (x, y) = cursor_from(lparam);
+    let action = with_dock(|d| {
+        let index = d.shown().then(|| d.layout.hit(&d.frame, x, y)).flatten()?;
+        d.click(index, new_window)
+    })
+    .flatten();
+    match action {
+        Some(Click::Launch(app)) => app.launch(),
+        Some(Click::Activate(window)) => running::activate(window),
+        Some(Click::Minimize(window)) => running::minimize(window),
+        None => {}
+    }
+}
+
 unsafe extern "system" fn window_proc(
     hwnd: HWND,
     message: u32,
@@ -526,40 +682,32 @@ unsafe extern "system" fn window_proc(
 ) -> LRESULT {
     match message {
         WM_LBUTTONUP => {
-            let (x, y) = cursor_from(lparam);
-            let hit =
-                with_dock(|d| d.shown().then(|| d.layout.hit(&d.frame, x, y)).flatten()).flatten();
-            if let Some(index) = hit {
-                launch(index);
-            }
+            let shift = wparam.0 & MK_SHIFT != 0;
+            click_icon(lparam, shift);
+            LRESULT(0)
+        }
+        WM_MBUTTONUP => {
+            click_icon(lparam, true);
             LRESULT(0)
         }
         WM_MOUSEMOVE => {
             let (x, _) = cursor_from(lparam);
             let start_tracking = with_dock(|d| {
-                d.pointer_entered(hwnd, x);
+                d.pointer_entered(x);
                 !std::mem::replace(&mut d.tracking, true)
             })
             .unwrap_or(false);
             if start_tracking {
-                let mut track = TRACKMOUSEEVENT {
-                    cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
-                    dwFlags: TME_LEAVE,
-                    hwndTrack: hwnd,
-                    dwHoverTime: 0,
-                };
-                unsafe {
-                    let _ = TrackMouseEvent(&mut track);
-                }
+                track_leave(hwnd);
             }
             LRESULT(0)
         }
         WM_MOUSELEAVE => {
-            with_dock(|d| d.pointer_left(hwnd));
+            with_dock(|d| d.pointer_gone());
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == ANIMATION_TIMER => {
-            with_dock(|d| d.tick(hwnd));
+            with_dock(|d| d.tick());
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == STARTUP_HIDE_TIMER => {
@@ -569,7 +717,7 @@ unsafe extern "system" fn window_proc(
             with_dock(|d| {
                 if d.autohide && !d.tracking {
                     d.reveal.target = 0.0;
-                    d.start_animating(hwnd);
+                    d.start_animating();
                 }
             });
             LRESULT(0)
@@ -581,6 +729,17 @@ unsafe extern "system" fn window_proc(
             shell::hide_taskbar();
             with_dock(|d| d.work_area_retries = 0);
             fit_to_screen(hwnd);
+            LRESULT(0)
+        }
+        WM_WINDOWS_CHANGED => {
+            schedule_refresh(hwnd, false);
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == APPS_TIMER => {
+            unsafe {
+                let _ = KillTimer(Some(hwnd), APPS_TIMER);
+            }
+            refresh(hwnd);
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == CHECK_TIMER => {
@@ -597,17 +756,21 @@ unsafe extern "system" fn window_proc(
         WM_APPBAR => {
             match wparam.0 as u32 {
                 ABN_STATECHANGE => check_soon(hwnd),
-                ABN_FULLSCREENAPP => unsafe {
+                ABN_FULLSCREENAPP => {
                     let fullscreen = lparam.0 != 0;
-                    let _ = ShowWindow(
-                        hwnd,
-                        if fullscreen {
-                            SW_HIDE
-                        } else {
-                            SW_SHOWNOACTIVATE
-                        },
-                    );
-                },
+                    with_dock(|d| d.fullscreen = fullscreen);
+                    unsafe {
+                        let _ = ShowWindow(
+                            hwnd,
+                            if fullscreen {
+                                SW_HIDE
+                            } else {
+                                SW_SHOWNOACTIVATE
+                            },
+                        );
+                    }
+                    fit_to_screen(hwnd);
+                }
                 _ => {}
             }
             LRESULT(0)
@@ -626,12 +789,35 @@ unsafe extern "system" fn window_proc(
             // Explorer restarted: it has a new taskbar to hide and has forgotten the app bar.
             shell::register_appbar(hwnd, WM_APPBAR);
             shell::hide_taskbar();
+            schedule_refresh(hwnd, true);
             fit_to_screen(hwnd);
             LRESULT(0)
         }
         WM_DESTROY => {
             shut_down(hwnd);
             unsafe { PostQuitMessage(0) };
+            LRESULT(0)
+        }
+        _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
+    }
+}
+
+/// The edge strip only reveals the dock; the dock itself handles everything else.
+unsafe extern "system" fn edge_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    match message {
+        WM_MOUSEMOVE => {
+            if with_dock(|d| d.edge_reached()).is_some() {
+                track_leave(hwnd);
+            }
+            LRESULT(0)
+        }
+        WM_MOUSELEAVE => {
+            with_dock(|d| d.pointer_gone());
             LRESULT(0)
         }
         _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },

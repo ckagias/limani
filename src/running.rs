@@ -1,0 +1,218 @@
+//! Windows that would show on the taskbar, with the app each belongs to, and a listener that says when windows come and go so the dock can look again.
+
+use std::cell::Cell;
+use std::collections::HashMap;
+
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WPARAM};
+use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+use windows::Win32::System::Threading::{
+    OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+};
+use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
+use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
+use windows::Win32::UI::WindowsAndMessaging::{
+    EVENT_OBJECT_CLOAKED, EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, EVENT_OBJECT_UNCLOAKED,
+    EnumWindows, GW_OWNER, GWL_EXSTYLE, GetClassNameW, GetForegroundWindow, GetWindow,
+    GetWindowLongW, GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+    OBJID_WINDOW, PostMessageW, SW_MINIMIZE, SW_RESTORE, SetForegroundWindow, ShowWindow,
+    WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+};
+use windows::core::{BOOL, PWSTR};
+
+/// Shell windows that look like app windows but are part of Windows itself.
+const SHELL_CLASSES: [&str; 4] = [
+    "Progman",
+    "WorkerW",
+    "Shell_TrayWnd",
+    "Shell_SecondaryTrayWnd",
+];
+
+thread_local! {
+    static NOTIFY: Cell<Option<(HWND, u32)>> = const { Cell::new(None) };
+}
+
+/// Posts `message` to `hwnd` whenever a window anywhere appears, disappears, or is cloaked or
+/// uncloaked. These arrive in bursts, so the receiver should wait for quiet before looking.
+pub fn watch(hwnd: HWND, message: u32) {
+    NOTIFY.set(Some((hwnd, message)));
+    let ranges = [
+        (EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE),
+        (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
+    ];
+    for (first, last) in ranges {
+        unsafe {
+            SetWinEventHook(
+                first,
+                last,
+                None,
+                Some(on_window_event),
+                0,
+                0,
+                WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+            );
+        }
+    }
+}
+
+unsafe extern "system" fn on_window_event(
+    _hook: HWINEVENTHOOK,
+    _event: u32,
+    _hwnd: HWND,
+    object: i32,
+    child: i32,
+    _thread: u32,
+    _time: u32,
+) {
+    if object != OBJID_WINDOW.0 || child != 0 {
+        return;
+    }
+    if let Some((hwnd, message)) = NOTIFY.get() {
+        unsafe {
+            let _ = PostMessageW(Some(hwnd), message, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
+/// A window the taskbar would show a button for.
+pub struct Window {
+    pub hwnd: HWND,
+    /// Lower-case app ID the window declares, if any.
+    pub aumid: Option<String>,
+    /// Lower-case full path of the window's executable.
+    pub exe: Option<String>,
+    /// Lower-case file name of the window's executable.
+    pub exe_name: Option<String>,
+}
+
+/// Windows that have a taskbar button, front to back.
+pub fn taskbar_windows() -> Vec<Window> {
+    let mut found = Search::default();
+    unsafe {
+        let _ = EnumWindows(Some(visit), LPARAM((&raw mut found) as isize));
+    }
+    found.windows
+}
+
+#[derive(Default)]
+struct Search {
+    windows: Vec<Window>,
+    exes: HashMap<u32, Option<String>>,
+}
+
+unsafe extern "system" fn visit(hwnd: HWND, search: LPARAM) -> BOOL {
+    let search = unsafe { &mut *(search.0 as *mut Search) };
+    if !is_taskbar_window(hwnd) {
+        return true.into();
+    }
+    let class = class_name(hwnd);
+    if SHELL_CLASSES.contains(&class.as_str()) {
+        return true.into();
+    }
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    let exe = search
+        .exes
+        .entry(pid)
+        .or_insert_with(|| exe_path(pid))
+        .clone();
+    let exe_name = exe.as_deref().and_then(file_name);
+    let mut aumid = window_app_id(hwnd);
+    if exe_name.as_deref() == Some("explorer.exe") {
+        // explorer.exe also runs the desktop and other shell windows; only its folder
+        // windows are File Explorer.
+        if class != "CabinetWClass" {
+            return true.into();
+        }
+        aumid.get_or_insert_with(|| EXPLORER_APP_ID.to_owned());
+    }
+    search.windows.push(Window {
+        hwnd,
+        aumid,
+        exe,
+        exe_name,
+    });
+    true.into()
+}
+
+const EXPLORER_APP_ID: &str = "microsoft.windows.explorer";
+
+fn window_app_id(hwnd: HWND) -> Option<String> {
+    let store: IPropertyStore = unsafe { SHGetPropertyStoreForWindow(hwnd).ok()? };
+    crate::apps::string_property(&store)
+}
+
+/// Roughly the rule the taskbar uses: visible, not cloaked, not a tool window, and either
+/// unowned or explicitly marked as an app window. Untitled windows are helpers, not apps.
+fn is_taskbar_window(hwnd: HWND) -> bool {
+    unsafe {
+        if !IsWindowVisible(hwnd).as_bool() || GetWindowTextLengthW(hwnd) == 0 {
+            return false;
+        }
+        let mut cloaked = 0u32;
+        let cloak_known = DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_CLOAKED,
+            (&raw mut cloaked).cast(),
+            size_of::<u32>() as u32,
+        )
+        .is_ok();
+        if cloak_known && cloaked != 0 {
+            return false;
+        }
+        let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+        if ex_style & WS_EX_TOOLWINDOW.0 != 0 {
+            return false;
+        }
+        ex_style & WS_EX_APPWINDOW.0 != 0 || GetWindow(hwnd, GW_OWNER).is_err()
+    }
+}
+
+fn class_name(hwnd: HWND) -> String {
+    let mut buffer = [0u16; 64];
+    let len = unsafe { GetClassNameW(hwnd, &mut buffer) };
+    String::from_utf16_lossy(&buffer[..len.max(0) as usize])
+}
+
+fn exe_path(pid: u32) -> Option<String> {
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buffer = [0u16; 1024];
+        let mut len = buffer.len() as u32;
+        let named = QueryFullProcessImageNameW(
+            process,
+            PROCESS_NAME_WIN32,
+            PWSTR(buffer.as_mut_ptr()),
+            &mut len,
+        );
+        let _ = CloseHandle(process);
+        named.ok()?;
+        Some(String::from_utf16_lossy(&buffer[..len as usize]).to_lowercase())
+    }
+}
+
+pub fn file_name(path: &str) -> Option<String> {
+    let name = path.rsplit(['\\', '/']).next()?.trim();
+    (!name.is_empty()).then(|| name.to_lowercase())
+}
+
+/// Brings a window to the front the way clicking its taskbar button does, restoring it first
+/// if it's minimized.
+pub fn activate(hwnd: HWND) {
+    unsafe {
+        if IsIconic(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+        }
+        let _ = SetForegroundWindow(hwnd);
+    }
+}
+
+pub fn minimize(hwnd: HWND) {
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_MINIMIZE);
+    }
+}
+
+/// Whether `hwnd` is the window in front and not minimized.
+pub fn is_in_front(hwnd: HWND) -> bool {
+    unsafe { GetForegroundWindow() == hwnd && !IsIconic(hwnd).as_bool() }
+}
