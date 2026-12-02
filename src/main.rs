@@ -17,6 +17,7 @@ use std::time::Instant;
 use surface::Surface;
 use tiny_skia::{Color, Pixmap};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WAIT_OBJECT_0, WPARAM};
+use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::INFINITE;
@@ -31,17 +32,16 @@ use windows::Win32::UI::WindowsAndMessaging::{
     MSG, MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, PostMessageW, PostQuitMessage,
     QS_ALLINPUT, RegisterClassExW, RegisterWindowMessageW, SW_HIDE, SW_SHOWNOACTIVATE,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetForegroundWindow, SetTimer, SetWindowPos,
-    ShowWindow, TPM_BOTTOMALIGN, TPM_RETURNCMD, TrackPopupMenu, TranslateMessage,
-    USER_TIMER_MINIMUM, WM_APP, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_LBUTTONUP, WM_MBUTTONUP,
-    WM_MOUSEMOVE, WM_QUIT, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    ShowWindow, TPM_BOTTOMALIGN, TPM_RETURNCMD, TrackPopupMenu, TranslateMessage, WM_APP, WM_CLOSE,
+    WM_DESTROY, WM_DISPLAYCHANGE, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE, WM_QUIT, WM_RBUTTONUP,
+    WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_POPUP, WindowFromPoint,
 };
 use windows::core::{PCWSTR, w};
 
 const MENU_QUIT: usize = 1;
 /// Set in a mouse message's wParam while Shift is held.
 const MK_SHIFT: usize = 0x0004;
-const ANIMATION_TIMER: usize = 1;
 const STARTUP_HIDE_TIMER: usize = 2;
 const CHECK_TIMER: usize = 3;
 /// Shell and settings notifications come in bursts and Explorer applies its own work area a
@@ -199,7 +199,6 @@ impl Dock {
         if !self.animating && !self.settled() {
             self.animating = true;
             self.last_tick = Instant::now();
-            unsafe { SetTimer(Some(self.hwnd), ANIMATION_TIMER, USER_TIMER_MINIMUM, None) };
         }
     }
 
@@ -212,9 +211,6 @@ impl Dock {
         self.redraw();
         if self.settled() {
             self.animating = false;
-            unsafe {
-                let _ = KillTimer(Some(self.hwnd), ANIMATION_TIMER);
-            }
         }
     }
 
@@ -582,8 +578,17 @@ fn run_message_loop(hwnd: HWND) {
     let events: Vec<_> = pins.iter().map(|watch| watch.event).collect();
     let mut msg = MSG::default();
     loop {
-        let woke =
-            unsafe { MsgWaitForMultipleObjects(Some(&events), false, INFINITE, QS_ALLINPUT) };
+        // While something moves, draw one frame per screen refresh: wait for the compositor's
+        // next frame, take in whatever input arrived meanwhile, then draw. At rest, sleep until
+        // a message or a pin change arrives.
+        let animating = with_dock(|d| d.animating).unwrap_or(false);
+        if animating {
+            unsafe {
+                let _ = DwmFlush();
+            }
+        }
+        let wait = if animating { 0 } else { INFINITE };
+        let woke = unsafe { MsgWaitForMultipleObjects(Some(&events), false, wait, QS_ALLINPUT) };
         if woke == WAIT_OBJECT_0 && !events.is_empty() {
             if let Some(watch) = &pins {
                 watch.arm();
@@ -600,6 +605,11 @@ fn run_message_loop(hwnd: HWND) {
                 DispatchMessageW(&msg);
             }
         }
+        with_dock(|d| {
+            if d.animating {
+                d.tick();
+            }
+        });
     }
 }
 
@@ -847,10 +857,6 @@ unsafe extern "system" fn window_proc(
             }
             LRESULT(0)
         }
-        WM_TIMER if wparam.0 == ANIMATION_TIMER => {
-            with_dock(|d| d.tick());
-            LRESULT(0)
-        }
         WM_TIMER if wparam.0 == STARTUP_HIDE_TIMER => {
             unsafe {
                 let _ = KillTimer(Some(hwnd), STARTUP_HIDE_TIMER);
@@ -877,10 +883,14 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == APPS_TIMER => {
-            unsafe {
-                let _ = KillTimer(Some(hwnd), APPS_TIMER);
+            // Loading a new app's icon takes a few frames' time, so wait for any animation to
+            // finish rather than stutter it; the timer keeps running until then.
+            if !with_dock(|d| d.animating).unwrap_or(true) {
+                unsafe {
+                    let _ = KillTimer(Some(hwnd), APPS_TIMER);
+                }
+                refresh(hwnd);
             }
-            refresh(hwnd);
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == PREVIEW_SHOW_TIMER => {
@@ -1014,6 +1024,17 @@ unsafe extern "system" fn preview_proc(
             LRESULT(0)
         }
         WM_MOUSELEAVE => {
+            // Windows also reports a leave when the windows around the pointer change; if the
+            // pointer is in fact still on the previews, keep going as if nothing happened.
+            let still_here = unsafe {
+                let mut cursor = POINT::default();
+                let _ = GetCursorPos(&mut cursor);
+                WindowFromPoint(cursor) == hwnd
+            };
+            if still_here {
+                track_leave(hwnd);
+                return LRESULT(0);
+            }
             let handled = with_dock(|d| {
                 d.tracking_preview = false;
                 let icon = d.preview_icon();
