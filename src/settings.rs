@@ -31,6 +31,8 @@ pub struct Settings {
     pub hide_menu_bar: bool,
     /// Limani starts when the user logs in.
     pub start_at_login: bool,
+    /// A tap of the Windows key opens Spotlight instead of the Start menu.
+    pub spotlight_win_key: bool,
 }
 
 impl Default for Settings {
@@ -41,6 +43,7 @@ impl Default for Settings {
             magnify: true,
             hide_menu_bar: true,
             start_at_login: true,
+            spotlight_win_key: true,
         }
     }
 }
@@ -95,6 +98,7 @@ impl Settings {
                 "hide_menu_bar" => settings.hide_menu_bar = value != 0.0,
                 "magnify" => settings.magnify = value != 0.0,
                 "start_at_login" => settings.start_at_login = value != 0.0,
+                "spotlight_win_key" => settings.spotlight_win_key = value != 0.0,
                 _ => {}
             }
         }
@@ -118,12 +122,17 @@ impl Settings {
              hide_menu_bar = {}\n\
              \n\
              # 1: Limani starts when you log in. 0: it doesn't.\n\
-             start_at_login = {}\n",
+             start_at_login = {}\n\
+             \n\
+             # 1: a tap of the Windows key opens Spotlight (Ctrl+Esc opens Start).\n\
+             # 0: it opens Start. Win+S opens Spotlight either way.\n\
+             spotlight_win_key = {}\n",
             self.icon_size,
             self.magnification,
             u8::from(self.magnify),
             u8::from(self.hide_menu_bar),
-            u8::from(self.start_at_login)
+            u8::from(self.start_at_login),
+            u8::from(self.spotlight_win_key)
         )
     }
 
@@ -189,6 +198,7 @@ mod tests {
             magnify: false,
             hide_menu_bar: false,
             start_at_login: false,
+            spotlight_win_key: false,
         };
         assert_eq!(Settings::parse(&settings.to_text()), settings);
     }

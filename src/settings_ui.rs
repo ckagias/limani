@@ -38,6 +38,7 @@ pub struct Values {
     pub dock_hides: bool,
     pub hide_menu_bar: bool,
     pub start_at_login: bool,
+    pub spotlight_win_key: bool,
 }
 
 /// How the window reaches the dock.
@@ -56,6 +57,7 @@ enum Control {
     DockHides,
     BarHides,
     Login,
+    WinKey,
 }
 
 impl Control {
@@ -72,7 +74,7 @@ struct Row {
     ends: Option<(&'static str, &'static str)>,
 }
 
-const GROUPS: [(&str, &[Row]); 3] = [
+const GROUPS: [(&str, &[Row]); 4] = [
     (
         "Dock",
         &[
@@ -108,6 +110,15 @@ const GROUPS: [(&str, &[Row]); 3] = [
             control: Control::BarHides,
             label: "Automatically hide and show the menu bar",
             caption: Some("Always on the desktop; over apps, when the pointer reaches the top."),
+            ends: None,
+        }],
+    ),
+    (
+        "Spotlight",
+        &[Row {
+            control: Control::WinKey,
+            label: "Open Spotlight with the Windows key",
+            caption: Some("Win+S always opens it. Ctrl+Esc opens Start."),
             ends: None,
         }],
     ),
@@ -322,6 +333,7 @@ impl Window {
             Control::DockHides => self.values.dock_hides,
             Control::BarHides => self.values.hide_menu_bar,
             Control::Login => self.values.start_at_login,
+            Control::WinKey => self.values.spotlight_win_key,
             _ => false,
         }
     }
@@ -333,6 +345,7 @@ impl Window {
             Control::DockHides => v.dock_hides = !v.dock_hides,
             Control::BarHides => v.hide_menu_bar = !v.hide_menu_bar,
             Control::Login => v.start_at_login = !v.start_at_login,
+            Control::WinKey => v.spotlight_win_key = !v.spotlight_win_key,
             _ => {}
         }
     }
@@ -762,6 +775,7 @@ mod tests {
                 dock_hides: false,
                 hide_menu_bar: true,
                 start_at_login: true,
+                spotlight_win_key: true,
             },
             dragging: None,
             last_live: Instant::now(),
@@ -792,7 +806,7 @@ mod tests {
     #[test]
     fn every_row_fits_in_the_window() {
         let (placed, bottom) = layout(1.0);
-        assert_eq!(placed.len(), 6);
+        assert_eq!(placed.len(), 7);
         assert!(
             placed
                 .iter()

@@ -529,7 +529,7 @@ fn program_description(path: &str) -> Option<String> {
     }
 }
 
-fn display_name(item: &IShellItem, kind: SIGDN) -> Option<String> {
+pub fn display_name(item: &IShellItem, kind: SIGDN) -> Option<String> {
     unsafe {
         let name = item.GetDisplayName(kind).ok()?;
         let result = name.to_string().ok();

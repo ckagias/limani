@@ -12,9 +12,12 @@ mod menubar;
 mod preview;
 mod render;
 mod running;
+mod search;
+mod search_sources;
 mod settings;
 mod settings_ui;
 mod shell;
+mod spotlight;
 mod status;
 mod surface;
 mod text;
@@ -125,6 +128,8 @@ const WM_FOCUS_CHANGED: u32 = WM_APP + 3;
 const WM_TRAY_CHANGED: u32 = WM_APP + 4;
 /// Win+number: wParam is the app's place in the dock, lParam 1 for a new window.
 const WM_DOCK_SHORTCUT: u32 = WM_APP + 9;
+/// Win+S, or a tap of the Windows key: open or close Spotlight.
+const WM_SPOTLIGHT: u32 = WM_APP + 10;
 const FOCUS_TIMER: usize = 9;
 /// Focus changes come in small bursts (minimizing hands the front to another window), so the
 /// dock looks once they've settled; short enough to feel immediate.
@@ -876,6 +881,7 @@ impl Dock {
         if settings == self.settings {
             return false;
         }
+        hotkeys::set_win_key_opens_spotlight(settings.spotlight_win_key);
         if settings.start_at_login != self.settings.start_at_login {
             shell::set_start_at_login(settings.start_at_login);
         }
@@ -1382,8 +1388,14 @@ fn main() -> windows::core::Result<()> {
         SetTimer(Some(hwnd), STARTUP_HIDE_TIMER, STARTUP_HIDE_MS, None);
 
         // Win+number opens the dock's apps, as it does the taskbar's.
-        if let Some(bar) = with_dock(|d| d.menubar.hwnd) {
-            hotkeys::install(bar, WM_DOCK_SHORTCUT);
+        // And Win+S, or a tap of the Windows key, opens Spotlight.
+        if let Some((bar, settings)) = with_dock(|d| (d.menubar.hwnd, d.settings)) {
+            hotkeys::set_win_key_opens_spotlight(settings.spotlight_win_key);
+            hotkeys::install(hotkeys::Target {
+                hwnd: bar,
+                dock: WM_DOCK_SHORTCUT,
+                spotlight: WM_SPOTLIGHT,
+            });
         }
         let _ = RegisterDragDrop(
             hwnd,
@@ -1712,6 +1724,7 @@ fn settings_values() -> settings_ui::Values {
         dock_hides: shell::taskbar_autohides(),
         hide_menu_bar: s.hide_menu_bar,
         start_at_login: s.start_at_login,
+        spotlight_win_key: s.spotlight_win_key,
     }
 }
 
@@ -1725,6 +1738,7 @@ fn apply_settings_values(values: &settings_ui::Values, done: bool) {
     settings.magnification = values.magnification;
     settings.hide_menu_bar = values.hide_menu_bar;
     settings.start_at_login = values.start_at_login;
+    settings.spotlight_win_key = values.spotlight_win_key;
     if done {
         settings.save();
         if values.dock_hides != shell::taskbar_autohides() {
@@ -2608,6 +2622,12 @@ unsafe extern "system" fn menubar_proc(
         }
         WM_DOCK_SHORTCUT => {
             dock_shortcut(wparam.0, lparam.0 != 0);
+            LRESULT(0)
+        }
+        WM_SPOTLIGHT => {
+            spotlight::toggle(spotlight::Host {
+                settings: open_settings,
+            });
             LRESULT(0)
         }
         WM_TRAY_CHANGED => {

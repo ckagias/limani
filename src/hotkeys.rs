@@ -1,7 +1,9 @@
-//! Keyboard shortcuts the dock takes over from the taskbar: Win+1…9 and Win+0 open the dock's
-//! first ten apps (Win+Shift+number a new window of one), as the taskbar's do for its buttons.
-//! A low-level keyboard hook catches the number before Windows does; the hook only notes the
-//! key and posts a message, so typing never waits on the dock.
+//! Keyboard shortcuts the dock takes over from Windows: Win+1…9 and Win+0 open the dock's
+//! first ten apps (Win+Shift+number a new window of one), as the taskbar's do for its buttons,
+//! and Win+S, or a tap of the Windows key alone, opens Spotlight instead of Windows Search and
+//! the Start menu (Ctrl+Esc still opens Start). A low-level keyboard hook catches the keys
+//! before Windows does; the hook only notes them and posts a message, so typing never waits on
+//! the dock.
 
 use std::cell::Cell;
 
@@ -9,7 +11,7 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
-    VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+    VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_S, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, HHOOK, KBDLLHOOKSTRUCT, PostMessageW, SetWindowsHookExW, WH_KEYBOARD_LL,
@@ -20,8 +22,28 @@ use windows::Win32::UI::WindowsAndMessaging::{
 /// shortcut, so letting Win go doesn't open the Start menu.
 const MASK_KEY: u16 = 0xE8;
 
+/// Where the hook's shortcuts go.
+#[derive(Clone, Copy)]
+pub struct Target {
+    pub hwnd: HWND,
+    /// Win+number: wParam is the app's place in the dock (0 for Win+1), lParam 1 if Shift was
+    /// held.
+    pub dock: u32,
+    /// Win+S or the Windows key alone.
+    pub spotlight: u32,
+}
+
 thread_local! {
-    static TARGET: Cell<Option<(HWND, u32)>> = const { Cell::new(None) };
+    static TARGET: Cell<Option<Target>> = const { Cell::new(None) };
+    /// A tap of the Windows key opens Spotlight rather than Start.
+    static WIN_ALONE: Cell<bool> = const { Cell::new(true) };
+    /// Another key was pressed while Win was held, so letting go of it isn't a tap.
+    static WIN_USED: Cell<bool> = const { Cell::new(false) };
+    /// The hook let go of the Windows key itself, after a tap: that release passes.
+    static RELEASING: Cell<bool> = const { Cell::new(false) };
+    /// Win+S was pressed: Spotlight opens when Win is let go, as Windows takes the front back
+    /// from anything that opens while Win is down.
+    static SPOTLIGHT_PENDING: Cell<bool> = const { Cell::new(false) };
     static HOOK: Cell<Option<HHOOK>> = const { Cell::new(None) };
     /// A Windows key is held.
     static WIN_DOWN: Cell<bool> = const { Cell::new(false) };
@@ -30,10 +52,9 @@ thread_local! {
     static HELD: Cell<Option<u32>> = const { Cell::new(None) };
 }
 
-/// Starts watching the keyboard. Each shortcut posts `message` to `hwnd` with the app's place
-/// in the dock (0 for Win+1) as wParam, and 1 as lParam if Shift was held.
-pub fn install(hwnd: HWND, message: u32) -> bool {
-    TARGET.set(Some((hwnd, message)));
+/// Starts watching the keyboard, posting each shortcut to `target`.
+pub fn install(target: Target) -> bool {
+    TARGET.set(Some(target));
     let instance = unsafe { GetModuleHandleW(None) }.ok();
     let hook =
         unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook_proc), instance.map(Into::into), 0) };
@@ -44,6 +65,11 @@ pub fn install(hwnd: HWND, message: u32) -> bool {
         }
         Err(_) => false,
     }
+}
+
+/// Whether a tap of the Windows key opens Spotlight (or, off, the Start menu).
+pub fn set_win_key_opens_spotlight(on: bool) {
+    WIN_ALONE.set(on);
 }
 
 /// The dock place a number key stands for: 1 is the first app, 0 the tenth.
@@ -59,8 +85,9 @@ fn held(key: VIRTUAL_KEY) -> bool {
     unsafe { GetAsyncKeyState(key.0 as i32) as u16 & 0x8000 != 0 }
 }
 
-/// Taps the mask key, so Windows treats the held Win key as used.
-fn mask_win() {
+/// Taps the mask key, so Windows treats the held Win key as used; with `release`, then lets
+/// go of the Windows key `release` names.
+fn mask_win_then(release: Option<u32>) {
     let key = |flags| INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
@@ -71,8 +98,31 @@ fn mask_win() {
             },
         },
     };
-    let inputs = [key(Default::default()), key(KEYEVENTF_KEYUP)];
+    let mut inputs = vec![key(Default::default()), key(KEYEVENTF_KEYUP)];
+    if let Some(win) = release {
+        RELEASING.set(true);
+        let mut up = key(KEYEVENTF_KEYUP);
+        up.Anonymous.ki.wVk = VIRTUAL_KEY(win as u16);
+        inputs.push(up);
+    }
     unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
+}
+
+fn mask_win() {
+    mask_win_then(None);
+}
+
+fn post(message: fn(&Target) -> u32, wparam: usize, lparam: isize) {
+    if let Some(target) = TARGET.get() {
+        unsafe {
+            let _ = PostMessageW(
+                Some(target.hwnd),
+                message(&target),
+                WPARAM(wparam),
+                LPARAM(lparam),
+            );
+        }
+    }
 }
 
 unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -87,8 +137,30 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
         return next();
     }
     if vk == VK_LWIN.0 as u32 || vk == VK_RWIN.0 as u32 {
-        WIN_DOWN.set(down);
+        if down {
+            if !WIN_DOWN.get() {
+                WIN_USED.set(false);
+            }
+            WIN_DOWN.set(true);
+            return next();
+        }
+        WIN_DOWN.set(false);
+        if RELEASING.replace(false) {
+            return next();
+        }
+        // A tap of Win alone, or the end of Win+S: this release would open Start (or, after
+        // Win+S, take the front back from Spotlight). Hold it back, and let Win go after the
+        // mask key instead, so Windows sees a finished shortcut, then open Spotlight.
+        let tap = !WIN_USED.get() && WIN_ALONE.get();
+        if SPOTLIGHT_PENDING.replace(false) || tap {
+            mask_win_then(Some(vk));
+            post(|t| t.spotlight, 0, 0);
+            return LRESULT(1);
+        }
         return next();
+    }
+    if down && WIN_DOWN.get() {
+        WIN_USED.set(true);
     }
     if HELD.get() == Some(vk) {
         // A repeat or the release of a number already used for a shortcut.
@@ -97,23 +169,24 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
         }
         return LRESULT(1);
     }
-    let Some(place) = place(vk) else {
+    let spotlight = vk == VK_S.0 as u32;
+    let place = place(vk);
+    if !spotlight && place.is_none() {
         return next();
-    };
-    // Win with Ctrl or Alt and a number are other shortcuts of Windows': leave them be.
-    // Windows is asked too, in case a release went unseen (as behind Ctrl+Alt+Del), so
-    // numbers are never swallowed while typing.
+    }
+    // Win with Ctrl or Alt and a number are other shortcuts of Windows', as is Win+Shift+S
+    // (a screenshot): leave them be. Windows is asked too, in case a release went unseen (as
+    // behind Ctrl+Alt+Del), so keys are never swallowed while typing.
     let win = WIN_DOWN.get() && (held(VK_LWIN) || held(VK_RWIN));
-    if !down || !win || held(VK_CONTROL) || held(VK_MENU) {
+    let shift = held(VK_SHIFT);
+    if !down || !win || held(VK_CONTROL) || held(VK_MENU) || (spotlight && shift) {
         return next();
     }
     HELD.set(Some(vk));
     mask_win();
-    if let Some((hwnd, message)) = TARGET.get() {
-        let shift = held(VK_SHIFT);
-        unsafe {
-            let _ = PostMessageW(Some(hwnd), message, WPARAM(place), LPARAM(shift as isize));
-        }
+    match place {
+        Some(place) => post(|t| t.dock, place, shift as isize),
+        None => SPOTLIGHT_PENDING.set(true),
     }
     LRESULT(1)
 }
