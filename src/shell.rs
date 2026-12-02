@@ -10,7 +10,7 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::Shell::{
-    ABE_BOTTOM, ABM_GETSTATE, ABM_GETTASKBARPOS, ABM_NEW, ABM_REMOVE, ABS_AUTOHIDE, APPBARDATA,
+    ABE_BOTTOM, ABM_GETSTATE, ABM_GETTASKBARPOS, ABM_NEW, ABM_REMOVE, ABM_SETSTATE, ABS_AUTOHIDE, APPBARDATA,
     SHAppBarMessage,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -126,6 +126,20 @@ pub fn taskbar_autohides() -> bool {
     let mut data = appbar_data(HWND::default(), 0);
     let state = unsafe { SHAppBarMessage(ABM_GETSTATE, &mut data) };
     state as u32 & ABS_AUTOHIDE != 0
+}
+
+/// Turns the user's "Automatically hide the taskbar" setting on or off. The shell then
+/// announces the change, and the dock follows it as it would a change made in Settings.
+pub fn set_taskbar_autohide(on: bool) {
+    let mut data = appbar_data(HWND::default(), 0);
+    let state = unsafe { SHAppBarMessage(ABM_GETSTATE, &mut data) } as u32;
+    let state = if on {
+        state | ABS_AUTOHIDE
+    } else {
+        state & !ABS_AUTOHIDE
+    };
+    data.lParam = LPARAM(state as isize);
+    unsafe { SHAppBarMessage(ABM_SETSTATE, &mut data) };
 }
 
 /// Top of the taskbar when it sits at the bottom of the screen and doesn't auto-hide: the

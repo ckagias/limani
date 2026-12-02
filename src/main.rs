@@ -5,6 +5,7 @@ mod icons;
 mod preview;
 mod render;
 mod running;
+mod settings;
 mod shell;
 mod surface;
 mod text;
@@ -27,19 +28,19 @@ use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForSystem, SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
-use windows::Win32::UI::Shell::{ABN_FULLSCREENAPP, ABN_STATECHANGE};
+use windows::Win32::UI::Shell::{ABN_FULLSCREENAPP, ABN_STATECHANGE, ShellExecuteW};
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
     DispatchMessageW, GetCursorPos, GetWindowRect, HWND_TOPMOST, IDC_ARROW, IsIconic, KillTimer,
-    LoadCursorW, MF_STRING, MSG, MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, PostMessageW,
+    HMENU, LoadCursorW, MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, PostMessageW,
     PostQuitMessage, QS_ALLINPUT, RegisterClassExW, RegisterWindowMessageW, SW_HIDE,
-    SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetForegroundWindow, SetTimer,
+    SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetForegroundWindow, SetTimer,
     SetWindowPos, ShowWindow, TPM_BOTTOMALIGN, TPM_RETURNCMD, TrackPopupMenu, TranslateMessage,
     WM_APP, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE,
     WM_QUIT, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED,
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WindowFromPoint,
 };
-use windows::core::{PCWSTR, w};
+use windows::core::{HSTRING, PCWSTR, w};
 
 const MENU_QUIT: usize = 1;
 /// Set in a mouse message's wParam while Shift is held.
@@ -71,6 +72,15 @@ const PREVIEW_HIDE_TIMER: usize = 7;
 /// between the two without the previews closing.
 const PREVIEW_HIDE_MS: u32 = 300;
 /// Defined in Win32_UI_Controls in the windows crate; declared here to avoid that feature.
+const SETTINGS_TIMER: usize = 8;
+/// Editors often save in several steps, so the file is read once they've finished.
+const SETTINGS_MS: u32 = 200;
+const MENU_AUTOHIDE: usize = 2;
+const MENU_EDIT_SETTINGS: usize = 3;
+/// Menu ids of the icon size presets, in the order of `settings::ICON_SIZES`.
+const MENU_SIZE: usize = 100;
+/// Menu ids of the magnification presets, in the order of `settings::MAGNIFICATIONS`.
+const MENU_MAGNIFY: usize = 200;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 /// The shell's app bar notifications arrive as this message.
 const WM_APPBAR: u32 = WM_APP + 1;
@@ -88,6 +98,7 @@ struct Dock {
     /// The pointer is over the previews.
     tracking_preview: bool,
     scale: f32,
+    settings: settings::Settings,
     /// The taskbar's pinned apps, reloaded when the pin list changes.
     pins: Vec<apps::App>,
     /// Pins followed by running apps that aren't pinned: what the dock shows.
@@ -421,15 +432,44 @@ impl Dock {
         let resized = apps.len() != self.apps.len();
         self.apps = apps;
         if resized {
-            self.layout = render::Layout::new(self.apps.len(), self.scale);
-            self.canvas = Pixmap::new(self.layout.width(), self.layout.window_height())
-                .expect("dock size is valid");
-            if let Some(surface) = Surface::new(self.canvas.width(), self.canvas.height()) {
-                self.surface = surface;
-            }
+            self.rebuild_layout();
         }
         self.redraw();
         resized
+    }
+
+    fn rebuild_layout(&mut self) {
+        self.layout = new_layout(self.apps.len(), self.scale, &self.settings);
+        self.canvas = Pixmap::new(self.layout.width(), self.layout.window_height())
+            .expect("dock size is valid");
+        if let Some(surface) = Surface::new(self.canvas.width(), self.canvas.height()) {
+            self.surface = surface;
+        }
+        self.frame = self.layout.frame(self.cursor, self.magnify.eased());
+    }
+
+    /// Takes on new settings. Returns whether the dock changed size, so it needs placing again.
+    fn apply_settings(&mut self, settings: settings::Settings) -> bool {
+        if settings == self.settings {
+            return false;
+        }
+        self.settings = settings;
+        self.hide_preview();
+        self.rebuild_layout();
+        // Icons are drawn from pictures loaded at the old size.
+        self.icon_cache.clear();
+        let layout = &self.layout;
+        self.icons = self
+            .apps
+            .iter()
+            .map(|app| {
+                let icon = Rc::new(load_icon(app, layout));
+                self.icon_cache.insert(app.key(), icon.clone());
+                icon
+            })
+            .collect();
+        self.redraw();
+        true
     }
 
     /// Clicking an icon works like the taskbar: start the app if it isn't running, bring its
@@ -602,6 +642,10 @@ impl Dock {
     }
 }
 
+fn new_layout(count: usize, scale: f32, settings: &settings::Settings) -> render::Layout {
+    render::Layout::new(count, scale, settings.icon_size, settings.magnification)
+}
+
 fn load_icon(app: &apps::App, layout: &render::Layout) -> render::Icon {
     let item = app.shell_item();
     render::Icon {
@@ -702,7 +746,8 @@ fn main() -> windows::core::Result<()> {
 
         let scale = GetDpiForSystem() as f32 / 96.0;
         let preview = preview::Preview::new(preview_window, scale);
-        let layout = render::Layout::new(0, scale);
+        let settings = settings::Settings::load();
+        let layout = new_layout(0, scale, &settings);
         let canvas =
             Pixmap::new(layout.width(), layout.window_height()).expect("dock size is valid");
         let surface = Surface::new(canvas.width(), canvas.height()).expect("drawing surface");
@@ -714,6 +759,7 @@ fn main() -> windows::core::Result<()> {
                 hovered_icon: None,
                 tracking_preview: false,
                 scale,
+                settings,
                 pins: Vec::new(),
                 apps: Vec::new(),
                 unpinned_order: Vec::new(),
@@ -762,7 +808,12 @@ type WindowProc = unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESUL
 /// and unpins as they happen. Both wait without using any CPU.
 fn run_message_loop(hwnd: HWND) {
     let pins = apps::PinWatch::new();
-    let events: Vec<_> = pins.iter().map(|watch| watch.event).collect();
+    let settings_watch = settings::SettingsWatch::new();
+    let events: Vec<_> = pins
+        .iter()
+        .map(|watch| watch.event)
+        .chain(settings_watch.iter().map(|watch| watch.event))
+        .collect();
     let mut msg = MSG::default();
     loop {
         // While something moves, draw one frame per screen refresh: wait for the compositor's
@@ -776,11 +827,16 @@ fn run_message_loop(hwnd: HWND) {
         }
         let wait = if animating { 0 } else { INFINITE };
         let woke = unsafe { MsgWaitForMultipleObjects(Some(&events), false, wait, QS_ALLINPUT) };
-        if woke == WAIT_OBJECT_0 && !events.is_empty() {
-            if let Some(watch) = &pins {
+        let signalled = (woke.0 - WAIT_OBJECT_0.0) as usize;
+        if signalled < events.len() {
+            let event = events[signalled];
+            if let Some(watch) = pins.as_ref().filter(|watch| watch.event == event) {
                 watch.arm();
+                schedule_refresh(hwnd, true);
+            } else if let Some(watch) = &settings_watch {
+                watch.arm();
+                unsafe { SetTimer(Some(hwnd), SETTINGS_TIMER, SETTINGS_MS, None) };
             }
-            schedule_refresh(hwnd, true);
             continue;
         }
         unsafe {
@@ -943,9 +999,75 @@ fn shut_down(hwnd: HWND) {
     }
 }
 
+/// Reads the settings file again and takes on whatever changed.
+fn reload_settings(hwnd: HWND) {
+    let settings = settings::Settings::load();
+    if with_dock(|d| d.apply_settings(settings)).unwrap_or(false) {
+        fit_to_screen(hwnd);
+    }
+}
+
+/// Saves the settings and applies them straight away, without waiting for the file watcher.
+fn change_settings(hwnd: HWND, change: impl FnOnce(&mut settings::Settings)) {
+    let Some(mut settings) = with_dock(|d| d.settings) else {
+        return;
+    };
+    change(&mut settings);
+    settings.save();
+    if with_dock(|d| d.apply_settings(settings)).unwrap_or(false) {
+        fit_to_screen(hwnd);
+    }
+}
+
+/// A submenu of presets, the one matching `current` ticked.
+unsafe fn preset_menu(presets: &[(&str, f32)], first_id: usize, current: f32) -> Option<HMENU> {
+    let menu = unsafe { CreatePopupMenu() }.ok()?;
+    for (i, (name, value)) in presets.iter().enumerate() {
+        let checked = if (value - current).abs() < 0.001 {
+            MF_CHECKED
+        } else {
+            MF_UNCHECKED
+        };
+        let name = HSTRING::from(*name);
+        unsafe {
+            let _ = AppendMenuW(menu, MF_STRING | checked, first_id + i, &name);
+        }
+    }
+    Some(menu)
+}
+
 fn show_menu(hwnd: HWND) {
     unsafe {
         let Ok(menu) = CreatePopupMenu() else { return };
+        let current = with_dock(|d| d.settings).unwrap_or_default();
+        if let Some(sizes) = preset_menu(&settings::ICON_SIZES, MENU_SIZE, current.icon_size) {
+            let _ = AppendMenuW(menu, MF_POPUP, sizes.0 as usize, w!("Icon size"));
+        }
+        if let Some(magnify) = preset_menu(
+            &settings::MAGNIFICATIONS,
+            MENU_MAGNIFY,
+            current.magnification,
+        ) {
+            let _ = AppendMenuW(menu, MF_POPUP, magnify.0 as usize, w!("Magnification"));
+        }
+        let autohide = if shell::taskbar_autohides() {
+            MF_CHECKED
+        } else {
+            MF_UNCHECKED
+        };
+        let _ = AppendMenuW(
+            menu,
+            MF_STRING | autohide,
+            MENU_AUTOHIDE,
+            w!("Automatically hide"),
+        );
+        let _ = AppendMenuW(
+            menu,
+            MF_STRING,
+            MENU_EDIT_SETTINGS,
+            w!("Open settings file"),
+        );
+        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
         let _ = AppendMenuW(menu, MF_STRING, MENU_QUIT, w!("Quit Limani"));
         let mut cursor = POINT::default();
         let _ = GetCursorPos(&mut cursor);
@@ -959,9 +1081,36 @@ fn show_menu(hwnd: HWND) {
             hwnd,
             None,
         );
+        // Destroying the menu destroys its submenus too.
         let _ = DestroyMenu(menu);
-        if choice.0 as usize == MENU_QUIT {
+        let choice = choice.0 as usize;
+        let preset = |first: usize, presets: &[(&str, f32)]| {
+            choice
+                .checked_sub(first)
+                .and_then(|i| presets.get(i))
+                .map(|(_, value)| *value)
+        };
+        if choice == MENU_QUIT {
             let _ = DestroyWindow(hwnd);
+        } else if choice == MENU_AUTOHIDE {
+            shell::set_taskbar_autohide(!shell::taskbar_autohides());
+        } else if choice == MENU_EDIT_SETTINGS {
+            if let Some(path) = settings::path() {
+                // Make sure there's a file to open.
+                let _ = settings::Settings::load();
+                ShellExecuteW(
+                    None,
+                    w!("open"),
+                    &HSTRING::from(path.as_path()),
+                    None,
+                    None,
+                    SW_SHOWNORMAL,
+                );
+            }
+        } else if let Some(size) = preset(MENU_SIZE, &settings::ICON_SIZES) {
+            change_settings(hwnd, |s| s.icon_size = size);
+        } else if let Some(magnify) = preset(MENU_MAGNIFY, &settings::MAGNIFICATIONS) {
+            change_settings(hwnd, |s| s.magnification = magnify);
         }
     }
 }
@@ -1109,6 +1258,13 @@ unsafe extern "system" fn window_proc(
                     d.hide_unless_pointer_near();
                 }
             });
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == SETTINGS_TIMER => {
+            unsafe {
+                let _ = KillTimer(Some(hwnd), SETTINGS_TIMER);
+            }
+            reload_settings(hwnd);
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == CHECK_TIMER => {

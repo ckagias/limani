@@ -5,14 +5,14 @@ use tiny_skia::{
     Transform,
 };
 
-/// Size of the icon right under the cursor, relative to its resting size.
-pub const MAGNIFY: f32 = 1.75;
 /// How far the magnification reaches either side of the cursor, in icon slots.
 const REACH: f32 = 2.5;
 
 pub struct Layout {
     pub icon: u32,
     pub big: u32,
+    /// Size of the icon right under the cursor, relative to its resting size.
+    magnify: f32,
     pub gap: u32,
     pub pad: u32,
     /// Space between the bar and the bottom of the screen.
@@ -40,14 +40,18 @@ impl Frame {
 }
 
 impl Layout {
-    pub fn new(count: usize, scale: f32) -> Self {
+    /// `icon_size` is the resting icon size at 100% scaling, and `magnify` the size of the
+    /// icon under the cursor relative to it.
+    pub fn new(count: usize, scale: f32, icon_size: f32, magnify: f32) -> Self {
         let px = |v: f32| (v * scale).round() as u32;
-        let icon = px(48.0);
+        let icon = px(icon_size);
         let mut layout = Self {
             icon,
-            big: (icon as f32 * MAGNIFY).round() as u32,
-            gap: px(10.0),
-            pad: px(10.0),
+            big: (icon as f32 * magnify).round() as u32,
+            magnify,
+            // Spacing keeps the proportions it has around a 48 px icon.
+            gap: px(icon_size * 10.0 / 48.0),
+            pad: px(icon_size * 10.0 / 48.0),
             margin: px(8.0),
             count: count.max(1) as u32,
             origin: 0,
@@ -137,7 +141,7 @@ impl Layout {
                 } else {
                     0.0
                 };
-                base * (1.0 + (MAGNIFY - 1.0) * amount * weight)
+                base * (1.0 + (self.magnify - 1.0) * amount * weight)
             })
             .collect();
 
@@ -372,8 +376,10 @@ pub fn rounded_rect(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<Path> {
 mod tests {
     use super::*;
 
+    const MAGNIFY: f32 = 1.75;
+
     fn layout(count: usize) -> Layout {
-        Layout::new(count, 1.0)
+        Layout::new(count, 1.0, 48.0, MAGNIFY)
     }
 
     #[test]
