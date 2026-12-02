@@ -4,7 +4,9 @@ use std::cell::Cell;
 use std::collections::HashMap;
 
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT, WPARAM};
-use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+use windows::Win32::Graphics::Dwm::{
+    DWMWA_CLOAKED, DWMWA_TRANSITIONS_FORCEDISABLED, DwmGetWindowAttribute, DwmSetWindowAttribute,
+};
 use windows::Win32::System::Threading::{
     OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
@@ -261,6 +263,20 @@ pub fn restored_rect(hwnd: HWND) -> Option<RECT> {
         GetMonitorInfoW(monitor, &mut info).ok().ok()?;
     }
     Some(info.rcWork)
+}
+
+/// Turns Windows' own minimize and restore animations off or on for one window, so the dock's
+/// zoom isn't followed by a second animation of the same window.
+pub fn set_animations(hwnd: HWND, on: bool) {
+    let disabled = windows::core::BOOL::from(!on);
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_TRANSITIONS_FORCEDISABLED,
+            (&raw const disabled).cast(),
+            size_of::<windows::core::BOOL>() as u32,
+        );
+    }
 }
 
 pub fn minimize(hwnd: HWND) {

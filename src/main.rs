@@ -89,6 +89,10 @@ const MENU_MAGNIFY: usize = 200;
 const CLOCK_TIMER: usize = 20;
 const STATUS_TIMER: usize = 21;
 const TOOLTIP_TIMER: usize = 22;
+const ANIMATIONS_TIMER: usize = 23;
+/// How long a window's own animations stay off after the dock zoomed it, so the restore or
+/// minimize it set off has long finished.
+const ANIMATIONS_OFF_MS: u32 = 600;
 /// How long the pointer rests on a tray icon before its tooltip shows.
 const TOOLTIP_MS: u32 = 500;
 /// How often the menu bar looks at the network, volume and battery again.
@@ -177,6 +181,8 @@ struct Dock {
     animating: bool,
     /// A window shrinking into or growing out of its icon.
     zoom: zoom::Zoom,
+    /// Windows whose own animations are off while the dock's zoom stands in for them.
+    quiet_windows: Vec<HWND>,
     /// Apps that were just launched from the dock, bouncing until their window appears,
     /// by app key.
     launches: HashMap<String, Launch>,
@@ -392,7 +398,25 @@ impl Dock {
             .zoom
             .start(window, zoom::Direction::Minimize, icon, place, self.hwnd)
         {
+            self.quiet(window);
             self.start_animating();
+        }
+    }
+
+    /// Turns off `window`'s own minimize and restore animations for a moment: the dock's
+    /// zoom already shows the change, and a second animation looks like it opening twice.
+    fn quiet(&mut self, window: HWND) {
+        running::set_animations(window, false);
+        if !self.quiet_windows.contains(&window) {
+            self.quiet_windows.push(window);
+        }
+        self.start_timer(ANIMATIONS_TIMER, ANIMATIONS_OFF_MS);
+    }
+
+    /// Gives every quieted window its own animations back.
+    fn restore_animations(&mut self) {
+        for window in self.quiet_windows.drain(..) {
+            running::set_animations(window, true);
         }
     }
 
@@ -1069,6 +1093,7 @@ fn main() -> windows::core::Result<()> {
                 animating: false,
                 launches: HashMap::new(),
                 zoom: zoom::Zoom::new(zoom_window),
+                quiet_windows: Vec::new(),
                 dirty: false,
                 last_tick: Instant::now(),
                 autohide: shell::taskbar_autohides(),
@@ -1157,6 +1182,7 @@ fn run_message_loop(hwnd: HWND) {
         }
         let restore = with_dock(|d| if d.animating { d.tick() } else { None }).flatten();
         if let Some(window) = restore {
+            with_dock(|d| d.quiet(window));
             running::activate(window);
         }
     }
@@ -1304,6 +1330,7 @@ fn check(hwnd: HWND) {
 }
 
 fn shut_down(hwnd: HWND) {
+    with_dock(|d| d.restore_animations());
     shell::restore_taskbar();
     shell::unregister_appbar(hwnd);
     // Hand back exactly the area the shell itself would leave free: the menu bar's strip at
@@ -1797,6 +1824,16 @@ unsafe extern "system" fn window_proc(
         }
         WM_FOCUS_CHANGED => {
             unsafe { SetTimer(Some(hwnd), FOCUS_TIMER, FOCUS_MS, None) };
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == ANIMATIONS_TIMER => {
+            unsafe {
+                let _ = KillTimer(Some(hwnd), ANIMATIONS_TIMER);
+            }
+            if with_dock(|d| d.restore_animations()).is_none() {
+                // Busy further up the stack: try again shortly.
+                unsafe { SetTimer(Some(hwnd), ANIMATIONS_TIMER, ANIMATIONS_OFF_MS, None) };
+            }
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == FOCUS_TIMER => {
