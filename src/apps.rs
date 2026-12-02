@@ -24,6 +24,7 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{HSTRING, Interface, PCWSTR, w};
 
+use crate::dock_list::Kept;
 use crate::running::{Window, file_name};
 
 pub const TASKBAND_KEY: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Taskband");
@@ -118,6 +119,42 @@ impl App {
         }
         unsafe {
             let _ = ShellExecuteExW(&mut info);
+        }
+    }
+
+    /// An app kept in the dock that isn't pinned to the taskbar.
+    pub fn from_kept(kept: &Kept) -> App {
+        App {
+            name: kept.name.clone(),
+            aumid: kept.aumid.clone(),
+            exe: kept.exe.clone(),
+            exe_names: kept.exe.as_deref().and_then(file_name).into_iter().collect(),
+            target: Target::Parsing(kept.target.clone()),
+            kind: Kind::App,
+        }
+    }
+
+    /// What the dock stores to keep this app. Pins and folders are kept already.
+    pub fn to_kept(&self) -> Option<Kept> {
+        let Target::Parsing(target) = &self.target else {
+            return None;
+        };
+        (self.kind == Kind::App && !target.is_empty()).then(|| Kept {
+            name: self.name.clone(),
+            target: target.clone(),
+            aumid: self.aumid.clone(),
+            exe: self.exe.clone(),
+        })
+    }
+
+    /// The file to show in File Explorer for "Show in File Explorer", if the app has one.
+    pub fn file(&self) -> Option<String> {
+        if let Some(exe) = &self.exe {
+            return Some(exe.clone());
+        }
+        match &self.target {
+            Target::Parsing(name) if !name.starts_with("shell:") => Some(name.clone()),
+            _ => None,
         }
     }
 

@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod apps;
+mod dock_list;
 mod icons;
 mod label;
 mod menubar;
@@ -36,10 +37,10 @@ use windows::Win32::UI::Shell::{ABN_FULLSCREENAPP, ABN_STATECHANGE, ShellExecute
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
     DispatchMessageW, GetCursorPos, GetWindowRect, HWND_TOPMOST, IDC_ARROW, IDC_HAND, IsIconic, KillTimer,
-    HMENU, LoadCursorW, MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, PostMessageW,
+    HMENU, LoadCursorW, MF_CHECKED, MF_ENABLED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, PostMessageW,
     PostQuitMessage, QS_ALLINPUT, RegisterClassExW, RegisterWindowMessageW, SW_HIDE,
     SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetCursor, SetForegroundWindow, SetTimer,
-    SetWindowPos, ShowWindow, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_TOPALIGN, TrackPopupMenu, TranslateMessage,
+    SetWindowPos, ShowWindow, TPM_BOTTOMALIGN, TPM_CENTERALIGN, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_TOPALIGN, TrackPopupMenu, TranslateMessage,
     CS_DBLCLKS, WM_APP, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE,
     WM_QUIT, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED,
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_CHILD, WS_EX_TRANSPARENT, WS_POPUP, WindowFromPoint,
@@ -140,6 +141,10 @@ struct Dock {
     folders: Vec<apps::App>,
     /// Where each section after the first starts, marked by a divider.
     breaks: Vec<usize>,
+    /// The dock's own order, kept apps and removed pins.
+    list: dock_list::DockList,
+    /// How many apps lead the dock as kept in it, before the running ones.
+    docked_end: usize,
     /// Whether the Recycle Bin had anything in it, last time the dock looked.
     recycle_bin_full: bool,
     /// Keys of running, unpinned apps in the order they first appeared.
@@ -502,10 +507,24 @@ impl Dock {
     fn refresh(&mut self, reload_pins: bool) -> bool {
         if reload_pins {
             self.pins = apps::pinned();
+            // A pin taken out of the dock and then unpinned from the taskbar is forgotten, so
+            // pinning it again brings it back. An empty list may be a failed read: keep all.
+            if !self.pins.is_empty() {
+                let pins = &self.pins;
+                let before = self.list.removed.len();
+                self.list
+                    .removed
+                    .retain(|key| pins.iter().any(|pin| pin.key() == *key));
+                if self.list.removed.len() != before {
+                    self.list.save();
+                }
+            }
         }
+        let kept: Vec<apps::App> = self.list.kept.iter().map(apps::App::from_kept).collect();
+        let docked = dock_list::docked(self.pins.clone(), kept, &self.list, apps::App::key);
         self.windows = running::taskbar_windows();
-        let mut apps = apps::arrange(&self.pins, &self.windows, &mut self.unpinned_order);
-        let (pinned, running_end) = (self.pins.len(), apps.len());
+        let mut apps = apps::arrange(&docked, &self.windows, &mut self.unpinned_order);
+        let (pinned, running_end) = (docked.len(), apps.len());
         apps.extend(self.folders.iter().cloned());
         let breaks = section_breaks(pinned, running_end);
         // A launched app whose new window has appeared stops bouncing.
@@ -525,7 +544,8 @@ impl Dock {
             .collect();
 
         let keys: Vec<String> = apps.iter().map(apps::App::key).collect();
-        let same_apps = keys == self.apps.iter().map(apps::App::key).collect::<Vec<_>>();
+        let same_apps = keys == self.apps.iter().map(apps::App::key).collect::<Vec<_>>()
+            && breaks == self.breaks;
         if let Some(index) = self.preview.app {
             if same_apps {
                 self.show_preview(index);
@@ -556,6 +576,7 @@ impl Dock {
         let resized = apps.len() != self.apps.len() || breaks != self.breaks;
         self.apps = apps;
         self.breaks = breaks;
+        self.docked_end = pinned;
         if resized {
             self.rebuild_layout();
         }
@@ -1023,6 +1044,8 @@ fn main() -> windows::core::Result<()> {
                 apps: Vec::new(),
                 folders: apps::folders(),
                 breaks: Vec::new(),
+                list: dock_list::DockList::load(),
+                docked_end: 0,
                 recycle_bin_full: apps::recycle_bin_full(),
                 unpinned_order: Vec::new(),
                 windows: Vec::new(),
@@ -1443,9 +1466,15 @@ fn track_leave(hwnd: HWND) {
 
 fn click_icon(lparam: LPARAM, new_window: bool) {
     let (x, y) = cursor_from(lparam);
+    let mut stack = None;
     let action = with_dock(|d| {
         d.hide_preview();
         let index = d.shown().then(|| d.layout.hit(&d.frame, x, y)).flatten()?;
+        // Downloads opens as a stack of its newest files, as on macOS.
+        if d.apps[index].kind == apps::Kind::Downloads {
+            stack = Some((d.hwnd, index));
+            return None;
+        }
         let action = d.click(index, new_window);
         match action {
             Some(Click::Launch(_)) => d.bounce(index),
@@ -1461,11 +1490,249 @@ fn click_icon(lparam: LPARAM, new_window: bool) {
         action
     })
     .flatten();
+    if let Some((hwnd, index)) = stack {
+        icon_menu(hwnd, index);
+        return;
+    }
     match action {
         Some(Click::Launch(app)) | Some(Click::Open(app)) => app.launch(),
         Some(Click::Activate(window)) => running::activate(window),
         Some(Click::Minimize(window)) => running::minimize(window),
         None => {}
+    }
+}
+
+const ICON_OPEN: usize = 1;
+const ICON_KEEP: usize = 2;
+const ICON_SHOW_FILE: usize = 3;
+const ICON_HIDE: usize = 4;
+const ICON_QUIT: usize = 5;
+const ICON_OPEN_FOLDER: usize = 6;
+const ICON_EMPTY_BIN: usize = 7;
+/// Menu ids of the app's windows, in the order listed.
+const ICON_WINDOW: usize = 100;
+/// Menu ids of the newest downloads, in the order listed.
+const ICON_FILE: usize = 200;
+/// How many windows or downloads a dock menu lists.
+const MENU_ITEMS: usize = 12;
+
+/// What a dock icon's menu needs, read while the dock is borrowed.
+struct IconMenu {
+    app: apps::App,
+    windows: Vec<HWND>,
+    /// Kept in the dock, rather than shown only while running.
+    docked: bool,
+    /// Where the menu opens: centred above the icon.
+    at: POINT,
+}
+
+/// Menu text that shows `&` as itself, shortened to a sensible length.
+fn menu_text(text: &str) -> HSTRING {
+    const LONGEST: usize = 60;
+    let mut short: String = text.chars().take(LONGEST).collect();
+    if text.chars().count() > LONGEST {
+        short.pop();
+        short.push('…');
+    }
+    HSTRING::from(short.replace('&', "&&"))
+}
+
+/// The newest files in a folder, newest first, leaving out hidden ones like desktop.ini.
+fn newest_files(folder: &str, count: usize) -> Vec<std::path::PathBuf> {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    let mut files: Vec<(std::time::SystemTime, std::path::PathBuf)> = entries
+        .filter_map(|entry| {
+            let entry = entry.ok()?;
+            let name = entry.file_name().to_string_lossy().to_lowercase();
+            if name.starts_with('.') || name == "desktop.ini" || name.ends_with(".crdownload")
+                || name.ends_with(".part") || name.ends_with(".tmp")
+            {
+                return None;
+            }
+            let modified = entry.metadata().ok()?.modified().ok()?;
+            Some((modified, entry.path()))
+        })
+        .collect();
+    files.sort_by(|a, b| b.0.cmp(&a.0));
+    files.into_iter().take(count).map(|(_, path)| path).collect()
+}
+
+/// The menu of dock icon `index`, as on macOS: an app's windows, opening it, keeping it in the
+/// dock, showing it in File Explorer, hiding and quitting; a folder's contents.
+fn icon_menu(hwnd: HWND, index: usize) {
+    let Some(info) = with_dock(|d| {
+        let app = d.apps.get(index)?.clone();
+        let icon = d.icon_rect(index)?;
+        let gap = (8.0 * d.scale).round() as i32;
+        Some(IconMenu {
+            windows: d.app_windows(index),
+            docked: index < d.docked_end,
+            at: POINT {
+                x: (icon.left + icon.right) / 2,
+                y: icon.top - gap,
+            },
+            app,
+        })
+    })
+    .flatten() else {
+        return;
+    };
+    let IconMenu {
+        app,
+        windows,
+        docked,
+        at,
+    } = info;
+    let files = match &app.target {
+        apps::Target::Parsing(folder) if app.kind == apps::Kind::Downloads => {
+            newest_files(folder, MENU_ITEMS)
+        }
+        _ => Vec::new(),
+    };
+
+    let choice = unsafe {
+        let Ok(menu) = CreatePopupMenu() else { return };
+        let separator = |menu| {
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+        };
+        match app.kind {
+            apps::Kind::App => {
+                let front = running::foreground_window();
+                for (i, &window) in windows.iter().take(MENU_ITEMS).enumerate() {
+                    let title = preview::window_title(window);
+                    let title = if title.trim().is_empty() { app.name.clone() } else { title };
+                    let checked = if Some(window) == front { MF_CHECKED } else { MF_UNCHECKED };
+                    let _ = AppendMenuW(menu, MF_STRING | checked, ICON_WINDOW + i, &menu_text(&title));
+                }
+                if !windows.is_empty() {
+                    separator(menu);
+                }
+                let open = if windows.is_empty() { w!("Open") } else { w!("New Window") };
+                let _ = AppendMenuW(menu, MF_STRING, ICON_OPEN, open);
+                separator(menu);
+                if let Ok(options) = CreatePopupMenu() {
+                    let keep = if docked { MF_CHECKED } else { MF_UNCHECKED };
+                    let _ = AppendMenuW(options, MF_STRING | keep, ICON_KEEP, w!("Keep in Dock"));
+                    let show = if app.file().is_some() { MF_ENABLED } else { MF_GRAYED };
+                    let _ = AppendMenuW(
+                        options,
+                        MF_STRING | show,
+                        ICON_SHOW_FILE,
+                        w!("Show in File Explorer"),
+                    );
+                    let _ = AppendMenuW(menu, MF_POPUP, options.0 as usize, w!("Options"));
+                }
+                if !windows.is_empty() {
+                    separator(menu);
+                    let _ = AppendMenuW(menu, MF_STRING, ICON_HIDE, w!("Hide"));
+                    let _ = AppendMenuW(menu, MF_STRING, ICON_QUIT, w!("Quit"));
+                }
+            }
+            apps::Kind::Downloads => {
+                for (i, file) in files.iter().enumerate() {
+                    let name = file
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    let _ = AppendMenuW(menu, MF_STRING, ICON_FILE + i, &menu_text(&name));
+                }
+                if files.is_empty() {
+                    let _ = AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, w!("No downloads"));
+                }
+                separator(menu);
+                let _ = AppendMenuW(menu, MF_STRING, ICON_OPEN_FOLDER, w!("Open in File Explorer"));
+            }
+            apps::Kind::RecycleBin => {
+                let _ = AppendMenuW(menu, MF_STRING, ICON_OPEN, w!("Open"));
+                separator(menu);
+                let empty = if apps::recycle_bin_full() { MF_ENABLED } else { MF_GRAYED };
+                let _ = AppendMenuW(
+                    menu,
+                    MF_STRING | empty,
+                    ICON_EMPTY_BIN,
+                    w!("Empty Recycle Bin"),
+                );
+            }
+        }
+        let _ = SetForegroundWindow(hwnd);
+        let choice = TrackPopupMenu(
+            menu,
+            TPM_RETURNCMD | TPM_BOTTOMALIGN | TPM_CENTERALIGN,
+            at.x,
+            at.y,
+            None,
+            hwnd,
+            None,
+        );
+        // Destroying the menu destroys its submenu too.
+        let _ = DestroyMenu(menu);
+        choice.0 as usize
+    };
+
+    match choice {
+        0 => {}
+        ICON_OPEN => {
+            if app.kind == apps::Kind::App && windows.is_empty() {
+                with_dock(|d| d.bounce(index));
+            }
+            app.launch();
+        }
+        ICON_KEEP => keep_in_dock(hwnd, &app, !docked),
+        ICON_SHOW_FILE => {
+            if let Some(file) = app.file() {
+                shell::show_in_explorer(&file);
+            }
+        }
+        ICON_HIDE => windows.iter().for_each(|&window| running::minimize(window)),
+        ICON_QUIT => windows.iter().for_each(|&window| unsafe {
+            let _ = PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0));
+        }),
+        ICON_OPEN_FOLDER => app.launch(),
+        ICON_EMPTY_BIN => shell::empty_recycle_bin(hwnd),
+        id if (ICON_WINDOW..ICON_WINDOW + MENU_ITEMS).contains(&id) => {
+            if let Some(&window) = windows.get(id - ICON_WINDOW) {
+                running::activate(window);
+            }
+        }
+        id if (ICON_FILE..ICON_FILE + MENU_ITEMS).contains(&id) => {
+            if let Some(file) = files.get(id - ICON_FILE) {
+                let file = HSTRING::from(file.as_path());
+                shell::open(PCWSTR(file.as_ptr()));
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Keeps `app` in the dock, or takes it out: a taskbar pin is only hidden from the dock, an
+/// app kept by the dock is forgotten. A running app stays until it closes, as on macOS.
+fn keep_in_dock(hwnd: HWND, app: &apps::App, keep: bool) {
+    let resized = with_dock(|d| {
+        let key = app.key();
+        if keep {
+            d.list.removed.retain(|k| *k != key);
+            let pinned = d.pins.iter().any(|pin| pin.key() == key);
+            if !pinned && !d.list.kept.iter().any(|k| apps::App::from_kept(k).key() == key) {
+                let Some(kept) = app.to_kept() else {
+                    return false;
+                };
+                d.list.kept.push(kept);
+            }
+        } else {
+            d.list.kept.retain(|k| apps::App::from_kept(k).key() != key);
+            if d.pins.iter().any(|pin| pin.key() == key) && !d.list.removed.contains(&key) {
+                d.list.removed.push(key.clone());
+            }
+            d.list.order.retain(|k| *k != key);
+        }
+        d.list.save();
+        d.refresh(false)
+    })
+    .unwrap_or(false);
+    if resized {
+        fit_to_screen(hwnd);
     }
 }
 
@@ -1585,8 +1852,16 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_RBUTTONUP => {
-            with_dock(|d| d.hide_preview());
-            show_menu(hwnd);
+            let (x, y) = cursor_from(lparam);
+            let index = with_dock(|d| {
+                d.hide_preview();
+                d.shown().then(|| d.layout.hit(&d.frame, x, y)).flatten()
+            })
+            .flatten();
+            match index {
+                Some(index) => icon_menu(hwnd, index),
+                None => show_menu(hwnd),
+            }
             LRESULT(0)
         }
         WM_APPBAR => {
@@ -2036,6 +2311,16 @@ mod tests {
 
     fn at(started: Instant, seconds: f32) -> Instant {
         started + Duration::from_secs_f32(seconds)
+    }
+
+    #[test]
+    fn menu_text_shows_ampersands_and_stays_short() {
+        assert_eq!(menu_text("Tom & Jerry").to_string_lossy(), "Tom && Jerry");
+        let long = "x".repeat(80);
+        let shown = menu_text(&long).to_string_lossy();
+        assert_eq!(shown.chars().count(), 60);
+        assert!(shown.ends_with('…'));
+        assert_eq!(menu_text(&"y".repeat(60)).to_string_lossy(), "y".repeat(60));
     }
 
     #[test]

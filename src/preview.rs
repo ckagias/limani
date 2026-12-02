@@ -427,7 +427,7 @@ impl Preview {
     }
 }
 
-fn window_title(window: HWND) -> String {
+pub fn window_title(window: HWND) -> String {
     let mut buffer = [0u16; 256];
     let len = unsafe { GetWindowTextW(window, &mut buffer) };
     String::from_utf16_lossy(&buffer[..len.max(0) as usize])

@@ -28,12 +28,12 @@ use windows::Win32::System::Shutdown::{
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_LWIN,
 };
-use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::Shell::{SHEmptyRecycleBinW, ShellExecuteW};
 use windows::Win32::UI::WindowsAndMessaging::{
     IDYES, MB_DEFBUTTON2, MB_ICONQUESTION, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO, MessageBoxW,
     SW_SHOWNORMAL,
 };
-use windows::core::{BOOL, PCWSTR, w};
+use windows::core::{BOOL, HSTRING, PCWSTR, w};
 
 thread_local! {
     static TRAY: Cell<Option<HWND>> = const { Cell::new(None) };
@@ -297,6 +297,21 @@ pub fn press_win_key(key: u8) {
 /// Opens a file, program or link the way double-clicking it would.
 pub fn open(target: PCWSTR) {
     unsafe { ShellExecuteW(None, w!("open"), target, None, None, SW_SHOWNORMAL) };
+}
+
+/// Opens a File Explorer window with `file` selected.
+pub fn show_in_explorer(file: &str) {
+    let arguments = HSTRING::from(format!("/select,\"{file}\""));
+    unsafe {
+        ShellExecuteW(None, w!("open"), w!("explorer.exe"), &arguments, None, SW_SHOWNORMAL)
+    };
+}
+
+/// Empties the Recycle Bin, with Windows' own confirmation, progress and sound.
+pub fn empty_recycle_bin(owner: HWND) {
+    unsafe {
+        let _ = SHEmptyRecycleBinW(Some(owner), PCWSTR::null(), 0);
+    }
 }
 
 /// Runs a program without a window, such as shutdown.exe.
