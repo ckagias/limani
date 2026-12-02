@@ -1,0 +1,226 @@
+//! Everything that touches the Windows shell: hiding the real taskbar while the dock runs,
+//! reading the user's taskbar auto-hide setting, and the screen work area.
+
+use std::cell::Cell;
+
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MONITOR_DEFAULTTONULL, MONITOR_DEFAULTTOPRIMARY, MONITORINFO,
+    MonitorFromPoint, MonitorFromWindow,
+};
+use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
+use windows::Win32::UI::Shell::{
+    ABE_BOTTOM, ABM_GETSTATE, ABM_GETTASKBARPOS, ABM_NEW, ABM_REMOVE, ABS_AUTOHIDE, APPBARDATA,
+    SHAppBarMessage,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    EVENT_OBJECT_SHOW, EnumWindows, FindWindowW, GetWindowRect, GetWindowThreadProcessId,
+    HWND_BROADCAST, IsWindowVisible, IsZoomed, OBJID_WINDOW, PostMessageW, SPI_SETWORKAREA,
+    SW_HIDE, SW_SHOWNA, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOZORDER,
+    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetWindowPos, ShowWindow, SystemParametersInfoW,
+    WINEVENT_OUTOFCONTEXT, WM_SETTINGCHANGE,
+};
+use windows::core::{BOOL, w};
+
+thread_local! {
+    static TRAY: Cell<Option<HWND>> = const { Cell::new(None) };
+    static HOOK: Cell<Option<HWINEVENTHOOK>> = const { Cell::new(None) };
+}
+
+fn find_tray() -> Option<HWND> {
+    unsafe { FindWindowW(w!("Shell_TrayWnd"), None).ok() }
+}
+
+/// Hides the primary taskbar and keeps it hidden: Explorer shows it again on its own now and
+/// then, so this listens for Explorer showing a window and hides the taskbar straight away.
+/// The listener is an event callback, not a poll, so it costs nothing while nothing happens.
+pub fn hide_taskbar() {
+    restore_taskbar();
+    let Some(tray) = find_tray() else { return };
+    TRAY.set(Some(tray));
+    unsafe {
+        let mut explorer = 0;
+        GetWindowThreadProcessId(tray, Some(&mut explorer));
+        let hook = SetWinEventHook(
+            EVENT_OBJECT_SHOW,
+            EVENT_OBJECT_SHOW,
+            None,
+            Some(on_show),
+            explorer,
+            0,
+            WINEVENT_OUTOFCONTEXT,
+        );
+        if !hook.is_invalid() {
+            HOOK.set(Some(hook));
+        }
+        let _ = ShowWindow(tray, SW_HIDE);
+    }
+}
+
+unsafe extern "system" fn on_show(
+    _hook: HWINEVENTHOOK,
+    _event: u32,
+    hwnd: HWND,
+    object: i32,
+    _child: i32,
+    _thread: u32,
+    _time: u32,
+) {
+    if object == OBJID_WINDOW.0 && TRAY.get() == Some(hwnd) {
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_HIDE);
+        }
+    }
+}
+
+/// Stops keeping the taskbar hidden and shows it again.
+pub fn restore_taskbar() {
+    if let Some(hook) = HOOK.take() {
+        unsafe {
+            let _ = UnhookWinEvent(hook);
+        }
+    }
+    let tray = TRAY.take().or_else(find_tray);
+    if let Some(tray) = tray {
+        unsafe {
+            if !IsWindowVisible(tray).as_bool() {
+                let _ = ShowWindow(tray, SW_SHOWNA);
+            }
+        }
+    }
+}
+
+/// Used from the panic hook, which may run on any thread: shows the taskbar without
+/// touching the thread-local hook state.
+pub fn show_taskbar_now() {
+    if let Some(tray) = find_tray() {
+        unsafe {
+            let _ = ShowWindow(tray, SW_SHOWNA);
+        }
+    }
+}
+
+fn appbar_data(hwnd: HWND, callback: u32) -> APPBARDATA {
+    APPBARDATA {
+        cbSize: size_of::<APPBARDATA>() as u32,
+        hWnd: hwnd,
+        uCallbackMessage: callback,
+        ..Default::default()
+    }
+}
+
+/// Registers the dock as an app bar without reserving any space, so the shell tells it when
+/// the taskbar settings change and when a full-screen app comes and goes.
+pub fn register_appbar(hwnd: HWND, callback: u32) {
+    let mut data = appbar_data(hwnd, callback);
+    unsafe { SHAppBarMessage(ABM_NEW, &mut data) };
+}
+
+pub fn unregister_appbar(hwnd: HWND) {
+    let mut data = appbar_data(hwnd, 0);
+    unsafe { SHAppBarMessage(ABM_REMOVE, &mut data) };
+}
+
+/// Whether the user has "Automatically hide the taskbar" turned on.
+pub fn taskbar_autohides() -> bool {
+    let mut data = appbar_data(HWND::default(), 0);
+    let state = unsafe { SHAppBarMessage(ABM_GETSTATE, &mut data) };
+    state as u32 & ABS_AUTOHIDE != 0
+}
+
+/// Top of the taskbar when it sits at the bottom of the screen and doesn't auto-hide: the
+/// bottom of the work area the shell itself would leave free.
+pub fn taskbar_top() -> Option<i32> {
+    if taskbar_autohides() {
+        return None;
+    }
+    let mut data = appbar_data(HWND::default(), 0);
+    unsafe { SHAppBarMessage(ABM_GETTASKBARPOS, &mut data) };
+    (data.uEdge == ABE_BOTTOM).then_some(data.rc.top)
+}
+
+pub struct Screen {
+    pub monitor: RECT,
+    pub work: RECT,
+}
+
+pub fn primary_screen() -> Screen {
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    unsafe {
+        let monitor = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
+        let _ = GetMonitorInfoW(monitor, &mut info);
+    }
+    Screen {
+        monitor: info.rcMonitor,
+        work: info.rcWork,
+    }
+}
+
+/// Sets the area maximized windows fill, then tells every window without waiting for answers:
+/// a synchronous broadcast blocks for as long as any window in the system is hung.
+pub fn set_work_area(work: RECT) {
+    let before = primary_screen().work;
+    let mut work = work;
+    unsafe {
+        let _ = SystemParametersInfoW(
+            SPI_SETWORKAREA,
+            0,
+            Some((&raw mut work).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        );
+        let _ = PostMessageW(
+            Some(HWND_BROADCAST),
+            WM_SETTINGCHANGE,
+            WPARAM(SPI_SETWORKAREA.0 as usize),
+            LPARAM(0),
+        );
+    }
+    refit_maximized(before.bottom, work.bottom);
+}
+
+/// Windows doesn't move maximized windows when the work area changes (Explorer does that for
+/// its own taskbar), so stretch or shrink the ones on the primary screen to the new bottom.
+fn refit_maximized(old_bottom: i32, new_bottom: i32) {
+    if old_bottom == new_bottom {
+        return;
+    }
+    let mut change = (old_bottom, new_bottom);
+    unsafe {
+        let _ = EnumWindows(Some(refit_one), LPARAM((&raw mut change) as isize));
+    }
+}
+
+unsafe extern "system" fn refit_one(hwnd: HWND, change: LPARAM) -> BOOL {
+    let (old_bottom, new_bottom) = unsafe { *(change.0 as *const (i32, i32)) };
+    unsafe {
+        let primary = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
+        if !IsWindowVisible(hwnd).as_bool()
+            || !IsZoomed(hwnd).as_bool()
+            || MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL) != primary
+        {
+            return true.into();
+        }
+        let mut rect = RECT::default();
+        if GetWindowRect(hwnd, &mut rect).is_err() {
+            return true.into();
+        }
+        // A maximized window hangs a few pixels of invisible frame past the work area.
+        let overhang = rect.bottom - old_bottom;
+        if !(0..=32).contains(&overhang) {
+            return true.into();
+        }
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            rect.left,
+            rect.top,
+            rect.right - rect.left,
+            new_bottom + overhang - rect.top,
+            SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+        );
+    }
+    true.into()
+}

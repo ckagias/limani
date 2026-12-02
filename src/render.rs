@@ -13,6 +13,8 @@ pub struct Layout {
     pub big: u32,
     pub gap: u32,
     pub pad: u32,
+    /// Space between the bar and the bottom of the screen.
+    pub margin: u32,
     pub count: u32,
     /// Window x of the first icon's left edge when the dock is at rest.
     origin: u32,
@@ -44,6 +46,7 @@ impl Layout {
             big: (icon as f32 * MAGNIFY).round() as u32,
             gap: px(10.0),
             pad: px(10.0),
+            margin: px(8.0),
             count: count.max(1) as u32,
             origin: 0,
         };
@@ -82,8 +85,24 @@ impl Layout {
         2 * self.origin + self.row() as u32
     }
 
+    /// Height of the dock itself: the bar plus room above it for magnified icons.
     pub fn height(&self) -> u32 {
         self.big + 2 * self.pad
+    }
+
+    /// The window reaches down to the screen edge, so the dock can slide out of sight.
+    pub fn window_height(&self) -> u32 {
+        self.height() + self.margin
+    }
+
+    /// Space maximized windows must leave free at the bottom of the screen for the bar.
+    pub fn reserved(&self) -> u32 {
+        self.icon + 2 * self.pad + self.margin
+    }
+
+    /// How far down the dock moves to be completely out of sight.
+    pub fn hidden_drop(&self) -> f32 {
+        self.window_height() as f32
     }
 
     pub fn rest(&self) -> Frame {
@@ -174,9 +193,19 @@ pub struct Icon {
     pub large: Option<Pixmap>,
 }
 
-pub fn draw(canvas: &mut Pixmap, layout: &Layout, frame: &Frame, icons: &[Icon]) {
+/// Draws the dock moved `drop` pixels down from its resting place. With `edge_strip`, an
+/// invisible strip along the bottom of the screen under the dock catches the pointer, so
+/// pushing the mouse against the screen edge reveals a hidden dock.
+pub fn draw(
+    canvas: &mut Pixmap,
+    layout: &Layout,
+    frame: &Frame,
+    icons: &[Icon],
+    drop: f32,
+    edge_strip: bool,
+) {
     canvas.fill(Color::TRANSPARENT);
-    let height = layout.height() as f32;
+    let height = layout.height() as f32 + drop;
     let pad = layout.pad as f32;
     let bar_left = frame.lefts[0] - pad;
     let bar_right = frame.right() + pad;
@@ -186,6 +215,15 @@ pub fn draw(canvas: &mut Pixmap, layout: &Layout, frame: &Frame, icons: &[Icon])
         anti_alias: true,
         ..Paint::default()
     };
+
+    if edge_strip {
+        let bottom = canvas.height() as f32;
+        let top = height.min(bottom - 1.0);
+        if let Some(area) = Rect::from_ltrb(bar_left, top, bar_right, bottom) {
+            paint.set_color(Color::from_rgba8(0, 0, 0, 1));
+            canvas.fill_rect(area, &paint, Transform::identity(), None);
+        }
+    }
 
     // While icons stand above the bar, cover that area with a barely-there fill so the
     // pointer doesn't fall through to the desktop between icons and end the hover.
