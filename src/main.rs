@@ -26,13 +26,13 @@ use windows::Win32::UI::Shell::{ABN_FULLSCREENAPP, ABN_STATECHANGE};
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
     DispatchMessageW, GetCursorPos, HWND_TOPMOST, IDC_ARROW, KillTimer, LoadCursorW, MF_STRING,
-    MSG, MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, PostQuitMessage, QS_ALLINPUT,
-    RegisterClassExW, RegisterWindowMessageW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow,
-    TPM_BOTTOMALIGN, TPM_RETURNCMD, TrackPopupMenu, TranslateMessage, USER_TIMER_MINIMUM, WM_APP,
-    WM_DESTROY, WM_DISPLAYCHANGE, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE, WM_QUIT, WM_RBUTTONUP,
-    WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_POPUP, WindowFromPoint,
+    MSG, MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, PostMessageW, PostQuitMessage,
+    QS_ALLINPUT, RegisterClassExW, RegisterWindowMessageW, SW_HIDE, SW_SHOWNOACTIVATE,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetForegroundWindow, SetTimer, SetWindowPos,
+    ShowWindow, TPM_BOTTOMALIGN, TPM_RETURNCMD, TrackPopupMenu, TranslateMessage,
+    USER_TIMER_MINIMUM, WM_APP, WM_DESTROY, WM_DISPLAYCHANGE, WM_LBUTTONUP, WM_MBUTTONUP,
+    WM_MOUSEMOVE, WM_QUIT, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::{PCWSTR, w};
 
@@ -302,20 +302,43 @@ impl Dock {
         self.start_animating();
     }
 
-    /// The pointer left the dock or the bottom edge. Stay up while it's on the other one.
-    fn pointer_gone(&mut self) {
-        let mut cursor = POINT::default();
-        let under = unsafe {
-            let _ = GetCursorPos(&mut cursor);
-            WindowFromPoint(cursor)
-        };
-        let on_dock = under == self.hwnd;
-        if !on_dock {
-            self.tracking = false;
-            self.magnify.target = 0.0;
+    /// The pointer left the dock. Windows also says this while the pointer is still over it
+    /// (when a menu opens, or the dock changes size), so the magnification always resets and
+    /// tracking starts afresh with the next mouse move; if the pointer is still there, that
+    /// move magnifies again straight away.
+    fn pointer_left_dock(&mut self) {
+        self.tracking = false;
+        self.magnify.target = 0.0;
+        self.hide_unless_pointer_near();
+    }
+
+    /// The pointer left the bottom edge strip: stay up if it went onto the dock.
+    fn pointer_left_edge(&mut self) {
+        if !self.tracking {
+            self.hide_unless_pointer_near();
         }
-        if self.autohide && !on_dock && under != self.edge {
-            self.reveal.target = 0.0;
+    }
+
+    /// With auto-hide on, slides the dock away unless the pointer is over the bar or on the
+    /// bottom row of the screen. Decided by position, since asking Windows which window is
+    /// under the pointer can name the dock for its transparent parts too.
+    fn hide_unless_pointer_near(&mut self) {
+        if self.autohide {
+            let mut cursor = POINT::default();
+            unsafe {
+                let _ = GetCursorPos(&mut cursor);
+            }
+            let (x, y) = (
+                (cursor.x - self.position.x) as f32,
+                (cursor.y - self.position.y) as f32,
+            );
+            let (left, top, right, bottom) = self.layout.bar_bounds(&self.frame);
+            let over_bar = x >= left && x < right && y >= top && y < bottom;
+            let on_bottom_row =
+                cursor.y >= self.position.y + self.layout.window_height() as i32 - 1;
+            if !over_bar && !on_bottom_row {
+                self.reveal.target = 0.0;
+            }
         }
         self.start_animating();
     }
@@ -647,6 +670,15 @@ fn cursor_from(lparam: LPARAM) -> (i32, i32) {
     (x, y)
 }
 
+/// A leave that arrives while the dock is busy further up the stack (loading an icon can let
+/// messages through) is queued again rather than lost, so the dock never stays magnified or
+/// shown waiting for a leave that already happened.
+fn retry_later(hwnd: HWND, message: u32) {
+    unsafe {
+        let _ = PostMessageW(Some(hwnd), message, WPARAM(0), LPARAM(0));
+    }
+}
+
 fn track_leave(hwnd: HWND) {
     let mut track = TRACKMOUSEEVENT {
         cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
@@ -703,7 +735,9 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_MOUSELEAVE => {
-            with_dock(|d| d.pointer_gone());
+            if with_dock(|d| d.pointer_left_dock()).is_none() {
+                retry_later(hwnd, message);
+            }
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == ANIMATION_TIMER => {
@@ -817,7 +851,9 @@ unsafe extern "system" fn edge_proc(
             LRESULT(0)
         }
         WM_MOUSELEAVE => {
-            with_dock(|d| d.pointer_gone());
+            if with_dock(|d| d.pointer_left_edge()).is_none() {
+                retry_later(hwnd, message);
+            }
             LRESULT(0)
         }
         _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },

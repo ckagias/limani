@@ -175,6 +175,18 @@ impl Layout {
         Frame { lefts, sizes }
     }
 
+    /// The bar's left, top, right and bottom edges in window coordinates, when fully shown.
+    pub fn bar_bounds(&self, frame: &Frame) -> (f32, f32, f32, f32) {
+        let pad = self.pad as f32;
+        let bottom = self.height() as f32;
+        (
+            frame.lefts[0] - pad,
+            bottom - self.base() - 2.0 * pad,
+            frame.right() + pad,
+            bottom,
+        )
+    }
+
     pub fn hit(&self, frame: &Frame, x: i32, y: i32) -> Option<usize> {
         let (x, y) = (x as f32, y as f32);
         let bottom = (self.height() - self.pad) as f32;
