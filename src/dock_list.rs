@@ -96,7 +96,12 @@ impl DockList {
 /// The apps the dock keeps: the taskbar's pins without the ones taken out, then the kept
 /// apps that aren't pinned, all in the dock's order. Apps the order doesn't mention follow in
 /// the order they came, so a new pin lands at the end as it does on the taskbar.
-pub fn docked<T>(pins: Vec<T>, kept: Vec<T>, list: &DockList, key: impl Fn(&T) -> String) -> Vec<T> {
+pub fn docked<T>(
+    pins: Vec<T>,
+    kept: Vec<T>,
+    list: &DockList,
+    key: impl Fn(&T) -> String,
+) -> Vec<T> {
     let mut docked: Vec<T> = Vec::new();
     let mut seen: Vec<String> = Vec::new();
     for app in pins.into_iter().chain(kept) {
@@ -109,7 +114,10 @@ pub fn docked<T>(pins: Vec<T>, kept: Vec<T>, list: &DockList, key: impl Fn(&T) -
     }
     docked.sort_by_key(|app| {
         let k = key(app);
-        list.order.iter().position(|o| *o == k).unwrap_or(usize::MAX)
+        list.order
+            .iter()
+            .position(|o| *o == k)
+            .unwrap_or(usize::MAX)
     });
     docked
 }
@@ -141,30 +149,45 @@ mod tests {
 
     #[test]
     fn follows_the_taskbar_until_told_otherwise() {
-        assert_eq!(arrange(&["a", "b", "c"], &[], &list(&[], &[])), keys(&["a", "b", "c"]));
+        assert_eq!(
+            arrange(&["a", "b", "c"], &[], &list(&[], &[])),
+            keys(&["a", "b", "c"])
+        );
     }
 
     #[test]
     fn keeps_its_own_order_and_puts_new_pins_last() {
         let l = list(&["c", "a", "b"], &[]);
-        assert_eq!(arrange(&["a", "b", "c", "d"], &[], &l), keys(&["c", "a", "b", "d"]));
+        assert_eq!(
+            arrange(&["a", "b", "c", "d"], &[], &l),
+            keys(&["c", "a", "b", "d"])
+        );
     }
 
     #[test]
     fn removed_pins_stay_out_and_kept_apps_join() {
         let l = list(&["k", "a"], &["b"]);
-        assert_eq!(arrange(&["a", "b", "c"], &["k"], &l), keys(&["k", "a", "c"]));
+        assert_eq!(
+            arrange(&["a", "b", "c"], &["k"], &l),
+            keys(&["k", "a", "c"])
+        );
     }
 
     #[test]
     fn a_kept_app_that_gets_pinned_shows_once() {
-        assert_eq!(arrange(&["a", "k"], &["k"], &list(&[], &[])), keys(&["a", "k"]));
+        assert_eq!(
+            arrange(&["a", "k"], &["k"], &list(&[], &[])),
+            keys(&["a", "k"])
+        );
     }
 
     #[test]
     fn saved_list_reads_back_the_same() {
         let l = DockList {
-            order: keys(&[r"c:\program files\app one\app.exe", "microsoft.windows.photos_x!app"]),
+            order: keys(&[
+                r"c:\program files\app one\app.exe",
+                "microsoft.windows.photos_x!app",
+            ]),
             kept: vec![
                 Kept {
                     name: "App One".into(),

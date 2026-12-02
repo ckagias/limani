@@ -118,7 +118,13 @@ impl Label {
         )?;
         // The same look as the bar, a little more solid so the text reads over anything.
         paint.set_color(Color::from_rgba8(28, 28, 32, 215));
-        pixmap.fill_path(&shape, &paint, FillRule::Winding, Transform::identity(), None);
+        pixmap.fill_path(
+            &shape,
+            &paint,
+            FillRule::Winding,
+            Transform::identity(),
+            None,
+        );
         paint.set_color(Color::from_rgba8(255, 255, 255, 40));
         let stroke = Stroke {
             width: 1.0,

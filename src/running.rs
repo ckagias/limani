@@ -14,12 +14,11 @@ use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 use windows::Win32::UI::WindowsAndMessaging::{
     EVENT_OBJECT_CLOAKED, EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, EVENT_OBJECT_UNCLOAKED,
-    EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, GA_ROOTOWNER,
-    GetAncestor,
-    EnumWindows, GW_OWNER, GWL_EXSTYLE, GetClassNameW, GetForegroundWindow, GetWindow,
-    GetWindowLongW, GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
-    OBJID_WINDOW, PostMessageW, SW_MINIMIZE, SW_RESTORE, SetForegroundWindow, ShowWindow,
-    WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, EnumWindows,
+    GA_ROOTOWNER, GW_OWNER, GWL_EXSTYLE, GetAncestor, GetClassNameW, GetForegroundWindow,
+    GetWindow, GetWindowLongW, GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic,
+    IsWindowVisible, OBJID_WINDOW, PostMessageW, SW_MINIMIZE, SW_RESTORE, SetForegroundWindow,
+    ShowWindow, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
 use windows::core::{BOOL, PWSTR};
 
@@ -365,8 +364,8 @@ pub fn is_in_front(hwnd: HWND) -> bool {
 mod restore_tests {
     use super::*;
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DestroyWindow, GetWindowRect, SW_MAXIMIZE, SW_SHOWNORMAL,
-        WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW,
+        CreateWindowExW, DestroyWindow, GetWindowRect, SW_MAXIMIZE, SW_SHOWNORMAL, WINDOW_EX_STYLE,
+        WS_OVERLAPPEDWINDOW,
     };
     use windows::core::w;
 
@@ -387,7 +386,12 @@ mod restore_tests {
             }
             println!("{show:?}: predicted {predicted:?}, actual {actual:?}");
             assert_eq!(
-                (predicted.left, predicted.top, predicted.right, predicted.bottom),
+                (
+                    predicted.left,
+                    predicted.top,
+                    predicted.right,
+                    predicted.bottom
+                ),
                 (actual.left, actual.top, actual.right, actual.bottom)
             );
         }
@@ -396,8 +400,14 @@ mod restore_tests {
     #[test]
     #[ignore = "shows a window"]
     fn restored_rect_is_where_the_window_reappears() {
-        let x: i32 = std::env::var("LIMANI_TEST_X").ok().and_then(|v| v.parse().ok()).unwrap_or(200);
-        let y: i32 = std::env::var("LIMANI_TEST_Y").ok().and_then(|v| v.parse().ok()).unwrap_or(200);
+        let x: i32 = std::env::var("LIMANI_TEST_X")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(200);
+        let y: i32 = std::env::var("LIMANI_TEST_Y")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(200);
         unsafe {
             let hwnd = CreateWindowExW(
                 WINDOW_EX_STYLE(0),

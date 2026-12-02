@@ -1,12 +1,11 @@
 //! The bar along the top of the screen, as on macOS: a system menu and the name of the app in
 //! front on the left; status icons and the clock on the right.
 
-use tiny_skia::{Color, FillRule, LineCap, Paint, PathBuilder, Pixmap, PixmapPaint, Rect, Stroke,
-    Transform};
-use windows::Win32::Foundation::{HWND, POINT, RECT, SYSTEMTIME};
-use windows::Win32::Globalization::{
-    GetDateFormatEx, GetTimeFormatEx, TIME_NOSECONDS,
+use tiny_skia::{
+    Color, FillRule, LineCap, Paint, PathBuilder, Pixmap, PixmapPaint, Rect, Stroke, Transform,
 };
+use windows::Win32::Foundation::{HWND, POINT, RECT, SYSTEMTIME};
+use windows::Win32::Globalization::{GetDateFormatEx, GetTimeFormatEx, TIME_NOSECONDS};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNOACTIVATE, ShowWindow};
 use windows::core::{PCWSTR, w};
@@ -267,7 +266,11 @@ impl MenuBar {
             let battery_width = battery_text
                 .as_ref()
                 .map_or(0.0, |(_, used)| used + 6.0 * s + 24.0 * s + gap);
-            let volume_width = if status.volume.is_some() { icon + gap } else { 0.0 };
+            let volume_width = if status.volume.is_some() {
+                icon + gap
+            } else {
+                0.0
+            };
             let total = battery_width + icon + volume_width + 2.0 * pad - gap;
             let left = right - total;
             self.add_item(canvas, Item::Status, left, right);
@@ -334,7 +337,13 @@ impl MenuBar {
                 ..Paint::default()
             };
             paint.set_color(Color::from_rgba8(255, 255, 255, alpha));
-            canvas.fill_path(&shape, &paint, FillRule::Winding, Transform::identity(), None);
+            canvas.fill_path(
+                &shape,
+                &paint,
+                FillRule::Winding,
+                Transform::identity(),
+                None,
+            );
         }
     }
 
@@ -385,7 +394,13 @@ fn draw_mark(canvas: &mut Pixmap, x: f32, y: f32, size: f32) {
             cell,
             cell * 0.3,
         ) {
-            canvas.fill_path(&square, &paint, FillRule::Winding, Transform::identity(), None);
+            canvas.fill_path(
+                &square,
+                &paint,
+                FillRule::Winding,
+                Transform::identity(),
+                None,
+            );
         }
     }
 }
@@ -442,7 +457,13 @@ fn draw_network(canvas: &mut Pixmap, cx: f32, mid: f32, s: f32, network: Network
     let base = mid + 6.0 * s;
     let dot_paint = if bars > 0 { &lit } else { &dim };
     if let Some(dot) = PathBuilder::from_circle(cx, base - 1.0 * s, 1.6 * s) {
-        canvas.fill_path(&dot, dot_paint, FillRule::Winding, Transform::identity(), None);
+        canvas.fill_path(
+            &dot,
+            dot_paint,
+            FillRule::Winding,
+            Transform::identity(),
+            None,
+        );
     }
     for (i, radius) in [5.0, 8.5, 12.0].into_iter().enumerate() {
         let paint = if i < bars { &lit } else { &dim };
@@ -493,11 +514,28 @@ fn draw_battery(canvas: &mut Pixmap, x: f32, mid: f32, s: f32, battery: Battery)
     let (width, height) = (21.0 * s, 11.0 * s);
     let top = mid - height / 2.0;
     if let Some(body) = rounded_rect(x, top, width, height, 3.0 * s) {
-        canvas.stroke_path(&body, &white(150), &stroke(1.2 * s), Transform::identity(), None);
+        canvas.stroke_path(
+            &body,
+            &white(150),
+            &stroke(1.2 * s),
+            Transform::identity(),
+            None,
+        );
     }
-    if let Some(nub) = rounded_rect(x + width + 1.0 * s, mid - 2.0 * s, 1.8 * s, 4.0 * s, 0.8 * s)
-    {
-        canvas.fill_path(&nub, &white(150), FillRule::Winding, Transform::identity(), None);
+    if let Some(nub) = rounded_rect(
+        x + width + 1.0 * s,
+        mid - 2.0 * s,
+        1.8 * s,
+        4.0 * s,
+        0.8 * s,
+    ) {
+        canvas.fill_path(
+            &nub,
+            &white(150),
+            FillRule::Winding,
+            Transform::identity(),
+            None,
+        );
     }
     let inset = 2.0 * s;
     let level = (battery.percent as f32 / 100.0).clamp(0.05, 1.0);
@@ -514,7 +552,13 @@ fn draw_battery(canvas: &mut Pixmap, x: f32, mid: f32, s: f32, battery: Battery)
         height - 2.0 * inset,
         1.5 * s,
     ) {
-        canvas.fill_path(&fill, &paint, FillRule::Winding, Transform::identity(), None);
+        canvas.fill_path(
+            &fill,
+            &paint,
+            FillRule::Winding,
+            Transform::identity(),
+            None,
+        );
     }
 }
 

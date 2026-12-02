@@ -6,16 +6,17 @@ mod drag;
 mod drop;
 mod icons;
 mod label;
+mod menu;
 mod menubar;
 mod preview;
 mod render;
 mod running;
 mod settings;
-mod status;
 mod shell;
+mod status;
 mod surface;
-mod tray;
 mod text;
+mod tray;
 mod zoom;
 
 use std::cell::{Cell, RefCell};
@@ -28,26 +29,27 @@ use tiny_skia::{Color, Pixmap};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WAIT_OBJECT_0, WPARAM};
 use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Gdi::{BLACK_BRUSH, GetStockObject, HBRUSH, ScreenToClient};
-use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::System::Com::IDataObject;
-use windows::Win32::System::Ole::{OleInitialize, RegisterDragDrop, RevokeDragDrop};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Ole::{OleInitialize, RegisterDragDrop, RevokeDragDrop};
 use windows::Win32::System::Threading::INFINITE;
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForSystem, SetProcessDpiAwarenessContext,
 };
+use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
 use windows::Win32::UI::Shell::{ABN_FULLSCREENAPP, ABN_STATECHANGE, IShellItem, ShellExecuteW};
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    DispatchMessageW, GetCursorPos, GetWindowRect, HWND_TOPMOST, IDC_ARROW, IDC_HAND, IsIconic, KillTimer,
-    HMENU, LoadCursorW, MF_CHECKED, MF_ENABLED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, PostMessageW,
-    PostQuitMessage, QS_ALLINPUT, RegisterClassExW, RegisterWindowMessageW, SW_HIDE,
-    SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetCursor, SetForegroundWindow, SetTimer,
-    SetWindowPos, ShowWindow, TPM_BOTTOMALIGN, TPM_CENTERALIGN, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_TOPALIGN, TrackPopupMenu, TranslateMessage,
-    CS_DBLCLKS, WM_APP, WM_CLOSE, WM_DESTROY, WM_CAPTURECHANGED, WM_DISPLAYCHANGE, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE,
-    WM_QUIT, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_CHILD, WS_EX_TRANSPARENT, WS_POPUP, WindowFromPoint,
+    CS_DBLCLKS, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos,
+    GetWindowRect, HWND_TOPMOST, IDC_ARROW, IDC_HAND, IsIconic, KillTimer, LoadCursorW, MSG,
+    MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, PostMessageW, PostQuitMessage, QS_ALLINPUT,
+    RegisterClassExW, RegisterWindowMessageW, SW_HIDE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetCursor, SetTimer, SetWindowPos, ShowWindow,
+    TranslateMessage, WM_APP, WM_CAPTURECHANGED, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE,
+    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE, WM_QUIT,
+    WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE, WM_TIMER,
+    WNDCLASSEXW, WS_CHILD, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT, WS_POPUP, WindowFromPoint,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
@@ -446,7 +448,10 @@ impl Dock {
     /// The left button went down at window point `(x, y)`. Returns whether it's on an icon,
     /// so the dock holds on to the pointer in case this becomes a drag.
     fn press_icon(&mut self, x: i32, y: i32) -> bool {
-        let index = self.shown().then(|| self.layout.hit(&self.frame, x, y)).flatten();
+        let index = self
+            .shown()
+            .then(|| self.layout.hit(&self.frame, x, y))
+            .flatten();
         self.press = index.map(|i| (i, x, y));
         index.is_some()
     }
@@ -463,7 +468,11 @@ impl Dock {
                 return;
             }
             // The folders stay where they are.
-            if self.apps.get(index).is_none_or(|app| app.kind != apps::Kind::App) {
+            if self
+                .apps
+                .get(index)
+                .is_none_or(|app| app.kind != apps::Kind::App)
+            {
                 return;
             }
             self.start_drag(index, px, py);
@@ -676,7 +685,9 @@ impl Dock {
             .and_then(|hwnd| self.windows.iter().find(|window| window.hwnd == hwnd))
             .and_then(|window| self.apps.iter().position(|app| app.owns(window)));
         self.front = front;
-        let name = front.map_or("Desktop", |i| self.apps[i].name.as_str()).to_owned();
+        let name = front
+            .map_or("Desktop", |i| self.apps[i].name.as_str())
+            .to_owned();
         self.menubar.set_app_name(&name);
         let rebuilt = self.active.len() != self.apps.len();
         if rebuilt {
@@ -1471,21 +1482,23 @@ fn refresh(hwnd: HWND) {
 fn fit_to_screen(hwnd: HWND) {
     let autohide = shell::taskbar_autohides();
     let screen = shell::primary_screen();
-    let Some((reserved, top_reserved, width, height, reserving, retries, edge, fullscreen)) = with_dock(|d| {
-        if d.last_work_area_set.elapsed().as_secs() >= 5 {
-            d.work_area_retries = 0;
-        }
-        (
-            d.layout.reserved() as i32,
-            d.menubar.height(),
-            d.layout.width() as i32,
-            d.layout.window_height() as i32,
-            d.reserving,
-            d.work_area_retries,
-            d.edge,
-            d.fullscreen,
-        )
-    }) else {
+    let Some((reserved, top_reserved, width, height, reserving, retries, edge, fullscreen)) =
+        with_dock(|d| {
+            if d.last_work_area_set.elapsed().as_secs() >= 5 {
+                d.work_area_retries = 0;
+            }
+            (
+                d.layout.reserved() as i32,
+                d.menubar.height(),
+                d.layout.width() as i32,
+                d.layout.window_height() as i32,
+                d.reserving,
+                d.work_area_retries,
+                d.edge,
+                d.fullscreen,
+            )
+        })
+    else {
         return;
     };
 
@@ -1625,70 +1638,47 @@ fn change_settings(hwnd: HWND, change: impl FnOnce(&mut settings::Settings)) {
 }
 
 /// A submenu of presets, the one matching `current` ticked.
-unsafe fn preset_menu(presets: &[(&str, f32)], first_id: usize, current: f32) -> Option<HMENU> {
-    let menu = unsafe { CreatePopupMenu() }.ok()?;
+fn preset_menu(presets: &[(&str, f32)], first_id: usize, current: f32) -> menu::Menu {
+    let mut menu = menu::Menu::new();
     for (i, (name, value)) in presets.iter().enumerate() {
-        let checked = if (value - current).abs() < 0.001 {
-            MF_CHECKED
-        } else {
-            MF_UNCHECKED
-        };
-        let name = HSTRING::from(*name);
-        unsafe {
-            let _ = AppendMenuW(menu, MF_STRING | checked, first_id + i, &name);
-        }
+        menu.add(first_id + i, *name)
+            .checked((value - current).abs() < 0.001);
     }
-    Some(menu)
+    menu
 }
 
 fn show_menu(hwnd: HWND) {
     unsafe {
-        let Ok(menu) = CreatePopupMenu() else { return };
         let current = with_dock(|d| d.settings).unwrap_or_default();
-        if let Some(sizes) = preset_menu(&settings::ICON_SIZES, MENU_SIZE, current.icon_size) {
-            let _ = AppendMenuW(menu, MF_POPUP, sizes.0 as usize, w!("Icon size"));
-        }
-        if let Some(magnify) = preset_menu(
-            &settings::MAGNIFICATIONS,
-            MENU_MAGNIFY,
-            current.magnification,
-        ) {
-            let _ = AppendMenuW(menu, MF_POPUP, magnify.0 as usize, w!("Magnification"));
-        }
-        let autohide = if shell::taskbar_autohides() {
-            MF_CHECKED
-        } else {
-            MF_UNCHECKED
-        };
-        let _ = AppendMenuW(
-            menu,
-            MF_STRING | autohide,
-            MENU_AUTOHIDE,
-            w!("Automatically hide"),
+        let mut menu = menu::Menu::new();
+        menu.submenu(
+            "Icon size",
+            preset_menu(&settings::ICON_SIZES, MENU_SIZE, current.icon_size),
         );
-        let _ = AppendMenuW(
-            menu,
-            MF_STRING,
-            MENU_EDIT_SETTINGS,
-            w!("Open settings file"),
+        menu.submenu(
+            "Magnification",
+            preset_menu(
+                &settings::MAGNIFICATIONS,
+                MENU_MAGNIFY,
+                current.magnification,
+            ),
         );
-        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-        let _ = AppendMenuW(menu, MF_STRING, MENU_QUIT, w!("Quit Limani"));
+        menu.add(MENU_AUTOHIDE, "Automatically hide")
+            .checked(shell::taskbar_autohides());
+        menu.add(MENU_EDIT_SETTINGS, "Open settings file");
+        menu.separator();
+        menu.add(MENU_QUIT, "Quit Limani");
         let mut cursor = POINT::default();
         let _ = GetCursorPos(&mut cursor);
-        let _ = SetForegroundWindow(hwnd);
-        let choice = TrackPopupMenu(
-            menu,
-            TPM_RETURNCMD | TPM_BOTTOMALIGN,
-            cursor.x,
-            cursor.y,
-            None,
+        let choice = menu::show(
             hwnd,
-            None,
+            &menu,
+            menu::Anchor {
+                point: cursor,
+                align: menu::Align::Left,
+                edge: menu::Edge::Bottom,
+            },
         );
-        // Destroying the menu destroys its submenus too.
-        let _ = DestroyMenu(menu);
-        let choice = choice.0 as usize;
         let preset = |first: usize, presets: &[(&str, f32)]| {
             choice
                 .checked_sub(first)
@@ -1809,15 +1799,15 @@ struct IconMenu {
     at: POINT,
 }
 
-/// Menu text that shows `&` as itself, shortened to a sensible length.
-fn menu_text(text: &str) -> HSTRING {
+/// Menu text shortened to a sensible length.
+fn menu_text(text: &str) -> String {
     const LONGEST: usize = 60;
     let mut short: String = text.chars().take(LONGEST).collect();
     if text.chars().count() > LONGEST {
         short.pop();
         short.push('…');
     }
-    HSTRING::from(short.replace('&', "&&"))
+    short
 }
 
 /// The newest files in a folder, newest first, leaving out hidden ones like desktop.ini.
@@ -1829,8 +1819,11 @@ fn newest_files(folder: &str, count: usize) -> Vec<std::path::PathBuf> {
         .filter_map(|entry| {
             let entry = entry.ok()?;
             let name = entry.file_name().to_string_lossy().to_lowercase();
-            if name.starts_with('.') || name == "desktop.ini" || name.ends_with(".crdownload")
-                || name.ends_with(".part") || name.ends_with(".tmp")
+            if name.starts_with('.')
+                || name == "desktop.ini"
+                || name.ends_with(".crdownload")
+                || name.ends_with(".part")
+                || name.ends_with(".tmp")
             {
                 return None;
             }
@@ -1839,7 +1832,11 @@ fn newest_files(folder: &str, count: usize) -> Vec<std::path::PathBuf> {
         })
         .collect();
     files.sort_by(|a, b| b.0.cmp(&a.0));
-    files.into_iter().take(count).map(|(_, path)| path).collect()
+    files
+        .into_iter()
+        .take(count)
+        .map(|(_, path)| path)
+        .collect()
 }
 
 /// The menu of dock icon `index`, as on macOS: an app's windows, opening it, keeping it in the
@@ -1875,84 +1872,74 @@ fn icon_menu(hwnd: HWND, index: usize) {
         _ => Vec::new(),
     };
 
-    let choice = unsafe {
-        let Ok(menu) = CreatePopupMenu() else { return };
-        let separator = |menu| {
-            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-        };
-        match app.kind {
-            apps::Kind::App => {
-                let front = running::foreground_window();
-                for (i, &window) in windows.iter().take(MENU_ITEMS).enumerate() {
-                    let title = preview::window_title(window);
-                    let title = if title.trim().is_empty() { app.name.clone() } else { title };
-                    let checked = if Some(window) == front { MF_CHECKED } else { MF_UNCHECKED };
-                    let _ = AppendMenuW(menu, MF_STRING | checked, ICON_WINDOW + i, &menu_text(&title));
-                }
-                if !windows.is_empty() {
-                    separator(menu);
-                }
-                let open = if windows.is_empty() { w!("Open") } else { w!("New Window") };
-                let _ = AppendMenuW(menu, MF_STRING, ICON_OPEN, open);
-                separator(menu);
-                if let Ok(options) = CreatePopupMenu() {
-                    let keep = if docked { MF_CHECKED } else { MF_UNCHECKED };
-                    let _ = AppendMenuW(options, MF_STRING | keep, ICON_KEEP, w!("Keep in Dock"));
-                    let show = if app.file().is_some() { MF_ENABLED } else { MF_GRAYED };
-                    let _ = AppendMenuW(
-                        options,
-                        MF_STRING | show,
-                        ICON_SHOW_FILE,
-                        w!("Show in File Explorer"),
-                    );
-                    let _ = AppendMenuW(menu, MF_POPUP, options.0 as usize, w!("Options"));
-                }
-                if !windows.is_empty() {
-                    separator(menu);
-                    let _ = AppendMenuW(menu, MF_STRING, ICON_HIDE, w!("Hide"));
-                    let _ = AppendMenuW(menu, MF_STRING, ICON_QUIT, w!("Quit"));
-                }
+    let mut menu = menu::Menu::new();
+    match app.kind {
+        apps::Kind::App => {
+            let front = running::foreground_window();
+            for (i, &window) in windows.iter().take(MENU_ITEMS).enumerate() {
+                let title = preview::window_title(window);
+                let title = if title.trim().is_empty() {
+                    app.name.clone()
+                } else {
+                    title
+                };
+                menu.add(ICON_WINDOW + i, menu_text(&title))
+                    .checked(Some(window) == front);
             }
-            apps::Kind::Downloads => {
-                for (i, file) in files.iter().enumerate() {
-                    let name = file
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_default();
-                    let _ = AppendMenuW(menu, MF_STRING, ICON_FILE + i, &menu_text(&name));
-                }
-                if files.is_empty() {
-                    let _ = AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, w!("No downloads"));
-                }
-                separator(menu);
-                let _ = AppendMenuW(menu, MF_STRING, ICON_OPEN_FOLDER, w!("Open in File Explorer"));
+            if !windows.is_empty() {
+                menu.separator();
             }
-            apps::Kind::RecycleBin => {
-                let _ = AppendMenuW(menu, MF_STRING, ICON_OPEN, w!("Open"));
-                separator(menu);
-                let empty = if apps::recycle_bin_full() { MF_ENABLED } else { MF_GRAYED };
-                let _ = AppendMenuW(
-                    menu,
-                    MF_STRING | empty,
-                    ICON_EMPTY_BIN,
-                    w!("Empty Recycle Bin"),
-                );
+            menu.add(
+                ICON_OPEN,
+                if windows.is_empty() {
+                    "Open"
+                } else {
+                    "New Window"
+                },
+            );
+            menu.separator();
+            let mut options = menu::Menu::new();
+            options.add(ICON_KEEP, "Keep in Dock").checked(docked);
+            options
+                .add(ICON_SHOW_FILE, "Show in File Explorer")
+                .enabled(app.file().is_some());
+            menu.submenu("Options", options);
+            if !windows.is_empty() {
+                menu.separator();
+                menu.add(ICON_HIDE, "Hide");
+                menu.add(ICON_QUIT, "Quit");
             }
         }
-        let _ = SetForegroundWindow(hwnd);
-        let choice = TrackPopupMenu(
-            menu,
-            TPM_RETURNCMD | TPM_BOTTOMALIGN | TPM_CENTERALIGN,
-            at.x,
-            at.y,
-            None,
-            hwnd,
-            None,
-        );
-        // Destroying the menu destroys its submenu too.
-        let _ = DestroyMenu(menu);
-        choice.0 as usize
-    };
+        apps::Kind::Downloads => {
+            for (i, file) in files.iter().enumerate() {
+                let name = file
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                menu.add(ICON_FILE + i, menu_text(&name));
+            }
+            if files.is_empty() {
+                menu.add(0, "No downloads").enabled(false);
+            }
+            menu.separator();
+            menu.add(ICON_OPEN_FOLDER, "Open in File Explorer");
+        }
+        apps::Kind::RecycleBin => {
+            menu.add(ICON_OPEN, "Open");
+            menu.separator();
+            menu.add(ICON_EMPTY_BIN, "Empty Recycle Bin")
+                .enabled(apps::recycle_bin_full());
+        }
+    }
+    let choice = menu::show(
+        hwnd,
+        &menu,
+        menu::Anchor {
+            point: at,
+            align: menu::Align::Centre,
+            edge: menu::Edge::Bottom,
+        },
+    );
 
     match choice {
         0 => {}
@@ -2099,7 +2086,13 @@ fn keep_in_dock(hwnd: HWND, app: &apps::App, keep: bool) {
         if keep {
             d.list.removed.retain(|k| *k != key);
             let pinned = d.pins.iter().any(|pin| pin.key() == key);
-            if !pinned && !d.list.kept.iter().any(|k| apps::App::from_kept(k).key() == key) {
+            if !pinned
+                && !d
+                    .list
+                    .kept
+                    .iter()
+                    .any(|k| apps::App::from_kept(k).key() == key)
+            {
                 let Some(kept) = app.to_kept() else {
                     return false;
                 };
@@ -2604,68 +2597,66 @@ fn menubar_click(hwnd: HWND, item: menubar::Item) {
 
 /// Opens a menu under menu bar item `item`, highlighting the item meanwhile, and returns the
 /// chosen id. The dock isn't borrowed while the menu is open, so it keeps animating.
-fn menubar_menu(hwnd: HWND, item: menubar::Item, menu: HMENU) -> usize {
+fn menubar_menu(hwnd: HWND, item: menubar::Item, menu: menu::Menu) -> usize {
     let Some(at) = with_dock(|d| {
         d.menubar.set_open(Some(item));
         d.menubar.menu_point(item)
     }) else {
         return 0;
     };
-    let choice = unsafe {
-        let _ = SetForegroundWindow(hwnd);
-        let choice = TrackPopupMenu(
-            menu,
-            TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN,
-            at.x,
-            at.y,
-            None,
-            hwnd,
-            None,
-        );
-        let _ = DestroyMenu(menu);
-        choice.0 as usize
-    };
+    let choice = menu::show(
+        hwnd,
+        &menu,
+        menu::Anchor {
+            point: at,
+            align: menu::Align::Left,
+            edge: menu::Edge::Top,
+        },
+    );
     with_dock(|d| d.menubar.set_open(None));
     choice
 }
 
 fn system_menu(hwnd: HWND) {
-    let menu = unsafe {
-        let Ok(menu) = CreatePopupMenu() else { return };
-        let items: [(usize, PCWSTR); 10] = [
-            (MENU_ABOUT, w!("About This PC")),
-            (0, PCWSTR::null()),
-            (MENU_SETTINGS, w!("System Settings…")),
-            (MENU_TASK_MANAGER, w!("Task Manager…")),
-            (0, PCWSTR::null()),
-            (MENU_SLEEP, w!("Sleep")),
-            (MENU_RESTART, w!("Restart…")),
-            (MENU_SHUT_DOWN, w!("Shut Down…")),
-            (0, PCWSTR::null()),
-            (MENU_LOCK, w!("Lock Screen")),
-        ];
-        for (id, name) in items {
-            if id == 0 {
-                let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-            } else {
-                let _ = AppendMenuW(menu, MF_STRING, id, name);
-            }
+    let mut menu = menu::Menu::new();
+    let items: [(usize, &str); 11] = [
+        (MENU_ABOUT, "About This PC"),
+        (0, ""),
+        (MENU_SETTINGS, "System Settings…"),
+        (MENU_TASK_MANAGER, "Task Manager…"),
+        (0, ""),
+        (MENU_SLEEP, "Sleep"),
+        (MENU_RESTART, "Restart…"),
+        (MENU_SHUT_DOWN, "Shut Down…"),
+        (0, ""),
+        (MENU_LOCK, "Lock Screen"),
+        (MENU_LOG_OUT, "Log Out…"),
+    ];
+    for (id, name) in items {
+        if id == 0 {
+            menu.separator();
+        } else {
+            menu.add(id, name);
         }
-        let _ = AppendMenuW(menu, MF_STRING, MENU_LOG_OUT, w!("Log Out…"));
-        menu
-    };
+    }
     match menubar_menu(hwnd, menubar::Item::System, menu) {
         MENU_ABOUT => shell::open(w!("ms-settings:about")),
         MENU_SETTINGS => shell::open(w!("ms-settings:")),
         MENU_TASK_MANAGER => shell::open(w!("taskmgr.exe")),
         MENU_SLEEP => shell::sleep(),
         MENU_RESTART => {
-            if shell::confirm(hwnd, w!("Are you sure you want to restart your computer now?")) {
+            if shell::confirm(
+                hwnd,
+                w!("Are you sure you want to restart your computer now?"),
+            ) {
                 shell::run_hidden(w!("shutdown.exe"), w!("/r /t 0"));
             }
         }
         MENU_SHUT_DOWN => {
-            if shell::confirm(hwnd, w!("Are you sure you want to shut down your computer now?")) {
+            if shell::confirm(
+                hwnd,
+                w!("Are you sure you want to shut down your computer now?"),
+            ) {
                 shell::run_hidden(w!("shutdown.exe"), w!("/s /t 0"));
             }
         }
@@ -2688,15 +2679,10 @@ fn app_menu(hwnd: HWND) {
     .flatten() else {
         return;
     };
-    let menu = unsafe {
-        let Ok(menu) = CreatePopupMenu() else { return };
-        let hide = HSTRING::from(format!("Hide {name}"));
-        let quit = HSTRING::from(format!("Quit {name}"));
-        let _ = AppendMenuW(menu, MF_STRING, MENU_HIDE_APP, &hide);
-        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-        let _ = AppendMenuW(menu, MF_STRING, MENU_QUIT_APP, &quit);
-        menu
-    };
+    let mut menu = menu::Menu::new();
+    menu.add(MENU_HIDE_APP, format!("Hide {name}"));
+    menu.separator();
+    menu.add(MENU_QUIT_APP, format!("Quit {name}"));
     match menubar_menu(hwnd, menubar::Item::App, menu) {
         MENU_HIDE_APP => {
             for window in windows {
@@ -2745,12 +2731,12 @@ mod tests {
 
     #[test]
     fn menu_text_shows_ampersands_and_stays_short() {
-        assert_eq!(menu_text("Tom & Jerry").to_string_lossy(), "Tom && Jerry");
+        assert_eq!(menu_text("Tom & Jerry"), "Tom & Jerry");
         let long = "x".repeat(80);
-        let shown = menu_text(&long).to_string_lossy();
+        let shown = menu_text(&long);
         assert_eq!(shown.chars().count(), 60);
         assert!(shown.ends_with('…'));
-        assert_eq!(menu_text(&"y".repeat(60)).to_string_lossy(), "y".repeat(60));
+        assert_eq!(menu_text(&"y".repeat(60)), "y".repeat(60));
     }
 
     #[test]

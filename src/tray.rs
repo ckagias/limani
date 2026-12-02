@@ -12,18 +12,16 @@ use windows::Win32::Graphics::Gdi::{
     DeleteDC, DeleteObject, HGDIOBJ, SelectObject,
 };
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
+use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, DI_NORMAL, DefWindowProcW, DrawIconEx, EnumWindows, FindWindowW,
-    GWL_STYLE,
-    GetWindowLongW, GetWindowThreadProcessId, HICON, HWND_BOTTOM, HWND_BROADCAST, HWND_TOPMOST,
-    IsWindow, PostMessageW, RegisterWindowMessageW, SMTO_ABORTIFHUNG, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SendMessageTimeoutW, SendNotifyMessageW,
-    SetTimer, SetWindowLongW, SetWindowPos, WINDOWPOS, WM_ACTIVATEAPP, WM_COMMAND,
-    WM_CONTEXTMENU, WM_COPYDATA, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_TIMER, WM_USER, WM_WINDOWPOSCHANGED,
-    WS_VISIBLE,
+    GWL_STYLE, GetWindowLongW, GetWindowThreadProcessId, HICON, HWND_BOTTOM, HWND_BROADCAST,
+    HWND_TOPMOST, IsWindow, PostMessageW, RegisterWindowMessageW, SMTO_ABORTIFHUNG, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SendMessageTimeoutW, SendNotifyMessageW, SetTimer,
+    SetWindowLongW, SetWindowPos, WINDOWPOS, WM_ACTIVATEAPP, WM_COMMAND, WM_CONTEXTMENU,
+    WM_COPYDATA, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN,
+    WM_RBUTTONUP, WM_TIMER, WM_USER, WM_WINDOWPOSCHANGED, WS_VISIBLE,
 };
-use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::core::{BOOL, GUID, w};
 
 use crate::shell;
@@ -352,8 +350,9 @@ pub unsafe extern "system" fn tray_proc(
     if message == WM_COPYDATA {
         let data = unsafe { &*(lparam.0 as *const COPYDATASTRUCT) };
         if data.dwData == TRAY_DATA && !data.lpData.is_null() {
-            let bytes =
-                unsafe { std::slice::from_raw_parts(data.lpData as *const u8, data.cbData as usize) };
+            let bytes = unsafe {
+                std::slice::from_raw_parts(data.lpData as *const u8, data.cbData as usize)
+            };
             if update(bytes) {
                 announce();
             }
@@ -426,8 +425,7 @@ fn update(bytes: &[u8]) -> bool {
         return false;
     };
     let nid = &bytes[8..];
-    let (Some(owner), Some(id), Some(flags)) =
-        (handle_at(nid, 4), u32_at(nid, 8), u32_at(nid, 12))
+    let (Some(owner), Some(id), Some(flags)) = (handle_at(nid, 4), u32_at(nid, 8), u32_at(nid, 12))
     else {
         return false;
     };

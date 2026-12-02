@@ -4,12 +4,12 @@
 
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
+use windows::Win32::Storage::FileSystem::{
+    GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
+};
 use windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc;
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree, IDataObject, IPersistFile, STGM_READ,
-};
-use windows::Win32::Storage::FileSystem::{
-    GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
 };
 use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, KEY_NOTIFY, REG_NOTIFY_CHANGE_LAST_SET, RRF_RT_REG_BINARY,
@@ -152,7 +152,12 @@ impl App {
             name: kept.name.clone(),
             aumid: kept.aumid.clone(),
             exe: kept.exe.clone(),
-            exe_names: kept.exe.as_deref().and_then(file_name).into_iter().collect(),
+            exe_names: kept
+                .exe
+                .as_deref()
+                .and_then(file_name)
+                .into_iter()
+                .collect(),
             target: Target::Parsing(kept.target.clone()),
             kind: Kind::App,
         }
@@ -499,8 +504,13 @@ fn program_description(path: &str) -> Option<String> {
         // The language and code page the strings are stored under.
         let mut pointer = std::ptr::null_mut();
         let mut len = 0;
-        if !VerQueryValueW(block, w!(r"\VarFileInfo\Translation"), &mut pointer, &mut len)
-            .as_bool()
+        if !VerQueryValueW(
+            block,
+            w!(r"\VarFileInfo\Translation"),
+            &mut pointer,
+            &mut len,
+        )
+        .as_bool()
             || len < 4
         {
             return None;

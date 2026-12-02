@@ -94,8 +94,7 @@ impl Reader {
                 return None;
             }
             let count = (*list).dwNumberOfItems as usize;
-            let interfaces =
-                std::slice::from_raw_parts((*list).InterfaceInfo.as_ptr(), count);
+            let interfaces = std::slice::from_raw_parts((*list).InterfaceInfo.as_ptr(), count);
             let mut quality = None;
             for interface in interfaces {
                 if interface.isState != wlan_interface_state_connected {

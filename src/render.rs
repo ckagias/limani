@@ -114,7 +114,9 @@ impl Layout {
         let mut u = -pad;
         while u <= row + pad {
             let frame = self.frame_at(u, 1.0);
-            reach = reach.max(pad - frame.lefts[0]).max(frame.right() + pad - row);
+            reach = reach
+                .max(pad - frame.lefts[0])
+                .max(frame.right() + pad - row);
             u += 1.0;
         }
         reach
@@ -337,7 +339,12 @@ pub fn draw(canvas: &mut Pixmap, layout: &Layout, frame: &Frame, scene: &Scene) 
     paint.set_color(Color::from_rgba8(255, 255, 255, 70));
     for x in layout.dividers(frame) {
         let x = x.round() + 0.5;
-        if let Some(line) = Rect::from_xywh(x - 0.5, bar_top + pad * 0.6, 1.0, height - bar_top - pad * 1.2) {
+        if let Some(line) = Rect::from_xywh(
+            x - 0.5,
+            bar_top + pad * 0.6,
+            1.0,
+            height - bar_top - pad * 1.2,
+        ) {
             canvas.fill_rect(line, &paint, Transform::identity(), None);
         }
     }
@@ -366,7 +373,13 @@ pub fn draw(canvas: &mut Pixmap, layout: &Layout, frame: &Frame, scene: &Scene) 
             2.0 * dot_radius,
             dot_radius,
         ) {
-            canvas.fill_path(&mark, &paint, FillRule::Winding, Transform::identity(), None);
+            canvas.fill_path(
+                &mark,
+                &paint,
+                FillRule::Winding,
+                Transform::identity(),
+                None,
+            );
         }
     }
 

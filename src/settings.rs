@@ -70,9 +70,7 @@ impl Settings {
             }
             match key.trim() {
                 "icon_size" => settings.icon_size = value.clamp(MIN_ICON, MAX_ICON),
-                "magnification" => {
-                    settings.magnification = value.clamp(MIN_MAGNIFY, MAX_MAGNIFY)
-                }
+                "magnification" => settings.magnification = value.clamp(MIN_MAGNIFY, MAX_MAGNIFY),
                 _ => {}
             }
         }

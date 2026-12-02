@@ -10,9 +10,9 @@ use windows::Win32::System::Ole::{
     CF_HDROP, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_NONE, IDropTarget, IDropTarget_Impl,
     ReleaseStgMedium,
 };
-use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
 use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
 use windows::Win32::UI::Shell::{BHID_SFUIObject, IShellItem};
+use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
 use windows::core::{Ref, Result, implement};
 
 /// What the dock does as files pass over it.
@@ -68,7 +68,12 @@ impl DockDrop {
         let index = hit.as_ref().map(|(i, _)| *i);
         let (same, current, opens, data) = {
             let state = self.state();
-            (state.index == index, state.target.clone(), state.opens, state.data.clone())
+            (
+                state.index == index,
+                state.target.clone(),
+                state.opens,
+                state.data.clone(),
+            )
         };
         // An app copies nothing: it opens the files where they are.
         let open_effect = if allowed.0 & DROPEFFECT_COPY.0 != 0 {
@@ -148,7 +153,12 @@ impl IDropTarget_Impl for DockDrop_Impl {
         Ok(())
     }
 
-    fn DragOver(&self, keys: MODIFIERKEYS_FLAGS, pt: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
+    fn DragOver(
+        &self,
+        keys: MODIFIERKEYS_FLAGS,
+        pt: &POINTL,
+        effect: *mut DROPEFFECT,
+    ) -> Result<()> {
         self.track(keys, pt, effect);
         Ok(())
     }
@@ -238,9 +248,13 @@ mod tests {
             let target: IDropTarget = item(on).BindToHandler(None, &BHID_SFUIObject).unwrap();
             let pt = POINTL::default();
             let mut effect = allowed;
-            target.DragEnter(&data, MODIFIERKEYS_FLAGS(0), pt, &mut effect).unwrap();
+            target
+                .DragEnter(&data, MODIFIERKEYS_FLAGS(0), pt, &mut effect)
+                .unwrap();
             assert_ne!(effect, DROPEFFECT_NONE, "{on} refused the file");
-            target.Drop(&data, MODIFIERKEYS_FLAGS(0), pt, &mut effect).unwrap();
+            target
+                .Drop(&data, MODIFIERKEYS_FLAGS(0), pt, &mut effect)
+                .unwrap();
             effect
         }
     }
