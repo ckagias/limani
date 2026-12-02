@@ -56,6 +56,10 @@ impl Surface {
         }
     }
 
+    pub fn size(&self) -> (u32, u32) {
+        (self.width as u32, self.height as u32)
+    }
+
     pub fn present(&self, hwnd: HWND, canvas: &Pixmap, position: POINT) {
         let len = (self.width * self.height * 4) as usize;
         let target = unsafe { std::slice::from_raw_parts_mut(self.bits, len) };

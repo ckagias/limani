@@ -2,10 +2,12 @@
 
 mod apps;
 mod icons;
+mod preview;
 mod render;
 mod running;
 mod shell;
 mod surface;
+mod text;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -30,7 +32,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     QS_ALLINPUT, RegisterClassExW, RegisterWindowMessageW, SW_HIDE, SW_SHOWNOACTIVATE,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetForegroundWindow, SetTimer, SetWindowPos,
     ShowWindow, TPM_BOTTOMALIGN, TPM_RETURNCMD, TrackPopupMenu, TranslateMessage,
-    USER_TIMER_MINIMUM, WM_APP, WM_DESTROY, WM_DISPLAYCHANGE, WM_LBUTTONUP, WM_MBUTTONUP,
+    USER_TIMER_MINIMUM, WM_APP, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_LBUTTONUP, WM_MBUTTONUP,
     WM_MOUSEMOVE, WM_QUIT, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED,
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
@@ -59,6 +61,13 @@ const APPS_TIMER: usize = 5;
 /// Window and pin changes come in bursts (an app opening can show and hide several windows),
 /// so the dock looks once the burst has passed.
 const APPS_MS: u32 = 150;
+const PREVIEW_SHOW_TIMER: usize = 6;
+/// How long the pointer rests on an icon before its window previews appear.
+const PREVIEW_SHOW_MS: u32 = 400;
+const PREVIEW_HIDE_TIMER: usize = 7;
+/// Grace period after the pointer leaves the dock or the previews, long enough to travel
+/// between the two without the previews closing.
+const PREVIEW_HIDE_MS: u32 = 300;
 /// Defined in Win32_UI_Controls in the windows crate; declared here to avoid that feature.
 const WM_MOUSELEAVE: u32 = 0x02A3;
 /// The shell's app bar notifications arrive as this message.
@@ -70,6 +79,12 @@ struct Dock {
     hwnd: HWND,
     /// The invisible strip along the bottom edge of the screen that reveals a hidden dock.
     edge: HWND,
+    /// Live previews of the hovered app's windows.
+    preview: preview::Preview,
+    /// The icon under the pointer, if any.
+    hovered_icon: Option<usize>,
+    /// The pointer is over the previews.
+    tracking_preview: bool,
     scale: f32,
     /// The taskbar's pinned apps, reloaded when the pin list changes.
     pins: Vec<apps::App>,
@@ -218,6 +233,13 @@ impl Dock {
 
         let keys: Vec<String> = apps.iter().map(apps::App::key).collect();
         let same_apps = keys == self.apps.iter().map(apps::App::key).collect::<Vec<_>>();
+        if let Some(index) = self.preview.app {
+            if same_apps {
+                self.show_preview(index);
+            } else {
+                self.hide_preview();
+            }
+        }
         if same_apps && running == self.running {
             return false;
         }
@@ -287,8 +309,9 @@ impl Dock {
 
     /// Mice can report movement far more often than the screen refreshes, so a move only
     /// records where the pointer is; the next animation frame draws it.
-    fn pointer_entered(&mut self, x: i32) {
+    fn pointer_entered(&mut self, x: i32, y: i32) {
         self.cursor = x as f32;
+        self.hover_icon(self.layout.hit(&self.frame, x, y));
         self.magnify.target = 1.0;
         self.reveal.target = 1.0;
         self.dirty = true;
@@ -309,7 +332,84 @@ impl Dock {
     fn pointer_left_dock(&mut self) {
         self.tracking = false;
         self.magnify.target = 0.0;
+        self.hovered_icon = None;
+        self.stop_timer(PREVIEW_SHOW_TIMER);
+        if self.preview.visible() {
+            self.start_timer(PREVIEW_HIDE_TIMER, PREVIEW_HIDE_MS);
+        }
         self.hide_unless_pointer_near();
+    }
+
+    fn start_timer(&self, id: usize, ms: u32) {
+        unsafe { SetTimer(Some(self.hwnd), id, ms, None) };
+    }
+
+    fn stop_timer(&self, id: usize) {
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd), id);
+        }
+    }
+
+    /// The pointer moved onto icon `index` (or between icons). With previews already open
+    /// they follow straight away; otherwise they appear once the pointer has rested a moment.
+    fn hover_icon(&mut self, index: Option<usize>) {
+        self.stop_timer(PREVIEW_HIDE_TIMER);
+        let Some(index) = index else { return };
+        if self.hovered_icon == Some(index) {
+            return;
+        }
+        self.hovered_icon = Some(index);
+        if self.preview.visible() {
+            self.show_preview(index);
+        } else {
+            self.start_timer(PREVIEW_SHOW_TIMER, PREVIEW_SHOW_MS);
+        }
+    }
+
+    /// Opens the previews for icon `index` above it, or closes them if it has no windows.
+    fn show_preview(&mut self, index: usize) {
+        let windows = self.app_windows(index);
+        if windows.is_empty() || !self.shown() {
+            self.preview.hide();
+            return;
+        }
+        let (Some(&left), Some(&size)) = (self.frame.lefts.get(index), self.frame.sizes.get(index))
+        else {
+            return;
+        };
+        let anchor_x = self.position.x + (left + size / 2.0).round() as i32;
+        // Just above where a fully magnified icon reaches, so the two never overlap.
+        let icon_top = self.layout.height() - self.layout.pad - self.layout.big;
+        let gap = (6.0 * self.scale).round() as i32;
+        let bottom = self.position.y + icon_top as i32 - gap;
+        let screen = shell::primary_screen().monitor;
+        let icon = self.icons.get(index).and_then(|icon| icon.large.clone());
+        self.preview
+            .show(index, &windows, icon.as_ref(), anchor_x, bottom, &screen);
+    }
+
+    fn hide_preview(&mut self) {
+        self.stop_timer(PREVIEW_SHOW_TIMER);
+        self.stop_timer(PREVIEW_HIDE_TIMER);
+        self.preview.hide();
+        self.tracking_preview = false;
+    }
+
+    /// The windows of icon `index`, front to back.
+    fn app_windows(&self, index: usize) -> Vec<HWND> {
+        let Some(app) = self.apps.get(index) else {
+            return Vec::new();
+        };
+        self.windows
+            .iter()
+            .filter(|window| app.owns(window))
+            .map(|window| window.hwnd)
+            .collect()
+    }
+
+    fn preview_icon(&self) -> Option<Pixmap> {
+        let index = self.preview.app?;
+        self.icons.get(index).and_then(|icon| icon.large.clone())
     }
 
     /// The pointer left the bottom edge strip: stay up if it went onto the dock.
@@ -323,7 +423,7 @@ impl Dock {
     /// bottom row of the screen. Decided by position, since asking Windows which window is
     /// under the pointer can name the dock for its transparent parts too.
     fn hide_unless_pointer_near(&mut self) {
-        if self.autohide {
+        if self.autohide && !self.preview.visible() {
             let mut cursor = POINT::default();
             unsafe {
                 let _ = GetCursorPos(&mut cursor);
@@ -385,6 +485,7 @@ fn main() -> windows::core::Result<()> {
         for (name, procedure) in [
             (w!("LimaniDock"), window_proc as WindowProc),
             (w!("LimaniEdge"), edge_proc as WindowProc),
+            (w!("LimaniPreview"), preview_proc as WindowProc),
         ] {
             RegisterClassExW(&WNDCLASSEXW {
                 cbSize: size_of::<WNDCLASSEXW>() as u32,
@@ -415,9 +516,11 @@ fn main() -> windows::core::Result<()> {
             )
         };
         let edge = create(w!("LimaniEdge"))?;
+        let preview_window = create(w!("LimaniPreview"))?;
         let hwnd = create(w!("LimaniDock"))?;
 
         let scale = GetDpiForSystem() as f32 / 96.0;
+        let preview = preview::Preview::new(preview_window, scale);
         let layout = render::Layout::new(0, scale);
         let canvas =
             Pixmap::new(layout.width(), layout.window_height()).expect("dock size is valid");
@@ -426,6 +529,9 @@ fn main() -> windows::core::Result<()> {
             *dock = Some(Dock {
                 hwnd,
                 edge,
+                preview,
+                hovered_icon: None,
+                tracking_preview: false,
                 scale,
                 pins: Vec::new(),
                 apps: Vec::new(),
@@ -694,6 +800,7 @@ fn track_leave(hwnd: HWND) {
 fn click_icon(lparam: LPARAM, new_window: bool) {
     let (x, y) = cursor_from(lparam);
     let action = with_dock(|d| {
+        d.hide_preview();
         let index = d.shown().then(|| d.layout.hit(&d.frame, x, y)).flatten()?;
         d.click(index, new_window)
     })
@@ -723,9 +830,9 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_MOUSEMOVE => {
-            let (x, _) = cursor_from(lparam);
+            let (x, y) = cursor_from(lparam);
             let start_tracking = with_dock(|d| {
-                d.pointer_entered(x);
+                d.pointer_entered(x, y);
                 !std::mem::replace(&mut d.tracking, true)
             })
             .unwrap_or(false);
@@ -776,6 +883,25 @@ unsafe extern "system" fn window_proc(
             refresh(hwnd);
             LRESULT(0)
         }
+        WM_TIMER if wparam.0 == PREVIEW_SHOW_TIMER => {
+            with_dock(|d| {
+                d.stop_timer(PREVIEW_SHOW_TIMER);
+                if let (true, Some(index)) = (d.tracking, d.hovered_icon) {
+                    d.show_preview(index);
+                }
+            });
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == PREVIEW_HIDE_TIMER => {
+            with_dock(|d| {
+                d.stop_timer(PREVIEW_HIDE_TIMER);
+                if !d.tracking && !d.tracking_preview {
+                    d.hide_preview();
+                    d.hide_unless_pointer_near();
+                }
+            });
+            LRESULT(0)
+        }
         WM_TIMER if wparam.0 == CHECK_TIMER => {
             unsafe {
                 let _ = KillTimer(Some(hwnd), CHECK_TIMER);
@@ -784,6 +910,7 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_RBUTTONUP => {
+            with_dock(|d| d.hide_preview());
             show_menu(hwnd);
             LRESULT(0)
         }
@@ -792,7 +919,10 @@ unsafe extern "system" fn window_proc(
                 ABN_STATECHANGE => check_soon(hwnd),
                 ABN_FULLSCREENAPP => {
                     let fullscreen = lparam.0 != 0;
-                    with_dock(|d| d.fullscreen = fullscreen);
+                    with_dock(|d| {
+                        d.fullscreen = fullscreen;
+                        d.hide_preview();
+                    });
                     unsafe {
                         let _ = ShowWindow(
                             hwnd,
@@ -853,6 +983,62 @@ unsafe extern "system" fn edge_proc(
         WM_MOUSELEAVE => {
             if with_dock(|d| d.pointer_left_edge()).is_none() {
                 retry_later(hwnd, message);
+            }
+            LRESULT(0)
+        }
+        _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
+    }
+}
+
+/// The previews: highlight the window under the pointer, switch to it on click, or close it
+/// with its close button.
+unsafe extern "system" fn preview_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    match message {
+        WM_MOUSEMOVE => {
+            let (x, y) = cursor_from(lparam);
+            let start_tracking = with_dock(|d| {
+                d.stop_timer(PREVIEW_HIDE_TIMER);
+                let icon = d.preview_icon();
+                d.preview.hover(x, y, icon.as_ref());
+                !std::mem::replace(&mut d.tracking_preview, true)
+            })
+            .unwrap_or(false);
+            if start_tracking {
+                track_leave(hwnd);
+            }
+            LRESULT(0)
+        }
+        WM_MOUSELEAVE => {
+            let handled = with_dock(|d| {
+                d.tracking_preview = false;
+                let icon = d.preview_icon();
+                d.preview.unhover(icon.as_ref());
+                if d.preview.visible() {
+                    d.start_timer(PREVIEW_HIDE_TIMER, PREVIEW_HIDE_MS);
+                }
+            });
+            if handled.is_none() {
+                retry_later(hwnd, message);
+            }
+            LRESULT(0)
+        }
+        WM_LBUTTONUP => {
+            let (x, y) = cursor_from(lparam);
+            let hit = with_dock(|d| d.preview.hit(x, y)).flatten();
+            match hit {
+                Some(preview::Hit::Window(window)) => {
+                    with_dock(|d| d.hide_preview());
+                    running::activate(window);
+                }
+                Some(preview::Hit::Close(window)) => unsafe {
+                    let _ = PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0));
+                },
+                None => {}
             }
             LRESULT(0)
         }
