@@ -6,7 +6,7 @@ use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
 use windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc;
 use windows::Win32::System::Com::{
-    CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree, IPersistFile, STGM_READ,
+    CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree, IDataObject, IPersistFile, STGM_READ,
 };
 use windows::Win32::Storage::FileSystem::{
     GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
@@ -103,12 +103,33 @@ impl App {
     }
 
     pub fn launch(&self) {
+        self.launch_with(None);
+    }
+
+    /// Opens `data`'s files in the app. Returns whether it did.
+    pub fn open_files(&self, data: &IDataObject) -> bool {
+        // Store apps take them this way too: Windows passes the arguments on.
+        let files = crate::drop::files(data);
+        if files.is_empty() {
+            return false;
+        }
+        let arguments: Vec<String> = files.iter().map(|f| format!("\"{f}\"")).collect();
+        self.launch_with(Some(&arguments.join(" ")));
+        true
+    }
+
+    /// Starts the app, passing it `arguments` if given.
+    fn launch_with(&self, arguments: Option<&str>) {
+        let arguments = arguments.map(HSTRING::from);
         let mut info = SHELLEXECUTEINFOW {
             cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
             fMask: SEE_MASK_FLAG_NO_UI,
             nShow: SW_SHOWNORMAL.0,
             ..Default::default()
         };
+        if let Some(arguments) = &arguments {
+            info.lpParameters = PCWSTR(arguments.as_ptr());
+        }
         let parsing;
         match &self.target {
             Target::Pin(id_list) => {

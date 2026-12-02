@@ -3,6 +3,7 @@
 mod apps;
 mod dock_list;
 mod drag;
+mod drop;
 mod icons;
 mod label;
 mod menubar;
@@ -28,14 +29,15 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WAIT_OBJECT
 use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Gdi::{BLACK_BRUSH, GetStockObject, HBRUSH, ScreenToClient};
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
-use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+use windows::Win32::System::Com::IDataObject;
+use windows::Win32::System::Ole::{OleInitialize, RegisterDragDrop, RevokeDragDrop};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::INFINITE;
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForSystem, SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
-use windows::Win32::UI::Shell::{ABN_FULLSCREENAPP, ABN_STATECHANGE, ShellExecuteW};
+use windows::Win32::UI::Shell::{ABN_FULLSCREENAPP, ABN_STATECHANGE, IShellItem, ShellExecuteW};
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
     DispatchMessageW, GetCursorPos, GetWindowRect, HWND_TOPMOST, IDC_ARROW, IDC_HAND, IsIconic, KillTimer,
@@ -1126,7 +1128,8 @@ fn main() -> windows::core::Result<()> {
 
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+        // OLE rather than plain COM, so files can be dragged onto the dock.
+        OleInitialize(None)?;
 
         let instance = GetModuleHandleW(None)?;
         let cursor = LoadCursorW(None, IDC_ARROW)?;
@@ -1359,6 +1362,14 @@ fn main() -> windows::core::Result<()> {
         tray::start(tray_window, menubar_window, WM_TRAY_CHANGED, icon_size);
         SetTimer(Some(hwnd), STARTUP_HIDE_TIMER, STARTUP_HIDE_MS, None);
 
+        let _ = RegisterDragDrop(
+            hwnd,
+            &drop::DockDrop::new(drop::Host {
+                over: files_over,
+                leave: files_left,
+                open: files_open,
+            }),
+        );
         run_message_loop(hwnd);
     }
     Ok(())
@@ -1561,6 +1572,9 @@ fn check(hwnd: HWND) {
 
 fn shut_down(hwnd: HWND) {
     with_dock(|d| d.restore_animations());
+    unsafe {
+        let _ = RevokeDragDrop(hwnd);
+    }
     shell::restore_taskbar();
     shell::unregister_appbar(hwnd);
     // Hand back exactly the area the shell itself would leave free: the menu bar's strip at
@@ -1961,6 +1975,59 @@ fn icon_menu(hwnd: HWND, index: usize) {
         }
         _ => {}
     }
+}
+
+/// Files being dragged are at screen point `at`: the dock magnifies under them as under the
+/// pointer, and names the icon they'd be dropped on.
+fn files_over(at: POINT) -> Option<(usize, Option<IShellItem>)> {
+    with_dock(|d| {
+        let (x, y) = (at.x - d.position.x, at.y - d.position.y);
+        if !d.tracking {
+            d.reveal.target = 1.0;
+        }
+        d.cursor = x as f32;
+        d.magnify.target = 1.0;
+        d.dirty = true;
+        d.start_animating();
+        let index = d.shown().then(|| d.layout.hit(&d.frame, x, y)).flatten()?;
+        if d.hovered_icon != Some(index) {
+            d.hovered_icon = Some(index);
+            d.update_label();
+        }
+        let app = d.apps.get(index)?;
+        // The folders hand the files to the shell; apps are given them by the dock.
+        let folder = match app.kind {
+            apps::Kind::App => None,
+            _ => Some(app.shell_item()?),
+        };
+        Some((index, folder))
+    })
+    .flatten()
+}
+
+/// The dragged files left the dock, or were dropped.
+fn files_left() {
+    with_dock(|d| {
+        d.hovered_icon = None;
+        d.update_label();
+        d.pointer_left_dock();
+    });
+}
+
+/// Files were dropped on app icon `index`: it opens them, bouncing if it has to start up.
+fn files_open(index: usize, data: &IDataObject) -> bool {
+    let Some((app, running)) = with_dock(|d| {
+        let app = d.apps.get(index)?.clone();
+        Some((app, d.running.get(index).copied().unwrap_or(false)))
+    })
+    .flatten() else {
+        return false;
+    };
+    let opened = app.open_files(data);
+    if opened && !running {
+        with_dock(|d| d.bounce(index));
+    }
+    opened
 }
 
 /// Carries out a drop, then lets the dock catch up with whatever changed while dragging.
