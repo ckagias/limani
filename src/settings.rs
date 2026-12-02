@@ -24,6 +24,9 @@ pub struct Settings {
     pub icon_size: f32,
     /// Size of the icon under the pointer relative to its resting size; 1 turns it off.
     pub magnification: f32,
+    /// The menu bar shows only on the desktop, sliding down over apps when the pointer
+    /// reaches the top of the screen, and takes no room from them.
+    pub hide_menu_bar: bool,
 }
 
 impl Default for Settings {
@@ -31,6 +34,7 @@ impl Default for Settings {
         Self {
             icon_size: 40.0,
             magnification: 1.75,
+            hide_menu_bar: true,
         }
     }
 }
@@ -71,6 +75,7 @@ impl Settings {
             match key.trim() {
                 "icon_size" => settings.icon_size = value.clamp(MIN_ICON, MAX_ICON),
                 "magnification" => settings.magnification = value.clamp(MIN_MAGNIFY, MAX_MAGNIFY),
+                "hide_menu_bar" => settings.hide_menu_bar = value != 0.0,
                 _ => {}
             }
         }
@@ -86,8 +91,14 @@ impl Settings {
              \n\
              # Size of the icon under the pointer relative to its resting size\n\
              # ({MIN_MAGNIFY}-{MAX_MAGNIFY}). 1 turns magnification off.\n\
-             magnification = {}\n",
-            self.icon_size, self.magnification
+             magnification = {}\n\
+             \n\
+             # 1: the menu bar shows on the desktop, and over apps only when the pointer\n\
+             # reaches the top of the screen. 0: it always shows, and windows fit below it.\n\
+             hide_menu_bar = {}\n",
+            self.icon_size,
+            self.magnification,
+            u8::from(self.hide_menu_bar)
         )
     }
 
@@ -150,6 +161,7 @@ mod tests {
         let settings = Settings {
             icon_size: 52.0,
             magnification: 1.35,
+            hide_menu_bar: false,
         };
         assert_eq!(Settings::parse(&settings.to_text()), settings);
     }

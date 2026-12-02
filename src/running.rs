@@ -196,6 +196,18 @@ fn is_taskbar_window(hwnd: HWND) -> bool {
     }
 }
 
+/// Whether `hwnd` is the desktop itself rather than an app's window.
+pub fn is_desktop(hwnd: HWND) -> bool {
+    matches!(class_name(hwnd).as_str(), "Progman" | "WorkerW")
+}
+
+/// Whether `hwnd` belongs to the dock itself.
+pub fn is_own(hwnd: HWND) -> bool {
+    let mut process = 0;
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut process)) };
+    process == std::process::id()
+}
+
 fn class_name(hwnd: HWND) -> String {
     let mut buffer = [0u16; 64];
     let len = unsafe { GetClassNameW(hwnd, &mut buffer) };

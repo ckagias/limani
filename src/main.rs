@@ -87,6 +87,7 @@ const SETTINGS_TIMER: usize = 8;
 /// Editors often save in several steps, so the file is read once they've finished.
 const SETTINGS_MS: u32 = 200;
 const MENU_AUTOHIDE: usize = 2;
+const MENU_HIDE_BAR: usize = 4;
 const MENU_EDIT_SETTINGS: usize = 3;
 /// Menu ids of the icon size presets, in the order of `settings::ICON_SIZES`.
 const MENU_SIZE: usize = 100;
@@ -96,6 +97,8 @@ const CLOCK_TIMER: usize = 20;
 const STATUS_TIMER: usize = 21;
 const TOOLTIP_TIMER: usize = 22;
 const ANIMATIONS_TIMER: usize = 23;
+/// Watches for the pointer at the top of the screen and slides the menu bar.
+const BAR_TIMER: usize = 24;
 /// How long a window's own animations stay off after the dock zoomed it, so the restore or
 /// minimize it set off has long finished.
 const ANIMATIONS_OFF_MS: u32 = 600;
@@ -640,6 +643,14 @@ impl Dock {
         self.start_timer(ANIMATIONS_TIMER, ANIMATIONS_OFF_MS);
     }
 
+    /// Keeps the menu bar's timer going while it watches the pointer or slides.
+    fn keep_bar_stepping(&self) {
+        if self.menubar.needs_steps() {
+            let ms = if self.menubar.sliding() { 15 } else { 50 };
+            unsafe { SetTimer(Some(self.menubar.hwnd), BAR_TIMER, ms, None) };
+        }
+    }
+
     /// Gives every quieted window its own animations back.
     fn restore_animations(&mut self) {
         if self.quiet_windows.is_empty() {
@@ -689,6 +700,14 @@ impl Dock {
             .map_or("Desktop", |i| self.apps[i].name.as_str())
             .to_owned();
         self.menubar.set_app_name(&name);
+        // The menu bar shows on the desktop; the dock's own windows change nothing.
+        let foreground = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+        if foreground.is_invalid() || running::is_desktop(foreground) {
+            self.menubar.set_on_desktop(true);
+        } else if !running::is_own(foreground) {
+            self.menubar.set_on_desktop(false);
+        }
+        self.keep_bar_stepping();
         let rebuilt = self.active.len() != self.apps.len();
         if rebuilt {
             self.active = (0..self.apps.len())
@@ -1489,7 +1508,15 @@ fn fit_to_screen(hwnd: HWND) {
             }
             (
                 d.layout.reserved() as i32,
-                d.menubar.height(),
+                {
+                    // A menu bar that hides takes no room from apps.
+                    d.menubar.set_auto_hide(d.settings.hide_menu_bar);
+                    if d.settings.hide_menu_bar {
+                        0
+                    } else {
+                        d.menubar.height()
+                    }
+                },
                 d.layout.width() as i32,
                 d.layout.window_height() as i32,
                 d.reserving,
@@ -1502,7 +1529,7 @@ fn fit_to_screen(hwnd: HWND) {
         return;
     };
 
-    // The menu bar always takes the top of the screen. With auto-hide on, the shell manages
+    // The menu bar takes the top of the screen unless it hides. With auto-hide on, the shell manages
     // the bottom of the work area; only undo what the dock took.
     let wanted_top = screen.monitor.top + top_reserved;
     let wanted_bottom = if autohide && !reserving {
@@ -1665,6 +1692,8 @@ fn show_menu(hwnd: HWND) {
         );
         menu.add(MENU_AUTOHIDE, "Automatically hide")
             .checked(shell::taskbar_autohides());
+        menu.add(MENU_HIDE_BAR, "Automatically hide menu bar")
+            .checked(current.hide_menu_bar);
         menu.add(MENU_EDIT_SETTINGS, "Open settings file");
         menu.separator();
         menu.add(MENU_QUIT, "Quit Limani");
@@ -1687,6 +1716,8 @@ fn show_menu(hwnd: HWND) {
         };
         if choice == MENU_QUIT {
             let _ = DestroyWindow(hwnd);
+        } else if choice == MENU_HIDE_BAR {
+            change_settings(hwnd, |s| s.hide_menu_bar = !s.hide_menu_bar);
         } else if choice == MENU_AUTOHIDE {
             shell::set_taskbar_autohide(!shell::taskbar_autohides());
         } else if choice == MENU_EDIT_SETTINGS {
@@ -2531,6 +2562,25 @@ unsafe extern "system" fn menubar_proc(
             }
             LRESULT(0)
         }
+        WM_TIMER if wparam.0 == BAR_TIMER => {
+            let mut cursor = POINT::default();
+            unsafe {
+                let _ = GetCursorPos(&mut cursor);
+            }
+            let more = with_dock(|d| {
+                let more = d.menubar.step(cursor);
+                if more {
+                    d.keep_bar_stepping();
+                }
+                more
+            });
+            if more == Some(false) {
+                unsafe {
+                    let _ = KillTimer(Some(hwnd), BAR_TIMER);
+                }
+            }
+            LRESULT(0)
+        }
         WM_TIMER if wparam.0 == TOOLTIP_TIMER => {
             unsafe {
                 let _ = KillTimer(Some(hwnd), TOOLTIP_TIMER);
@@ -2613,7 +2663,11 @@ fn menubar_menu(hwnd: HWND, item: menubar::Item, menu: menu::Menu) -> usize {
             edge: menu::Edge::Top,
         },
     );
-    with_dock(|d| d.menubar.set_open(None));
+    with_dock(|d| {
+        d.menubar.set_open(None);
+        // A bar shown only for its menu slides away again.
+        d.keep_bar_stepping();
+    });
     choice
 }
 

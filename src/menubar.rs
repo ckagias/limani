@@ -50,7 +50,17 @@ pub struct MenuBar {
     open: Option<Item>,
     /// The item under the pointer, drawn lightly highlighted.
     hovered: Option<Item>,
+    /// A full-screen app is in front.
     hidden: bool,
+    /// Show only on the desktop, or while the pointer is at the top of the screen.
+    auto_hide: bool,
+    on_desktop: bool,
+    /// The pointer reached the top of the screen and hasn't left the bar since.
+    pointer_near: bool,
+    /// How far the bar has slid into view, 0 to 1.
+    shown: f32,
+    last_step: std::time::Instant,
+    window_visible: bool,
 }
 
 impl MenuBar {
@@ -69,6 +79,12 @@ impl MenuBar {
             open: None,
             hovered: None,
             hidden: false,
+            auto_hide: false,
+            on_desktop: true,
+            pointer_near: false,
+            shown: 1.0,
+            last_step: std::time::Instant::now(),
+            window_visible: true,
         }
     }
 
@@ -88,11 +104,72 @@ impl MenuBar {
     /// Hides the bar while a full-screen app is in front.
     pub fn set_hidden(&mut self, hidden: bool) {
         self.hidden = hidden;
-        unsafe {
-            let _ = ShowWindow(self.hwnd, if hidden { SW_HIDE } else { SW_SHOWNOACTIVATE });
-        }
+        self.update_window();
         if !hidden {
             self.draw();
+        }
+    }
+
+    /// Whether the bar keeps out of the way of apps, as macOS's "Automatically hide and show
+    /// the menu bar: On desktop only".
+    pub fn set_auto_hide(&mut self, auto_hide: bool) {
+        self.auto_hide = auto_hide;
+    }
+
+    /// The desktop is in front, rather than an app.
+    pub fn set_on_desktop(&mut self, on_desktop: bool) {
+        self.on_desktop = on_desktop;
+    }
+
+    fn wants_shown(&self) -> bool {
+        !self.auto_hide || self.on_desktop || self.pointer_near || self.open.is_some()
+    }
+
+    /// Whether the bar needs `step` called: it's watching for the pointer or sliding.
+    pub fn needs_steps(&self) -> bool {
+        (self.auto_hide && !self.on_desktop) || self.sliding()
+    }
+
+    pub fn sliding(&self) -> bool {
+        self.shown != if self.wants_shown() { 1.0 } else { 0.0 }
+    }
+
+    /// Follows the pointer at `cursor` and slides the bar in or out. Returns whether it needs
+    /// more steps.
+    pub fn step(&mut self, cursor: POINT) -> bool {
+        let m = self.monitor;
+        let over_screen = cursor.x >= m.left && cursor.x < m.right;
+        if !over_screen || cursor.y >= m.top + self.height() {
+            self.pointer_near = false;
+        } else if cursor.y <= m.top {
+            self.pointer_near = true;
+        }
+        let now = std::time::Instant::now();
+        let dt = now.duration_since(self.last_step).as_secs_f32().min(0.05);
+        self.last_step = now;
+        let target = if self.wants_shown() { 1.0 } else { 0.0 };
+        if self.shown != target {
+            // A full slide takes about 0.15 s.
+            let change = dt / 0.15;
+            self.shown = if target > self.shown {
+                (self.shown + change).min(1.0)
+            } else {
+                (self.shown - change).max(0.0)
+            };
+            self.update_window();
+            self.draw();
+        }
+        self.needs_steps()
+    }
+
+    /// Shows the bar's window when there's something of it to see.
+    fn update_window(&mut self) {
+        let visible = !self.hidden && self.shown > 0.0;
+        if visible != self.window_visible {
+            self.window_visible = visible;
+            unsafe {
+                let _ = ShowWindow(self.hwnd, if visible { SW_SHOWNOACTIVATE } else { SW_HIDE });
+            }
         }
     }
 
@@ -194,7 +271,7 @@ impl MenuBar {
     pub fn draw(&mut self) {
         let width = (self.monitor.right - self.monitor.left).max(0) as u32;
         let height = self.height() as u32;
-        if width == 0 || height == 0 || self.hidden {
+        if width == 0 || height == 0 || self.hidden || self.shown == 0.0 {
             return;
         }
         let resized = self
@@ -213,9 +290,11 @@ impl MenuBar {
             return;
         };
         self.paint(&mut pixmap);
+        // Sliding in from above: fast at first, gentle at the end.
+        let eased = 1.0 - (1.0 - self.shown).powi(3);
         let position = POINT {
             x: self.monitor.left,
-            y: self.monitor.top,
+            y: self.monitor.top - ((1.0 - eased) * height as f32).round() as i32,
         };
         surface.present(self.hwnd, &pixmap, position);
         self.canvas = Some((pixmap, surface));
@@ -599,4 +678,56 @@ pub fn ms_to_next_minute() -> u32 {
     let now: SYSTEMTIME = unsafe { GetLocalTime() };
     let into_minute = now.wSecond as u32 * 1000 + now.wMilliseconds as u32;
     60_000 - into_minute.min(59_999)
+}
+
+#[cfg(test)]
+mod hiding_tests {
+    use super::*;
+
+    /// Steps the bar with the pointer at `(x, y)` until it stops sliding.
+    fn settle(bar: &mut MenuBar, x: i32, y: i32) {
+        for _ in 0..40 {
+            bar.step(POINT { x, y });
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn shows_on_the_desktop_and_over_apps_only_when_the_pointer_is_at_the_top() {
+        let mut bar = MenuBar::new(HWND::default(), 1.0);
+        bar.monitor = RECT {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1080,
+        };
+        bar.set_auto_hide(true);
+        bar.set_on_desktop(true);
+        settle(&mut bar, 500, 500);
+        assert_eq!(bar.shown, 1.0, "the desktop shows the bar");
+
+        bar.set_on_desktop(false);
+        settle(&mut bar, 500, 500);
+        assert_eq!(bar.shown, 0.0, "an app hides it");
+        assert!(bar.needs_steps(), "it keeps watching for the pointer");
+
+        settle(&mut bar, 500, 10);
+        assert_eq!(bar.shown, 0.0, "near the top isn't enough");
+        settle(&mut bar, 500, 0);
+        assert_eq!(bar.shown, 1.0, "the top edge brings it down");
+        settle(&mut bar, 900, 20);
+        assert_eq!(bar.shown, 1.0, "it stays while the pointer is on it");
+        settle(&mut bar, 900, 200);
+        assert_eq!(bar.shown, 0.0, "and goes once the pointer leaves");
+
+        bar.open = Some(Item::System);
+        settle(&mut bar, 900, 200);
+        assert_eq!(bar.shown, 1.0, "an open menu keeps it");
+        bar.open = None;
+
+        bar.set_auto_hide(false);
+        settle(&mut bar, 900, 200);
+        assert_eq!(bar.shown, 1.0, "with hiding off it always shows");
+        assert!(!bar.needs_steps());
+    }
 }
