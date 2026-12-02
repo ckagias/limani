@@ -2,6 +2,7 @@
 
 mod apps;
 mod dock_list;
+mod drag;
 mod icons;
 mod label;
 mod menubar;
@@ -26,6 +27,7 @@ use tiny_skia::{Color, Pixmap};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WAIT_OBJECT_0, WPARAM};
 use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Gdi::{BLACK_BRUSH, GetStockObject, HBRUSH, ScreenToClient};
+use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::INFINITE;
@@ -41,7 +43,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     PostQuitMessage, QS_ALLINPUT, RegisterClassExW, RegisterWindowMessageW, SW_HIDE,
     SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetCursor, SetForegroundWindow, SetTimer,
     SetWindowPos, ShowWindow, TPM_BOTTOMALIGN, TPM_CENTERALIGN, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_TOPALIGN, TrackPopupMenu, TranslateMessage,
-    CS_DBLCLKS, WM_APP, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE,
+    CS_DBLCLKS, WM_APP, WM_CLOSE, WM_DESTROY, WM_CAPTURECHANGED, WM_DISPLAYCHANGE, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE,
     WM_QUIT, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED,
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_CHILD, WS_EX_TRANSPARENT, WS_POPUP, WindowFromPoint,
 };
@@ -183,6 +185,15 @@ struct Dock {
     zoom: zoom::Zoom,
     /// Windows whose own animations are off while the dock's zoom stands in for them.
     quiet_windows: Vec<HWND>,
+    /// Where the left button went down on an icon (its index and the window point), until it
+    /// comes up or the press turns into a drag.
+    press: Option<(usize, i32, i32)>,
+    drag: Option<Drag>,
+    /// The dragged icon, floating under the pointer.
+    floating: drag::Floating,
+    /// A refresh came while dragging; it runs once the icon is dropped. True if the pins
+    /// need reading again too.
+    refresh_waiting: Option<bool>,
     /// Apps that were just launched from the dock, bouncing until their window appears,
     /// by app key.
     launches: HashMap<String, Launch>,
@@ -198,6 +209,30 @@ struct Dock {
     /// Times in a row the dock has had to set the work area, and when it last did.
     work_area_retries: u32,
     last_work_area_set: Instant,
+}
+
+/// An icon being dragged.
+struct Drag {
+    /// Where it is in the dock now; kept apps move aside for it as it goes.
+    index: usize,
+    /// It started among the apps kept in the dock, rather than the running ones.
+    from_docked: bool,
+    /// Where on the icon it was picked up, as a fraction of its size.
+    grab: (f32, f32),
+    /// It's far enough above the dock to be removed when dropped.
+    out: bool,
+}
+
+/// What dropping a dragged icon does, carried out once the dock is no longer borrowed.
+enum DropAction {
+    /// Take the app out of the dock.
+    Remove(apps::App),
+    /// Keep a running app in the dock, at this place among the kept ones.
+    Keep(apps::App, usize),
+    /// The kept apps are in a new order.
+    Reorder,
+    /// Nothing changes; put everything back.
+    Cancel,
 }
 
 /// A value easing towards a target. The animation timer only runs while some value is still
@@ -306,6 +341,7 @@ impl Dock {
             && !self.dirty
             && self.launches.is_empty()
             && !self.zoom.active()
+            && !self.floating.poofing()
     }
 
     /// Whether the dock is growing, shrinking or sliding, which a pause would show as a stutter.
@@ -403,6 +439,181 @@ impl Dock {
         }
     }
 
+    /// The left button went down at window point `(x, y)`. Returns whether it's on an icon,
+    /// so the dock holds on to the pointer in case this becomes a drag.
+    fn press_icon(&mut self, x: i32, y: i32) -> bool {
+        let index = self.shown().then(|| self.layout.hit(&self.frame, x, y)).flatten();
+        self.press = index.map(|i| (i, x, y));
+        index.is_some()
+    }
+
+    /// The pointer moved to window point `(x, y)` with the button down: once it's gone a few
+    /// pixels from where it was pressed, the icon comes away with it.
+    fn drag_to(&mut self, x: i32, y: i32) {
+        if self.drag.is_none() {
+            let Some((index, px, py)) = self.press else {
+                return;
+            };
+            let moved = (((x - px).pow(2) + (y - py).pow(2)) as f32).sqrt();
+            if moved < 6.0 * self.scale {
+                return;
+            }
+            // The folders stay where they are.
+            if self.apps.get(index).is_none_or(|app| app.kind != apps::Kind::App) {
+                return;
+            }
+            self.start_drag(index, px, py);
+        }
+        self.move_drag(x, y);
+    }
+
+    fn start_drag(&mut self, index: usize, px: i32, py: i32) {
+        let (Some(&left), Some(&size)) = (self.frame.lefts.get(index), self.frame.sizes.get(index))
+        else {
+            return;
+        };
+        let icon_bottom = (self.layout.height() - self.layout.pad) as f32;
+        let top = icon_bottom - size;
+        let grab = (
+            ((px as f32 - left) / size).clamp(0.0, 1.0),
+            ((py as f32 - top) / size).clamp(0.0, 1.0),
+        );
+        self.press = None;
+        self.hide_preview();
+        self.hovered_icon = None;
+        self.label.hide();
+        self.drag = Some(Drag {
+            index,
+            from_docked: index < self.docked_end,
+            grab,
+            out: false,
+        });
+        if let Some(picture) = self.icons.get(index).and_then(|icon| icon.small.clone()) {
+            self.floating.show(picture, POINT::default());
+        }
+    }
+
+    /// Where the floating icon goes for the pointer at window point `(x, y)`.
+    fn floating_at(&self, drag: &Drag, x: i32, y: i32) -> POINT {
+        let size = self.layout.icon as f32;
+        POINT {
+            x: self.position.x + x - (drag.grab.0 * size).round() as i32,
+            y: self.position.y + y - (drag.grab.1 * size).round() as i32,
+        }
+    }
+
+    /// Window x of the middle of each kept app, leaving out `skip`.
+    fn docked_centres(&self, skip: Option<usize>) -> Vec<f32> {
+        (0..self.docked_end.min(self.frame.lefts.len()))
+            .filter(|&i| Some(i) != skip)
+            .map(|i| self.frame.lefts[i] + self.frame.sizes[i] / 2.0)
+            .collect()
+    }
+
+    fn move_drag(&mut self, x: i32, y: i32) {
+        let Some(drag) = self.drag.as_ref() else {
+            return;
+        };
+        let at = self.floating_at(drag, x, y);
+        self.floating.move_to(at);
+        // Well above the bar, a kept app is taken out when dropped.
+        let bar_top = (self.layout.height() - self.layout.icon - 2 * self.layout.pad) as i32;
+        let out = y < bar_top - self.layout.icon as i32;
+        let (index, from_docked) = (drag.index, drag.from_docked);
+        if from_docked && !out {
+            let to = drag::insertion(&self.docked_centres(Some(index)), x as f32);
+            if to != index && to < self.docked_end {
+                drag::move_item(&mut self.apps, index, to);
+                drag::move_item(&mut self.icons, index, to);
+                drag::move_item(&mut self.running, index, to);
+                drag::move_item(&mut self.active, index, to);
+            }
+            if let Some(drag) = self.drag.as_mut() {
+                drag.index = to.min(self.docked_end.saturating_sub(1));
+            }
+        }
+        if let Some(drag) = self.drag.as_mut() {
+            drag.out = out;
+        }
+        if out && from_docked {
+            let gap = (8.0 * self.scale).round() as i32;
+            let centre = at.x + self.layout.icon as i32 / 2;
+            let screen = shell::primary_screen().monitor;
+            // Above the icon, or below it when there's no room left at the top.
+            let room = (32.0 * self.scale).round() as i32;
+            if at.y - gap - room < screen.top {
+                let below = at.y + self.layout.icon as i32 + gap;
+                self.label.show_below("Remove", centre, below, &screen);
+            } else {
+                self.label.show("Remove", centre, at.y - gap, &screen);
+            }
+        } else {
+            self.label.hide();
+        }
+        self.dirty = true;
+        self.start_animating();
+    }
+
+    /// The icon was let go at window point `(x, y)`.
+    fn drop_icon(&mut self, x: i32, y: i32) -> DropAction {
+        let Some(drag) = self.drag.take() else {
+            return DropAction::Cancel;
+        };
+        self.label.hide();
+        let app = self.apps.get(drag.index).cloned();
+        let action = match app {
+            Some(app) if drag.from_docked && drag.out => DropAction::Remove(app),
+            Some(_) if drag.from_docked => DropAction::Reorder,
+            Some(app) => {
+                // A running app let go over the kept ones joins them there.
+                let kept_end = match self.docked_end {
+                    0 => self.frame.lefts.first().copied().unwrap_or(0.0),
+                    end => {
+                        let last = end - 1;
+                        let next = self.frame.lefts.get(end).copied().unwrap_or(f32::MAX);
+                        (self.frame.lefts[last] + self.frame.sizes[last] + next) / 2.0
+                    }
+                };
+                if !drag.out && (x as f32) < kept_end {
+                    let to = drag::insertion(&self.docked_centres(None), x as f32);
+                    DropAction::Keep(app, to)
+                } else {
+                    DropAction::Cancel
+                }
+            }
+            None => DropAction::Cancel,
+        };
+        let _ = y;
+        if matches!(action, DropAction::Remove(_)) {
+            self.floating.poof();
+            self.start_animating();
+        } else {
+            self.floating.hide();
+        }
+        self.dirty = true;
+        self.start_animating();
+        action
+    }
+
+    /// The press or drag ended without a drop, such as when another window took the pointer.
+    fn cancel_drag(&mut self) {
+        self.press = None;
+        if self.drag.take().is_some() {
+            self.floating.hide();
+            self.label.hide();
+            self.refresh_waiting.get_or_insert(false);
+        }
+    }
+
+    /// Runs the refresh that waited for a drag to end, if any. Returns whether the dock
+    /// changed size.
+    fn refresh_after_drag(&mut self) -> bool {
+        match self.refresh_waiting.take() {
+            Some(reload_pins) => self.refresh(reload_pins),
+            None => false,
+        }
+    }
+
     /// Turns off `window`'s own minimize and restore animations for a moment: the dock's
     /// zoom already shows the change, and a second animation looks like it opening twice.
     fn quiet(&mut self, window: HWND) {
@@ -437,6 +648,7 @@ impl Dock {
             lifts: &lifts,
             drop,
             edge_strip: self.autohide,
+            hidden: self.drag.as_ref().map(|drag| drag.index),
         };
         render::draw(&mut self.canvas, &self.layout, &self.frame, &scene);
         self.surface.present(self.hwnd, &self.canvas, self.position);
@@ -519,6 +731,7 @@ impl Dock {
             active.step(elapsed);
         }
         self.redraw();
+        self.floating.step(now);
         let restore = self.zoom.step(now);
         if self.settled() {
             self.animating = false;
@@ -529,6 +742,11 @@ impl Dock {
     /// Looks at the taskbar's pins and the open windows again, rebuilding the dock if the set
     /// of apps changed. Returns true when the dock changed size and needs placing again.
     fn refresh(&mut self, reload_pins: bool) -> bool {
+        // The dock is being rearranged by hand: look again once the icon is dropped.
+        if self.drag.is_some() {
+            self.refresh_waiting = Some(self.refresh_waiting.unwrap_or(false) || reload_pins);
+            return false;
+        }
         if reload_pins {
             self.pins = apps::pinned();
             // A pin taken out of the dock and then unpinned from the taskbar is forgotten, so
@@ -722,6 +940,10 @@ impl Dock {
     /// move magnifies again straight away.
     fn pointer_left_dock(&mut self) {
         self.tracking = false;
+        // While a button is down the dock holds the pointer; it looks again on release.
+        if self.press.is_some() || self.drag.is_some() {
+            return;
+        }
         self.magnify.target = 0.0;
         self.hovered_icon = None;
         self.label.hide();
@@ -745,6 +967,9 @@ impl Dock {
     /// The pointer moved onto icon `index` (or between icons). With previews already open
     /// they follow straight away; otherwise they appear once the pointer has rested a moment.
     fn hover_icon(&mut self, index: Option<usize>) {
+        if self.drag.is_some() {
+            return;
+        }
         self.stop_timer(PREVIEW_HIDE_TIMER);
         let Some(index) = index else { return };
         if self.hovered_icon == Some(index) {
@@ -986,6 +1211,7 @@ fn main() -> windows::core::Result<()> {
             )
         };
         let tooltip_window = label_window()?;
+        let floating_window = label_window()?;
         let label_window = label_window()?;
         RegisterClassExW(&WNDCLASSEXW {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
@@ -1094,6 +1320,10 @@ fn main() -> windows::core::Result<()> {
                 launches: HashMap::new(),
                 zoom: zoom::Zoom::new(zoom_window),
                 quiet_windows: Vec::new(),
+                press: None,
+                drag: None,
+                floating: drag::Floating::new(floating_window),
+                refresh_waiting: None,
                 dirty: false,
                 last_tick: Instant::now(),
                 autohide: shell::taskbar_autohides(),
@@ -1733,6 +1963,55 @@ fn icon_menu(hwnd: HWND, index: usize) {
     }
 }
 
+/// Carries out a drop, then lets the dock catch up with whatever changed while dragging.
+fn finish_drop(hwnd: HWND, action: DropAction) {
+    match action {
+        DropAction::Remove(app) => keep_in_dock(hwnd, &app, false),
+        DropAction::Keep(app, to) => {
+            keep_in_dock(hwnd, &app, true);
+            // It joined at the end of the kept apps; move it to where it was dropped.
+            let resized = with_dock(|d| {
+                let key = app.key();
+                let mut order: Vec<String> =
+                    d.apps[..d.docked_end].iter().map(apps::App::key).collect();
+                if let Some(from) = order.iter().position(|k| *k == key) {
+                    let to = to.min(order.len() - 1);
+                    drag::move_item(&mut order, from, to);
+                }
+                d.list.order = order;
+                d.list.save();
+                d.refresh(false)
+            })
+            .unwrap_or(false);
+            if resized {
+                fit_to_screen(hwnd);
+            }
+        }
+        DropAction::Reorder => {
+            with_dock(|d| {
+                d.list.order = d.apps[..d.docked_end].iter().map(apps::App::key).collect();
+                d.list.save();
+            });
+        }
+        DropAction::Cancel => {
+            // Put back anything that moved aside while dragging.
+            with_dock(|d| {
+                d.refresh_waiting.get_or_insert(false);
+            });
+        }
+    }
+    let resized = with_dock(|d| {
+        let resized = d.refresh_after_drag();
+        // The pointer may have been let go anywhere: look where it is now.
+        d.pointer_left_dock();
+        resized
+    })
+    .unwrap_or(false);
+    if resized {
+        fit_to_screen(hwnd);
+    }
+}
+
 /// Keeps `app` in the dock, or takes it out: a taskbar pin is only hidden from the dock, an
 /// app kept by the dock is forgotten. A running app stays until it closes, as on macOS.
 fn keep_in_dock(hwnd: HWND, app: &apps::App, keep: bool) {
@@ -1770,9 +2049,43 @@ unsafe extern "system" fn window_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     match message {
+        WM_LBUTTONDOWN => {
+            let (x, y) = cursor_from(lparam);
+            if with_dock(|d| d.press_icon(x, y)).unwrap_or(false) {
+                // Keep getting the pointer's moves even outside the dock, for dragging.
+                unsafe { SetCapture(hwnd) };
+            }
+            LRESULT(0)
+        }
         WM_LBUTTONUP => {
-            let shift = wparam.0 & MK_SHIFT != 0;
-            click_icon(lparam, shift);
+            let (x, y) = cursor_from(lparam);
+            let dropped = with_dock(|d| {
+                d.press = None;
+                d.drag.is_some().then(|| d.drop_icon(x, y))
+            })
+            .flatten();
+            unsafe {
+                let _ = ReleaseCapture();
+            }
+            match dropped {
+                Some(action) => finish_drop(hwnd, action),
+                None => {
+                    let shift = wparam.0 & MK_SHIFT != 0;
+                    click_icon(lparam, shift);
+                }
+            }
+            LRESULT(0)
+        }
+        WM_CAPTURECHANGED => {
+            let cancelled = with_dock(|d| {
+                let dragging = d.drag.is_some();
+                d.cancel_drag();
+                dragging
+            })
+            .unwrap_or(false);
+            if cancelled {
+                finish_drop(hwnd, DropAction::Cancel);
+            }
             LRESULT(0)
         }
         WM_MBUTTONUP => {
@@ -1782,6 +2095,7 @@ unsafe extern "system" fn window_proc(
         WM_MOUSEMOVE => {
             let (x, y) = cursor_from(lparam);
             let start_tracking = with_dock(|d| {
+                d.drag_to(x, y);
                 d.pointer_entered(x, y);
                 !std::mem::replace(&mut d.tracking, true)
             })

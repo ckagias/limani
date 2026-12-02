@@ -264,6 +264,8 @@ pub struct Scene<'a> {
     pub drop: f32,
     /// Keep the strip under the bar hit-testable, for revealing a hidden dock.
     pub edge_strip: bool,
+    /// The icon being dragged, whose place is left empty.
+    pub hidden: Option<usize>,
 }
 
 pub fn draw(canvas: &mut Pixmap, layout: &Layout, frame: &Frame, scene: &Scene) {
@@ -274,6 +276,7 @@ pub fn draw(canvas: &mut Pixmap, layout: &Layout, frame: &Frame, scene: &Scene) 
         lifts,
         drop,
         edge_strip,
+        hidden,
     } = *scene;
     canvas.fill(Color::TRANSPARENT);
     let height = layout.height() as f32 + drop;
@@ -349,7 +352,7 @@ pub fn draw(canvas: &mut Pixmap, layout: &Layout, frame: &Frame, scene: &Scene) 
         .enumerate()
     {
         let front = active.get(i).copied().unwrap_or(0.0);
-        if !is_running && front <= 0.0 {
+        if (!is_running && front <= 0.0) || hidden == Some(i) {
             continue;
         }
         let width = 2.0 * dot_radius * (1.0 + 2.5 * front);
@@ -370,6 +373,9 @@ pub fn draw(canvas: &mut Pixmap, layout: &Layout, frame: &Frame, scene: &Scene) 
     let bottom = height - pad;
     for (i, ((icon, &left), &size)) in icons.iter().zip(&frame.lefts).zip(&frame.sizes).enumerate()
     {
+        if hidden == Some(i) {
+            continue;
+        }
         // A bouncing icon rises at most to the top of the dock's window.
         let lift = lifts
             .get(i)
