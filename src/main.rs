@@ -41,7 +41,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, Tr
 use windows::Win32::UI::Shell::{ABN_FULLSCREENAPP, ABN_STATECHANGE, IShellItem, ShellExecuteW};
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_DBLCLKS, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos,
-    GetWindowRect, HWND_TOPMOST, IDC_ARROW, IDC_HAND, IsIconic, KillTimer, LoadCursorW, MSG,
+    GetWindowRect, HWND_TOPMOST, IDC_ARROW, IDC_HAND, KillTimer, LoadCursorW, MSG,
     MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, PostMessageW, PostQuitMessage, QS_ALLINPUT,
     RegisterClassExW, RegisterWindowMessageW, SW_HIDE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetCursor, SetTimer, SetWindowPos, ShowWindow,
@@ -406,30 +406,6 @@ impl Dock {
         })
     }
 
-    /// Grows minimized `window` out of icon `index` to its place, restoring it at the end.
-    /// Returns false if there's no picture to animate, for the caller to restore it directly.
-    fn zoom_restore(&mut self, index: usize, window: HWND) -> bool {
-        match self.icon_rect(index) {
-            Some(icon) => self.zoom_restore_from(icon, window),
-            None => false,
-        }
-    }
-
-    /// Grows minimized `window` out of `from` on screen to its place, restoring it at the end.
-    /// Returns false if there's no picture to animate, for the caller to restore it directly.
-    fn zoom_restore_from(&mut self, from: RECT, window: HWND) -> bool {
-        let Some(place) = running::restored_rect(window) else {
-            return false;
-        };
-        let started = self
-            .zoom
-            .start(window, zoom::Direction::Restore, from, place, self.hwnd);
-        if started {
-            self.start_animating();
-        }
-        started
-    }
-
     /// Shrinks `window` into icon `index`; the caller minimizes it right after.
     fn zoom_minimize(&mut self, index: usize, window: HWND) {
         let mut place = RECT::default();
@@ -439,10 +415,7 @@ impl Dock {
         let Some(icon) = self.icon_rect(index) else {
             return;
         };
-        if self
-            .zoom
-            .start(window, zoom::Direction::Minimize, icon, place, self.hwnd)
-        {
+        if self.zoom.start(window, icon, place, self.hwnd) {
             self.quiet(window);
             self.start_animating();
         }
@@ -762,9 +735,8 @@ impl Dock {
         }
     }
 
-    /// Draws the next frame. Returns a window whose restore animation just finished, for the
-    /// caller to restore once the dock is no longer borrowed.
-    fn tick(&mut self) -> Option<HWND> {
+    /// Draws the next frame.
+    fn tick(&mut self) {
         let now = Instant::now();
         let elapsed = now.duration_since(self.last_tick).as_secs_f32();
         self.last_tick = now;
@@ -775,11 +747,10 @@ impl Dock {
         }
         self.redraw();
         self.floating.step(now);
-        let restore = self.zoom.step(now);
+        self.zoom.step(now);
         if self.settled() {
             self.animating = false;
         }
-        restore
     }
 
     /// Looks at the taskbar's pins and the open windows again, rebuilding the dock if the set
@@ -1463,11 +1434,11 @@ fn run_message_loop(hwnd: HWND) {
                 DispatchMessageW(&msg);
             }
         }
-        let restore = with_dock(|d| if d.animating { d.tick() } else { None }).flatten();
-        if let Some(window) = restore {
-            with_dock(|d| d.quiet(window));
-            running::activate(window);
-        }
+        with_dock(|d| {
+            if d.animating {
+                d.tick();
+            }
+        });
     }
 }
 
@@ -1782,12 +1753,6 @@ fn click_icon(lparam: LPARAM, new_window: bool) {
         let action = d.click(index, new_window);
         match action {
             Some(Click::Launch(_)) => d.bounce(index),
-            // A minimized window grows out of its icon, and is restored when it arrives.
-            Some(Click::Activate(window))
-                if unsafe { IsIconic(window).as_bool() } && d.zoom_restore(index, window) =>
-            {
-                return None;
-            }
             Some(Click::Minimize(window)) => d.zoom_minimize(index, window),
             _ => {}
         }
@@ -2451,18 +2416,8 @@ unsafe extern "system" fn preview_proc(
             let hit = with_dock(|d| d.preview.hit(x, y)).flatten();
             match hit {
                 Some(preview::Hit::Window(window)) => {
-                    // A minimized window grows out of its card, and is restored when it
-                    // arrives.
-                    let zoomed = with_dock(|d| {
-                        let card = d.preview.card_rect(window);
-                        d.hide_preview();
-                        let minimized = unsafe { IsIconic(window).as_bool() };
-                        minimized && card.is_some_and(|card| d.zoom_restore_from(card, window))
-                    })
-                    .unwrap_or(false);
-                    if !zoomed {
-                        running::activate(window);
-                    }
+                    with_dock(|d| d.hide_preview());
+                    running::activate(window);
                 }
                 Some(preview::Hit::Close(window)) => unsafe {
                     let _ = PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0));

@@ -1,6 +1,5 @@
-//! The dock's own minimize and restore effect: a live picture of the window shrinks into its
-//! dock icon, or grows out of it to where the window will be, as the taskbar's animations do
-//! for its buttons. The picture is drawn by the desktop compositor onto a small window that
+//! The dock's own minimize effect: a live picture of the window shrinks into its dock icon,
+//! as the taskbar's animation does for its buttons. (Restoring is left to Windows.) The picture is drawn by the desktop compositor onto a small window that
 //! follows the animated rectangle frame by frame, so nothing but that rectangle is covered.
 
 use std::time::Instant;
@@ -15,17 +14,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SW_HIDE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetWindowPos, ShowWindow,
 };
 
-/// How long the window takes to grow out of or shrink into its icon.
+/// How long the window takes to shrink into its icon.
 const SECONDS: f32 = 0.28;
-/// Frames the picture stays up after a restore, while the real window draws itself under it.
-const HANDOVER_FRAMES: u32 = 2;
-
-pub enum Direction {
-    /// From the icon to the window, which is restored at the end.
-    Restore,
-    /// From the window, already minimized, into the icon.
-    Minimize,
-}
 
 pub struct Zoom {
     hwnd: HWND,
@@ -33,14 +23,10 @@ pub struct Zoom {
 }
 
 struct Run {
-    window: HWND,
-    direction: Direction,
     thumbnail: isize,
     from: [f32; 4],
     to: [f32; 4],
     started: Instant,
-    /// Set once the animation reached its end: frames left before the picture goes.
-    handover: Option<u32>,
 }
 
 impl Zoom {
@@ -52,17 +38,10 @@ impl Zoom {
         self.run.is_some()
     }
 
-    /// Starts moving `window`'s picture between `icon` and `place` (its rectangle on screen,
-    /// including the invisible resize borders). Kept below `below`, the dock. Returns false,
+    /// Starts shrinking `window`'s picture from `place` (its rectangle on screen, including
+    /// the invisible resize borders) into `icon`. Kept below `below`, the dock. Returns false,
     /// doing nothing, if Windows has no picture of the window to show.
-    pub fn start(
-        &mut self,
-        window: HWND,
-        direction: Direction,
-        icon: RECT,
-        place: RECT,
-        below: HWND,
-    ) -> bool {
+    pub fn start(&mut self, window: HWND, icon: RECT, place: RECT, below: HWND) -> bool {
         self.stop();
         let Ok(thumbnail) = (unsafe { DwmRegisterThumbnail(self.hwnd, window) }) else {
             return false;
@@ -79,52 +58,24 @@ impl Zoom {
         }
         let place = to_floats(place);
         let icon = fit_into(icon, width as f32 / height as f32);
-        let (from, to) = match direction {
-            Direction::Restore => (icon, place),
-            Direction::Minimize => (place, icon),
-        };
         self.run = Some(Run {
-            window,
-            direction,
             thumbnail,
-            from,
-            to,
+            from: place,
+            to: icon,
             started: Instant::now(),
-            handover: None,
         });
         self.show_frame(0.0, Some(below));
         true
     }
 
-    /// Moves the picture to where it should be now. Returns the window to restore when a
-    /// restore animation reaches the end; the caller does that outside any borrow, since
-    /// activating a window can send messages back.
-    pub fn step(&mut self, now: Instant) -> Option<HWND> {
-        let run = self.run.as_mut()?;
-        if let Some(frames) = run.handover {
-            if frames == 0 {
-                self.stop();
-            } else {
-                run.handover = Some(frames - 1);
-            }
-            return None;
-        }
+    /// Moves the picture to where it should be now, and takes it away at the end.
+    pub fn step(&mut self, now: Instant) {
+        let Some(run) = &self.run else { return };
         let t = (now.duration_since(run.started).as_secs_f32() / SECONDS).min(1.0);
         if t < 1.0 {
             self.show_frame(ease(t), None);
-            return None;
-        }
-        self.show_frame(1.0, None);
-        let run = self.run.as_mut()?;
-        match run.direction {
-            Direction::Restore => {
-                run.handover = Some(HANDOVER_FRAMES);
-                Some(run.window)
-            }
-            Direction::Minimize => {
-                self.stop();
-                None
-            }
+        } else {
+            self.stop();
         }
     }
 

@@ -214,18 +214,6 @@ impl Preview {
         }
     }
 
-    /// Where the picture area of `window`'s card is on screen.
-    pub fn card_rect(&self, window: HWND) -> Option<RECT> {
-        let card = self.cards.iter().find(|card| card.window == window)?;
-        let area = card.image;
-        Some(RECT {
-            left: self.position.x + area.left().round() as i32,
-            top: self.position.y + area.top().round() as i32,
-            right: self.position.x + area.right().round() as i32,
-            bottom: self.position.y + area.bottom().round() as i32,
-        })
-    }
-
     fn card_at(&self, x: f32, y: f32) -> Option<usize> {
         let m = Metrics::new(self.scale);
         self.cards.iter().position(|card| {
