@@ -31,7 +31,7 @@ impl Kind {
     fn limit(self) -> usize {
         match self {
             Kind::App => 3,
-            Kind::Setting => 2,
+            Kind::Setting => 4,
             Kind::Folder => 2,
             Kind::File => 4,
         }
@@ -41,7 +41,7 @@ impl Kind {
     fn weight(self) -> i32 {
         match self {
             Kind::App => 60,
-            Kind::Setting => 25,
+            Kind::Setting => 30,
             Kind::Folder => 5,
             Kind::File => 0,
         }
@@ -56,8 +56,9 @@ pub struct Entry {
     pub target: String,
     /// Shown dimmed beside the name: where a file is.
     pub detail: String,
-    /// Other words that find it, for settings ("wallpaper" finds Background).
-    pub keywords: &'static str,
+    /// Other words that find it, for settings ("wallpaper" finds Background): phrases
+    /// separated by `;`, or words by spaces.
+    pub keywords: String,
 }
 
 /// How well `name` matches `query`, both lower case; 0 is no match.
@@ -85,6 +86,16 @@ fn name_score(name: &str, query: &str) -> i32 {
     }
     if name.contains(query) {
         return 600;
+    }
+    // Every word starting one of the name's, in any order: "mouse speed" for "Change mouse
+    // pointer speed".
+    let query_words: Vec<&str> = query.split_whitespace().collect();
+    if query_words.len() >= 2
+        && query_words
+            .iter()
+            .all(|q| words.iter().any(|w| w.starts_with(q)))
+    {
+        return 650;
     }
     // The letters in runs, each run starting a word: "dis c" in "Disk Cleanup". Only for
     // longer queries, as short ones match nearly everything this way.
@@ -124,17 +135,32 @@ fn in_runs(name: &str, query: &str) -> bool {
 fn score(entry: &Entry, query: &str, uses: &HashMap<String, u32>) -> i32 {
     let name = entry.name.to_lowercase();
     let mut best = name_score(&name, query);
-    if best == 0 && !entry.keywords.is_empty() {
-        best = entry
-            .keywords
-            .split(' ')
-            .map(|k| name_score(k, query).min(800) - 120)
+    let keywords = entry.keywords.to_lowercase();
+    if best == 0 && !keywords.is_empty() {
+        best = keywords
+            .split(';')
+            .map(|k| name_score(k.trim(), query).min(800) - 120)
             .max()
             .unwrap_or(0)
             .max(0);
     }
-    // Fuzzy matches in file names are mostly noise.
-    if best == 0 || (best <= 300 && matches!(entry.kind, Kind::File | Kind::Folder)) {
+    // Words spread over the name and keywords: "default browser" for Default apps, whose
+    // keywords name browsers.
+    if best == 0 && query.contains(' ') && !keywords.is_empty() {
+        let words: Vec<&str> = name
+            .split(|c: char| !c.is_alphanumeric())
+            .chain(keywords.split(|c: char| !c.is_alphanumeric()))
+            .filter(|w| !w.is_empty())
+            .collect();
+        if query
+            .split_whitespace()
+            .all(|q| words.iter().any(|w| w.starts_with(q)))
+        {
+            best = 520;
+        }
+    }
+    // Loose matches are only worth it for apps' names; elsewhere they're mostly noise.
+    if best == 0 || (best <= 300 && entry.kind != Kind::App) {
         return 0;
     }
     let used = uses.get(&entry.target).copied().unwrap_or(0);
@@ -470,7 +496,7 @@ fn settings_entries() -> Vec<Entry> {
             kind: Kind::Setting,
             target: target.to_owned(),
             detail: String::new(),
-            keywords,
+            keywords: keywords.to_owned(),
         })
         .collect()
 }
@@ -496,9 +522,9 @@ pub fn index() -> &'static Arc<Mutex<Index>> {
     })
 }
 
-/// Gathers the apps and files again on a background thread if it's been a while, then calls
-/// `done` there (to ask the window to search again).
-pub fn refresh(done: impl FnOnce() + Send + 'static) {
+/// Gathers the apps and files again on a background thread if it's been a while, calling
+/// `done` there (to ask the window to search again) each time there's more to search.
+pub fn refresh(done: impl Fn() + Send + 'static) {
     let index = index().clone();
     {
         let mut state = index.lock().unwrap_or_else(|e| e.into_inner());
@@ -516,13 +542,40 @@ pub fn refresh(done: impl FnOnce() + Send + 'static) {
         for root in crate::search_sources::user_folders() {
             walk(&root, &root, 0, &mut entries);
         }
-        let mut state = index.lock().unwrap_or_else(|e| e.into_inner());
-        state.entries = entries;
-        state.gathered = Some(Instant::now());
-        state.gathering = false;
-        drop(state);
+        // Windows' own settings change only with Windows, so they're read once, after the
+        // apps and files are ready to search, as reading them takes a few seconds.
+        static SYSTEM: OnceLock<Vec<Entry>> = OnceLock::new();
+        let publish = |entries: &[Entry], last: bool| {
+            let mut state = index.lock().unwrap_or_else(|e| e.into_inner());
+            state.entries = entries.to_vec();
+            if last {
+                state.gathered = Some(Instant::now());
+                state.gathering = false;
+            }
+        };
+        if SYSTEM.get().is_none() {
+            publish(&entries, false);
+            done();
+            let system = SYSTEM.get_or_init(system_settings);
+            entries.extend(system.iter().cloned());
+            publish(&entries, true);
+            done();
+            return;
+        }
+        entries.extend(SYSTEM.get().into_iter().flatten().cloned());
+        publish(&entries, true);
         done();
     });
+}
+
+/// Windows Settings' own settings and the Control Panel's tasks, less the pages Spotlight
+/// already lists by their short names.
+fn system_settings() -> Vec<Entry> {
+    let built_in: Vec<String> = SETTINGS.iter().map(|s| s.0.to_lowercase()).collect();
+    let mut system = crate::search_sources::system_settings();
+    system.extend(crate::search_sources::control_panel_tasks());
+    system.retain(|e| !built_in.contains(&e.name.to_lowercase()));
+    system
 }
 
 /// Notes that `target` was opened, so it ranks higher next time.
@@ -600,7 +653,7 @@ fn walk(root: &Path, dir: &Path, depth: usize, entries: &mut Vec<Entry>) {
                 kind: Kind::Folder,
                 target: path.to_string_lossy().into_owned(),
                 detail: here.clone(),
-                keywords: "",
+                keywords: String::new(),
             });
             if depth < MAX_DEPTH {
                 walk(root, &path, depth + 1, entries);
@@ -616,7 +669,7 @@ fn walk(root: &Path, dir: &Path, depth: usize, entries: &mut Vec<Entry>) {
                 kind: Kind::File,
                 target: path.to_string_lossy().into_owned(),
                 detail: here.clone(),
-                keywords: "",
+                keywords: String::new(),
             });
         }
     }
@@ -632,7 +685,7 @@ mod tests {
             kind,
             target: name.into(),
             detail: String::new(),
-            keywords: "",
+            keywords: String::new(),
         }
     }
 
@@ -687,6 +740,42 @@ mod tests {
     fn keywords_find_settings() {
         let lines = find(&settings_entries(), "wallpaper", &HashMap::new());
         assert_eq!(hits(&lines)[0], "Background");
+    }
+
+    #[test]
+    fn words_match_in_any_order_and_keyword_phrases_count() {
+        assert!(name_score("change mouse pointer speed", "mouse speed") > 0);
+        assert_eq!(name_score("change mouse pointer speed", "mouse zebra"), 0);
+        let mut dark = entry("Choose your mode", Kind::Setting);
+        dark.keywords = "theme; dark mode; light mode".into();
+        let lines = find(&[dark], "dark mode", &HashMap::new());
+        assert_eq!(hits(&lines), ["Choose your mode"]);
+    }
+
+    #[test]
+    #[ignore = "searches this PC's settings: run with --nocapture"]
+    fn try_real_setting_searches() {
+        let mut entries = settings_entries();
+        entries.extend(system_settings());
+        for query in [
+            "dark mode",
+            "mouse speed",
+            "bluetooth",
+            "resolution",
+            "uninstall",
+            "refresh rate",
+            "hdr",
+            "default browser",
+        ] {
+            let found: Vec<String> = find(&entries, query, &HashMap::new())
+                .into_iter()
+                .filter_map(|l| match l {
+                    Line::Hit(Hit::Entry(e)) => Some(format!("{} ({})", e.name, e.detail)),
+                    _ => None,
+                })
+                .collect();
+            println!("{query}: {}", found.join(" | "));
+        }
     }
 
     #[test]

@@ -14,6 +14,7 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
 };
+use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
 };
@@ -24,7 +25,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_RETURN, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::Shell::{
-    ASSOCF_NONE, ASSOCSTR_EXECUTABLE, AssocQueryStringW, SHCreateItemFromParsingName, ShellExecuteW,
+    ASSOCF_NONE, ASSOCSTR_EXECUTABLE, AssocQueryStringW, IShellItem, SEE_MASK_IDLIST,
+    SHCreateItemFromParsingName, SHELLEXECUTEINFOW, SHGetIDListFromObject, ShellExecuteExW,
+    ShellExecuteW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, GetCursorPos, GetForegroundWindow, HWND_TOPMOST, IDC_ARROW,
@@ -334,7 +337,10 @@ impl Spot {
             Hit::Entry(e) if e.target == LIMANI_SETTINGS => {
                 std::env::current_exe().ok()?.to_string_lossy().into_owned()
             }
-            Hit::Entry(e) if e.kind == Kind::Setting => SETTINGS_APP.to_owned(),
+            // Control Panel tasks have their own icons; Settings' pages share the app's.
+            Hit::Entry(e) if e.kind == Kind::Setting && !e.target.starts_with("::") => {
+                SETTINGS_APP.to_owned()
+            }
             Hit::Entry(e) => e.target.clone(),
             Hit::Sum(_) => {
                 r"shell:AppsFolder\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App".to_owned()
@@ -647,6 +653,27 @@ fn browser() -> Option<String> {
 }
 
 fn shell_open(target: &str) {
+    // Shell items without a file, as the Control Panel's tasks, open by their item.
+    if target.starts_with("::") {
+        if let Ok(item) =
+            unsafe { SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(target), None) }
+        {
+            if let Ok(id_list) = unsafe { SHGetIDListFromObject(&item) } {
+                let mut info = SHELLEXECUTEINFOW {
+                    cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+                    fMask: SEE_MASK_IDLIST,
+                    nShow: SW_SHOWNORMAL.0,
+                    lpIDList: id_list as *mut _,
+                    ..Default::default()
+                };
+                unsafe {
+                    let _ = ShellExecuteExW(&mut info);
+                    CoTaskMemFree(Some(id_list as *const _));
+                }
+                return;
+            }
+        }
+    }
     unsafe {
         ShellExecuteW(
             None,
