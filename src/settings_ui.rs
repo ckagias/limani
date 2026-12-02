@@ -22,6 +22,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WNDCLASSEXW, WS_CAPTION,
     WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
 };
+use windows::Win32::UI::WindowsAndMessaging::{SM_CXICON, SM_CXSMICON};
 use windows::core::w;
 
 use crate::render::rounded_rect;
@@ -707,6 +708,22 @@ unsafe extern "system" fn settings_proc(
     }
 }
 
+/// Limani's own icon, built into the exe, at the size of system metric `size`.
+fn app_icon(
+    instance: windows::Win32::Foundation::HINSTANCE,
+    size: windows::Win32::UI::WindowsAndMessaging::SYSTEM_METRICS_INDEX,
+) -> windows::Win32::UI::WindowsAndMessaging::HICON {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetSystemMetrics, HICON, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW,
+    };
+    let side = unsafe { GetSystemMetrics(size) };
+    // Id 1 in limani.rc.
+    let id = windows::core::PCWSTR(1 as *const u16);
+    unsafe { LoadImageW(Some(instance), id, IMAGE_ICON, side, side, LR_DEFAULTCOLOR) }
+        .map(|handle| HICON(handle.0))
+        .unwrap_or_default()
+}
+
 fn register_class() {
     static REGISTER: std::sync::Once = std::sync::Once::new();
     REGISTER.call_once(|| unsafe {
@@ -718,6 +735,8 @@ fn register_class() {
             lpfnWndProc: Some(settings_proc),
             hInstance: instance.into(),
             hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            hIcon: app_icon(instance.into(), SM_CXICON),
+            hIconSm: app_icon(instance.into(), SM_CXSMICON),
             lpszClassName: w!("LimaniSettings"),
             ..Default::default()
         });
