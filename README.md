@@ -50,6 +50,15 @@ The settings window sets the dock's size and magnification, hides the dock or th
 
 The same settings are kept in `%APPDATA%\Limani\settings.ini`, and changes apply as soon as the file is saved.
 
+## Resource use
+
+Measured after an hour of use, with Spotlight's search index loaded:
+
+- **Memory:** about 26 MB of its own (68 MB working set, which counts Windows libraries shared with other apps)
+- **CPU:** 0% while idle; it draws only when something moves
+
+Limani hides the Windows taskbar rather than removing it, so Explorer keeps running alongside it.
+
 ## Building
 
 Limani is written in Rust and runs on Windows 11.
