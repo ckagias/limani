@@ -25,6 +25,7 @@ pub enum Feature {
     ShowNames,
     ShowPreviews,
     ShowIndicators,
+    FadeMinimized,
     LaunchBounce,
     AttentionBounce,
     MinimizeAnimation,
@@ -59,7 +60,7 @@ const fn on(feature: Feature, key: &'static str, comment: &'static str) -> Featu
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 17] = [
+pub const FEATURES: [FeatureInfo; 18] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -74,6 +75,11 @@ pub const FEATURES: [FeatureInfo; 17] = [
         Feature::ShowIndicators,
         "show_indicators",
         "a dot marks each running app, a bar the app in front",
+    ),
+    on(
+        Feature::FadeMinimized,
+        "fade_minimized_apps",
+        "the icon of an app whose windows are all minimized is see-through, as macOS shows hidden apps",
     ),
     on(
         Feature::LaunchBounce,

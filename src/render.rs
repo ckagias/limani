@@ -262,6 +262,8 @@ pub struct Scene<'a> {
     pub active: &'a [f32],
     /// How far each icon is lifted by a launch bounce, in pixels.
     pub lifts: &'a [f32],
+    /// Apps whose windows are all minimized, drawn see-through as macOS draws hidden apps.
+    pub faded: &'a [bool],
     /// How far the dock has slid down out of sight, in pixels.
     pub drop: f32,
     /// Keep the strip under the bar hit-testable, for revealing a hidden dock.
@@ -270,12 +272,16 @@ pub struct Scene<'a> {
     pub hidden: Option<usize>,
 }
 
+/// How solid the icon of an app with every window minimized is drawn.
+const FADED_OPACITY: f32 = 0.45;
+
 pub fn draw(canvas: &mut Pixmap, layout: &Layout, frame: &Frame, scene: &Scene) {
     let Scene {
         icons,
         running,
         active,
         lifts,
+        faded,
         drop,
         edge_strip,
         hidden,
@@ -397,6 +403,11 @@ pub fn draw(canvas: &mut Pixmap, layout: &Layout, frame: &Frame, scene: &Scene) 
             .min(bottom - size)
             .max(0.0);
         let top = bottom - size - lift;
+        let opacity = if faded.get(i).copied().unwrap_or(false) {
+            FADED_OPACITY
+        } else {
+            1.0
+        };
         if (size - layout.base()).abs() < 0.01 {
             let Some(small) = &icon.small else { continue };
             let x = left.round() as i32 + (layout.icon as i32 - small.width() as i32) / 2;
@@ -405,7 +416,10 @@ pub fn draw(canvas: &mut Pixmap, layout: &Layout, frame: &Frame, scene: &Scene) 
                 x,
                 y,
                 small.as_ref(),
-                &PixmapPaint::default(),
+                &PixmapPaint {
+                    opacity,
+                    ..PixmapPaint::default()
+                },
                 Transform::identity(),
                 None,
             );
@@ -416,6 +430,7 @@ pub fn draw(canvas: &mut Pixmap, layout: &Layout, frame: &Frame, scene: &Scene) 
             let y = top + (size - large.height() as f32 * scale) / 2.0;
             let paint = PixmapPaint {
                 quality: FilterQuality::Bicubic,
+                opacity,
                 ..PixmapPaint::default()
             };
             canvas.draw_pixmap(
@@ -481,6 +496,7 @@ mod tests {
             running: &flags,
             active: &zeros,
             lifts: &zeros,
+            faded: &[],
             drop: 0.0,
             edge_strip: false,
             hidden: None,

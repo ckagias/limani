@@ -121,6 +121,12 @@ const GROUPS: [(&str, &[Row]); 4] = [
                 ends: None,
             },
             Row {
+                control: Control::Feature(Feature::FadeMinimized),
+                label: "Fade the icons of minimized apps",
+                caption: Some("When all of an app's windows are minimized."),
+                ends: None,
+            },
+            Row {
                 control: Control::Feature(Feature::ShowNames),
                 label: "Show app names on hover",
                 caption: None,

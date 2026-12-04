@@ -437,6 +437,10 @@ pub fn minimize(hwnd: HWND) {
     }
 }
 
+pub fn is_minimized(hwnd: HWND) -> bool {
+    unsafe { IsIconic(hwnd).as_bool() }
+}
+
 /// Whether `hwnd` is the window in front and not minimized.
 pub fn is_in_front(hwnd: HWND) -> bool {
     unsafe { GetForegroundWindow() == hwnd && !IsIconic(hwnd).as_bool() }

@@ -197,6 +197,8 @@ struct Dock {
     /// The running apps that aren't kept in the dock, as of the last look; one that's gone
     /// since was closed, and joins the recent apps.
     running_unpinned: Vec<apps::App>,
+    /// Apps whose windows are all minimized, drawn faded.
+    faded: Vec<bool>,
     /// Taskbar windows, front to back, as of the last look.
     windows: Vec<running::Window>,
     icons: Vec<Rc<render::Icon>>,
@@ -791,6 +793,7 @@ impl Dock {
             },
             active: &active,
             lifts: &lifts,
+            faded: &self.faded,
             drop,
             edge_strip: self.hiding,
             hidden: self.drag.as_ref().map(|drag| drag.index),
@@ -844,11 +847,30 @@ impl Dock {
                 active.value = active.target;
             }
         }
+        if self.update_faded() {
+            self.dirty = true;
+        }
         if rebuilt {
             self.redraw();
         } else {
             self.start_animating();
         }
+    }
+
+    /// Notes which apps have every window minimized. Returns whether that changed.
+    fn update_faded(&mut self) -> bool {
+        let on = self.settings.has(Feature::FadeMinimized);
+        let faded: Vec<bool> = self
+            .apps
+            .iter()
+            .map(|app| {
+                let mut windows = self.windows.iter().filter(|w| app.owns(w)).peekable();
+                on && windows.peek().is_some() && windows.all(|w| running::is_minimized(w.hwnd))
+            })
+            .collect();
+        let changed = faded != self.faded;
+        self.faded = faded;
+        changed
     }
 
     /// Shows the hovered app's name above its icon, following the icon as it grows and
@@ -1101,6 +1123,7 @@ impl Dock {
         .any(|&f| settings.has(f) != self.settings.has(f));
         self.settings = settings;
         self.apply_features();
+        self.update_faded();
         if folders_changed {
             self.refresh(false);
         }
@@ -1594,6 +1617,7 @@ fn main() -> windows::core::Result<()> {
                 recycle_bin_full: apps::recycle_bin_full(),
                 unpinned_order: Vec::new(),
                 running_unpinned: Vec::new(),
+                faded: Vec::new(),
                 windows: Vec::new(),
                 icons: Vec::new(),
                 icon_cache: HashMap::new(),
