@@ -4,16 +4,26 @@ use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits,
     GetObjectW, HBITMAP, HGDIOBJ, ReleaseDC,
 };
-use windows::Win32::UI::Shell::{IShellItem, IShellItemImageFactory, SIIGBF_ICONONLY};
+use windows::Win32::UI::Shell::{
+    IShellItem, IShellItemImageFactory, SIIGBF, SIIGBF_ICONONLY, SIIGBF_RESIZETOFIT,
+};
 use windows::core::Interface;
 
 pub fn load(item: &IShellItem, size: u32) -> Option<Pixmap> {
+    image(item, size, SIIGBF_ICONONLY)
+}
+
+/// A preview of the file's contents where Windows has one (a picture, a video, a PDF), or
+/// else its icon.
+pub fn thumbnail(item: &IShellItem, size: u32) -> Option<Pixmap> {
+    image(item, size, SIIGBF_RESIZETOFIT)
+}
+
+fn image(item: &IShellItem, size: u32, flags: SIIGBF) -> Option<Pixmap> {
     unsafe {
         let factory: IShellItemImageFactory = item.cast().ok()?;
         let side = size as i32;
-        let bitmap = factory
-            .GetImage(SIZE { cx: side, cy: side }, SIIGBF_ICONONLY)
-            .ok()?;
+        let bitmap = factory.GetImage(SIZE { cx: side, cy: side }, flags).ok()?;
         let pixmap = bitmap_to_pixmap(bitmap);
         let _ = DeleteObject(HGDIOBJ(bitmap.0));
         pixmap

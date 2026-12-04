@@ -238,6 +238,8 @@ pub struct Settings {
     pub features: Features,
     /// What each hot corner does, in the order of `corners::NAMES`.
     pub corners: [Action; 4],
+    /// How the Downloads stack opens.
+    pub downloads_view: crate::stack::View,
 }
 
 impl Default for Settings {
@@ -252,6 +254,7 @@ impl Default for Settings {
             spotlight_win_key: true,
             features: Features::default(),
             corners: crate::corners::DEFAULT,
+            downloads_view: crate::stack::View::Fan,
         }
     }
 }
@@ -301,6 +304,12 @@ impl Settings {
             if let Some(corner) = NAMES.iter().position(|(name, _)| *name == key.trim()) {
                 if let Some(action) = Action::from_key(value.trim()) {
                     settings.corners[corner] = action;
+                }
+                continue;
+            }
+            if key.trim() == "downloads_view" {
+                if let Some(view) = crate::stack::View::from_key(value.trim()) {
+                    settings.downloads_view = view;
                 }
                 continue;
             }
@@ -369,6 +378,10 @@ impl Settings {
         for ((name, _), action) in NAMES.iter().zip(self.corners) {
             text.push_str(&format!("{name} = {}\n", action.key()));
         }
+        text.push_str(&format!(
+            "\n# How the Downloads stack opens: fan, grid or list.\ndownloads_view = {}\n",
+            self.downloads_view.key()
+        ));
         text.push_str("\n# Features: 1 turns each on, 0 off.\n");
         for info in &FEATURES {
             text.push_str(&format!(
@@ -457,6 +470,7 @@ mod tests {
                 Action::TaskView,
                 Action::Spotlight,
             ],
+            downloads_view: crate::stack::View::Grid,
         };
         assert_eq!(Settings::parse(&settings.to_text()), settings);
     }

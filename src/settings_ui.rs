@@ -44,6 +44,7 @@ pub struct Values {
     pub spotlight_win_key: bool,
     pub features: Features,
     pub corners: [Action; 4],
+    pub downloads_view: crate::stack::View,
 }
 
 /// How the window reaches the dock.
@@ -68,6 +69,8 @@ enum Control {
     Feature(Feature),
     /// What a hot corner does, chosen from a menu; its place in `corners::NAMES`.
     Corner(usize),
+    /// How the Downloads stack opens, chosen from a menu.
+    DownloadsView,
 }
 
 impl Control {
@@ -176,6 +179,12 @@ const GROUPS: [(&str, &[Row]); 5] = [
                 control: Control::Feature(Feature::ShowDownloads),
                 label: "Show the Downloads stack",
                 caption: None,
+                ends: None,
+            },
+            Row {
+                control: Control::DownloadsView,
+                label: "Open Downloads as",
+                caption: Some("Fan rises from the icon; Grid shows previews."),
                 ends: None,
             },
             Row {
@@ -343,7 +352,7 @@ struct Window {
     scroll: f32,
     /// A hot corner's button was pressed: its menu opens once the window isn't borrowed,
     /// below this point on screen.
-    corner_menu: Option<(usize, POINT)>,
+    choice_menu: Option<(Control, POINT)>,
 }
 
 /// Where a row and its control are, in pixels within the window.
@@ -439,7 +448,7 @@ pub fn open(host: Host) {
             dragging: None,
             last_live: Instant::now(),
             scroll: 0.0,
-            corner_menu: None,
+            choice_menu: None,
         })
     });
     unsafe {
@@ -485,7 +494,7 @@ fn layout(scale: f32) -> (Vec<Placed>, f32) {
             let right = rect.right() - 16.0 * s;
             let target = if row.control.is_slider() {
                 Rect::from_ltrb(margin + 190.0 * s, y + 12.0 * s, right, y + 32.0 * s)
-            } else if let Control::Corner(_) = row.control {
+            } else if matches!(row.control, Control::Corner(_) | Control::DownloadsView) {
                 Rect::from_xywh(
                     right - 190.0 * s,
                     y + h / 2.0 - 12.0 * s,
@@ -521,6 +530,7 @@ impl Window {
                 | Feature::NowPlaying
                 | Feature::PrivacyDots,
             ) => bar,
+            Control::DownloadsView => self.values.features.has(Feature::ShowDownloads),
             Control::Corner(_) => self.values.features.has(Feature::HotCorners),
             _ => true,
         }
@@ -591,7 +601,7 @@ impl Window {
         if !self.enabled(hit.control) {
             return None;
         }
-        if let Control::Corner(corner) = hit.control {
+        if matches!(hit.control, Control::Corner(_) | Control::DownloadsView) {
             let mut below = POINT {
                 x: hit.target.left().round() as i32,
                 y: (hit.target.bottom() - self.scroll).round() as i32 + 4,
@@ -599,7 +609,7 @@ impl Window {
             unsafe {
                 let _ = ClientToScreen(self.hwnd, &mut below);
             }
-            self.corner_menu = Some((corner, below));
+            self.choice_menu = Some((hit.control, below));
             return None;
         }
         if hit.control.is_slider() {
@@ -768,6 +778,9 @@ impl Window {
                     }
                 } else if let Control::Corner(corner) = row.control {
                     let label = self.values.corners[corner].label();
+                    self.draw_choice(&mut canvas, p.target, label, dim);
+                } else if row.control == Control::DownloadsView {
+                    let label = self.values.downloads_view.label();
                     self.draw_choice(&mut canvas, p.target, label, dim);
                 } else {
                     self.draw_switch(&mut canvas, p.target, self.switched_on(row.control), dim);
@@ -1048,9 +1061,13 @@ unsafe extern "system" fn settings_proc(
             let change = WINDOW.with_borrow_mut(|w| w.as_mut().map(|w| w.press(x, y)));
             apply(change, host());
             // A hot corner's menu runs its own message loop, so it opens with nothing borrowed.
-            let pending = WINDOW.with_borrow_mut(|w| w.as_mut().and_then(|w| w.corner_menu.take()));
-            if let Some((corner, below)) = pending {
-                let change = choose_corner(hwnd, corner, below);
+            let pending = WINDOW.with_borrow_mut(|w| w.as_mut().and_then(|w| w.choice_menu.take()));
+            let change = match pending {
+                Some((Control::Corner(corner), below)) => choose_corner(hwnd, corner, below),
+                Some((Control::DownloadsView, below)) => choose_downloads_view(hwnd, below),
+                _ => None,
+            };
+            if change.is_some() {
                 apply(Some(change), host());
             }
             LRESULT(0)
@@ -1119,6 +1136,31 @@ fn choose_corner(hwnd: HWND, corner: usize, below: POINT) -> Option<(Values, boo
     })
 }
 
+fn choose_downloads_view(hwnd: HWND, below: POINT) -> Option<(Values, bool)> {
+    use crate::stack::View;
+    let current = WINDOW.with_borrow(|w| w.as_ref().map(|w| w.values.downloads_view))?;
+    let mut menu = crate::menu::Menu::new();
+    for (i, view) in View::ALL.iter().enumerate() {
+        menu.add(i + 1, view.label()).checked(*view == current);
+    }
+    let chosen = crate::menu::show(
+        hwnd,
+        &menu,
+        crate::menu::Anchor {
+            point: below,
+            align: crate::menu::Align::Left,
+            edge: crate::menu::Edge::Top,
+        },
+    );
+    let view = *View::ALL.get(chosen.checked_sub(1)?)?;
+    WINDOW.with_borrow_mut(|w| {
+        let w = w.as_mut()?;
+        w.values.downloads_view = view;
+        w.redraw();
+        Some((w.values, true))
+    })
+}
+
 /// Limani's own icon, built into the exe, at the size of system metric `size`.
 fn app_icon(
     instance: windows::Win32::Foundation::HINSTANCE,
@@ -1177,11 +1219,12 @@ mod tests {
                 spotlight_win_key: true,
                 features: Features::default(),
                 corners: crate::corners::DEFAULT,
+                downloads_view: crate::stack::View::Fan,
             },
             dragging: None,
             last_live: Instant::now(),
             scroll: 0.0,
-            corner_menu: None,
+            choice_menu: None,
         }
     }
 

@@ -23,6 +23,7 @@ use settings::Feature;
 mod settings_ui;
 mod shell;
 mod spotlight;
+mod stack;
 mod status;
 mod surface;
 mod text;
@@ -2165,6 +2166,7 @@ fn settings_values() -> settings_ui::Values {
         spotlight_win_key: s.spotlight_win_key,
         features: s.features,
         corners: s.corners,
+        downloads_view: s.downloads_view,
     }
 }
 
@@ -2182,6 +2184,7 @@ fn apply_settings_values(values: &settings_ui::Values, done: bool) {
     settings.spotlight_win_key = values.spotlight_win_key;
     settings.features = values.features;
     settings.corners = values.corners;
+    settings.downloads_view = values.downloads_view;
     if done {
         settings.save();
         if values.dock_hides != shell::taskbar_autohides() {
@@ -2388,7 +2391,7 @@ fn open_icon(index: usize, new_window: bool) {
     })
     .flatten();
     if let Some((hwnd, index)) = stack {
-        icon_menu(hwnd, index);
+        open_stack(hwnd, index);
         return;
     }
     match action {
@@ -2461,6 +2464,47 @@ fn newest_files(folder: &str, count: usize) -> Vec<std::path::PathBuf> {
         .take(count)
         .map(|(_, path)| path)
         .collect()
+}
+
+/// Opens the Downloads stack of icon `index` as a fan or grid, or as the icon's menu when
+/// set to List.
+fn open_stack(hwnd: HWND, index: usize) {
+    let Some((view, folder, anchor)) = with_dock(|d| {
+        let app = d.apps.get(index)?;
+        let apps::Target::Parsing(folder) = &app.target else {
+            return None;
+        };
+        let icon = d.icon_rect(index)?;
+        Some((
+            d.settings.downloads_view,
+            folder.clone(),
+            POINT {
+                x: (icon.left + icon.right) / 2,
+                y: icon.top,
+            },
+        ))
+    })
+    .flatten() else {
+        return;
+    };
+    if view == stack::View::List {
+        icon_menu(hwnd, index);
+        return;
+    }
+    let files = newest_files(&folder, view.most());
+    match stack::show(&files, "Downloads", view, anchor) {
+        Some(stack::Choice::File(i)) => {
+            if let Some(file) = files.get(i) {
+                let file = HSTRING::from(file.as_path());
+                shell::open(PCWSTR(file.as_ptr()));
+            }
+        }
+        Some(stack::Choice::Folder) => {
+            let folder = HSTRING::from(folder.as_str());
+            shell::open(PCWSTR(folder.as_ptr()));
+        }
+        None => {}
+    }
 }
 
 /// The menu of dock icon `index`, as on macOS: an app's windows, opening it, keeping it in the
