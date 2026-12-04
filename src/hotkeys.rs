@@ -2,7 +2,7 @@
 //! first ten apps (Win+Shift+number a new window of one), as the taskbar's do for its buttons,
 //! and Win+S, or a tap of the Windows key alone, opens Spotlight instead of Windows Search and
 //! the Start menu (Ctrl+Esc still opens Start). With the app switcher on, Alt+Tab opens Limani's
-//! switcher instead of Windows', except while a full-screen app (a game) is in front, where
+//! switcher instead of Windows', except while a full-screen app (a game or video) is in front, where
 //! Windows' own stays. A low-level keyboard hook catches the keys
 //! before Windows does; the hook only notes them and posts a message, so typing never waits on
 //! the dock.
@@ -66,6 +66,12 @@ thread_local! {
     static FULLSCREEN_FRONT: Cell<bool> = const { Cell::new(false) };
     /// The switcher is open: the keys held for it are the switcher's until Alt goes up.
     static SWITCHING: Cell<bool> = const { Cell::new(false) };
+    /// This press of Alt+Tab went to Windows (a full-screen app was in front): every Tab until
+    /// Alt goes up is Windows' too, even once the app has gone behind Windows' own switcher.
+    static PASSING: Cell<bool> = const { Cell::new(false) };
+    /// The keys whose press the switcher swallowed, one bit each: only their releases are
+    /// swallowed too, so a key held from before (W in a game) still gets let go.
+    static SWALLOWED: Cell<[u64; 4]> = const { Cell::new([0; 4]) };
 }
 
 /// Starts watching the keyboard, posting each shortcut to `target`.
@@ -257,6 +263,21 @@ fn is_alt(vk: u32) -> bool {
         .any(|k| k.0 as u32 == vk)
 }
 
+/// Notes that the switcher swallowed a press of `vk`, or with `down` false, asks whether it did
+/// and forgets it.
+fn swallowed(vk: u32, down: bool) -> bool {
+    let (word, bit) = ((vk as usize / 64) % 4, 1u64 << (vk % 64));
+    let mut keys = SWALLOWED.get();
+    let was = keys[word] & bit != 0;
+    if down {
+        keys[word] |= bit;
+    } else {
+        keys[word] &= !bit;
+    }
+    SWALLOWED.set(keys);
+    was
+}
+
 fn post_switcher(code: usize, lparam: isize) {
     post(|t| t.switcher, code, lparam);
 }
@@ -265,19 +286,35 @@ fn post_switcher(code: usize, lparam: isize) {
 /// the key, Some(false) to pass it on, or None when the switcher has nothing to do with it.
 fn switcher_key(vk: u32, down: bool) -> Option<bool> {
     use crate::switcher::Command;
+    if SWITCHING.get() && !is_alt(vk) && !held(VK_MENU) {
+        // Alt went up unseen (behind Ctrl+Alt+Del, or the hook was too slow once): close the
+        // switcher rather than keep the keyboard.
+        SWITCHING.set(false);
+        post_switcher(Command::Cancel.code(), 0);
+    }
     if !SWITCHING.get() {
-        let opens = down
-            && vk == VK_TAB.0 as u32
-            && SWITCHER_ON.get()
-            && !FULLSCREEN_FRONT.get()
-            && held(VK_MENU)
-            && !held(VK_CONTROL)
-            && !held(VK_LWIN)
-            && !held(VK_RWIN);
-        if !opens {
+        if !down && swallowed(vk, false) {
+            // A key the switcher took, let go after Enter or Esc closed it.
+            return Some(true);
+        }
+        if PASSING.get() && (!held(VK_MENU) || (is_alt(vk) && !down)) {
+            PASSING.set(false);
+        }
+        let alt_tab = down && vk == VK_TAB.0 as u32 && SWITCHER_ON.get() && held(VK_MENU);
+        if !alt_tab || PASSING.get() || held(VK_CONTROL) || held(VK_LWIN) || held(VK_RWIN) {
+            return None;
+        }
+        // Asked of the window in front now, as well as of Windows' notice, which can be late
+        // or missed (a borderless game, a video).
+        let fullscreen = FULLSCREEN_FRONT.get()
+            || crate::running::is_fullscreen(unsafe { GetForegroundWindow() });
+        if fullscreen {
+            PASSING.set(true);
             return None;
         }
         SWITCHING.set(true);
+        SWALLOWED.set([0; 4]);
+        swallowed(vk, true);
         post_switcher(OPEN_SWITCHER, held(VK_SHIFT) as isize);
         return Some(true);
     }
@@ -294,8 +331,8 @@ fn switcher_key(vk: u32, down: bool) -> Option<bool> {
         return Some(false);
     }
     if !down {
-        // The release of a key the switcher used, or of any key while it's open.
-        return Some(true);
+        // Only the releases of keys the switcher took: others were held from before.
+        return Some(swallowed(vk, false));
     }
     let command = match vk {
         _ if vk == VK_TAB.0 as u32 && held(VK_SHIFT) => Command::Previous,
@@ -306,8 +343,15 @@ fn switcher_key(vk: u32, down: bool) -> Option<bool> {
         _ if vk == VK_Q.0 as u32 => Command::Quit,
         _ if vk == VK_H.0 as u32 => Command::Hide,
         // Shift is held for Shift+Tab; other keys do nothing while the switcher is open.
-        _ => return Some(vk != VK_SHIFT.0 as u32 && vk != 0xA0 && vk != 0xA1),
+        _ => {
+            let swallow = vk != VK_SHIFT.0 as u32 && vk != 0xA0 && vk != 0xA1;
+            if swallow {
+                swallowed(vk, true);
+            }
+            return Some(swallow);
+        }
     };
+    swallowed(vk, true);
     if matches!(command, Command::Cancel | Command::Finish) {
         // Done with: the rest of the keys until Alt goes up are the app's again.
         SWITCHING.set(false);
@@ -320,6 +364,17 @@ fn switcher_key(vk: u32, down: bool) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_keys_the_switcher_took_are_held_back_when_let_go() {
+        SWALLOWED.set([0; 4]);
+        swallowed(VK_TAB.0 as u32, true);
+        assert!(!swallowed(0x57, false), "W, held from before, is let go");
+        assert!(swallowed(VK_TAB.0 as u32, false), "Tab was the switcher's");
+        assert!(!swallowed(VK_TAB.0 as u32, false), "and only once");
+        swallowed(0xFE, true);
+        assert!(swallowed(0xFE, false), "the highest key codes fit too");
+    }
 
     #[test]
     fn numbers_map_to_dock_places_like_the_taskbar() {

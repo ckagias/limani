@@ -7,6 +7,9 @@ use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DWMWA_CLOAKED, DWMWA_TRANSITIONS_FORCEDISABLED, DwmGetWindowAttribute, DwmSetWindowAttribute,
 };
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+};
 use windows::Win32::System::Threading::{
     OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
     QueryFullProcessImageNameW, TerminateProcess,
@@ -17,7 +20,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     EVENT_OBJECT_CLOAKED, EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, EVENT_OBJECT_LOCATIONCHANGE,
     EVENT_OBJECT_UNCLOAKED, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND,
     EVENT_SYSTEM_MINIMIZESTART, EnumWindows, GA_ROOTOWNER, GW_OWNER, GWL_EXSTYLE, GetAncestor,
-    GetClassNameW, GetForegroundWindow, GetWindow, GetWindowLongW, GetWindowRect,
+    GetClassNameW, GetForegroundWindow, GetShellWindow, GetWindow, GetWindowLongW, GetWindowRect,
     GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed,
     OBJID_WINDOW, PostMessageW, SW_MINIMIZE, SW_RESTORE, SetForegroundWindow, ShowWindow,
     WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_CLOSE, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
@@ -320,6 +323,46 @@ pub fn is_start_or_search(hwnd: HWND) -> bool {
         })
 }
 
+/// Whether `hwnd` fills its whole screen as a full-screen game or video does: not the desktop,
+/// and not just a maximized window, whose frame hangs over the screen's edges.
+pub fn is_fullscreen(hwnd: HWND) -> bool {
+    if hwnd.is_invalid() || hwnd == unsafe { GetShellWindow() } {
+        return false;
+    }
+    if matches!(class_name(hwnd).as_str(), "Progman" | "WorkerW") {
+        return false;
+    }
+    let mut window = RECT::default();
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    unsafe {
+        if GetWindowRect(hwnd, &mut window).is_err() {
+            return false;
+        }
+        let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        if !GetMonitorInfoW(monitor, &mut info).as_bool() {
+            return false;
+        }
+    }
+    fills_screen(window, info.rcMonitor, unsafe { IsZoomed(hwnd) }.as_bool())
+}
+
+/// A window `window` big fills the screen `monitor`: it covers it all, and if it's maximized
+/// it doesn't hang over the edges (as a maximized window's frame does).
+fn fills_screen(window: RECT, monitor: RECT, maximized: bool) -> bool {
+    let covers = window.left <= monitor.left
+        && window.top <= monitor.top
+        && window.right >= monitor.right
+        && window.bottom >= monitor.bottom;
+    let overhangs = window.left < monitor.left
+        || window.top < monitor.top
+        || window.right > monitor.right
+        || window.bottom > monitor.bottom;
+    covers && !(maximized && overhangs)
+}
+
 fn class_name(hwnd: HWND) -> String {
     let mut buffer = [0u16; 64];
     let len = unsafe { GetClassNameW(hwnd, &mut buffer) };
@@ -474,4 +517,34 @@ pub fn is_minimized(hwnd: HWND) -> bool {
 /// Whether `hwnd` is the window in front and not minimized.
 pub fn is_in_front(hwnd: HWND) -> bool {
     unsafe { GetForegroundWindow() == hwnd && !IsIconic(hwnd).as_bool() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SCREEN: RECT = RECT {
+        left: 0,
+        top: 0,
+        right: 1920,
+        bottom: 1080,
+    };
+
+    #[test]
+    fn a_game_or_video_fills_the_screen_but_a_maximized_window_does_not() {
+        let rect = |left, top, right, bottom| RECT {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        // A game, or a browser's full-screen video (which Windows may still call maximized).
+        assert!(fills_screen(SCREEN, SCREEN, false));
+        assert!(fills_screen(SCREEN, SCREEN, true));
+        // A maximized window's frame hangs over every edge.
+        assert!(!fills_screen(rect(-8, -8, 1928, 1088), SCREEN, true));
+        // Ordinary windows, smaller than the screen.
+        assert!(!fills_screen(rect(0, 0, 1920, 1040), SCREEN, true));
+        assert!(!fills_screen(rect(100, 100, 900, 700), SCREEN, false));
+    }
 }
