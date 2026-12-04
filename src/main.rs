@@ -59,9 +59,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetCursor, SetTimer, SetWindowPos, ShowWindow,
     TranslateMessage, WM_APP, WM_CAPTURECHANGED, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE,
     WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
-    WM_QUIT, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE,
-    WM_SYSCOMMAND, WM_TIMER, WNDCLASSEXW, WS_CHILD, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WindowFromPoint,
+    WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR,
+    WM_SETTINGCHANGE, WM_SYSCOMMAND, WM_TIMER, WNDCLASSEXW, WS_CHILD, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    WindowFromPoint,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
@@ -1404,8 +1405,17 @@ impl Dock {
 
     /// Opens the previews for icon `index` above it, or closes them if it has no windows.
     fn show_preview(&mut self, index: usize) {
+        self.open_preview(index, false);
+    }
+
+    /// Opens the previews for icon `index`; `asked` opens them even with hover previews off,
+    /// as when scrolling on the icon.
+    fn open_preview(&mut self, index: usize, asked: bool) {
         let windows = self.app_windows(index);
-        if windows.is_empty() || !self.shown() || !self.settings.has(Feature::ShowPreviews) {
+        if windows.is_empty()
+            || !self.shown()
+            || !(asked || self.settings.has(Feature::ShowPreviews))
+        {
             self.preview.hide();
             return;
         }
@@ -1423,6 +1433,23 @@ impl Dock {
         self.preview
             .show(index, &windows, icon.as_ref(), anchor_x, bottom, &screen);
         self.update_label();
+    }
+
+    /// The wheel turned over the dock: up shows the hovered app's windows straight away, as
+    /// scrolling on a Dock icon opens App Exposé on macOS; down puts them away.
+    fn scroll_icon(&mut self, up: bool) {
+        if !self.settings.has(Feature::ScrollPreviews) {
+            return;
+        }
+        if !up {
+            self.hide_preview();
+            return;
+        }
+        if let Some(index) = self.hovered_icon {
+            self.stop_timer(PREVIEW_SHOW_TIMER);
+            self.stop_timer(PREVIEW_HIDE_TIMER);
+            self.open_preview(index, true);
+        }
     }
 
     fn hide_preview(&mut self) {
@@ -3127,6 +3154,11 @@ unsafe extern "system" fn window_proc(
         }
         WM_MBUTTONUP => {
             click_icon(lparam, true);
+            LRESULT(0)
+        }
+        WM_MOUSEWHEEL => {
+            let delta = (wparam.0 >> 16) as u16 as i16;
+            with_dock(|d| d.scroll_icon(delta > 0));
             LRESULT(0)
         }
         WM_MOUSEMOVE => {

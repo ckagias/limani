@@ -57,6 +57,7 @@ pub enum Feature {
     DockSpacers,
     FolderStacks,
     DividerResize,
+    ScrollPreviews,
     PowerCountdown,
 }
 
@@ -86,7 +87,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 30] = [
+pub const FEATURES: [FeatureInfo; 31] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -232,6 +233,11 @@ pub const FEATURES: [FeatureInfo; 30] = [
         Feature::DividerResize,
         "divider_resize",
         "dragging a divider in the Dock up or down resizes it",
+    ),
+    on(
+        Feature::ScrollPreviews,
+        "scroll_previews",
+        "scrolling up on an app's icon shows its windows at once, down puts them away",
     ),
     on(
         Feature::PowerCountdown,

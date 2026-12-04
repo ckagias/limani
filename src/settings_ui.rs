@@ -167,6 +167,12 @@ const GROUPS: [(&str, &[Row]); 5] = [
                 ends: None,
             },
             Row {
+                control: Control::Feature(Feature::ScrollPreviews),
+                label: "Scroll on an icon to see its windows",
+                caption: Some("Up shows them at once; down puts them away."),
+                ends: None,
+            },
+            Row {
                 control: Control::Feature(Feature::LaunchBounce),
                 label: "Animate opening apps",
                 caption: None,
