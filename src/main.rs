@@ -1115,6 +1115,7 @@ impl Dock {
         hotkeys::set_win_key_opens_spotlight(s.spotlight_win_key);
         hotkeys::set_numbers(s.has(Feature::NumberHotkeys));
         hotkeys::set_win_s(s.has(Feature::SpotlightWinS));
+        spotlight::set_run_as_admin(s.has(Feature::SpotlightRunAsAdmin));
         self.menubar.set_parts(
             s.has(Feature::MenuBarStatus),
             s.has(Feature::MenuBarTray),

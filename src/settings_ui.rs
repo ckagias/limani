@@ -263,6 +263,12 @@ const GROUPS: [(&str, &[Row]); 5] = [
                 ends: None,
             },
             Row {
+                control: Control::Feature(Feature::SpotlightRunAsAdmin),
+                label: "Run as administrator with Ctrl+Shift",
+                caption: Some("Ctrl+Shift+Enter, Ctrl+Shift+click, or right-click a result."),
+                ends: None,
+            },
+            Row {
                 control: Control::WinKey,
                 label: "Open Spotlight with the Windows key",
                 caption: Some("A tap of the key alone. Ctrl+Esc opens Start."),

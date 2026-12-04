@@ -45,6 +45,7 @@ pub enum Feature {
     NowPlaying,
     PrivacyDots,
     SpotlightWinS,
+    SpotlightRunAsAdmin,
     HotCorners,
 }
 
@@ -66,7 +67,7 @@ const fn on(feature: Feature, key: &'static str, comment: &'static str) -> Featu
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 22] = [
+pub const FEATURES: [FeatureInfo; 23] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -172,6 +173,11 @@ pub const FEATURES: [FeatureInfo; 22] = [
         Feature::SpotlightWinS,
         "spotlight_win_s",
         "Win+S opens Spotlight",
+    ),
+    on(
+        Feature::SpotlightRunAsAdmin,
+        "spotlight_run_as_admin",
+        "Ctrl+Shift+Enter, Ctrl+Shift+click or the right-click menu runs a Spotlight result as administrator",
     ),
     on(
         Feature::HotCorners,

@@ -6,6 +6,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Once;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use tiny_skia::{
     Color, FillRule, IntRect, LineCap, Paint, PathBuilder, Pixmap, PixmapPaint, Stroke, Transform,
@@ -22,19 +23,19 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_RETURN, VK_TAB, VK_UP,
+    GetKeyState, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_RETURN, VK_SHIFT, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::Shell::{
-    ASSOCF_NONE, ASSOCSTR_EXECUTABLE, AssocQueryStringW, IShellItem, SEE_MASK_IDLIST,
-    SHCreateItemFromParsingName, SHELLEXECUTEINFOW, SHGetIDListFromObject, ShellExecuteExW,
-    ShellExecuteW,
+    ASSOCF_NONE, ASSOCSTR_EXECUTABLE, AssocQueryStringW, IShellItem, SEE_MASK_FLAG_NO_UI,
+    SEE_MASK_IDLIST, SEE_MASK_INVOKEIDLIST, SHCreateItemFromParsingName, SHELLEXECUTEINFOW,
+    SHGetIDListFromObject, ShellExecuteExW, ShellExecuteW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, GetCursorPos, GetForegroundWindow, HWND_TOPMOST, IDC_ARROW,
     KillTimer, LoadCursorW, PostMessageW, RegisterClassExW, SW_HIDE, SW_SHOWNORMAL, SWP_NOMOVE,
     SWP_NOSIZE, SWP_SHOWWINDOW, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow,
-    WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CHAR, WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_TIMER,
-    WNDCLASSEXW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CHAR, WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_RBUTTONUP, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
@@ -659,6 +660,34 @@ fn browser() -> Option<String> {
     Some(String::from_utf16_lossy(&buffer[..end]))
 }
 
+/// Runs `target` as administrator through its own "Run as administrator" command, as Start
+/// does, so an app from the Start menu works as well as a program file. Anything without
+/// that command (a Store app, a document) just opens; declining the prompt does nothing.
+fn run_as_admin(target: &str) {
+    const ERROR_CANCELLED: i32 = 1223;
+    let item =
+        unsafe { SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(target), None) };
+    let Ok(id_list) = item.and_then(|item| unsafe { SHGetIDListFromObject(&item) }) else {
+        shell_open(target);
+        return;
+    };
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_INVOKEIDLIST | SEE_MASK_FLAG_NO_UI,
+        lpVerb: w!("runas"),
+        nShow: SW_SHOWNORMAL.0,
+        lpIDList: id_list as *mut _,
+        ..Default::default()
+    };
+    let result = unsafe { ShellExecuteExW(&mut info) };
+    unsafe { CoTaskMemFree(Some(id_list as *const _)) };
+    if let Err(error) = result
+        && error.code().0 & 0xFFFF != ERROR_CANCELLED
+    {
+        shell_open(target);
+    }
+}
+
 fn shell_open(target: &str) {
     // Shell items without a file, as the Control Panel's tasks, open by their item.
     if target.starts_with("::") {
@@ -707,7 +736,94 @@ fn url_encode(text: &str) -> String {
 }
 
 /// Opens the marked line's hit; `reveal` shows a file or folder in File Explorer instead.
-fn open_selected(reveal: bool) {
+/// How a result opens, by the keys held while choosing it.
+#[derive(Clone, Copy, PartialEq)]
+enum How {
+    Open,
+    /// Ctrl: a file or folder shows in File Explorer instead.
+    Reveal,
+    /// Ctrl+Shift, as in Start: an app or program runs as administrator.
+    Admin,
+}
+
+/// Whether Ctrl+Shift runs a result as administrator; a switch in Settings.
+static RUN_AS_ADMIN: AtomicBool = AtomicBool::new(true);
+
+pub fn set_run_as_admin(on: bool) {
+    RUN_AS_ADMIN.store(on, Ordering::Relaxed);
+}
+
+fn how_held() -> How {
+    let held = |key: u16| unsafe { GetKeyState(key as i32) < 0 };
+    match (held(VK_CONTROL.0), held(VK_SHIFT.0)) {
+        (true, true) if RUN_AS_ADMIN.load(Ordering::Relaxed) => How::Admin,
+        (true, _) => How::Reveal,
+        _ => How::Open,
+    }
+}
+
+const MENU_OPEN: usize = 1;
+const MENU_ADMIN: usize = 2;
+const MENU_REVEAL: usize = 3;
+const MENU_COPY_PATH: usize = 4;
+
+/// A right-click on result line `line`: selects it and offers what can be done with it.
+fn result_menu(line: usize) {
+    let Some((entry, hwnd)) = with(|s| {
+        let Some(Line::Hit(Hit::Entry(entry))) = s.lines.get(line) else {
+            return None;
+        };
+        let entry = entry.clone();
+        if s.selected != Some(line) {
+            s.selected = Some(line);
+            s.draw();
+        }
+        Some((entry, s.hwnd))
+    })
+    .flatten() else {
+        return;
+    };
+    if entry.target == LIMANI_SETTINGS {
+        return;
+    }
+    let is_path = matches!(entry.kind, Kind::File | Kind::Folder);
+    let mut menu = crate::menu::Menu::new();
+    menu.add(MENU_OPEN, "Open");
+    if RUN_AS_ADMIN.load(Ordering::Relaxed) && matches!(entry.kind, Kind::App | Kind::File) {
+        menu.add(MENU_ADMIN, "Run as administrator");
+    }
+    if is_path {
+        menu.separator();
+        menu.add(MENU_REVEAL, "Show in File Explorer");
+        menu.add(MENU_COPY_PATH, "Copy Path");
+    }
+    let mut point = POINT::default();
+    unsafe {
+        let _ = GetCursorPos(&mut point);
+    }
+    // Spotlight isn't borrowed while the menu is open.
+    let chosen = crate::menu::show(
+        hwnd,
+        &menu,
+        crate::menu::Anchor {
+            point,
+            align: crate::menu::Align::Left,
+            edge: crate::menu::Edge::Top,
+        },
+    );
+    match chosen {
+        MENU_OPEN => open_selected(How::Open),
+        MENU_ADMIN => open_selected(How::Admin),
+        MENU_REVEAL => open_selected(How::Reveal),
+        MENU_COPY_PATH => {
+            set_clipboard(hwnd, &entry.target);
+            dismiss();
+        }
+        _ => {}
+    }
+}
+
+fn open_selected(how: How) {
     let Some((hit, settings, hwnd)) = with(|s| {
         let hit = match s.selected.and_then(|i| s.lines.get(i)) {
             Some(Line::Hit(hit)) => Some(hit.clone()),
@@ -724,8 +840,10 @@ fn open_selected(reveal: bool) {
             search::used(&entry.target);
             if entry.target == LIMANI_SETTINGS {
                 settings();
-            } else if reveal && matches!(entry.kind, Kind::File | Kind::Folder) {
+            } else if how == How::Reveal && matches!(entry.kind, Kind::File | Kind::Folder) {
                 crate::shell::show_in_explorer(&entry.target);
+            } else if how == How::Admin && matches!(entry.kind, Kind::App | Kind::File) {
+                run_as_admin(&entry.target);
             } else {
                 shell_open(&entry.target);
             }
@@ -785,10 +903,6 @@ fn clipboard_text(hwnd: HWND) -> Option<String> {
     }
 }
 
-fn ctrl_held() -> bool {
-    unsafe { GetKeyState(VK_CONTROL.0 as i32) < 0 }
-}
-
 unsafe extern "system" fn spotlight_proc(
     hwnd: HWND,
     message: u32,
@@ -811,7 +925,7 @@ unsafe extern "system" fn spotlight_proc(
                 k if k == VK_UP.0 => {
                     with(|s| s.move_selection(false));
                 }
-                k if k == VK_RETURN.0 => open_selected(ctrl_held()),
+                k if k == VK_RETURN.0 => open_selected(how_held()),
                 k if k == VK_ESCAPE.0 => {
                     // Esc clears the search first, then puts Spotlight away.
                     let cleared = with(|s| {
@@ -892,7 +1006,20 @@ unsafe extern "system" fn spotlight_proc(
                 message == WM_LBUTTONUP && on_hit.is_some()
             });
             if open == Some(true) {
-                open_selected(ctrl_held());
+                open_selected(how_held());
+            }
+            LRESULT(0)
+        }
+        WM_RBUTTONUP => {
+            let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
+            let line = with(|s| {
+                let m = s.px(MARGIN);
+                s.line_at(y as f32 - m)
+                    .filter(|&i| matches!(s.lines[i], Line::Hit(_)))
+            })
+            .flatten();
+            if let Some(line) = line {
+                result_menu(line);
             }
             LRESULT(0)
         }
