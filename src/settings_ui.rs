@@ -324,6 +324,12 @@ const GROUPS: [(&str, &[Row]); 5] = [
                 ends: None,
             },
             Row {
+                control: Control::Feature(Feature::ControlCenter),
+                label: "Show Control Center",
+                caption: Some("Wi-Fi, Bluetooth, brightness, sound and what's playing."),
+                ends: None,
+            },
+            Row {
                 control: Control::Feature(Feature::PowerCountdown),
                 label: "Shut down automatically if left unanswered",
                 caption: Some("Restart, Shut Down and Log Out go ahead after 60 seconds."),
@@ -607,7 +613,8 @@ impl Window {
                 | Feature::ClockSeconds
                 | Feature::Clock24Hour
                 | Feature::NowPlaying
-                | Feature::PrivacyDots,
+                | Feature::PrivacyDots
+                | Feature::ControlCenter,
             ) => bar,
             Control::Feature(Feature::ClockWeekday) => {
                 bar && self.values.features.has(Feature::MenuBarDate)

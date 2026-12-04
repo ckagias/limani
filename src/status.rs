@@ -70,7 +70,7 @@ impl Reader {
     }
 
     fn network(&self) -> Network {
-        if let Some(quality) = self.wifi_quality() {
+        if let Some((quality, _)) = self.wifi() {
             return Network::WiFi(quality);
         }
         let connected = unsafe {
@@ -85,8 +85,13 @@ impl Reader {
         }
     }
 
-    /// The signal quality of the first connected Wi-Fi adapter, if any.
-    fn wifi_quality(&self) -> Option<u32> {
+    /// The name of the Wi-Fi network the computer is on, if any.
+    pub fn wifi_name(&self) -> Option<String> {
+        self.wifi().map(|(_, name)| name)
+    }
+
+    /// The signal quality and network name of the first connected Wi-Fi adapter, if any.
+    fn wifi(&self) -> Option<(u32, String)> {
         let wlan = self.wlan?;
         unsafe {
             let mut list: *mut WLAN_INTERFACE_INFO_LIST = std::ptr::null_mut();
@@ -113,7 +118,11 @@ impl Reader {
                 ) == 0;
                 if found && !data.is_null() {
                     let attributes = &*(data as *const WLAN_CONNECTION_ATTRIBUTES);
-                    quality = Some(attributes.wlanAssociationAttributes.wlanSignalQuality);
+                    let association = &attributes.wlanAssociationAttributes;
+                    let ssid = &association.dot11Ssid;
+                    let length = (ssid.uSSIDLength as usize).min(ssid.ucSSID.len());
+                    let name = String::from_utf8_lossy(&ssid.ucSSID[..length]).into_owned();
+                    quality = Some((association.wlanSignalQuality, name));
                     WlanFreeMemory(data);
                     break;
                 }
@@ -132,12 +141,29 @@ impl Drop for Reader {
     }
 }
 
-fn volume() -> Option<Volume> {
+/// The default speaker's volume control.
+fn speaker() -> Option<IAudioEndpointVolume> {
     unsafe {
         let devices: IMMDeviceEnumerator =
             CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
         let speaker = devices.GetDefaultAudioEndpoint(eRender, eConsole).ok()?;
-        let volume: IAudioEndpointVolume = speaker.Activate(CLSCTX_ALL, None).ok()?;
+        speaker.Activate(CLSCTX_ALL, None).ok()
+    }
+}
+
+/// Sets the speaker's volume, from 0 to 1, unmuting it unless the volume is 0.
+pub fn set_volume(level: f32) {
+    let Some(volume) = speaker() else { return };
+    let level = level.clamp(0.0, 1.0);
+    unsafe {
+        let _ = volume.SetMasterVolumeLevelScalar(level, std::ptr::null());
+        let _ = volume.SetMute(level <= 0.0, std::ptr::null());
+    }
+}
+
+pub fn volume() -> Option<Volume> {
+    let volume = speaker()?;
+    unsafe {
         Some(Volume {
             level: volume.GetMasterVolumeLevelScalar().ok()?,
             muted: volume.GetMute().ok()?.as_bool(),

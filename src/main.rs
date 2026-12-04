@@ -2,6 +2,7 @@
 
 mod alert;
 mod apps;
+mod control;
 mod corners;
 mod dock_list;
 mod drag;
@@ -1205,6 +1206,8 @@ impl Dock {
         self.menubar.set_off(!s.has(Feature::ShowMenuBar));
         self.menubar
             .set_extras(s.has(Feature::NowPlaying), s.has(Feature::PrivacyDots));
+        self.menubar
+            .set_control_center(s.has(Feature::ControlCenter));
         if !s.has(Feature::AttentionBounce) {
             self.attention.clear();
         }
@@ -3699,13 +3702,43 @@ fn menubar_click(hwnd: HWND, item: menubar::Item) {
     match item {
         menubar::Item::System => system_menu(hwnd),
         menubar::Item::App => app_menu(hwnd),
-        // Windows' own panels, as the taskbar's clock and status icons open them.
-        menubar::Item::Status => shell::press_win_key(b'A'),
+        // Windows' own panels, as the taskbar's clock and status icons open them, unless
+        // Control Center is on.
+        menubar::Item::Status => {
+            if with_dock(|d| d.menubar.control_center()).unwrap_or(false) {
+                control_center(item);
+            } else {
+                shell::press_win_key(b'A');
+            }
+        }
+        menubar::Item::ControlCenter => control_center(item),
         menubar::Item::Clock => shell::press_win_key(b'N'),
         menubar::Item::Tray(_) => {}
         menubar::Item::NowPlaying => now_playing_menu(hwnd),
         menubar::Item::Privacy => privacy_menu(hwnd),
     }
+}
+
+/// Opens Control Center under the menu bar `item` that was clicked.
+fn control_center(item: menubar::Item) {
+    let Some((anchor, info)) = with_dock(|d| {
+        d.menubar.set_open(Some(item));
+        let info = control::Info {
+            network: d.status.read().network,
+            wifi_name: d.status.wifi_name(),
+        };
+        (d.menubar.menu_point_right(item), info)
+    }) else {
+        return;
+    };
+    // Runs its own message loop, so nothing may be borrowed meanwhile.
+    control::show(anchor, info);
+    with_dock(|d| {
+        d.menubar.set_open(None);
+        let status = d.status.read();
+        d.menubar.set_status(status);
+        d.keep_bar_stepping();
+    });
 }
 
 /// What's playing, and buttons to play, pause or skip it.

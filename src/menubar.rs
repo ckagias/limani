@@ -33,6 +33,8 @@ pub enum Item {
     NowPlaying,
     /// The orange and green dots for an app using the microphone or camera.
     Privacy,
+    /// Two switches, opening Control Center.
+    ControlCenter,
 }
 
 pub struct MenuBar {
@@ -66,6 +68,7 @@ pub struct MenuBar {
     clock_format: ClockFormat,
     show_now_playing: bool,
     show_privacy: bool,
+    show_control_center: bool,
     now_playing: Option<crate::media::NowPlaying>,
     privacy: crate::privacy::InUse,
     /// Show only on the desktop, or while the pointer is at the top of the screen.
@@ -104,6 +107,7 @@ impl MenuBar {
             clock_format: ClockFormat::default(),
             show_now_playing: true,
             show_privacy: true,
+            show_control_center: true,
             now_playing: None,
             privacy: crate::privacy::InUse::default(),
             auto_hide: false,
@@ -270,6 +274,19 @@ impl MenuBar {
         }
     }
 
+    /// Whether the Control Center item shows; with it, the status icons open Control Center
+    /// too.
+    pub fn set_control_center(&mut self, on: bool) {
+        if on != self.show_control_center {
+            self.show_control_center = on;
+            self.draw();
+        }
+    }
+
+    pub fn control_center(&self) -> bool {
+        self.show_control_center
+    }
+
     pub fn set_now_playing(&mut self, now: Option<crate::media::NowPlaying>) {
         if now != self.now_playing {
             self.now_playing = now;
@@ -380,6 +397,19 @@ impl MenuBar {
         }
     }
 
+    /// The bottom-right corner of `item` on screen, where Control Center hangs from.
+    pub fn menu_point_right(&self, item: Item) -> POINT {
+        let right = self
+            .items
+            .iter()
+            .find(|(i, _, _)| *i == item)
+            .map_or(0.0, |(_, _, right)| *right);
+        POINT {
+            x: self.monitor.left + right.round() as i32,
+            y: self.monitor.top + self.height(),
+        }
+    }
+
     pub fn draw(&mut self) {
         let width = (self.monitor.right - self.monitor.left).max(0) as u32;
         let height = self.height() as u32;
@@ -446,6 +476,14 @@ impl MenuBar {
             let left = right - used - 2.0 * pad;
             self.add_item(canvas, Item::Clock, left, right);
             draw_text(canvas, &text, left + pad, height);
+            right = left;
+        }
+        // Control Center, just left of the clock as on macOS.
+        if self.show_control_center {
+            let icon = 16.0 * s;
+            let left = right - icon - 2.0 * pad;
+            self.add_item(canvas, Item::ControlCenter, left, right);
+            draw_switches(canvas, left + pad + icon / 2.0, height / 2.0, s);
             right = left;
         }
         // An orange dot while an app uses the microphone, a green one for the camera.
@@ -740,6 +778,38 @@ fn draw_network(canvas: &mut Pixmap, cx: f32, mid: f32, s: f32, network: Network
         let paint = if i < bars { &lit } else { &dim };
         if let Some(path) = arc(cx, base - 1.0 * s, radius * s, 45.0, 135.0) {
             canvas.stroke_path(&path, paint, &stroke(1.8 * s), Transform::identity(), None);
+        }
+    }
+}
+
+/// Two small switches, one on and one off, for Control Center.
+fn draw_switches(canvas: &mut Pixmap, cx: f32, mid: f32, s: f32) {
+    let (w, h) = (15.0 * s, 6.5 * s);
+    for (dy, knob_right) in [(-4.0 * s, true), (4.0 * s, false)] {
+        let top = mid + dy - h / 2.0;
+        if let Some(pill) = rounded_rect(cx - w / 2.0, top, w, h, h / 2.0) {
+            canvas.stroke_path(
+                &pill,
+                &white(235),
+                &stroke(1.3 * s),
+                Transform::identity(),
+                None,
+            );
+        }
+        let r = h / 2.0 - 1.3 * s;
+        let x = if knob_right {
+            cx + w / 2.0 - h / 2.0
+        } else {
+            cx - w / 2.0 + h / 2.0
+        };
+        if let Some(knob) = PathBuilder::from_circle(x, mid + dy, r) {
+            canvas.fill_path(
+                &knob,
+                &white(235),
+                FillRule::Winding,
+                Transform::identity(),
+                None,
+            );
         }
     }
 }

@@ -51,6 +51,7 @@ pub enum Feature {
     Clock24Hour,
     NowPlaying,
     PrivacyDots,
+    ControlCenter,
     SpotlightWinS,
     SpotlightRunAsAdmin,
     HotCorners,
@@ -87,7 +88,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 31] = [
+pub const FEATURES: [FeatureInfo; 32] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -203,6 +204,11 @@ pub const FEATURES: [FeatureInfo; 31] = [
         Feature::PrivacyDots,
         "menu_bar_privacy_dots",
         "an orange dot in the menu bar while an app uses the microphone, a green one for the camera",
+    ),
+    on(
+        Feature::ControlCenter,
+        "menu_bar_control_center",
+        "Control Center in the menu bar: Wi-Fi, Bluetooth, brightness, sound and what's playing",
     ),
     on(
         Feature::SpotlightWinS,
