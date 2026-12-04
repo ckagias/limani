@@ -18,7 +18,8 @@ use windows::Win32::System::Shutdown::{
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_LWIN,
+    INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY,
+    VK_CONTROL, VK_ESCAPE, VK_LWIN,
 };
 use windows::Win32::UI::Shell::{
     ABE_BOTTOM, ABM_GETSTATE, ABM_GETTASKBARPOS, ABM_NEW, ABM_REMOVE, ABM_SETSTATE, ABS_AUTOHIDE,
@@ -511,6 +512,31 @@ pub fn confirm(owner: HWND, question: PCWSTR) -> bool {
 
 pub fn sleep() {
     unsafe { SetSuspendState(0, 0, 0) };
+}
+
+/// Opens the Start menu, as Ctrl+Esc does. (A tap of the Windows key may open Spotlight.)
+pub fn open_start() {
+    let input = |vk: VIRTUAL_KEY, up: bool| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: vk,
+                dwFlags: if up {
+                    KEYEVENTF_KEYUP
+                } else {
+                    Default::default()
+                },
+                ..Default::default()
+            },
+        },
+    };
+    let inputs = [
+        input(VK_CONTROL, false),
+        input(VK_ESCAPE, false),
+        input(VK_ESCAPE, true),
+        input(VK_CONTROL, true),
+    ];
+    unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
 }
 
 pub fn lock() {

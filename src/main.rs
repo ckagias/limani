@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod apps;
+mod corners;
 mod dock_list;
 mod drag;
 mod drop;
@@ -50,13 +51,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetAncestor, GetCursorPos, GetWindowRect, HWND_TOPMOST, IDC_ARROW, IDC_HAND, KillTimer,
     LoadCursorW, MA_NOACTIVATE, MSG, MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW,
     PostMessageW, PostQuitMessage, QS_ALLINPUT, RegisterClassExW, RegisterShellHookWindow,
-    RegisterWindowMessageW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SetCursor, SetTimer, SetWindowPos, ShowWindow, TranslateMessage, WM_APP, WM_CAPTURECHANGED,
-    WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_QUIT, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN,
-    WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WS_CHILD, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
-    WindowFromPoint,
+    RegisterWindowMessageW, SC_MONITORPOWER, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SetCursor, SetTimer, SetWindowPos, ShowWindow, TranslateMessage,
+    WM_APP, WM_CAPTURECHANGED, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_LBUTTONDBLCLK,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_QUIT,
+    WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE, WM_SYSCOMMAND,
+    WM_TIMER, WNDCLASSEXW, WS_CHILD, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WindowFromPoint,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
@@ -136,6 +137,10 @@ const WM_SPOTLIGHT: u32 = WM_APP + 10;
 /// Sent by a second copy of Limani, started from its own Dock icon or the Start menu: the
 /// running one opens its settings, as a Mac app shows its window when opened again.
 const WM_OPEN_SETTINGS: u32 = WM_APP + 11;
+/// The pointer rested in a hot corner; wParam says which, as its place in `corners::NAMES`.
+const WM_HOT_CORNER: u32 = WM_APP + 12;
+/// Starts the screen saver, through the system menu command Windows defines for it.
+const SC_SCREENSAVE: u32 = 0xF140;
 const FOCUS_TIMER: usize = 9;
 /// Focus changes come in small bursts (minimizing hands the front to another window), so the
 /// dock looks once they've settled; short enough to feel immediate.
@@ -150,6 +155,11 @@ const SPOTLIGHT_TIMER: usize = 27;
 /// While an app wants attention its icon bounces twice, rests, and bounces again; this timer
 /// starts each round, so the dock sleeps between them.
 const ATTENTION_TIMER: usize = 28;
+/// The dock stayed up only because the pointer was near the bottom, without being over the
+/// dock or the edge strip (a hot corner's window covers the strip there): it looks again
+/// after this long, until the pointer has gone.
+const NEAR_TIMER: usize = 29;
+const NEAR_MS: u32 = 250;
 const ATTENTION_MS: u32 = 2600;
 /// Bounces in each round of an attention bounce.
 const ATTENTION_BOUNCES: f32 = 2.0;
@@ -1363,6 +1373,10 @@ impl Dock {
                 cursor.y >= self.position.y + self.layout.window_height() as i32 - 1;
             if !over_bar && !on_bottom_row {
                 self.reveal.target = 0.0;
+                self.stop_timer(NEAR_TIMER);
+            } else if !self.tracking {
+                // Nothing may say when the pointer leaves, so keep looking until it does.
+                self.start_timer(NEAR_TIMER, NEAR_MS);
             }
         }
         self.start_animating();
@@ -1668,6 +1682,7 @@ fn main() -> windows::core::Result<()> {
         });
         shell::register_appbar(hwnd, WM_APPBAR);
         running::watch(hwnd, WM_WINDOWS_CHANGED, WM_FOCUS_CHANGED);
+        corners::create(hwnd, WM_HOT_CORNER);
         // The shell tells hook windows when an app flashes its taskbar button.
         SHELL_HOOK.set(RegisterWindowMessageW(w!("SHELLHOOK")));
         let _ = RegisterShellHookWindow(hwnd);
@@ -1873,6 +1888,16 @@ fn fit_to_screen(hwnd: HWND) {
     }
 
     place_follow_strips(&screens, &screen.monitor);
+    // Hot corners stay out of the way of full-screen apps, games most of all.
+    if let Some((actions, active)) = with_dock(|d| {
+        (
+            d.settings.corners,
+            d.settings.has(Feature::HotCorners) && !d.fullscreen,
+        )
+    }) {
+        let monitors: Vec<RECT> = screens.iter().map(|s| s.monitor).collect();
+        corners::place(actions, &primary.monitor, &monitors, active);
+    }
 
     let Some((edge, edge_shown)) = with_dock(|d| {
         d.menubar.place(&primary.monitor);
@@ -2118,6 +2143,7 @@ fn settings_values() -> settings_ui::Values {
         start_at_login: s.start_at_login,
         spotlight_win_key: s.spotlight_win_key,
         features: s.features,
+        corners: s.corners,
     }
 }
 
@@ -2134,6 +2160,7 @@ fn apply_settings_values(values: &settings_ui::Values, done: bool) {
     settings.start_at_login = values.start_at_login;
     settings.spotlight_win_key = values.spotlight_win_key;
     settings.features = values.features;
+    settings.corners = values.corners;
     if done {
         settings.save();
         if values.dock_hides != shell::taskbar_autohides() {
@@ -2265,6 +2292,41 @@ fn modifier_click(lparam: LPARAM, ctrl: bool, alt: bool) -> bool {
         }
     }
     true
+}
+
+/// The pointer rested in hot corner `corner`: does what it's set to, unless a full-screen
+/// app came to the front meanwhile.
+fn hot_corner(hwnd: HWND, corner: usize) {
+    let Some((action, bar)) = with_dock(|d| {
+        let on = d.settings.has(Feature::HotCorners) && !d.fullscreen;
+        on.then(|| (d.settings.corners.get(corner).copied(), d.menubar.hwnd))
+    })
+    .flatten() else {
+        return;
+    };
+    let system = |command: u32, value: isize| unsafe {
+        let _ = PostMessageW(
+            Some(hwnd),
+            WM_SYSCOMMAND,
+            WPARAM(command as usize),
+            LPARAM(value),
+        );
+    };
+    match action {
+        None | Some(corners::Action::Nothing) => {}
+        Some(corners::Action::Desktop) => shell::press_win_key(b'D'),
+        Some(corners::Action::TaskView) => shell::press_win_key(0x09),
+        Some(corners::Action::Notifications) => shell::press_win_key(b'N'),
+        Some(corners::Action::QuickSettings) => shell::press_win_key(b'A'),
+        Some(corners::Action::Spotlight) => unsafe {
+            let _ = PostMessageW(Some(bar), WM_SPOTLIGHT, WPARAM(0), LPARAM(0));
+        },
+        Some(corners::Action::Start) => shell::open_start(),
+        Some(corners::Action::Lock) => shell::lock(),
+        Some(corners::Action::ScreenSaver) => system(SC_SCREENSAVE, 0),
+        // 2 turns the display off; moving the mouse wakes it.
+        Some(corners::Action::DisplayOff) => system(SC_MONITORPOWER, 2),
+    }
 }
 
 /// Win+number: the app at `place` among the dock's apps (folders not counted) acts as if
@@ -2678,6 +2740,10 @@ unsafe extern "system" fn window_proc(
         // thread, it would hand the front to the dock, and a click on Limani's icon would
         // bring Settings back instead of minimizing it.
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        WM_HOT_CORNER => {
+            hot_corner(hwnd, wparam.0);
+            LRESULT(0)
+        }
         WM_LBUTTONDOWN => {
             let (x, y) = cursor_from(lparam);
             if with_dock(|d| d.press_icon(x, y)).unwrap_or(false) {
@@ -2906,6 +2972,15 @@ unsafe extern "system" fn window_proc(
                 let window = HWND(lparam.0 as *mut _);
                 with_dock(|d| d.want_attention(window));
             }
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == NEAR_TIMER => {
+            with_dock(|d| {
+                d.stop_timer(NEAR_TIMER);
+                if !d.tracking {
+                    d.hide_unless_pointer_near();
+                }
+            });
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == ATTENTION_TIMER => {

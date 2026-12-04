@@ -10,6 +10,8 @@ use windows::Win32::Storage::FileSystem::{
 };
 use windows::core::HSTRING;
 
+use crate::corners::{Action, NAMES};
+
 const MIN_ICON: f32 = 16.0;
 const MAX_ICON: f32 = 128.0;
 const MIN_MAGNIFY: f32 = 1.0;
@@ -41,6 +43,7 @@ pub enum Feature {
     MenuBarTray,
     MenuBarDate,
     SpotlightWinS,
+    HotCorners,
 }
 
 /// Each feature's key in the settings file, whether it starts on, and the file's comment.
@@ -61,7 +64,7 @@ const fn on(feature: Feature, key: &'static str, comment: &'static str) -> Featu
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 19] = [
+pub const FEATURES: [FeatureInfo; 20] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -158,6 +161,11 @@ pub const FEATURES: [FeatureInfo; 19] = [
         "spotlight_win_s",
         "Win+S opens Spotlight",
     ),
+    on(
+        Feature::HotCorners,
+        "hot_corners",
+        "pushing the pointer into a corner of the main screen does what's set for that corner below",
+    ),
 ];
 
 /// Which features are on, indexed by `Feature as usize`.
@@ -204,6 +212,8 @@ pub struct Settings {
     pub spotlight_win_key: bool,
     /// The features that can be turned on and off.
     pub features: Features,
+    /// What each hot corner does, in the order of `corners::NAMES`.
+    pub corners: [Action; 4],
 }
 
 impl Default for Settings {
@@ -217,6 +227,7 @@ impl Default for Settings {
             start_at_login: true,
             spotlight_win_key: true,
             features: Features::default(),
+            corners: crate::corners::DEFAULT,
         }
     }
 }
@@ -263,6 +274,12 @@ impl Settings {
             let Some((key, value)) = line.split_once('=') else {
                 continue;
             };
+            if let Some(corner) = NAMES.iter().position(|(name, _)| *name == key.trim()) {
+                if let Some(action) = Action::from_key(value.trim()) {
+                    settings.corners[corner] = action;
+                }
+                continue;
+            }
             let Ok(value) = value.trim().parse::<f32>() else {
                 continue;
             };
@@ -321,6 +338,13 @@ impl Settings {
             u8::from(self.start_at_login),
             u8::from(self.spotlight_win_key)
         );
+        text.push_str(
+            "\n# What each hot corner does: nothing, desktop, task_view, notifications,\n\
+             # quick_settings, spotlight, start, lock, screen_saver or display_off.\n",
+        );
+        for ((name, _), action) in NAMES.iter().zip(self.corners) {
+            text.push_str(&format!("{name} = {}\n", action.key()));
+        }
         text.push_str("\n# Features: 1 turns each on, 0 off.\n");
         for info in &FEATURES {
             text.push_str(&format!(
@@ -403,6 +427,12 @@ mod tests {
                 features.set(Feature::MenuBarDate, false);
                 features
             },
+            corners: [
+                Action::Lock,
+                Action::Nothing,
+                Action::TaskView,
+                Action::Spotlight,
+            ],
         };
         assert_eq!(Settings::parse(&settings.to_text()), settings);
     }

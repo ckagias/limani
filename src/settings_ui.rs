@@ -5,13 +5,13 @@ use std::cell::RefCell;
 use std::time::Instant;
 
 use tiny_skia::{Color, FillRule, Paint, Pixmap, PixmapPaint, Rect, Stroke, Transform};
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DWMWA_CAPTION_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute,
 };
 use windows::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, DIB_RGB_COLORS, EndPaint, InvalidateRect,
-    PAINTSTRUCT, SetDIBitsToDevice,
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, ClientToScreen, DIB_RGB_COLORS, EndPaint,
+    InvalidateRect, PAINTSTRUCT, SetDIBitsToDevice,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForSystem};
@@ -26,6 +26,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::Win32::UI::WindowsAndMessaging::{SM_CXICON, SM_CXSMICON};
 use windows::core::w;
 
+use crate::corners::Action;
 use crate::render::rounded_rect;
 use crate::settings::{Feature, Features, MAGNIFY_RANGE, SIZE_RANGE};
 use crate::text;
@@ -42,6 +43,7 @@ pub struct Values {
     pub start_at_login: bool,
     pub spotlight_win_key: bool,
     pub features: Features,
+    pub corners: [Action; 4],
 }
 
 /// How the window reaches the dock.
@@ -64,6 +66,8 @@ enum Control {
     WinKey,
     /// A feature's on/off switch.
     Feature(Feature),
+    /// What a hot corner does, chosen from a menu; its place in `corners::NAMES`.
+    Corner(usize),
 }
 
 impl Control {
@@ -80,7 +84,7 @@ struct Row {
     ends: Option<(&'static str, &'static str)>,
 }
 
-const GROUPS: [(&str, &[Row]); 4] = [
+const GROUPS: [(&str, &[Row]); 5] = [
     (
         "Dock",
         &[
@@ -255,6 +259,41 @@ const GROUPS: [(&str, &[Row]); 4] = [
         ],
     ),
     (
+        "Hot Corners",
+        &[
+            Row {
+                control: Control::Feature(Feature::HotCorners),
+                label: "Hot corners",
+                caption: Some("Push the pointer into a corner of the main screen."),
+                ends: None,
+            },
+            Row {
+                control: Control::Corner(0),
+                label: "Top left",
+                caption: None,
+                ends: None,
+            },
+            Row {
+                control: Control::Corner(1),
+                label: "Top right",
+                caption: None,
+                ends: None,
+            },
+            Row {
+                control: Control::Corner(2),
+                label: "Bottom left",
+                caption: None,
+                ends: None,
+            },
+            Row {
+                control: Control::Corner(3),
+                label: "Bottom right",
+                caption: None,
+                ends: None,
+            },
+        ],
+    ),
+    (
         "General",
         &[Row {
             control: Control::Login,
@@ -278,6 +317,9 @@ struct Window {
     last_live: Instant,
     /// How far the content is scrolled down, in pixels, when it's taller than the window.
     scroll: f32,
+    /// A hot corner's button was pressed: its menu opens once the window isn't borrowed,
+    /// below this point on screen.
+    corner_menu: Option<(usize, POINT)>,
 }
 
 /// Where a row and its control are, in pixels within the window.
@@ -373,6 +415,7 @@ pub fn open(host: Host) {
             dragging: None,
             last_live: Instant::now(),
             scroll: 0.0,
+            corner_menu: None,
         })
     });
     unsafe {
@@ -418,6 +461,13 @@ fn layout(scale: f32) -> (Vec<Placed>, f32) {
             let right = rect.right() - 16.0 * s;
             let target = if row.control.is_slider() {
                 Rect::from_ltrb(margin + 190.0 * s, y + 12.0 * s, right, y + 32.0 * s)
+            } else if let Control::Corner(_) = row.control {
+                Rect::from_xywh(
+                    right - 190.0 * s,
+                    y + h / 2.0 - 12.0 * s,
+                    190.0 * s,
+                    24.0 * s,
+                )
             } else {
                 Rect::from_xywh(right - 40.0 * s, y + h / 2.0 - 12.0 * s, 40.0 * s, 24.0 * s)
             }
@@ -443,6 +493,7 @@ impl Window {
             | Control::Feature(
                 Feature::MenuBarStatus | Feature::MenuBarTray | Feature::MenuBarDate,
             ) => bar,
+            Control::Corner(_) => self.values.features.has(Feature::HotCorners),
             _ => true,
         }
     }
@@ -510,6 +561,17 @@ impl Window {
                 && y <= p.target.bottom() + grow
         })?;
         if !self.enabled(hit.control) {
+            return None;
+        }
+        if let Control::Corner(corner) = hit.control {
+            let mut below = POINT {
+                x: hit.target.left().round() as i32,
+                y: (hit.target.bottom() - self.scroll).round() as i32 + 4,
+            };
+            unsafe {
+                let _ = ClientToScreen(self.hwnd, &mut below);
+            }
+            self.corner_menu = Some((corner, below));
             return None;
         }
         if hit.control.is_slider() {
@@ -676,6 +738,9 @@ impl Window {
                             );
                         }
                     }
+                } else if let Control::Corner(corner) = row.control {
+                    let label = self.values.corners[corner].label();
+                    self.draw_choice(&mut canvas, p.target, label, dim);
                 } else {
                     self.draw_switch(&mut canvas, p.target, self.switched_on(row.control), dim);
                 }
@@ -766,6 +831,66 @@ impl Window {
         {
             paint.set_color(Color::from_rgba8(255, 255, 255, (opacity * 255.0) as u8));
             canvas.fill_path(&knob, &paint, FillRule::Winding, id, None);
+        }
+    }
+
+    /// A pop-up button showing `text`, with a chevron, as macOS draws menus to choose from.
+    fn draw_choice(&self, canvas: &mut Pixmap, area: Rect, text: &str, opacity: f32) {
+        let s = self.scale;
+        let alpha = (opacity * 255.0) as u8;
+        let mut paint = Paint {
+            anti_alias: true,
+            ..Paint::default()
+        };
+        if let Some(button) = rounded_rect(
+            area.left(),
+            area.top(),
+            area.width(),
+            area.height(),
+            6.0 * s,
+        ) {
+            paint.set_color(Color::from_rgba8(TRACK.0, TRACK.1, TRACK.2, alpha));
+            canvas.fill_path(
+                &button,
+                &paint,
+                FillRule::Winding,
+                Transform::identity(),
+                None,
+            );
+        }
+        let style = text::Style {
+            size: 13.0 * s,
+            bold: false,
+        };
+        if let Some((glyphs, _)) = text::render(text, &style, (area.width() - 34.0 * s) as u32) {
+            let mid = (area.top() + area.bottom()) / 2.0;
+            canvas.draw_pixmap(
+                (area.left() + 10.0 * s).round() as i32,
+                (mid - glyphs.height() as f32 / 2.0).round() as i32,
+                glyphs.as_ref(),
+                &PixmapPaint {
+                    opacity,
+                    ..PixmapPaint::default()
+                },
+                Transform::identity(),
+                None,
+            );
+        }
+        // A small chevron pointing down.
+        let (cx, cy) = (area.right() - 14.0 * s, (area.top() + area.bottom()) / 2.0);
+        let mut chevron = tiny_skia::PathBuilder::new();
+        chevron.move_to(cx - 4.0 * s, cy - 2.0 * s);
+        chevron.line_to(cx, cy + 2.0 * s);
+        chevron.line_to(cx + 4.0 * s, cy - 2.0 * s);
+        if let Some(chevron) = chevron.finish() {
+            paint.set_color(Color::from_rgba8(255, 255, 255, (opacity * 200.0) as u8));
+            let stroke = Stroke {
+                width: 1.5 * s,
+                line_cap: tiny_skia::LineCap::Round,
+                line_join: tiny_skia::LineJoin::Round,
+                ..Stroke::default()
+            };
+            canvas.stroke_path(&chevron, &paint, &stroke, Transform::identity(), None);
         }
     }
 
@@ -894,6 +1019,12 @@ unsafe extern "system" fn settings_proc(
             let (x, y) = point();
             let change = WINDOW.with_borrow_mut(|w| w.as_mut().map(|w| w.press(x, y)));
             apply(change, host());
+            // A hot corner's menu runs its own message loop, so it opens with nothing borrowed.
+            let pending = WINDOW.with_borrow_mut(|w| w.as_mut().and_then(|w| w.corner_menu.take()));
+            if let Some((corner, below)) = pending {
+                let change = choose_corner(hwnd, corner, below);
+                apply(Some(change), host());
+            }
             LRESULT(0)
         }
         WM_MOUSEMOVE => {
@@ -929,6 +1060,35 @@ unsafe extern "system" fn settings_proc(
         }
         _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
     }
+}
+
+/// Shows the actions for hot corner `corner` in a menu below `below`; returns the values to
+/// apply if one was chosen.
+fn choose_corner(hwnd: HWND, corner: usize, below: POINT) -> Option<(Values, bool)> {
+    let current = WINDOW.with_borrow(|w| w.as_ref().map(|w| w.values.corners[corner]))?;
+    let mut menu = crate::menu::Menu::new();
+    for (i, action) in Action::ALL.iter().enumerate() {
+        menu.add(i + 1, action.label()).checked(*action == current);
+        if *action == Action::Nothing {
+            menu.separator();
+        }
+    }
+    let chosen = crate::menu::show(
+        hwnd,
+        &menu,
+        crate::menu::Anchor {
+            point: below,
+            align: crate::menu::Align::Left,
+            edge: crate::menu::Edge::Top,
+        },
+    );
+    let action = *Action::ALL.get(chosen.checked_sub(1)?)?;
+    WINDOW.with_borrow_mut(|w| {
+        let w = w.as_mut()?;
+        w.values.corners[corner] = action;
+        w.redraw();
+        Some((w.values, true))
+    })
 }
 
 /// Limani's own icon, built into the exe, at the size of system metric `size`.
@@ -988,10 +1148,12 @@ mod tests {
                 start_at_login: true,
                 spotlight_win_key: true,
                 features: Features::default(),
+                corners: crate::corners::DEFAULT,
             },
             dragging: None,
             last_live: Instant::now(),
             scroll: 0.0,
+            corner_menu: None,
         }
     }
 
