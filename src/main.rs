@@ -208,6 +208,8 @@ struct Dock {
     apps: Vec<apps::App>,
     /// Downloads and the Recycle Bin.
     folders: Vec<apps::App>,
+    /// The folders added to the dock, read from the list's `stacks`.
+    stacks: Vec<apps::App>,
     /// Where each section after the first starts, marked by a divider.
     breaks: Vec<usize>,
     /// The dock's own order, kept apps and removed pins.
@@ -1001,6 +1003,9 @@ impl Dock {
         }
         let running_end = apps.len();
         let settings = &self.settings;
+        if self.settings.has(Feature::FolderStacks) {
+            apps.extend(self.stacks.iter().cloned());
+        }
         apps.extend(
             self.folders
                 .iter()
@@ -1124,6 +1129,16 @@ impl Dock {
         self.redraw();
     }
 
+    /// Reads the folders added to the dock again, naming each as File Explorer does.
+    fn load_stacks(&mut self) {
+        self.stacks = self
+            .list
+            .stacks
+            .iter()
+            .map(|path| apps::stack(path))
+            .collect();
+    }
+
     /// Passes the on/off settings to the parts that keep their own copy.
     fn apply_features(&mut self) {
         let s = &self.settings;
@@ -1169,6 +1184,7 @@ impl Dock {
             shell::set_start_at_login(settings.start_at_login);
         }
         let folders_changed = [
+            Feature::FolderStacks,
             Feature::ShowDownloads,
             Feature::ShowRecycleBin,
             Feature::RecentApps,
@@ -1724,6 +1740,7 @@ fn main() -> windows::core::Result<()> {
                 pins: Vec::new(),
                 apps: Vec::new(),
                 folders: apps::folders(),
+                stacks: Vec::new(),
                 breaks: Vec::new(),
                 list: dock_list::DockList::load(),
                 docked_end: 0,
@@ -1777,6 +1794,7 @@ fn main() -> windows::core::Result<()> {
         with_dock(|d| {
             d.apply_features();
             d.apply_reveal_speed();
+            d.load_stacks();
             d.refresh(true);
             d.update_active();
         });
@@ -2466,8 +2484,11 @@ fn open_icon(index: usize, new_window: bool) {
     let mut stack = None;
     let action = with_dock(|d| {
         d.hide_preview();
-        // Downloads opens as a stack of its newest files, as on macOS.
-        if d.apps[index].kind == apps::Kind::Downloads {
+        // Downloads and added folders open as stacks of their newest files, as on macOS.
+        if matches!(
+            d.apps[index].kind,
+            apps::Kind::Downloads | apps::Kind::Stack
+        ) {
             stack = Some((d.hwnd, index));
             return None;
         }
@@ -2501,6 +2522,8 @@ const ICON_OPEN_FOLDER: usize = 6;
 const ICON_EMPTY_BIN: usize = 7;
 const ICON_ADD_SPACER: usize = 8;
 const ICON_REMOVE_SPACER: usize = 9;
+const ICON_ADD_FOLDER: usize = 10;
+const ICON_REMOVE_FOLDER: usize = 11;
 /// Menu ids of the app's windows, in the order listed.
 const ICON_WINDOW: usize = 100;
 /// Menu ids of the newest downloads, in the order listed.
@@ -2558,10 +2581,10 @@ fn newest_files(folder: &str, count: usize) -> Vec<std::path::PathBuf> {
         .collect()
 }
 
-/// Opens the Downloads stack of icon `index` as a fan or grid, or as the icon's menu when
+/// Opens the stack of icon `index` (Downloads or an added folder) as a fan or grid, or as the icon's menu when
 /// set to List.
 fn open_stack(hwnd: HWND, index: usize) {
-    let Some((view, folder, anchor)) = with_dock(|d| {
+    let Some((view, folder, title, anchor)) = with_dock(|d| {
         let app = d.apps.get(index)?;
         let apps::Target::Parsing(folder) = &app.target else {
             return None;
@@ -2570,6 +2593,7 @@ fn open_stack(hwnd: HWND, index: usize) {
         Some((
             d.settings.downloads_view,
             folder.clone(),
+            app.name.clone(),
             POINT {
                 x: (icon.left + icon.right) / 2,
                 y: icon.top,
@@ -2584,7 +2608,7 @@ fn open_stack(hwnd: HWND, index: usize) {
         return;
     }
     let files = newest_files(&folder, view.most());
-    match stack::show(&files, "Downloads", view, anchor) {
+    match stack::show(&files, &title, view, anchor) {
         Some(stack::Choice::File(i)) => {
             if let Some(file) = files.get(i) {
                 let file = HSTRING::from(file.as_path());
@@ -2632,7 +2656,9 @@ fn icon_menu(hwnd: HWND, index: usize) {
         hotkeys::mask_alt();
     }
     let files = match &app.target {
-        apps::Target::Parsing(folder) if app.kind == apps::Kind::Downloads => {
+        apps::Target::Parsing(folder)
+            if matches!(app.kind, apps::Kind::Downloads | apps::Kind::Stack) =>
+        {
             newest_files(folder, MENU_ITEMS)
         }
         _ => Vec::new(),
@@ -2679,7 +2705,7 @@ fn icon_menu(hwnd: HWND, index: usize) {
                 menu.add(ICON_QUIT, if force_quit { "Force Quit" } else { "Quit" });
             }
         }
-        apps::Kind::Downloads => {
+        apps::Kind::Downloads | apps::Kind::Stack => {
             for (i, file) in files.iter().enumerate() {
                 let name = file
                     .file_name()
@@ -2688,10 +2714,22 @@ fn icon_menu(hwnd: HWND, index: usize) {
                 menu.add(ICON_FILE + i, menu_text(&name));
             }
             if files.is_empty() {
-                menu.add(0, "No downloads").enabled(false);
+                let empty = if app.kind == apps::Kind::Downloads {
+                    "No downloads"
+                } else {
+                    "Empty"
+                };
+                menu.add(0, empty).enabled(false);
             }
             menu.separator();
             menu.add(ICON_OPEN_FOLDER, "Open in File Explorer");
+            if with_dock(|d| d.settings.has(Feature::FolderStacks)).unwrap_or(false) {
+                menu.separator();
+                menu.add(ICON_ADD_FOLDER, "Add Folder to Dock…");
+                if app.kind == apps::Kind::Stack {
+                    menu.add(ICON_REMOVE_FOLDER, "Remove from Dock");
+                }
+            }
         }
         apps::Kind::Spacer => {
             menu.add(ICON_REMOVE_SPACER, "Remove Spacer");
@@ -2724,6 +2762,16 @@ fn icon_menu(hwnd: HWND, index: usize) {
         ICON_KEEP => keep_in_dock(hwnd, &app, !docked),
         ICON_ADD_SPACER => add_spacer(hwnd, &app),
         ICON_REMOVE_SPACER => keep_in_dock(hwnd, &app, false),
+        ICON_ADD_FOLDER => {
+            if let Some(folder) = shell::pick_folder(hwnd) {
+                set_stack(hwnd, &folder, true);
+            }
+        }
+        ICON_REMOVE_FOLDER => {
+            if let apps::Target::Parsing(folder) = &app.target {
+                set_stack(hwnd, folder, false);
+            }
+        }
         ICON_SHOW_FILE => {
             if let Some(file) = app.file() {
                 shell::show_in_explorer(&file);
@@ -2859,6 +2907,24 @@ fn finish_drop(hwnd: HWND, action: DropAction) {
 
 /// Keeps `app` in the dock, or takes it out: a taskbar pin is only hidden from the dock, an
 /// app kept by the dock is forgotten. A running app stays until it closes, as on macOS.
+/// Adds `folder` to the dock as a stack, or takes it away.
+fn set_stack(hwnd: HWND, folder: &str, add: bool) {
+    let resized = with_dock(|d| {
+        let same = |f: &String| f.eq_ignore_ascii_case(folder);
+        d.list.stacks.retain(|f| !same(f));
+        if add {
+            d.list.stacks.push(folder.to_owned());
+        }
+        d.list.save();
+        d.load_stacks();
+        d.refresh(false)
+    })
+    .unwrap_or(false);
+    if resized {
+        fit_to_screen(hwnd);
+    }
+}
+
 /// Puts a new spacer in the dock right after `app`.
 fn add_spacer(hwnd: HWND, app: &apps::App) {
     let resized = with_dock(|d| {

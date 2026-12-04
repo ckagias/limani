@@ -55,6 +55,7 @@ pub enum Feature {
     SpotlightRunAsAdmin,
     HotCorners,
     DockSpacers,
+    FolderStacks,
     PowerCountdown,
 }
 
@@ -84,7 +85,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 28] = [
+pub const FEATURES: [FeatureInfo; 29] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -220,6 +221,11 @@ pub const FEATURES: [FeatureInfo; 28] = [
         Feature::DockSpacers,
         "dock_spacers",
         "blank spacers added between Dock icons show",
+    ),
+    on(
+        Feature::FolderStacks,
+        "folder_stacks",
+        "folders added to the Dock show past the divider and open as stacks",
     ),
     on(
         Feature::PowerCountdown,
@@ -434,7 +440,7 @@ impl Settings {
             text.push_str(&format!("{name} = {}\n", action.key()));
         }
         text.push_str(&format!(
-            "\n# How the Downloads stack opens: fan, grid or list.\ndownloads_view = {}\n",
+            "\n# How Downloads and added folders open: fan, grid or list.\ndownloads_view = {}\n",
             self.downloads_view.key()
         ));
         text.push_str("\n# Features: 1 turns each on, 0 off.\n");

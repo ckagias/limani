@@ -15,6 +15,8 @@ pub struct DockList {
     /// Apps that aren't kept in the dock and were closed recently, newest first. The dock
     /// shows them past the divider, as macOS shows recent apps.
     pub recent: Vec<Kept>,
+    /// Folders added to the dock, past the divider, which open as stacks.
+    pub stacks: Vec<String>,
 }
 
 /// How many recent apps the dock remembers, as on macOS.
@@ -68,6 +70,7 @@ impl DockList {
                 "remove" if !rest.is_empty() => list.removed.push(rest.to_owned()),
                 "keep" => list.kept.extend(Kept::parse(rest)),
                 "recent" => list.recent.extend(Kept::parse(rest)),
+                "stack" if !rest.is_empty() => list.stacks.push(rest.to_owned()),
                 _ => {}
             }
         }
@@ -87,6 +90,9 @@ impl DockList {
         }
         for app in &self.recent {
             text += &format!("recent {}\n", app.to_line());
+        }
+        for folder in &self.stacks {
+            text += &format!("stack {folder}\n");
         }
         text
     }
@@ -199,6 +205,7 @@ mod tests {
             kept: Vec::new(),
             removed: keys(removed),
             recent: Vec::new(),
+            stacks: Vec::new(),
         }
     }
 
@@ -295,6 +302,7 @@ mod tests {
                 aumid: Some("microsoft.paint_x!app".into()),
                 exe: None,
             }],
+            stacks: vec![r"C:\Users\me\Documents".into()],
         };
         assert_eq!(DockList::parse(&l.to_text()), l);
     }

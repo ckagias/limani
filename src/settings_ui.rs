@@ -209,8 +209,14 @@ const GROUPS: [(&str, &[Row]); 5] = [
                 ends: None,
             },
             Row {
+                control: Control::Feature(Feature::FolderStacks),
+                label: "Show added folders",
+                caption: Some("Add one from the Downloads menu: Add Folder to Dock."),
+                ends: None,
+            },
+            Row {
                 control: Control::DownloadsView,
-                label: "Open Downloads as",
+                label: "Open stacks as",
                 caption: Some("Fan rises from the icon; Grid shows previews."),
                 ends: None,
             },
@@ -583,7 +589,10 @@ impl Window {
             Control::RevealDelay | Control::RevealSpeed => {
                 self.values.dock_hides || self.values.hide_over_maximized
             }
-            Control::DownloadsView => self.values.features.has(Feature::ShowDownloads),
+            Control::DownloadsView => {
+                let f = &self.values.features;
+                f.has(Feature::ShowDownloads) || f.has(Feature::FolderStacks)
+            }
             Control::Corner(_) => self.values.features.has(Feature::HotCorners),
             _ => true,
         }

@@ -53,6 +53,8 @@ pub enum Kind {
     RecycleBin,
     /// A blank gap between icons; its key is kept as its name.
     Spacer,
+    /// A folder added to the dock, which opens as a stack like Downloads.
+    Stack,
 }
 
 /// What clicking the app starts, and where its icon comes from.
@@ -71,6 +73,11 @@ impl App {
             Kind::Downloads => return "::downloads".into(),
             Kind::RecycleBin => return "::recycle-bin".into(),
             Kind::Spacer => return self.name.clone(),
+            Kind::Stack => {
+                if let Target::Parsing(path) = &self.target {
+                    return format!("::stack:{}", path.to_lowercase());
+                }
+            }
             Kind::App => {}
         }
         self.aumid
@@ -269,6 +276,29 @@ pub fn arrange(pins: &[App], windows: &[Window], unpinned_order: &mut Vec<String
     apps
 }
 
+/// A folder or other shell place in the dock, named as File Explorer names it.
+fn folder(parsing: String, kind: Kind, fallback: &str) -> App {
+    let item: Option<IShellItem> =
+        unsafe { SHCreateItemFromParsingName(&HSTRING::from(&parsing), None).ok() };
+    let name = item
+        .and_then(|item| display_name(&item, SIGDN_NORMALDISPLAY))
+        .unwrap_or_else(|| fallback.to_owned());
+    App {
+        name,
+        aumid: None,
+        exe: None,
+        exe_names: Vec::new(),
+        target: Target::Parsing(parsing),
+        kind,
+    }
+}
+
+/// A folder added to the dock as a stack.
+pub fn stack(path: &str) -> App {
+    let fallback = path.rsplit('\\').next().unwrap_or(path).to_owned();
+    folder(path.to_owned(), Kind::Stack, &fallback)
+}
+
 /// The Downloads folder and the Recycle Bin, which close the dock as on macOS.
 pub fn folders() -> Vec<App> {
     let downloads = unsafe { SHGetKnownFolderPath(&FOLDERID_Downloads, KF_FLAG_DEFAULT, None) }
@@ -278,21 +308,6 @@ pub fn folders() -> Vec<App> {
             unsafe { CoTaskMemFree(Some(path.0 as *const _)) };
             text
         });
-    let folder = |parsing: String, kind: Kind, fallback: &str| {
-        let item: Option<IShellItem> =
-            unsafe { SHCreateItemFromParsingName(&HSTRING::from(&parsing), None).ok() };
-        let name = item
-            .and_then(|item| display_name(&item, SIGDN_NORMALDISPLAY))
-            .unwrap_or_else(|| fallback.to_owned());
-        App {
-            name,
-            aumid: None,
-            exe: None,
-            exe_names: Vec::new(),
-            target: Target::Parsing(parsing),
-            kind,
-        }
-    };
     let mut folders = Vec::new();
     if let Some(path) = downloads {
         folders.push(folder(path, Kind::Downloads, "Downloads"));
