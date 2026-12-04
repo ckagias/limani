@@ -35,6 +35,7 @@ pub enum Feature {
     LaunchBounce,
     AttentionBounce,
     MinimizeAnimation,
+    Genie,
     Rearrange,
     ModifierClicks,
     ShowDownloads,
@@ -89,7 +90,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 33] = [
+pub const FEATURES: [FeatureInfo; 34] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -124,6 +125,11 @@ pub const FEATURES: [FeatureInfo; 33] = [
         Feature::MinimizeAnimation,
         "minimize_animation",
         "windows shrink into their icon when minimized from the Dock",
+    ),
+    on(
+        Feature::Genie,
+        "minimize_genie",
+        "minimizing pours the window into its icon like a genie, as on macOS; off shrinks it",
     ),
     on(
         Feature::Rearrange,

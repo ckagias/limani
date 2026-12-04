@@ -7,6 +7,7 @@ mod corners;
 mod dock_list;
 mod drag;
 mod drop;
+mod genie;
 mod hotkeys;
 mod icons;
 mod label;
@@ -62,8 +63,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
     WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR,
     WM_SETTINGCHANGE, WM_SYSCOMMAND, WM_TIMER, WNDCLASSEXW, WS_CHILD, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
-    WindowFromPoint,
+    WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT, WS_POPUP, WindowFromPoint,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
@@ -257,6 +258,8 @@ struct Dock {
     animating: bool,
     /// A window shrinking into or growing out of its icon.
     zoom: zoom::Zoom,
+    /// A window pouring into its icon, as macOS's genie effect.
+    genie: genie::Genie,
     /// Windows whose own animations are off while the dock's zoom stands in for them.
     quiet_windows: Vec<HWND>,
     /// Windows' minimize animation was on before the dock turned it off for a zoom.
@@ -439,6 +442,7 @@ impl Dock {
             && self.launches.is_empty()
             && !self.attention_bouncing()
             && !self.zoom.active()
+            && !self.genie.active()
             && !self.floating.poofing()
     }
 
@@ -579,7 +583,12 @@ impl Dock {
         let Some(icon) = self.icon_rect(index) else {
             return;
         };
-        if self.zoom.start(window, icon, place, self.hwnd) {
+        let started = if self.settings.has(Feature::Genie) {
+            self.genie.start(window, icon, place, self.hwnd)
+        } else {
+            self.zoom.start(window, icon, place, self.hwnd)
+        };
+        if started {
             self.quiet(window);
             self.start_animating();
         }
@@ -987,6 +996,7 @@ impl Dock {
         self.redraw();
         self.floating.step(now);
         self.zoom.step(now);
+        self.genie.step(now);
         if self.settled() {
             self.animating = false;
         }
@@ -1695,6 +1705,29 @@ fn main() -> windows::core::Result<()> {
             Some(instance.into()),
             None,
         )?;
+        // The genie's strips are drawn by the compositor onto a window with no surface of its
+        // own, so all around them stays see-through.
+        RegisterClassExW(&WNDCLASSEXW {
+            cbSize: size_of::<WNDCLASSEXW>() as u32,
+            lpfnWndProc: Some(plain_proc),
+            hInstance: instance.into(),
+            lpszClassName: w!("LimaniGenie"),
+            ..Default::default()
+        });
+        let genie_window = CreateWindowExW(
+            WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP,
+            w!("LimaniGenie"),
+            w!("Limani"),
+            WS_POPUP,
+            0,
+            0,
+            0,
+            0,
+            None,
+            None,
+            Some(instance.into()),
+            None,
+        )?;
         // The pointer passes straight through the label to whatever is below.
         RegisterClassExW(&WNDCLASSEXW {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
@@ -1835,6 +1868,7 @@ fn main() -> windows::core::Result<()> {
                 launches: HashMap::new(),
                 attention: HashMap::new(),
                 zoom: zoom::Zoom::new(zoom_window),
+                genie: genie::Genie::new(genie_window),
                 quiet_windows: Vec::new(),
                 animation_was_on: false,
                 press: None,

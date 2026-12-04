@@ -191,6 +191,12 @@ const GROUPS: [(&str, &[Row]); 5] = [
                 ends: None,
             },
             Row {
+                control: Control::Feature(Feature::Genie),
+                label: "Use the genie effect",
+                caption: Some("The window pours into its icon. Off, it shrinks instead."),
+                ends: None,
+            },
+            Row {
                 control: Control::Feature(Feature::Rearrange),
                 label: "Rearrange icons by dragging",
                 caption: Some("Drag one off the Dock to remove it."),
@@ -611,6 +617,9 @@ impl Window {
         let bar = self.values.features.has(Feature::ShowMenuBar);
         match control {
             Control::Amount => self.values.magnify,
+            Control::Feature(Feature::Genie) => {
+                self.values.features.has(Feature::MinimizeAnimation)
+            }
             Control::BarHides
             | Control::Feature(
                 Feature::MenuBarStatus
