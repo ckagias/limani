@@ -373,7 +373,7 @@ const GROUPS: [(&str, &[Row]); 6] = [
             Row {
                 control: Control::WinKey,
                 label: "The Windows key opens",
-                caption: Some("A tap of the key alone. Win+S opens Spotlight, Ctrl+Esc Start."),
+                caption: Some("A tap of the key alone. Ctrl+Esc still opens Start."),
                 ends: None,
             },
         ],
