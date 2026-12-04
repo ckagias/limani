@@ -46,15 +46,16 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
 use windows::Win32::UI::Shell::{ABN_FULLSCREENAPP, ABN_STATECHANGE, IShellItem};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CS_DBLCLKS, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos,
-    GetWindowRect, HWND_TOPMOST, IDC_ARROW, IDC_HAND, KillTimer, LoadCursorW, MSG,
-    MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, PostMessageW, PostQuitMessage, QS_ALLINPUT,
-    RegisterClassExW, RegisterWindowMessageW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SetCursor, SetTimer, SetWindowPos, ShowWindow, TranslateMessage,
-    WM_APP, WM_CAPTURECHANGED, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_LBUTTONDBLCLK,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE, WM_QUIT, WM_RBUTTONDBLCLK,
-    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WS_CHILD,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    CS_DBLCLKS, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GA_ROOTOWNER,
+    GetAncestor, GetCursorPos, GetWindowRect, HWND_TOPMOST, IDC_ARROW, IDC_HAND, KillTimer,
+    LoadCursorW, MSG, MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, PostMessageW,
+    PostQuitMessage, QS_ALLINPUT, RegisterClassExW, RegisterShellHookWindow,
+    RegisterWindowMessageW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SetCursor, SetTimer, SetWindowPos, ShowWindow, TranslateMessage, WM_APP, WM_CAPTURECHANGED,
+    WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MBUTTONUP, WM_MOUSEMOVE, WM_QUIT, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP,
+    WM_SETCURSOR, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WS_CHILD, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
     WindowFromPoint,
 };
 use windows::core::{HSTRING, PCWSTR, w};
@@ -142,6 +143,14 @@ const FOLLOW_MS: u32 = 250;
 /// Spotlight waits this long after Esc closes Start or Search, which would otherwise stay
 /// above it and keep the keyboard.
 const SPOTLIGHT_TIMER: usize = 27;
+/// While an app wants attention its icon bounces twice, rests, and bounces again; this timer
+/// starts each round, so the dock sleeps between them.
+const ATTENTION_TIMER: usize = 28;
+const ATTENTION_MS: u32 = 2600;
+/// Bounces in each round of an attention bounce.
+const ATTENTION_BOUNCES: f32 = 2.0;
+/// The shell's notice that a window flashed its taskbar button: HSHELL_REDRAW | HSHELL_HIGHBIT.
+const HSHELL_FLASH: usize = 0x8006;
 const SPOTLIGHT_MS: u32 = 150;
 
 struct Dock {
@@ -226,6 +235,8 @@ struct Dock {
     /// Apps that were just launched from the dock, bouncing until their window appears,
     /// by app key.
     launches: HashMap<String, Launch>,
+    /// Apps asking for attention, by key, and when their current round of bounces began.
+    attention: HashMap<String, Instant>,
     /// The pointer moved since the last frame was drawn.
     dirty: bool,
     last_tick: Instant,
@@ -351,6 +362,17 @@ impl Launch {
     }
 }
 
+/// How high an attention bounce lifts the icon in the round that began at `round`, or None
+/// once the round is over and the icon rests until the next.
+fn attention_height(round: Instant, now: Instant) -> Option<f32> {
+    let t = now.duration_since(round).as_secs_f32();
+    if t >= ATTENTION_BOUNCES * BOUNCE_SECONDS {
+        return None;
+    }
+    let phase = (t / BOUNCE_SECONDS).fract();
+    Some(4.0 * phase * (1.0 - phase))
+}
+
 /// When the bounce under way at `t` seconds lands; at least one whole bounce is shown.
 fn end_of_bounce(t: f32) -> f32 {
     (t / BOUNCE_SECONDS).ceil().max(1.0) * BOUNCE_SECONDS
@@ -374,6 +396,7 @@ impl Dock {
             && self.active.iter().all(Animated::settled)
             && !self.dirty
             && self.launches.is_empty()
+            && !self.attention_bouncing()
             && !self.zoom.active()
             && !self.floating.poofing()
     }
@@ -392,12 +415,81 @@ impl Dock {
             .iter()
             .zip(&self.frame.sizes)
             .map(|(app, &size)| {
-                self.launches
-                    .get(&app.key())
-                    .and_then(|launch| launch.height(now))
+                let key = app.key();
+                let launch = self
+                    .launches
+                    .get(&key)
+                    .and_then(|launch| launch.height(now));
+                let attention = self
+                    .attention
+                    .get(&key)
+                    .and_then(|&round| attention_height(round, now));
+                launch
+                    .or(attention)
                     .map_or(0.0, |h| h * size * BOUNCE_HEIGHT)
             })
             .collect()
+    }
+
+    /// Whether an attention bounce is in the air right now.
+    fn attention_bouncing(&self) -> bool {
+        let now = Instant::now();
+        self.attention
+            .values()
+            .any(|&round| attention_height(round, now).is_some())
+    }
+
+    /// `window` flashed its taskbar button: its app's icon bounces until the user goes to it.
+    fn want_attention(&mut self, window: HWND) {
+        if !self.settings.has(Feature::AttentionBounce) {
+            return;
+        }
+        let front = running::foreground_window();
+        let root = unsafe { GetAncestor(window, GA_ROOTOWNER) };
+        let owns = |w: &running::Window| w.hwnd == window || w.hwnd == root;
+        let Some(app) = self
+            .windows
+            .iter()
+            .find(|w| owns(w))
+            .and_then(|w| self.apps.iter().find(|app| app.owns(w)))
+        else {
+            return;
+        };
+        // An app already in front has the user's attention.
+        let in_front =
+            front.is_some_and(|front| self.windows.iter().any(|w| w.hwnd == front && app.owns(w)));
+        if in_front || self.attention.contains_key(&app.key()) {
+            return;
+        }
+        self.attention.insert(app.key(), Instant::now());
+        self.start_timer(ATTENTION_TIMER, ATTENTION_MS);
+        self.start_animating();
+    }
+
+    /// Starts the next round of attention bounces, for the apps still waiting for the user.
+    fn next_attention_round(&mut self) {
+        let front = self
+            .front
+            .and_then(|i| self.apps.get(i))
+            .map(apps::App::key);
+        let apps = &self.apps;
+        let windows = &self.windows;
+        self.attention.retain(|key, _| {
+            Some(key) != front.as_ref()
+                && apps
+                    .iter()
+                    .find(|app| app.key() == *key)
+                    .is_some_and(|app| windows.iter().any(|w| app.owns(w)))
+        });
+        if self.attention.is_empty() {
+            self.stop_timer(ATTENTION_TIMER);
+            return;
+        }
+        let now = Instant::now();
+        for round in self.attention.values_mut() {
+            *round = now;
+        }
+        self.start_animating();
     }
 
     /// Starts icon `index` bouncing while its app starts up.
@@ -710,6 +802,9 @@ impl Dock {
             .and_then(|hwnd| self.windows.iter().find(|window| window.hwnd == hwnd))
             .and_then(|window| self.apps.iter().position(|app| app.owns(window)));
         self.front = front;
+        if let Some(app) = front.and_then(|i| self.apps.get(i)) {
+            self.attention.remove(&app.key());
+        }
         let name = front
             .map_or("Desktop", |i| self.apps[i].name.as_str())
             .to_owned();
@@ -942,6 +1037,9 @@ impl Dock {
             s.has(Feature::MenuBarDate),
         );
         self.menubar.set_off(!s.has(Feature::ShowMenuBar));
+        if !s.has(Feature::AttentionBounce) {
+            self.attention.clear();
+        }
     }
 
     /// Takes on new settings. Returns whether the dock changed size, so it needs placing again.
@@ -1242,6 +1340,7 @@ fn load_icon(app: &apps::App, layout: &render::Layout) -> render::Icon {
 thread_local! {
     static DOCK: RefCell<Option<Dock>> = const { RefCell::new(None) };
     static TASKBAR_CREATED: Cell<u32> = const { Cell::new(0) };
+    static SHELL_HOOK: Cell<u32> = const { Cell::new(0) };
 }
 
 /// Runs `f` on the dock if it exists and isn't already in use further up the stack. Some
@@ -1460,6 +1559,7 @@ fn main() -> windows::core::Result<()> {
                 reveal: Animated::new(1.0, 0.2, 0.25),
                 animating: false,
                 launches: HashMap::new(),
+                attention: HashMap::new(),
                 zoom: zoom::Zoom::new(zoom_window),
                 quiet_windows: Vec::new(),
                 animation_was_on: false,
@@ -1488,6 +1588,9 @@ fn main() -> windows::core::Result<()> {
         });
         shell::register_appbar(hwnd, WM_APPBAR);
         running::watch(hwnd, WM_WINDOWS_CHANGED, WM_FOCUS_CHANGED);
+        // The shell tells hook windows when an app flashes its taskbar button.
+        SHELL_HOOK.set(RegisterWindowMessageW(w!("SHELLHOOK")));
+        let _ = RegisterShellHookWindow(hwnd);
         shell::hide_taskbar();
         // The dock goes to whichever screen the user wants: Windows' taskbar leaves the others.
         shell::hide_other_taskbars();
@@ -2614,6 +2717,17 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         // The dock's own announcement, asking apps for their tray icons: nothing to redo.
+        message if message != 0 && message == SHELL_HOOK.get() => {
+            if wparam.0 == HSHELL_FLASH {
+                let window = HWND(lparam.0 as *mut _);
+                with_dock(|d| d.want_attention(window));
+            }
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == ATTENTION_TIMER => {
+            with_dock(|d| d.next_attention_round());
+            LRESULT(0)
+        }
         message if message == TASKBAR_CREATED.get() && tray::announcing() => LRESULT(0),
         message if message == TASKBAR_CREATED.get() => {
             // Explorer restarted: it has a new taskbar to hide and has forgotten the app bar.
