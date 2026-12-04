@@ -54,6 +54,7 @@ pub enum Feature {
     SpotlightWinS,
     SpotlightRunAsAdmin,
     HotCorners,
+    DockSpacers,
     PowerCountdown,
 }
 
@@ -83,7 +84,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 27] = [
+pub const FEATURES: [FeatureInfo; 28] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -214,6 +215,11 @@ pub const FEATURES: [FeatureInfo; 27] = [
         Feature::HotCorners,
         "hot_corners",
         "pushing the pointer into a corner of the main screen does what's set for that corner below",
+    ),
+    on(
+        Feature::DockSpacers,
+        "dock_spacers",
+        "blank spacers added between Dock icons show",
     ),
     on(
         Feature::PowerCountdown,

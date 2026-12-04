@@ -604,7 +604,7 @@ impl Dock {
             if self
                 .apps
                 .get(index)
-                .is_none_or(|app| app.kind != apps::Kind::App)
+                .is_none_or(|app| !matches!(app.kind, apps::Kind::App | apps::Kind::Spacer))
             {
                 return;
             }
@@ -913,7 +913,9 @@ impl Dock {
                 self.lifts.get(i).copied().unwrap_or(0.0),
             ))
         });
-        let Some((app, left, size, lift)) = placed else {
+        let Some((app, left, size, lift)) =
+            placed.filter(|(app, ..)| app.kind != apps::Kind::Spacer)
+        else {
             self.label.hide();
             return;
         };
@@ -976,7 +978,14 @@ impl Dock {
             }
         }
         let kept: Vec<apps::App> = self.list.kept.iter().map(apps::App::from_kept).collect();
-        let docked = dock_list::docked(self.pins.clone(), kept, &self.list, apps::App::key);
+        let docked = dock_list::docked(
+            self.pins.clone(),
+            kept,
+            &self.list,
+            apps::App::key,
+            apps::App::spacer,
+            self.settings.has(Feature::DockSpacers),
+        );
         self.windows = running::taskbar_windows();
         let mut apps = apps::arrange(&docked, &self.windows, &mut self.unpinned_order);
         let pinned = docked.len();
@@ -1196,6 +1205,9 @@ impl Dock {
     /// step through them. `new_window` (shift- or middle-click) always starts another one.
     fn click(&self, index: usize, new_window: bool) -> Option<Click> {
         let app = self.apps.get(index)?;
+        if app.kind == apps::Kind::Spacer {
+            return None;
+        }
         if app.kind != apps::Kind::App {
             return Some(Click::Open(app.clone()));
         }
@@ -1491,6 +1503,13 @@ fn section_breaks(pinned: usize, running_end: usize) -> Vec<usize> {
 }
 
 fn load_icon(app: &apps::App, layout: &render::Layout) -> render::Icon {
+    // A spacer is only room.
+    if app.kind == apps::Kind::Spacer {
+        return render::Icon {
+            small: None,
+            large: None,
+        };
+    }
     let item = app.shell_item();
     render::Icon {
         small: item
@@ -2480,6 +2499,8 @@ const ICON_HIDE: usize = 4;
 const ICON_QUIT: usize = 5;
 const ICON_OPEN_FOLDER: usize = 6;
 const ICON_EMPTY_BIN: usize = 7;
+const ICON_ADD_SPACER: usize = 8;
+const ICON_REMOVE_SPACER: usize = 9;
 /// Menu ids of the app's windows, in the order listed.
 const ICON_WINDOW: usize = 100;
 /// Menu ids of the newest downloads, in the order listed.
@@ -2645,6 +2666,9 @@ fn icon_menu(hwnd: HWND, index: usize) {
             menu.separator();
             let mut options = menu::Menu::new();
             options.add(ICON_KEEP, "Keep in Dock").checked(docked);
+            if docked && with_dock(|d| d.settings.has(Feature::DockSpacers)).unwrap_or(false) {
+                options.add(ICON_ADD_SPACER, "Add Spacer After");
+            }
             options
                 .add(ICON_SHOW_FILE, "Show in File Explorer")
                 .enabled(app.file().is_some());
@@ -2668,6 +2692,9 @@ fn icon_menu(hwnd: HWND, index: usize) {
             }
             menu.separator();
             menu.add(ICON_OPEN_FOLDER, "Open in File Explorer");
+        }
+        apps::Kind::Spacer => {
+            menu.add(ICON_REMOVE_SPACER, "Remove Spacer");
         }
         apps::Kind::RecycleBin => {
             menu.add(ICON_OPEN, "Open");
@@ -2695,6 +2722,8 @@ fn icon_menu(hwnd: HWND, index: usize) {
             app.launch();
         }
         ICON_KEEP => keep_in_dock(hwnd, &app, !docked),
+        ICON_ADD_SPACER => add_spacer(hwnd, &app),
+        ICON_REMOVE_SPACER => keep_in_dock(hwnd, &app, false),
         ICON_SHOW_FILE => {
             if let Some(file) = app.file() {
                 shell::show_in_explorer(&file);
@@ -2740,6 +2769,10 @@ fn files_over(at: POINT) -> Option<(usize, Option<IShellItem>)> {
             d.update_label();
         }
         let app = d.apps.get(index)?;
+        // Nothing can be dropped on a spacer.
+        if app.kind == apps::Kind::Spacer {
+            return None;
+        }
         // The folders hand the files to the shell; apps are given them by the dock.
         let folder = match app.kind {
             apps::Kind::App => None,
@@ -2826,6 +2859,26 @@ fn finish_drop(hwnd: HWND, action: DropAction) {
 
 /// Keeps `app` in the dock, or takes it out: a taskbar pin is only hidden from the dock, an
 /// app kept by the dock is forgotten. A running app stays until it closes, as on macOS.
+/// Puts a new spacer in the dock right after `app`.
+fn add_spacer(hwnd: HWND, app: &apps::App) {
+    let resized = with_dock(|d| {
+        let mut order: Vec<String> = d.apps[..d.docked_end].iter().map(apps::App::key).collect();
+        let spacer = dock_list::new_spacer(&d.list.order);
+        let at = order
+            .iter()
+            .position(|k| *k == app.key())
+            .map_or(order.len(), |i| i + 1);
+        order.insert(at, spacer);
+        d.list.order = order;
+        d.list.save();
+        d.refresh(false)
+    })
+    .unwrap_or(false);
+    if resized {
+        fit_to_screen(hwnd);
+    }
+}
+
 fn keep_in_dock(hwnd: HWND, app: &apps::App, keep: bool) {
     let resized = with_dock(|d| {
         let key = app.key();

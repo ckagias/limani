@@ -51,6 +51,8 @@ pub enum Kind {
     App,
     Downloads,
     RecycleBin,
+    /// A blank gap between icons; its key is kept as its name.
+    Spacer,
 }
 
 /// What clicking the app starts, and where its icon comes from.
@@ -68,6 +70,7 @@ impl App {
         match self.kind {
             Kind::Downloads => return "::downloads".into(),
             Kind::RecycleBin => return "::recycle-bin".into(),
+            Kind::Spacer => return self.name.clone(),
             Kind::App => {}
         }
         self.aumid
@@ -95,6 +98,8 @@ impl App {
                 Target::Pin(id_list) => {
                     SHCreateItemFromIDList(id_list.as_ptr().cast::<ITEMIDLIST>()).ok()
                 }
+                // An empty name would mean the desktop.
+                Target::Parsing(name) if name.is_empty() => None,
                 Target::Parsing(name) => {
                     SHCreateItemFromParsingName(&HSTRING::from(name), None).ok()
                 }
@@ -143,6 +148,18 @@ impl App {
         }
         unsafe {
             let _ = ShellExecuteExW(&mut info);
+        }
+    }
+
+    /// A blank gap in the dock, known by `key`.
+    pub fn spacer(key: &str) -> App {
+        App {
+            name: key.to_owned(),
+            aumid: None,
+            exe: None,
+            exe_names: Vec::new(),
+            target: Target::Parsing(String::new()),
+            kind: Kind::Spacer,
         }
     }
 

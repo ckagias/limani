@@ -191,6 +191,12 @@ const GROUPS: [(&str, &[Row]); 5] = [
                 ends: None,
             },
             Row {
+                control: Control::Feature(Feature::DockSpacers),
+                label: "Show spacers",
+                caption: Some("Add one from an app's menu: Options, Add Spacer After."),
+                ends: None,
+            },
+            Row {
                 control: Control::Feature(Feature::ModifierClicks),
                 label: "Ctrl and Alt clicks on icons",
                 caption: Some("Ctrl shows in Explorer; Alt hides the app you were in."),

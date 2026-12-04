@@ -126,15 +126,43 @@ impl Kept {
 /// The apps the dock keeps: the taskbar's pins without the ones taken out, then the kept
 /// apps that aren't pinned, all in the dock's order. Apps the order doesn't mention follow in
 /// the order they came, so a new pin lands at the end as it does on the taskbar.
+/// The start of a spacer's key in the dock's order: a blank gap between icons.
+pub const SPACER: &str = "::spacer-";
+
+pub fn is_spacer(key: &str) -> bool {
+    key.starts_with(SPACER)
+}
+
+/// A key for a new spacer, unlike any in `order`.
+pub fn new_spacer(order: &[String]) -> String {
+    let next = order
+        .iter()
+        .filter_map(|k| k.strip_prefix(SPACER)?.parse::<u32>().ok())
+        .max()
+        .map_or(1, |n| n + 1);
+    format!("{SPACER}{next}")
+}
+
+/// The dock's own apps in its order: the taskbar's pins and the kept apps, less the removed
+/// pins, with a spacer (made by `spacer`) wherever the order has one, unless `spacers` is
+/// false.
 pub fn docked<T>(
     pins: Vec<T>,
     kept: Vec<T>,
     list: &DockList,
     key: impl Fn(&T) -> String,
+    spacer: impl Fn(&str) -> T,
+    spacers: bool,
 ) -> Vec<T> {
     let mut docked: Vec<T> = Vec::new();
     let mut seen: Vec<String> = Vec::new();
-    for app in pins.into_iter().chain(kept) {
+    let gaps: Vec<T> = list
+        .order
+        .iter()
+        .filter(|k| spacers && is_spacer(k))
+        .map(|k| spacer(k))
+        .collect();
+    for app in pins.into_iter().chain(kept).chain(gaps) {
         let k = key(&app);
         if list.removed.contains(&k) || seen.contains(&k) {
             continue;
@@ -175,7 +203,34 @@ mod tests {
     }
 
     fn arrange(pins: &[&str], kept: &[&str], l: &DockList) -> Vec<String> {
-        docked(keys(pins), keys(kept), l, |k| k.clone())
+        docked(
+            keys(pins),
+            keys(kept),
+            l,
+            |k| k.clone(),
+            |k| k.to_owned(),
+            true,
+        )
+    }
+
+    #[test]
+    fn spacers_sit_where_the_order_puts_them() {
+        let l = list(&["a", "::spacer-1", "b"], &[]);
+        assert_eq!(
+            arrange(&["a", "b", "c"], &[], &l),
+            keys(&["a", "::spacer-1", "b", "c"])
+        );
+        let hidden = docked(
+            keys(&["a", "b"]),
+            Vec::new(),
+            &l,
+            |k| k.clone(),
+            |k| k.to_owned(),
+            false,
+        );
+        assert_eq!(hidden, keys(&["a", "b"]));
+        assert_eq!(new_spacer(&l.order), "::spacer-2");
+        assert_eq!(new_spacer(&[]), "::spacer-1");
     }
 
     #[test]
