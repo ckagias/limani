@@ -42,6 +42,8 @@ pub enum Feature {
     MenuBarStatus,
     MenuBarTray,
     MenuBarDate,
+    NowPlaying,
+    PrivacyDots,
     SpotlightWinS,
     HotCorners,
 }
@@ -64,7 +66,7 @@ const fn on(feature: Feature, key: &'static str, comment: &'static str) -> Featu
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 20] = [
+pub const FEATURES: [FeatureInfo; 22] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -155,6 +157,16 @@ pub const FEATURES: [FeatureInfo; 20] = [
         Feature::MenuBarDate,
         "menu_bar_date",
         "the date beside the clock",
+    ),
+    on(
+        Feature::NowPlaying,
+        "menu_bar_now_playing",
+        "what's playing in the menu bar, with play, pause and skip",
+    ),
+    on(
+        Feature::PrivacyDots,
+        "menu_bar_privacy_dots",
+        "an orange dot in the menu bar while an app uses the microphone, a green one for the camera",
     ),
     on(
         Feature::SpotlightWinS,

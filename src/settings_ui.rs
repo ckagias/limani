@@ -239,6 +239,18 @@ const GROUPS: [(&str, &[Row]); 5] = [
                 caption: None,
                 ends: None,
             },
+            Row {
+                control: Control::Feature(Feature::NowPlaying),
+                label: "Show Now Playing",
+                caption: Some("What's playing, with play, pause and skip."),
+                ends: None,
+            },
+            Row {
+                control: Control::Feature(Feature::PrivacyDots),
+                label: "Show microphone and camera dots",
+                caption: Some("Orange while an app uses the mic, green for the camera."),
+                ends: None,
+            },
         ],
     ),
     (
@@ -491,7 +503,11 @@ impl Window {
             Control::Amount => self.values.magnify,
             Control::BarHides
             | Control::Feature(
-                Feature::MenuBarStatus | Feature::MenuBarTray | Feature::MenuBarDate,
+                Feature::MenuBarStatus
+                | Feature::MenuBarTray
+                | Feature::MenuBarDate
+                | Feature::NowPlaying
+                | Feature::PrivacyDots,
             ) => bar,
             Control::Corner(_) => self.values.features.has(Feature::HotCorners),
             _ => true,

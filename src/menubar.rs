@@ -29,6 +29,10 @@ pub enum Item {
     /// An app's tray icon, by its place among the icons shown.
     Tray(usize),
     Clock,
+    /// What's playing, with a play or pause mark.
+    NowPlaying,
+    /// The orange and green dots for an app using the microphone or camera.
+    Privacy,
 }
 
 pub struct MenuBar {
@@ -58,6 +62,10 @@ pub struct MenuBar {
     show_status: bool,
     show_tray: bool,
     show_date: bool,
+    show_now_playing: bool,
+    show_privacy: bool,
+    now_playing: Option<crate::media::NowPlaying>,
+    privacy: crate::privacy::InUse,
     /// Show only on the desktop, or while the pointer is at the top of the screen.
     auto_hide: bool,
     on_desktop: bool,
@@ -91,6 +99,10 @@ impl MenuBar {
             show_status: true,
             show_tray: true,
             show_date: true,
+            show_now_playing: true,
+            show_privacy: true,
+            now_playing: None,
+            privacy: crate::privacy::InUse::default(),
             auto_hide: false,
             on_desktop: true,
             over_maximized: false,
@@ -220,6 +232,36 @@ impl MenuBar {
             self.app_name = name.to_owned();
             self.draw();
         }
+    }
+
+    /// Whether the Now Playing item and the privacy dots show.
+    pub fn set_extras(&mut self, now_playing: bool, privacy: bool) {
+        if (now_playing, privacy) != (self.show_now_playing, self.show_privacy) {
+            (self.show_now_playing, self.show_privacy) = (now_playing, privacy);
+            self.draw();
+        }
+    }
+
+    pub fn set_now_playing(&mut self, now: Option<crate::media::NowPlaying>) {
+        if now != self.now_playing {
+            self.now_playing = now;
+            self.draw();
+        }
+    }
+
+    pub fn now_playing(&self) -> Option<&crate::media::NowPlaying> {
+        self.now_playing.as_ref()
+    }
+
+    pub fn set_privacy(&mut self, in_use: crate::privacy::InUse) {
+        if in_use != self.privacy {
+            self.privacy = in_use;
+            self.draw();
+        }
+    }
+
+    pub fn privacy(&self) -> &crate::privacy::InUse {
+        &self.privacy
     }
 
     pub fn set_status(&mut self, status: Status) {
@@ -378,6 +420,32 @@ impl MenuBar {
             draw_text(canvas, &text, left + pad, height);
             right = left;
         }
+        // An orange dot while an app uses the microphone, a green one for the camera.
+        let (mic, camera) = (
+            !self.privacy.microphone.is_empty(),
+            !self.privacy.camera.is_empty(),
+        );
+        if self.show_privacy && (mic || camera) {
+            let r = 3.5 * s;
+            let dots: Vec<(u8, u8, u8)> = [(camera, (48, 209, 88)), (mic, (255, 159, 10))]
+                .into_iter()
+                .filter(|(on, _)| *on)
+                .map(|(_, colour)| colour)
+                .collect();
+            let width = dots.len() as f32 * (2.0 * r) + (dots.len() as f32 - 1.0) * 4.0 * s;
+            let left = right - width - 2.0 * pad;
+            self.add_item(canvas, Item::Privacy, left, right);
+            let mut x = left + pad + r;
+            for (red, green, blue) in dots {
+                if let Some(dot) = PathBuilder::from_circle(x, height / 2.0, r) {
+                    let mut paint = white(255);
+                    paint.set_color(Color::from_rgba8(red, green, blue, 255));
+                    canvas.fill_path(&dot, &paint, FillRule::Winding, Transform::identity(), None);
+                }
+                x += 2.0 * r + 4.0 * s;
+            }
+            right = left;
+        }
         if let Some(status) = self.status.filter(|_| self.show_status) {
             let gap = 12.0 * s;
             let icon = 18.0 * s;
@@ -409,6 +477,21 @@ impl MenuBar {
                 draw_volume(canvas, x + icon / 2.0, mid, s, volume);
             }
             right = left;
+        }
+
+        // What's playing: a play or pause mark, then the title, cut short if it's long.
+        if let Some(now) = self.now_playing.clone().filter(|_| self.show_now_playing) {
+            let title = shorten(&now.title, 32);
+            if let Some((text, used)) = self.text(&title, false) {
+                let mark = 9.0 * s;
+                let left = right - used - mark - 6.0 * s - 2.0 * pad;
+                if left > width / 2.0 {
+                    self.add_item(canvas, Item::NowPlaying, left, right);
+                    draw_play_mark(canvas, left + pad, height / 2.0, mark, now.playing);
+                    draw_text(canvas, &text, left + pad + mark + 6.0 * s, height);
+                    right = left;
+                }
+            }
         }
 
         // The apps' tray icons, right to left so the first added sits nearest the status.
@@ -479,6 +562,44 @@ impl MenuBar {
         };
         let (pixmap, used) = text::render(text, &style, (400.0 * self.scale) as u32)?;
         Some((pixmap, used as f32))
+    }
+}
+
+/// `text` cut to `most` characters, with an ellipsis if it was longer.
+fn shorten(text: &str, most: usize) -> String {
+    if text.chars().count() <= most {
+        return text.to_owned();
+    }
+    let cut: String = text.chars().take(most - 1).collect();
+    format!("{}…", cut.trim_end())
+}
+
+/// Two bars while something plays (click to pause), a triangle while it's paused.
+fn draw_play_mark(canvas: &mut Pixmap, x: f32, mid: f32, size: f32, playing: bool) {
+    let paint = white(230);
+    let top = mid - size / 2.0;
+    let mut path = PathBuilder::new();
+    if playing {
+        let bar = size * 0.32;
+        for left in [x + size * 0.08, x + size * 0.6] {
+            if let Some(rect) = Rect::from_xywh(left, top, bar, size) {
+                path.push_rect(rect);
+            }
+        }
+    } else {
+        path.move_to(x + size * 0.1, top);
+        path.line_to(x + size, mid);
+        path.line_to(x + size * 0.1, top + size);
+        path.close();
+    }
+    if let Some(path) = path.finish() {
+        canvas.fill_path(
+            &path,
+            &paint,
+            FillRule::Winding,
+            Transform::identity(),
+            None,
+        );
     }
 }
 

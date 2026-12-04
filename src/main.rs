@@ -8,9 +8,11 @@ mod drop;
 mod hotkeys;
 mod icons;
 mod label;
+mod media;
 mod menu;
 mod menubar;
 mod preview;
+mod privacy;
 mod render;
 mod running;
 mod search;
@@ -122,6 +124,11 @@ const MENU_LOG_OUT: usize = 8;
 const MENU_LIMANI_SETTINGS: usize = 9;
 const MENU_HIDE_APP: usize = 1;
 const MENU_QUIT_APP: usize = 2;
+const MENU_PLAY_PAUSE: usize = 1;
+const MENU_NEXT: usize = 2;
+const MENU_PREVIOUS: usize = 3;
+const MENU_MIC_SETTINGS: usize = 1;
+const MENU_CAMERA_SETTINGS: usize = 2;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 /// The shell's app bar notifications arrive as this message.
 const WM_APPBAR: u32 = WM_APP + 1;
@@ -139,6 +146,8 @@ const WM_SPOTLIGHT: u32 = WM_APP + 10;
 const WM_OPEN_SETTINGS: u32 = WM_APP + 11;
 /// The pointer rested in a hot corner; wParam says which, as its place in `corners::NAMES`.
 const WM_HOT_CORNER: u32 = WM_APP + 12;
+/// What's playing changed; the menu bar reads it again.
+const WM_NOW_PLAYING: u32 = WM_APP + 13;
 /// Starts the screen saver, through the system menu command Windows defines for it.
 const SC_SCREENSAVE: u32 = 0xF140;
 const FOCUS_TIMER: usize = 9;
@@ -1112,6 +1121,8 @@ impl Dock {
             s.has(Feature::MenuBarDate),
         );
         self.menubar.set_off(!s.has(Feature::ShowMenuBar));
+        self.menubar
+            .set_extras(s.has(Feature::NowPlaying), s.has(Feature::PrivacyDots));
         if !s.has(Feature::AttentionBounce) {
             self.attention.clear();
         }
@@ -1703,6 +1714,8 @@ fn main() -> windows::core::Result<()> {
             None,
         );
         SetTimer(Some(menubar_window), STATUS_TIMER, STATUS_MS, None);
+        media::start(menubar_window, WM_NOW_PLAYING);
+        with_dock(|d| d.menubar.set_privacy(privacy::in_use()));
         let icon_size = with_dock(|d| d.menubar.tray_icon_size()).unwrap_or(16);
         tray::start(tray_window, menubar_window, WM_TRAY_CHANGED, icon_size);
         SetTimer(Some(hwnd), STARTUP_HIDE_TIMER, STARTUP_HIDE_MS, None);
@@ -1737,10 +1750,13 @@ type WindowProc = unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESUL
 fn run_message_loop(hwnd: HWND) {
     let pins = apps::PinWatch::new();
     let settings_watch = settings::SettingsWatch::new();
+    // Says when an app starts or stops using the microphone or camera.
+    let privacy_watch = privacy::Watch::new();
     let events: Vec<_> = pins
         .iter()
         .map(|watch| watch.event)
         .chain(settings_watch.iter().map(|watch| watch.event))
+        .chain(privacy_watch.iter().map(|watch| watch.event))
         .collect();
     let mut msg = MSG::default();
     loop {
@@ -1761,6 +1777,9 @@ fn run_message_loop(hwnd: HWND) {
             if let Some(watch) = pins.as_ref().filter(|watch| watch.event == event) {
                 watch.arm();
                 schedule_refresh(hwnd, true);
+            } else if let Some(watch) = privacy_watch.as_ref().filter(|w| w.event == event) {
+                watch.arm();
+                with_dock(|d| d.menubar.set_privacy(privacy::in_use()));
             } else if let Some(watch) = &settings_watch {
                 watch.arm();
                 unsafe { SetTimer(Some(hwnd), SETTINGS_TIMER, SETTINGS_MS, None) };
@@ -3274,6 +3293,10 @@ unsafe extern "system" fn menubar_proc(
             unsafe { SetTimer(Some(hwnd), CLOCK_TIMER, menubar::ms_to_next_minute(), None) };
             LRESULT(0)
         }
+        WM_NOW_PLAYING => {
+            with_dock(|d| d.menubar.set_now_playing(media::now_playing()));
+            LRESULT(0)
+        }
         WM_TIMER if wparam.0 == STATUS_TIMER => {
             with_dock(|d| {
                 let status = d.status.read();
@@ -3308,6 +3331,55 @@ fn menubar_click(hwnd: HWND, item: menubar::Item) {
         menubar::Item::Status => shell::press_win_key(b'A'),
         menubar::Item::Clock => shell::press_win_key(b'N'),
         menubar::Item::Tray(_) => {}
+        menubar::Item::NowPlaying => now_playing_menu(hwnd),
+        menubar::Item::Privacy => privacy_menu(hwnd),
+    }
+}
+
+/// What's playing, and buttons to play, pause or skip it.
+fn now_playing_menu(hwnd: HWND) {
+    let Some(now) = with_dock(|d| d.menubar.now_playing().cloned()).flatten() else {
+        return;
+    };
+    let mut menu = menu::Menu::new();
+    menu.add(0, menu_text(&now.title)).enabled(false);
+    if !now.artist.is_empty() {
+        menu.add(0, menu_text(&now.artist)).enabled(false);
+    }
+    menu.separator();
+    menu.add(MENU_PLAY_PAUSE, if now.playing { "Pause" } else { "Play" });
+    menu.add(MENU_NEXT, "Next");
+    menu.add(MENU_PREVIOUS, "Previous");
+    match menubar_menu(hwnd, menubar::Item::NowPlaying, menu) {
+        MENU_PLAY_PAUSE => media::send(media::Command::PlayPause),
+        MENU_NEXT => media::send(media::Command::Next),
+        MENU_PREVIOUS => media::send(media::Command::Previous),
+        _ => {}
+    }
+}
+
+/// Which apps are using the microphone and camera, and their privacy settings.
+fn privacy_menu(hwnd: HWND) {
+    let Some(in_use) = with_dock(|d| d.menubar.privacy().clone()) else {
+        return;
+    };
+    let mut menu = menu::Menu::new();
+    for (device, apps) in [
+        ("Microphone", &in_use.microphone),
+        ("Camera", &in_use.camera),
+    ] {
+        if !apps.is_empty() {
+            menu.add(0, menu_text(&format!("{device}: {}", apps.join(", "))))
+                .enabled(false);
+        }
+    }
+    menu.separator();
+    menu.add(MENU_MIC_SETTINGS, "Microphone Privacy Settings");
+    menu.add(MENU_CAMERA_SETTINGS, "Camera Privacy Settings");
+    match menubar_menu(hwnd, menubar::Item::Privacy, menu) {
+        MENU_MIC_SETTINGS => shell::open(w!("ms-settings:privacy-microphone")),
+        MENU_CAMERA_SETTINGS => shell::open(w!("ms-settings:privacy-webcam")),
+        _ => {}
     }
 }
 

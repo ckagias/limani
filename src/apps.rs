@@ -488,7 +488,7 @@ pub fn string_property(store: &IPropertyStore) -> Option<String> {
 }
 
 /// The description a program file carries, such as "Character Map" for charmap.exe.
-fn program_description(path: &str) -> Option<String> {
+pub fn program_description(path: &str) -> Option<String> {
     if path.is_empty() {
         return None;
     }
