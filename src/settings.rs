@@ -30,6 +30,7 @@ pub enum Feature {
     AttentionBounce,
     MinimizeAnimation,
     Rearrange,
+    ModifierClicks,
     ShowDownloads,
     ShowRecycleBin,
     RecentApps,
@@ -60,7 +61,7 @@ const fn on(feature: Feature, key: &'static str, comment: &'static str) -> Featu
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 18] = [
+pub const FEATURES: [FeatureInfo; 19] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -100,6 +101,12 @@ pub const FEATURES: [FeatureInfo; 18] = [
         Feature::Rearrange,
         "rearrange_by_dragging",
         "icons can be dragged to reorder them, or off the Dock to remove them",
+    ),
+    on(
+        Feature::ModifierClicks,
+        "modifier_clicks",
+        "Ctrl+click shows an app in File Explorer, Alt+click minimizes the app you were in \
+         (with Ctrl, every other app), and Alt+right-click offers Force Quit",
     ),
     on(
         Feature::ShowDownloads,

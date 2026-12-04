@@ -163,6 +163,12 @@ const GROUPS: [(&str, &[Row]); 4] = [
                 ends: None,
             },
             Row {
+                control: Control::Feature(Feature::ModifierClicks),
+                label: "Ctrl and Alt clicks on icons",
+                caption: Some("Ctrl shows in Explorer; Alt hides the app you were in."),
+                ends: None,
+            },
+            Row {
                 control: Control::Feature(Feature::ShowDownloads),
                 label: "Show the Downloads stack",
                 caption: None,

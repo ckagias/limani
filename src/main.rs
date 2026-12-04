@@ -63,6 +63,7 @@ use windows::core::{HSTRING, PCWSTR, w};
 const MENU_QUIT: usize = 1;
 /// Set in a mouse message's wParam while Shift is held.
 const MK_SHIFT: usize = 0x0004;
+const MK_CONTROL: usize = 0x0008;
 const STARTUP_HIDE_TIMER: usize = 2;
 const CHECK_TIMER: usize = 3;
 /// Shell and settings notifications come in bursts and Explorer applies its own work area a
@@ -2182,6 +2183,90 @@ fn click_icon(lparam: LPARAM, new_window: bool) {
     }
 }
 
+/// A click on an app's icon with Ctrl or Alt held, as with Cmd and Option on macOS: Ctrl
+/// shows the app in File Explorer; Alt switches to it and minimizes the app that was in
+/// front (or the app itself, if it was), and Ctrl+Alt minimizes every other app. Returns
+/// whether it was handled, so a plain click happens otherwise.
+fn modifier_click(lparam: LPARAM, ctrl: bool, alt: bool) -> bool {
+    /// What the click does, worked out while the dock is borrowed.
+    enum Plan {
+        ShowFile(apps::App),
+        /// Bring the app forward (or start it), then minimize these.
+        SwitchTo(apps::App, usize, Option<HWND>, Vec<HWND>),
+        /// Alt+click on the app in front: it hides.
+        Hide(Vec<HWND>),
+    }
+    let (x, y) = cursor_from(lparam);
+    let plan = with_dock(|d| {
+        if !d.settings.has(Feature::ModifierClicks) {
+            return None;
+        }
+        let index = d.shown().then(|| d.layout.hit(&d.frame, x, y)).flatten()?;
+        let app = d.apps.get(index)?.clone();
+        if app.kind != apps::Kind::App {
+            return None;
+        }
+        d.hide_preview();
+        if !alt {
+            return Some(Plan::ShowFile(app));
+        }
+        let showing = |w: &&running::Window| !running::is_minimized(w.hwnd);
+        let windows_of = |owner: &apps::App| -> Vec<HWND> {
+            d.windows
+                .iter()
+                .filter(|w| owner.owns(w))
+                .filter(showing)
+                .map(|w| w.hwnd)
+                .collect()
+        };
+        if !ctrl && d.front == Some(index) {
+            return Some(Plan::Hide(windows_of(&app)));
+        }
+        let hide: Vec<HWND> = if ctrl {
+            d.windows
+                .iter()
+                .filter(|w| !app.owns(w))
+                .filter(showing)
+                .map(|w| w.hwnd)
+                .collect()
+        } else {
+            d.front
+                .and_then(|i| d.apps.get(i))
+                .map(|front| windows_of(front))
+                .unwrap_or_default()
+        };
+        // Windows are listed front to back, so the app's first is the one to bring forward.
+        let bring = d.windows.iter().find(|w| app.owns(w)).map(|w| w.hwnd);
+        Some(Plan::SwitchTo(app, index, bring, hide))
+    })
+    .flatten();
+    let Some(plan) = plan else {
+        return false;
+    };
+    if alt {
+        hotkeys::mask_alt();
+    }
+    match plan {
+        Plan::ShowFile(app) => {
+            if let Some(file) = app.file() {
+                shell::show_in_explorer(&file);
+            }
+        }
+        Plan::Hide(windows) => windows.into_iter().for_each(running::minimize),
+        Plan::SwitchTo(app, index, bring, hide) => {
+            match bring {
+                Some(window) => running::activate(window),
+                None => {
+                    with_dock(|d| d.bounce(index));
+                    app.launch();
+                }
+            }
+            hide.into_iter().for_each(running::minimize);
+        }
+    }
+    true
+}
+
 /// Win+number: the app at `place` among the dock's apps (folders not counted) acts as if
 /// its icon were clicked.
 fn dock_shortcut(place: usize, new_window: bool) {
@@ -2321,6 +2406,12 @@ fn icon_menu(hwnd: HWND, index: usize) {
         docked,
         at,
     } = info;
+    // Alt held as the menu opens turns Quit into Force Quit, as Option does on macOS.
+    let force_quit = hotkeys::alt_held()
+        && with_dock(|d| d.settings.has(Feature::ModifierClicks)).unwrap_or(false);
+    if force_quit {
+        hotkeys::mask_alt();
+    }
     let files = match &app.target {
         apps::Target::Parsing(folder) if app.kind == apps::Kind::Downloads => {
             newest_files(folder, MENU_ITEMS)
@@ -2363,7 +2454,7 @@ fn icon_menu(hwnd: HWND, index: usize) {
             if !windows.is_empty() {
                 menu.separator();
                 menu.add(ICON_HIDE, "Hide");
-                menu.add(ICON_QUIT, "Quit");
+                menu.add(ICON_QUIT, if force_quit { "Force Quit" } else { "Quit" });
             }
         }
         apps::Kind::Downloads => {
@@ -2412,6 +2503,7 @@ fn icon_menu(hwnd: HWND, index: usize) {
             }
         }
         ICON_HIDE => windows.iter().for_each(|&window| running::minimize(window)),
+        ICON_QUIT if force_quit => running::force_quit(&windows),
         ICON_QUIT => windows.iter().for_each(|&window| unsafe {
             let _ = PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0));
         }),
@@ -2608,7 +2700,11 @@ unsafe extern "system" fn window_proc(
                 Some(action) => finish_drop(hwnd, action),
                 None => {
                     let shift = wparam.0 & MK_SHIFT != 0;
-                    click_icon(lparam, shift);
+                    let ctrl = wparam.0 & MK_CONTROL != 0;
+                    let alt = hotkeys::alt_held();
+                    if !((ctrl || alt) && modifier_click(lparam, ctrl, alt)) {
+                        click_icon(lparam, shift);
+                    }
                 }
             }
             LRESULT(0)

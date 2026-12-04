@@ -131,6 +131,17 @@ fn mask_win() {
     mask_win_then(None, false);
 }
 
+/// Whether Alt is held down.
+pub fn alt_held() -> bool {
+    held(VK_MENU)
+}
+
+/// Taps the mask key while Alt is held for a click, so letting go of Alt doesn't open the
+/// menu bar of the app in front, as a lone tap of Alt would.
+pub fn mask_alt() {
+    mask_win();
+}
+
 fn post(message: fn(&Target) -> u32, wparam: usize, lparam: isize) {
     if let Some(target) = TARGET.get() {
         unsafe {
