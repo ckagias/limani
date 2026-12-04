@@ -31,6 +31,7 @@ pub enum Feature {
     Rearrange,
     ShowDownloads,
     ShowRecycleBin,
+    RecentApps,
     FollowPointer,
     NumberHotkeys,
     ShowMenuBar,
@@ -58,7 +59,7 @@ const fn on(feature: Feature, key: &'static str, comment: &'static str) -> Featu
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 16] = [
+pub const FEATURES: [FeatureInfo; 17] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -103,6 +104,11 @@ pub const FEATURES: [FeatureInfo; 16] = [
         Feature::ShowRecycleBin,
         "show_recycle_bin",
         "the Recycle Bin sits at the end of the Dock",
+    ),
+    on(
+        Feature::RecentApps,
+        "show_recent_apps",
+        "up to three apps you used recently and closed stay in the Dock, past the divider",
     ),
     on(
         Feature::FollowPointer,

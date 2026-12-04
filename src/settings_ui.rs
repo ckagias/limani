@@ -169,6 +169,12 @@ const GROUPS: [(&str, &[Row]); 4] = [
                 ends: None,
             },
             Row {
+                control: Control::Feature(Feature::RecentApps),
+                label: "Show recent apps in the Dock",
+                caption: Some("Up to three apps you closed stay past the divider."),
+                ends: None,
+            },
+            Row {
                 control: Control::Feature(Feature::FollowPointer),
                 label: "Move the Dock to the screen with the pointer",
                 caption: Some("With more than one screen, at the bottom edge of another."),

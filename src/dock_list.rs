@@ -1,5 +1,5 @@
 //! The dock's own changes to the taskbar's pins: its order, the apps kept in it that aren't
-//! pinned, and the pins taken out of it. Kept in `%APPDATA%\Limani\dock.txt`, one entry per
+//! pinned, and the pins taken out of it; and the apps used recently. Kept in `%APPDATA%\Limani\dock.txt`, one entry per
 //! line, so the taskbar itself is never changed.
 
 use std::path::PathBuf;
@@ -12,6 +12,23 @@ pub struct DockList {
     pub kept: Vec<Kept>,
     /// Keys of taskbar pins taken out of the dock.
     pub removed: Vec<String>,
+    /// Apps that aren't kept in the dock and were closed recently, newest first. The dock
+    /// shows them past the divider, as macOS shows recent apps.
+    pub recent: Vec<Kept>,
+}
+
+/// How many recent apps the dock remembers, as on macOS.
+pub const RECENT_MAX: usize = 3;
+
+/// Puts `closed` apps at the front of `recent`, newest first, each once, keeping the newest
+/// `RECENT_MAX`.
+pub fn add_recent(recent: &mut Vec<Kept>, closed: Vec<Kept>, key: impl Fn(&Kept) -> String) {
+    for app in closed {
+        let k = key(&app);
+        recent.retain(|r| key(r) != k);
+        recent.insert(0, app);
+    }
+    recent.truncate(RECENT_MAX);
 }
 
 /// What the dock needs to show, launch and recognise an app that isn't pinned.
@@ -49,22 +66,8 @@ impl DockList {
             match kind {
                 "order" if !rest.is_empty() => list.order.push(rest.to_owned()),
                 "remove" if !rest.is_empty() => list.removed.push(rest.to_owned()),
-                "keep" => {
-                    let fields: Vec<&str> = rest.split('\t').collect();
-                    let [name, target, aumid, exe] = fields[..] else {
-                        continue;
-                    };
-                    if target.is_empty() {
-                        continue;
-                    }
-                    let optional = |s: &str| (!s.is_empty()).then(|| s.to_owned());
-                    list.kept.push(Kept {
-                        name: name.to_owned(),
-                        target: target.to_owned(),
-                        aumid: optional(aumid),
-                        exe: optional(exe),
-                    });
-                }
+                "keep" => list.kept.extend(Kept::parse(rest)),
+                "recent" => list.recent.extend(Kept::parse(rest)),
                 _ => {}
             }
         }
@@ -77,19 +80,46 @@ impl DockList {
             text += &format!("order {key}\n");
         }
         for app in &self.kept {
-            let clean = |s: &str| s.replace(['\t', '\n', '\r'], " ");
-            text += &format!(
-                "keep {}\t{}\t{}\t{}\n",
-                clean(&app.name),
-                clean(&app.target),
-                clean(app.aumid.as_deref().unwrap_or("")),
-                clean(app.exe.as_deref().unwrap_or(""))
-            );
+            text += &format!("keep {}\n", app.to_line());
         }
         for key in &self.removed {
             text += &format!("remove {key}\n");
         }
+        for app in &self.recent {
+            text += &format!("recent {}\n", app.to_line());
+        }
         text
+    }
+}
+
+impl Kept {
+    /// Reads the tab-separated fields of a `keep` or `recent` line.
+    fn parse(fields: &str) -> Option<Self> {
+        let fields: Vec<&str> = fields.split('\t').collect();
+        let [name, target, aumid, exe] = fields[..] else {
+            return None;
+        };
+        if target.is_empty() {
+            return None;
+        }
+        let optional = |s: &str| (!s.is_empty()).then(|| s.to_owned());
+        Some(Kept {
+            name: name.to_owned(),
+            target: target.to_owned(),
+            aumid: optional(aumid),
+            exe: optional(exe),
+        })
+    }
+
+    fn to_line(&self) -> String {
+        let clean = |s: &str| s.replace(['\t', '\n', '\r'], " ");
+        format!(
+            "{}\t{}\t{}\t{}",
+            clean(&self.name),
+            clean(&self.target),
+            clean(self.aumid.as_deref().unwrap_or("")),
+            clean(self.exe.as_deref().unwrap_or(""))
+        )
     }
 }
 
@@ -140,6 +170,7 @@ mod tests {
             order: keys(order),
             kept: Vec::new(),
             removed: keys(removed),
+            recent: Vec::new(),
         }
     }
 
@@ -203,8 +234,35 @@ mod tests {
                 },
             ],
             removed: keys(&["some app"]),
+            recent: vec![Kept {
+                name: "Paint".into(),
+                target: r"shell:AppsFolder\Microsoft.Paint_x!App".into(),
+                aumid: Some("microsoft.paint_x!app".into()),
+                exe: None,
+            }],
         };
         assert_eq!(DockList::parse(&l.to_text()), l);
+    }
+
+    fn kept(name: &str) -> Kept {
+        Kept {
+            name: name.into(),
+            target: name.into(),
+            aumid: None,
+            exe: None,
+        }
+    }
+
+    #[test]
+    fn recent_apps_are_newest_first_each_once_and_three_at_most() {
+        let key = |k: &Kept| k.name.clone();
+        let mut recent = Vec::new();
+        add_recent(&mut recent, vec![kept("a"), kept("b")], key);
+        assert_eq!(recent, vec![kept("b"), kept("a")]);
+        add_recent(&mut recent, vec![kept("a")], key);
+        assert_eq!(recent, vec![kept("a"), kept("b")]);
+        add_recent(&mut recent, vec![kept("c"), kept("d")], key);
+        assert_eq!(recent, vec![kept("d"), kept("c"), kept("a")]);
     }
 
     #[test]

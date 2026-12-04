@@ -194,6 +194,9 @@ struct Dock {
     recycle_bin_full: bool,
     /// Keys of running, unpinned apps in the order they first appeared.
     unpinned_order: Vec<String>,
+    /// The running apps that aren't kept in the dock, as of the last look; one that's gone
+    /// since was closed, and joins the recent apps.
+    running_unpinned: Vec<apps::App>,
     /// Taskbar windows, front to back, as of the last look.
     windows: Vec<running::Window>,
     icons: Vec<Rc<render::Icon>>,
@@ -928,7 +931,18 @@ impl Dock {
         let docked = dock_list::docked(self.pins.clone(), kept, &self.list, apps::App::key);
         self.windows = running::taskbar_windows();
         let mut apps = apps::arrange(&docked, &self.windows, &mut self.unpinned_order);
-        let (pinned, running_end) = (docked.len(), apps.len());
+        let pinned = docked.len();
+        self.note_recent(&apps[..pinned], &apps[pinned..]);
+        // Recent apps that aren't open again follow the running ones, newest first.
+        if self.settings.has(Feature::RecentApps) {
+            for kept in &self.list.recent {
+                let app = apps::App::from_kept(kept);
+                if !apps.iter().any(|a| a.key() == app.key()) {
+                    apps.push(app);
+                }
+            }
+        }
+        let running_end = apps.len();
         let settings = &self.settings;
         apps.extend(
             self.folders
@@ -998,6 +1012,31 @@ impl Dock {
         resized
     }
 
+    /// Apps that were running unkept at the last look and have closed since join the front
+    /// of the recent apps; ones kept in the dock since leave them. Limani itself never joins.
+    fn note_recent(&mut self, docked: &[apps::App], running: &[apps::App]) {
+        let own = std::env::current_exe()
+            .ok()
+            .map(|path| path.to_string_lossy().to_lowercase());
+        let closed: Vec<dock_list::Kept> = self
+            .running_unpinned
+            .iter()
+            .filter(|app| !running.iter().any(|r| r.key() == app.key()))
+            .filter(|app| app.exe.is_none() || app.exe != own)
+            .filter_map(apps::App::to_kept)
+            .collect();
+        let before = self.list.recent.clone();
+        let key = |kept: &dock_list::Kept| apps::App::from_kept(kept).key();
+        dock_list::add_recent(&mut self.list.recent, closed, key);
+        self.list
+            .recent
+            .retain(|kept| !docked.iter().any(|d| d.key() == key(kept)));
+        if self.list.recent != before {
+            self.list.save();
+        }
+        self.running_unpinned = running.to_vec();
+    }
+
     fn rebuild_layout(&mut self) {
         self.layout = new_layout(self.apps.len(), self.scale, &self.settings, &self.breaks);
         self.canvas = Pixmap::new(self.layout.width(), self.layout.window_height())
@@ -1053,9 +1092,13 @@ impl Dock {
         if settings.start_at_login != self.settings.start_at_login {
             shell::set_start_at_login(settings.start_at_login);
         }
-        let folders_changed = [Feature::ShowDownloads, Feature::ShowRecycleBin]
-            .iter()
-            .any(|&f| settings.has(f) != self.settings.has(f));
+        let folders_changed = [
+            Feature::ShowDownloads,
+            Feature::ShowRecycleBin,
+            Feature::RecentApps,
+        ]
+        .iter()
+        .any(|&f| settings.has(f) != self.settings.has(f));
         self.settings = settings;
         self.apply_features();
         if folders_changed {
@@ -1550,6 +1593,7 @@ fn main() -> windows::core::Result<()> {
                 docked_end: 0,
                 recycle_bin_full: apps::recycle_bin_full(),
                 unpinned_order: Vec::new(),
+                running_unpinned: Vec::new(),
                 windows: Vec::new(),
                 icons: Vec::new(),
                 icon_cache: HashMap::new(),
@@ -2471,6 +2515,10 @@ fn finish_drop(hwnd: HWND, action: DropAction) {
 fn keep_in_dock(hwnd: HWND, app: &apps::App, keep: bool) {
     let resized = with_dock(|d| {
         let key = app.key();
+        // Kept, or taken out: either way it's no longer one of the recent apps.
+        d.list
+            .recent
+            .retain(|k| apps::App::from_kept(k).key() != key);
         if keep {
             d.list.removed.retain(|k| *k != key);
             let pinned = d.pins.iter().any(|pin| pin.key() == key);
