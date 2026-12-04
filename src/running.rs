@@ -120,6 +120,37 @@ pub fn foreground_window() -> Option<HWND> {
     }
 }
 
+/// The menu bar window of another copy of Limani that's already running, which takes its
+/// requests. Found by listing windows, since FindWindow doesn't see Limani's window classes
+/// from another process.
+pub fn other_limani() -> Option<HWND> {
+    unsafe extern "system" fn visit_dock(hwnd: HWND, found: LPARAM) -> BOOL {
+        let found = unsafe { &mut *(found.0 as *mut Option<HWND>) };
+        if class_name(hwnd) == "LimaniMenuBar" && !is_own(hwnd) {
+            *found = Some(hwnd);
+            return false.into();
+        }
+        true.into()
+    }
+    let mut found: Option<HWND> = None;
+    unsafe {
+        let _ = EnumWindows(Some(visit_dock), LPARAM((&raw mut found) as isize));
+    }
+    found
+}
+
+/// One of the dock's own app windows (Settings) opened, closed, came to the front or was
+/// minimized. The window watch skips the dock's own process, so it says so itself.
+pub fn own_window_changed() {
+    if let Some((hwnd, windows_message, focus_message)) = NOTIFY.get() {
+        for message in [windows_message, focus_message] {
+            unsafe {
+                let _ = PostMessageW(Some(hwnd), message, WPARAM(0), LPARAM(0));
+            }
+        }
+    }
+}
+
 /// The screen (its whole area) that `hwnd`'s window fills, if it's maximized there. A dialog
 /// counts as the window that owns it.
 pub fn maximized_on(hwnd: HWND) -> Option<RECT> {

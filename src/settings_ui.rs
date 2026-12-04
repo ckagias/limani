@@ -19,8 +19,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, GetClientRect, IDC_ARROW, IsIconic, LoadCursorW,
     RegisterClassExW, SW_RESTORE, SW_SHOWNORMAL, SetForegroundWindow, ShowWindow, WINDOW_EX_STYLE,
-    WM_DESTROY, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT,
-    WNDCLASSEXW, WS_CAPTION, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
+    WM_ACTIVATE, WM_DESTROY, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_MOUSEWHEEL, WM_PAINT, WM_SHOWWINDOW, WM_SIZE, WNDCLASSEXW, WS_CAPTION, WS_MINIMIZEBOX,
+    WS_OVERLAPPED, WS_SYSMENU,
 };
 use windows::Win32::UI::WindowsAndMessaging::{SM_CXICON, SM_CXSMICON};
 use windows::core::w;
@@ -899,7 +900,14 @@ unsafe extern "system" fn settings_proc(
         }
         WM_DESTROY => {
             WINDOW.with_borrow_mut(|w| *w = None);
+            crate::running::own_window_changed();
             LRESULT(0)
+        }
+        // The dock shows this window under Limani's icon, and a click there minimizes it
+        // while it's in front, so the dock needs to hear when it comes and goes.
+        WM_ACTIVATE | WM_SIZE | WM_SHOWWINDOW => {
+            crate::running::own_window_changed();
+            unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
         }
         _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
     }

@@ -48,13 +48,13 @@ use windows::Win32::UI::Shell::{ABN_FULLSCREENAPP, ABN_STATECHANGE, IShellItem};
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_DBLCLKS, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GA_ROOTOWNER,
     GetAncestor, GetCursorPos, GetWindowRect, HWND_TOPMOST, IDC_ARROW, IDC_HAND, KillTimer,
-    LoadCursorW, MSG, MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, PostMessageW,
-    PostQuitMessage, QS_ALLINPUT, RegisterClassExW, RegisterShellHookWindow,
+    LoadCursorW, MA_NOACTIVATE, MSG, MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW,
+    PostMessageW, PostQuitMessage, QS_ALLINPUT, RegisterClassExW, RegisterShellHookWindow,
     RegisterWindowMessageW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
     SetCursor, SetTimer, SetWindowPos, ShowWindow, TranslateMessage, WM_APP, WM_CAPTURECHANGED,
     WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MBUTTONUP, WM_MOUSEMOVE, WM_QUIT, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP,
-    WM_SETCURSOR, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WS_CHILD, WS_EX_LAYERED,
+    WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_QUIT, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN,
+    WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WS_CHILD, WS_EX_LAYERED,
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
     WindowFromPoint,
 };
@@ -132,6 +132,9 @@ const WM_TRAY_CHANGED: u32 = WM_APP + 4;
 const WM_DOCK_SHORTCUT: u32 = WM_APP + 9;
 /// Win+S, or a tap of the Windows key: open or close Spotlight.
 const WM_SPOTLIGHT: u32 = WM_APP + 10;
+/// Sent by a second copy of Limani, started from its own Dock icon or the Start menu: the
+/// running one opens its settings, as a Mac app shows its window when opened again.
+const WM_OPEN_SETTINGS: u32 = WM_APP + 11;
 const FOCUS_TIMER: usize = 9;
 /// Focus changes come in small bursts (minimizing hands the front to another window), so the
 /// dock looks once they've settled; short enough to feel immediate.
@@ -1361,6 +1364,14 @@ fn main() -> windows::core::Result<()> {
         default_hook(info);
     }));
 
+    // Limani already runs: a second dock would fight it for the screen, so hand over.
+    if let Some(running) = running::other_limani() {
+        unsafe {
+            let _ = PostMessageW(Some(running), WM_OPEN_SETTINGS, WPARAM(0), LPARAM(0));
+        }
+        return Ok(());
+    }
+
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         // OLE rather than plain COM, so files can be dragged onto the dock.
@@ -2498,6 +2509,11 @@ unsafe extern "system" fn window_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     match message {
+        // A click never takes the front from the app the user is in. WS_EX_NOACTIVATE alone
+        // isn't enough while Limani's own Settings window is in front: being on the dock's
+        // thread, it would hand the front to the dock, and a click on Limani's icon would
+        // bring Settings back instead of minimizing it.
+        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_LBUTTONDOWN => {
             let (x, y) = cursor_from(lparam);
             if with_dock(|d| d.press_icon(x, y)).unwrap_or(false) {
@@ -2985,6 +3001,10 @@ unsafe extern "system" fn menubar_proc(
         }
         WM_SPOTLIGHT if wparam.0 != 0 => {
             unsafe { SetTimer(Some(hwnd), SPOTLIGHT_TIMER, SPOTLIGHT_MS, None) };
+            LRESULT(0)
+        }
+        WM_OPEN_SETTINGS => {
+            open_settings();
             LRESULT(0)
         }
         WM_SPOTLIGHT => {
