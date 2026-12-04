@@ -1,5 +1,5 @@
 //! Control Center, as on macOS: a panel under the menu bar with Wi-Fi and Bluetooth switches,
-//! Do Not Disturb, the display's brightness, the sound volume and what's playing. `show` runs
+//! Do Not Disturb, each display's brightness, the sound volume and what's playing. `show` runs
 //! until the panel is put away (a click elsewhere, Esc, or another app coming to the front).
 //!
 //! The radios and the monitors' brightness are slow to read and set, so that happens on other
@@ -57,12 +57,23 @@ struct Radios {
     bluetooth: Option<bool>,
 }
 
+/// A monitor whose brightness can be set, as its slider shows it.
+#[derive(Clone, Debug, PartialEq)]
+struct Display {
+    /// Its place among all the physical monitors, as `with_monitors` lists them.
+    index: usize,
+    /// "Display" when it's the only one; otherwise where it sits, as "Left Display".
+    name: String,
+    /// From 0 to 1.
+    level: f32,
+}
+
 /// What the other threads found out, waiting for the panel to take it.
 #[derive(Default)]
 struct Readings {
     radios: Option<Radios>,
-    /// The brightness from 0 to 1, or None when no monitor lets it be set.
-    brightness: Option<Option<f32>>,
+    /// The monitors whose brightness can be set; empty when none can.
+    brightness: Option<Vec<Display>>,
 }
 
 static READINGS: Mutex<Readings> = Mutex::new(Readings {
@@ -86,7 +97,8 @@ enum Target {
     BluetoothRow,
     DoNotDisturb,
     QuickSettings,
-    Brightness,
+    /// The brightness slider of the display at this place in `State::displays`.
+    Brightness(usize),
     Volume,
     Previous,
     PlayPause,
@@ -113,8 +125,9 @@ struct State {
     info: Info,
     /// None until read.
     radios: Option<Radios>,
-    /// None until read; Some(None) when it can't be set.
-    brightness: Option<Option<f32>>,
+    /// The monitors whose brightness can be set, left to right; empty until read, and when
+    /// none can.
+    displays: Vec<Display>,
     volume: Option<Volume>,
     now: Option<NowPlaying>,
     anchor: POINT,
@@ -176,7 +189,7 @@ pub fn show(anchor: POINT, info: Info) {
         dragging: None,
         info,
         radios: None,
-        brightness: None,
+        displays: Vec::new(),
         volume: status::volume(),
         now: media::now_playing(),
         anchor,
@@ -264,10 +277,6 @@ impl State {
         v * self.scale
     }
 
-    fn shows_brightness(&self) -> bool {
-        matches!(self.brightness, Some(Some(_)))
-    }
-
     /// Works out where every tile goes and where the window sits. Called again when the
     /// panel gains or loses a tile.
     fn lay_out(&mut self) {
@@ -306,13 +315,10 @@ impl State {
 
         // Then the sliders and what's playing, each a full-width tile.
         let mut top = y + top_h + pad;
-        let sliders: Vec<Target> = [
-            self.shows_brightness().then_some(Target::Brightness),
-            self.volume.map(|_| Target::Volume),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
+        let sliders: Vec<Target> = (0..self.displays.len())
+            .map(Target::Brightness)
+            .chain(self.volume.map(|_| Target::Volume))
+            .collect();
         let full = width - 2.0 * pad;
         for slider in sliders {
             let tile_h = self.px(SLIDER_TILE_H);
@@ -406,9 +412,12 @@ impl State {
             return;
         };
         match slider {
-            Target::Brightness => {
-                self.brightness = Some(Some(value));
-                set_brightness(value);
+            Target::Brightness(i) => {
+                let Some(display) = self.displays.get_mut(i) else {
+                    return;
+                };
+                display.level = value;
+                set_brightness(display.index, value);
             }
             Target::Volume => {
                 self.volume = Some(Volume {
@@ -464,7 +473,7 @@ impl State {
             }
             Target::Next => media::send(media::Command::Next),
             Target::Previous => media::send(media::Command::Previous),
-            Target::Brightness | Target::Volume => {}
+            Target::Brightness(_) | Target::Volume => {}
         }
         self.draw();
     }
@@ -482,10 +491,10 @@ impl State {
         if let Some(radios) = readings.radios.take() {
             self.radios = Some(radios);
         }
-        if let Some(brightness) = readings.brightness.take()
-            && self.dragging != Some(Target::Brightness)
+        if let Some(displays) = readings.brightness.take()
+            && !matches!(self.dragging, Some(Target::Brightness(_)))
         {
-            self.brightness = Some(brightness);
+            self.displays = displays;
         }
         drop(readings);
         self.lay_out();
@@ -686,15 +695,18 @@ impl State {
         }
 
         // The sliders.
-        for (slider, title) in [(Target::Brightness, "Display"), (Target::Volume, "Sound")] {
+        let sliders = self
+            .displays
+            .iter()
+            .enumerate()
+            .map(|(i, d)| (Target::Brightness(i), d.name.as_str(), d.level))
+            .chain(self.volume.map(|v| {
+                let level = if v.muted { 0.0 } else { v.level };
+                (Target::Volume, "Sound", level)
+            }));
+        for (slider, title, value) in sliders {
             let Some(area) = self.area(slider) else {
                 continue;
-            };
-            let value = match slider {
-                Target::Brightness => self.brightness.flatten().unwrap_or(0.0),
-                _ => self
-                    .volume
-                    .map_or(0.0, |v| if v.muted { 0.0 } else { v.level }),
             };
             let tile_top = area.top as f32 - 30.0 * s;
             fill(
@@ -861,7 +873,7 @@ impl State {
         let ink = Color::from_rgba8(90, 90, 96, 255);
         let (cx, cy) = (left + r, top + r);
         match slider {
-            Target::Brightness => draw_sun(canvas, cx, cy, s, ink),
+            Target::Brightness(_) => draw_sun(canvas, cx, cy, s, ink),
             _ => draw_speaker(canvas, cx, cy, s, ink),
         }
     }
@@ -1156,8 +1168,15 @@ fn set_radio(hwnd: HWND, kind: RadioKind, on: bool) {
     });
 }
 
+/// A physical monitor, with the screen it shows and whether that's the main one.
+struct Monitor {
+    physical: PHYSICAL_MONITOR,
+    screen: RECT,
+    main: bool,
+}
+
 /// Every physical monitor attached, for `f` to use; they're let go afterwards.
-fn with_monitors<R>(f: impl FnOnce(&[PHYSICAL_MONITOR]) -> R) -> R {
+fn with_monitors<R>(f: impl FnOnce(&[Monitor]) -> R) -> R {
     unsafe extern "system" fn collect(
         monitor: HMONITOR,
         _: HDC,
@@ -1177,8 +1196,13 @@ fn with_monitors<R>(f: impl FnOnce(&[PHYSICAL_MONITOR]) -> R) -> R {
             LPARAM(&mut handles as *mut _ as isize),
         );
     }
-    let mut physical = Vec::new();
+    let mut monitors = Vec::new();
     for handle in handles {
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let _ = unsafe { GetMonitorInfoW(handle, &mut info) };
         let mut count = 0;
         if unsafe { GetNumberOfPhysicalMonitorsFromHMONITOR(handle, &mut count) }.is_err()
             || count == 0
@@ -1187,35 +1211,105 @@ fn with_monitors<R>(f: impl FnOnce(&[PHYSICAL_MONITOR]) -> R) -> R {
         }
         let mut found = vec![PHYSICAL_MONITOR::default(); count as usize];
         if unsafe { GetPhysicalMonitorsFromHMONITOR(handle, &mut found) }.is_ok() {
-            physical.extend(found);
+            monitors.extend(found.into_iter().map(|physical| Monitor {
+                physical,
+                screen: info.rcMonitor,
+                // MONITORINFOF_PRIMARY
+                main: info.dwFlags & 1 != 0,
+            }));
         }
     }
-    let result = f(&physical);
+    let result = f(&monitors);
+    let physical: Vec<PHYSICAL_MONITOR> = monitors.iter().map(|m| m.physical).collect();
     if !physical.is_empty() {
         let _ = unsafe { DestroyPhysicalMonitors(&physical) };
     }
     result
 }
 
-/// The brightness of the first monitor that tells it, from 0 to 1. Monitors answer over
-/// their cable (DDC/CI), which takes a moment, and some don't answer at all.
-fn brightness() -> Option<f32> {
-    with_monitors(|monitors| {
-        monitors.iter().find_map(|monitor| {
-            let (mut low, mut now, mut high) = (0, 0, 0);
-            let answered = unsafe {
-                GetMonitorBrightness(monitor.hPhysicalMonitor, &mut low, &mut now, &mut high)
-            } != 0;
-            (answered && high > low).then(|| (now.saturating_sub(low)) as f32 / (high - low) as f32)
+/// A monitor's brightness range and where it is now, if it answers.
+fn brightness_of(monitor: &Monitor) -> Option<(u32, u32, u32)> {
+    let (mut low, mut now, mut high) = (0, 0, 0);
+    let answered = unsafe {
+        GetMonitorBrightness(
+            monitor.physical.hPhysicalMonitor,
+            &mut low,
+            &mut now,
+            &mut high,
+        )
+    } != 0;
+    (answered && high > low).then_some((low, now, high))
+}
+
+/// Names for displays on `screens` (each one's screen, and whether it's the main one): just
+/// "Display" for one; otherwise the main one is "Main Display" and the rest are named for
+/// where they sit beside it, numbered if two would share a name.
+fn display_names(screens: &[(RECT, bool)]) -> Vec<String> {
+    if screens.len() == 1 {
+        return vec!["Display".to_owned()];
+    }
+    let centre = |r: &RECT| ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+    let main = screens
+        .iter()
+        .find(|(_, main)| *main)
+        .map_or((0, 0), |(r, _)| centre(r));
+    let names: Vec<&str> = screens
+        .iter()
+        .map(|(r, is_main)| {
+            let (x, y) = centre(r);
+            let (dx, dy) = (x - main.0, y - main.1);
+            match () {
+                _ if *is_main => "Main Display",
+                _ if dx.abs() >= dy.abs() && dx < 0 => "Left Display",
+                _ if dx.abs() >= dy.abs() => "Right Display",
+                _ if dy < 0 => "Upper Display",
+                _ => "Lower Display",
+            }
         })
-    })
+        .collect();
+    names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| {
+            if names.iter().filter(|n| *n == name).count() == 1 {
+                name.to_string()
+            } else {
+                let nth = names[..=i].iter().filter(|n| *n == name).count();
+                format!("{name} {nth}")
+            }
+        })
+        .collect()
+}
+
+/// Every monitor whose brightness can be set, left to right. Monitors answer over their
+/// cable (DDC/CI), which takes a moment, and some don't answer at all.
+fn displays() -> Vec<Display> {
+    let found: Vec<(usize, RECT, bool, f32)> = with_monitors(|monitors| {
+        monitors
+            .iter()
+            .enumerate()
+            .filter_map(|(index, monitor)| {
+                let (low, now, high) = brightness_of(monitor)?;
+                let level = now.saturating_sub(low) as f32 / (high - low) as f32;
+                Some((index, monitor.screen, monitor.main, level.clamp(0.0, 1.0)))
+            })
+            .collect()
+    });
+    let screens: Vec<(RECT, bool)> = found.iter().map(|f| (f.1, f.2)).collect();
+    let mut displays: Vec<(i32, Display)> = found
+        .iter()
+        .zip(display_names(&screens))
+        .map(|(&(index, screen, _, level), name)| (screen.left, Display { index, name, level }))
+        .collect();
+    displays.sort_by_key(|(left, display)| (*left, display.index));
+    displays.into_iter().map(|(_, display)| display).collect()
 }
 
 /// Reads the brightness on another thread and tells the panel at `hwnd`.
 fn read_brightness(hwnd: HWND) {
     let hwnd = hwnd.0 as usize;
     std::thread::spawn(move || {
-        let found = brightness();
+        let found = displays();
         if let Ok(mut readings) = READINGS.lock() {
             readings.brightness = Some(found);
         }
@@ -1223,45 +1317,44 @@ fn read_brightness(hwnd: HWND) {
     });
 }
 
-/// The brightness waiting to be set, and whether a thread is setting it.
-static WANTED_BRIGHTNESS: Mutex<Option<f32>> = Mutex::new(None);
+/// The brightness waiting to be set for each monitor (by its index), and whether a thread
+/// is setting it.
+static WANTED_BRIGHTNESS: Mutex<Vec<(usize, f32)>> = Mutex::new(Vec::new());
 static SETTING_BRIGHTNESS: AtomicBool = AtomicBool::new(false);
 
-/// Sets every monitor that allows it to `value`, from 0 to 1. Setting takes a while, so a
-/// slider dragged quickly only sends the latest value once the last one is done.
-fn set_brightness(value: f32) {
+/// Sets the monitor at `index` to `value`, from 0 to 1. Setting takes a while, so a slider
+/// dragged quickly only sends the latest value once the last one is done.
+fn set_brightness(index: usize, value: f32) {
     if let Ok(mut wanted) = WANTED_BRIGHTNESS.lock() {
-        *wanted = Some(value);
+        wanted.retain(|(i, _)| *i != index);
+        wanted.push((index, value));
     }
     if SETTING_BRIGHTNESS.swap(true, Ordering::AcqRel) {
         return;
     }
     std::thread::spawn(|| {
         loop {
-            let next = WANTED_BRIGHTNESS.lock().ok().and_then(|mut w| w.take());
-            let Some(value) = next else {
+            let next = WANTED_BRIGHTNESS
+                .lock()
+                .map(|mut w| std::mem::take(&mut *w))
+                .unwrap_or_default();
+            if next.is_empty() {
                 SETTING_BRIGHTNESS.store(false, Ordering::Release);
                 // A value may have come in just before the flag went down.
-                let more = WANTED_BRIGHTNESS.lock().is_ok_and(|w| w.is_some());
+                let more = WANTED_BRIGHTNESS.lock().is_ok_and(|w| !w.is_empty());
                 if more && !SETTING_BRIGHTNESS.swap(true, Ordering::AcqRel) {
                     continue;
                 }
                 return;
-            };
+            }
             with_monitors(|monitors| {
-                for monitor in monitors {
-                    let (mut low, mut now, mut high) = (0, 0, 0);
-                    let answered = unsafe {
-                        GetMonitorBrightness(
-                            monitor.hPhysicalMonitor,
-                            &mut low,
-                            &mut now,
-                            &mut high,
-                        )
-                    } != 0;
-                    if answered && high > low {
+                for (index, value) in next {
+                    let Some(monitor) = monitors.get(index) else {
+                        continue;
+                    };
+                    if let Some((low, _, high)) = brightness_of(monitor) {
                         let level = low + ((high - low) as f32 * value).round() as u32;
-                        unsafe { SetMonitorBrightness(monitor.hPhysicalMonitor, level) };
+                        unsafe { SetMonitorBrightness(monitor.physical.hPhysicalMonitor, level) };
                     }
                 }
             });
@@ -1311,7 +1404,8 @@ unsafe extern "system" fn control_proc(
                     return;
                 }
                 if message == WM_LBUTTONDOWN
-                    && let Some(slider @ (Target::Brightness | Target::Volume)) = s.target_at(x, y)
+                    && let Some(slider @ (Target::Brightness(_) | Target::Volume)) =
+                        s.target_at(x, y)
                 {
                     s.dragging = Some(slider);
                     s.slide(slider, x);
@@ -1377,7 +1471,21 @@ fn register_class() {
 mod tests {
     use super::*;
 
-    fn panel(brightness: Option<f32>, now: Option<NowPlaying>) -> State {
+    fn panel(levels: &[f32], now: Option<NowPlaying>) -> State {
+        let screens: Vec<(RECT, bool)> = (0..levels.len())
+            .map(|i| {
+                let left = i as i32 * 1920;
+                (
+                    RECT {
+                        left,
+                        top: 0,
+                        right: left + 1920,
+                        bottom: 1080,
+                    },
+                    i == 0,
+                )
+            })
+            .collect();
         let mut state = State {
             hwnd: HWND::default(),
             scale: 1.0,
@@ -1395,7 +1503,12 @@ mod tests {
                 wifi: None,
                 bluetooth: Some(true),
             }),
-            brightness: Some(brightness),
+            displays: levels
+                .iter()
+                .zip(display_names(&screens))
+                .enumerate()
+                .map(|(index, (&level, name))| Display { index, name, level })
+                .collect(),
             volume: Some(Volume {
                 level: 0.4,
                 muted: false,
@@ -1411,12 +1524,12 @@ mod tests {
 
     #[test]
     fn tiles_come_and_go_with_what_the_computer_has() {
-        let bare = panel(None, None);
-        assert!(bare.area(Target::Brightness).is_none());
+        let bare = panel(&[], None);
+        assert!(bare.area(Target::Brightness(0)).is_none());
         assert!(bare.area(Target::PlayPause).is_none());
         assert!(bare.area(Target::Volume).is_some());
         let full = panel(
-            Some(0.5),
+            &[0.5],
             Some(NowPlaying {
                 title: "Song".into(),
                 artist: "Band".into(),
@@ -1424,14 +1537,17 @@ mod tests {
                 playing: true,
             }),
         );
-        assert!(full.area(Target::Brightness).is_some());
+        assert!(full.area(Target::Brightness(0)).is_some());
+        assert!(full.area(Target::Brightness(1)).is_none());
+        let two = panel(&[0.5, 0.2], None);
+        assert!(two.area(Target::Brightness(1)).is_some());
         assert!(full.area(Target::PlayPause).is_some());
         assert!(full.size.1 > bare.size.1, "more tiles make a taller panel");
     }
 
     #[test]
     fn a_switch_is_found_before_its_row_and_sliders_run_end_to_end() {
-        let state = panel(Some(0.5), None);
+        let state = panel(&[0.5], None);
         let switch = state.area(Target::WifiSwitch).unwrap();
         let (cx, cy) = centre(&switch);
         assert_eq!(
@@ -1459,7 +1575,7 @@ mod tests {
     #[ignore = "writes control-center.png"]
     fn preview() {
         let mut state = panel(
-            Some(0.7),
+            &[0.7, 0.3],
             Some(NowPlaying {
                 title: "A rather long song title that goes on".into(),
                 artist: "Some Band".into(),
@@ -1481,6 +1597,38 @@ mod tests {
     fn read_this_pc() {
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
         println!("radios: {:?}", radios());
-        println!("brightness: {:?}", brightness());
+        println!("displays: {:?}", displays());
+    }
+
+    fn screen(left: i32, top: i32) -> RECT {
+        RECT {
+            left,
+            top,
+            right: left + 1920,
+            bottom: top + 1080,
+        }
+    }
+
+    #[test]
+    fn displays_are_named_for_where_they_sit() {
+        assert_eq!(display_names(&[(screen(0, 0), true)]), ["Display"]);
+        assert_eq!(
+            display_names(&[(screen(0, 0), true), (screen(-1920, 0), false)]),
+            ["Main Display", "Left Display"]
+        );
+        assert_eq!(
+            display_names(&[
+                (screen(0, 0), true),
+                (screen(1920, 0), false),
+                (screen(3840, 0), false),
+                (screen(0, -1080), false),
+            ]),
+            [
+                "Main Display",
+                "Right Display 1",
+                "Right Display 2",
+                "Upper Display"
+            ]
+        );
     }
 }
