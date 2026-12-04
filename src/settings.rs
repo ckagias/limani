@@ -19,6 +19,10 @@ const MAX_MAGNIFY: f32 = 3.0;
 /// The settings window's sliders: icon size, and magnification while it's on.
 pub const SIZE_RANGE: (f32, f32) = (24.0, 96.0);
 pub const MAGNIFY_RANGE: (f32, f32) = (1.15, 2.5);
+/// How long the pointer waits at the screen's edge before a hidden Dock comes, in seconds.
+pub const DELAY_RANGE: (f32, f32) = (0.0, 1.0);
+/// How long a hidden Dock takes to slide in, in seconds.
+pub const SLIDE_RANGE: (f32, f32) = (0.1, 0.8);
 
 /// A part of Limani that can be turned on and off. Every feature gets one, so none is
 /// forced on anyone; adding a feature means adding it here and to `FEATURES`.
@@ -246,6 +250,10 @@ impl Features {
 pub struct Settings {
     /// Resting icon size in pixels at 100% display scaling.
     pub icon_size: f32,
+    /// Seconds the pointer waits at the edge before a hidden Dock comes.
+    pub reveal_delay: f32,
+    /// Seconds a hidden Dock takes to slide in.
+    pub reveal_seconds: f32,
     /// Size of the icon under the pointer relative to its resting size; 1 turns it off.
     pub magnification: f32,
     /// Magnification is on; off keeps the size above for when it's turned back on.
@@ -272,6 +280,8 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             icon_size: 40.0,
+            reveal_delay: 0.0,
+            reveal_seconds: 0.2,
             magnification: 1.75,
             magnify: true,
             hide_menu_bar: true,
@@ -348,6 +358,12 @@ impl Settings {
             match key.trim() {
                 "icon_size" => settings.icon_size = value.clamp(MIN_ICON, MAX_ICON),
                 "magnification" => settings.magnification = value.clamp(MIN_MAGNIFY, MAX_MAGNIFY),
+                "dock_reveal_delay" => {
+                    settings.reveal_delay = value.clamp(DELAY_RANGE.0, DELAY_RANGE.1)
+                }
+                "dock_reveal_seconds" => {
+                    settings.reveal_seconds = value.clamp(SLIDE_RANGE.0, SLIDE_RANGE.1)
+                }
                 "hide_menu_bar" => settings.hide_menu_bar = value != 0.0,
                 "hide_over_maximized" => settings.hide_over_maximized = value != 0.0,
                 "magnify" => settings.magnify = value != 0.0,
@@ -375,6 +391,11 @@ impl Settings {
              magnification = {}\n\
              magnify = {}\n\
              \n\
+             # When the Dock hides: seconds the pointer waits at the screen's edge before it\n\
+             # comes (0-1), and seconds it takes to slide in (0.1-0.8).\n\
+             dock_reveal_delay = {}\n\
+             dock_reveal_seconds = {}\n\
+             \n\
              # 1: the menu bar shows on the desktop, and over apps only when the pointer\n\
              # reaches the top of the screen. 0: it always shows, and windows fit below it.\n\
              hide_menu_bar = {}\n\
@@ -392,6 +413,8 @@ impl Settings {
             self.icon_size,
             self.magnification,
             u8::from(self.magnify),
+            self.reveal_delay,
+            self.reveal_seconds,
             u8::from(self.hide_menu_bar),
             u8::from(self.hide_over_maximized),
             u8::from(self.start_at_login),
@@ -478,6 +501,8 @@ mod tests {
     fn saved_settings_read_back_the_same() {
         let settings = Settings {
             icon_size: 52.0,
+            reveal_delay: 0.4,
+            reveal_seconds: 0.5,
             magnification: 1.35,
             magnify: false,
             hide_menu_bar: false,

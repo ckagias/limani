@@ -171,6 +171,8 @@ const ATTENTION_TIMER: usize = 28;
 /// after this long, until the pointer has gone.
 const NEAR_TIMER: usize = 29;
 const NEAR_MS: u32 = 250;
+/// The pointer has waited at the edge as long as the settings ask: the hidden Dock comes.
+const REVEAL_TIMER: usize = 30;
 const ATTENTION_MS: u32 = 2600;
 /// Bounces in each round of an attention bounce.
 const ATTENTION_BOUNCES: f32 = 2.0;
@@ -246,6 +248,8 @@ struct Dock {
     magnify: Animated,
     /// How far the dock has slid into view: 1 is fully shown, 0 is out of sight.
     reveal: Animated,
+    /// The pointer is waiting at the edge for the reveal delay to run out.
+    reveal_pending: bool,
     animating: bool,
     /// A window shrinking into or growing out of its icon.
     zoom: zoom::Zoom,
@@ -1163,6 +1167,7 @@ impl Dock {
         .iter()
         .any(|&f| settings.has(f) != self.settings.has(f));
         self.settings = settings;
+        self.apply_reveal_speed();
         self.apply_features();
         self.update_faded();
         if folders_changed {
@@ -1228,7 +1233,12 @@ impl Dock {
         self.cursor = x as f32;
         self.hover_icon(self.layout.hit(&self.frame, x, y));
         self.magnify.target = 1.0;
-        self.reveal.target = 1.0;
+        // A hidden Dock's last row of pixels is at the edge too: it waits like the edge.
+        if self.settings.reveal_delay > 0.0 && self.hides() && self.reveal.target == 0.0 {
+            self.edge_reached();
+        } else {
+            self.reveal.target = 1.0;
+        }
         self.dirty = true;
         self.start_animating();
     }
@@ -1236,8 +1246,43 @@ impl Dock {
     /// The pointer reached the bottom edge of the screen away from the dock: show it without
     /// magnifying anything.
     fn edge_reached(&mut self) {
+        if self.reveal.target == 1.0 {
+            return;
+        }
+        // With a delay set, the pointer has to stay at the edge that long first.
+        let delay = self.settings.reveal_delay;
+        if delay > 0.0 && self.hides() {
+            if !self.reveal_pending {
+                self.reveal_pending = true;
+                self.start_timer(REVEAL_TIMER, (delay * 1000.0) as u32);
+            }
+            return;
+        }
         self.reveal.target = 1.0;
         self.start_animating();
+    }
+
+    /// The delay ran out: the Dock comes if the pointer is still at the bottom edge.
+    fn reveal_due(&mut self) {
+        self.stop_timer(REVEAL_TIMER);
+        self.reveal_pending = false;
+        let mut cursor = POINT::default();
+        unsafe {
+            let _ = GetCursorPos(&mut cursor);
+        }
+        let screen = self.screen().monitor;
+        let at_edge =
+            cursor.y >= screen.bottom - 2 && cursor.x >= screen.left && cursor.x < screen.right;
+        if at_edge {
+            self.reveal.target = 1.0;
+            self.start_animating();
+        }
+    }
+
+    /// Takes the slide's length from the settings.
+    fn apply_reveal_speed(&mut self) {
+        self.reveal.up_seconds = self.settings.reveal_seconds;
+        self.reveal.down_seconds = self.settings.reveal_seconds * 1.25;
     }
 
     /// The pointer left the dock. Windows also says this while the pointer is still over it
@@ -1345,6 +1390,10 @@ impl Dock {
 
     /// The pointer left the bottom edge strip: stay up if it went onto the dock.
     fn pointer_left_edge(&mut self) {
+        if self.reveal_pending {
+            self.reveal_pending = false;
+            self.stop_timer(REVEAL_TIMER);
+        }
         if !self.tracking {
             self.hide_unless_pointer_near();
         }
@@ -1681,6 +1730,7 @@ fn main() -> windows::core::Result<()> {
                 tracking: false,
                 magnify: Animated::new(0.0, 0.15, 0.2),
                 reveal: Animated::new(1.0, 0.2, 0.25),
+                reveal_pending: false,
                 animating: false,
                 launches: HashMap::new(),
                 attention: HashMap::new(),
@@ -1707,6 +1757,7 @@ fn main() -> windows::core::Result<()> {
 
         with_dock(|d| {
             d.apply_features();
+            d.apply_reveal_speed();
             d.refresh(true);
             d.update_active();
         });
@@ -2173,6 +2224,8 @@ fn settings_values() -> settings_ui::Values {
     let s = with_dock(|d| d.settings).unwrap_or_default();
     settings_ui::Values {
         icon_size: s.icon_size,
+        reveal_delay: s.reveal_delay,
+        reveal_seconds: s.reveal_seconds,
         magnify: s.magnify,
         magnification: s.magnification,
         dock_hides: shell::taskbar_autohides(),
@@ -2192,6 +2245,8 @@ fn apply_settings_values(values: &settings_ui::Values, done: bool) {
         return;
     };
     settings.icon_size = values.icon_size;
+    settings.reveal_delay = values.reveal_delay;
+    settings.reveal_seconds = values.reveal_seconds;
     settings.magnify = values.magnify;
     settings.magnification = values.magnification;
     settings.hide_menu_bar = values.hide_menu_bar;
@@ -3053,6 +3108,10 @@ unsafe extern "system" fn window_proc(
                 let window = HWND(lparam.0 as *mut _);
                 with_dock(|d| d.want_attention(window));
             }
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == REVEAL_TIMER => {
+            with_dock(|d| d.reveal_due());
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == NEAR_TIMER => {

@@ -28,13 +28,15 @@ use windows::core::w;
 
 use crate::corners::Action;
 use crate::render::rounded_rect;
-use crate::settings::{Feature, Features, MAGNIFY_RANGE, SIZE_RANGE};
+use crate::settings::{DELAY_RANGE, Feature, Features, MAGNIFY_RANGE, SIZE_RANGE, SLIDE_RANGE};
 use crate::text;
 
 /// What the window shows and changes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Values {
     pub icon_size: f32,
+    pub reveal_delay: f32,
+    pub reveal_seconds: f32,
     pub magnify: bool,
     pub magnification: f32,
     pub dock_hides: bool,
@@ -71,11 +73,18 @@ enum Control {
     Corner(usize),
     /// How the Downloads stack opens, chosen from a menu.
     DownloadsView,
+    /// How long the pointer waits at the edge before a hidden Dock comes.
+    RevealDelay,
+    /// How long a hidden Dock takes to slide in.
+    RevealSpeed,
 }
 
 impl Control {
     fn is_slider(self) -> bool {
-        matches!(self, Control::Size | Control::Amount)
+        matches!(
+            self,
+            Control::Size | Control::Amount | Control::RevealDelay | Control::RevealSpeed
+        )
     }
 }
 
@@ -120,6 +129,18 @@ const GROUPS: [(&str, &[Row]); 5] = [
                 label: "Hide the Dock and menu bar over maximized apps",
                 caption: Some("The app fills the screen; they come back at the screen's edge."),
                 ends: None,
+            },
+            Row {
+                control: Control::RevealDelay,
+                label: "Delay",
+                caption: None,
+                ends: Some(("None", "1 second")),
+            },
+            Row {
+                control: Control::RevealSpeed,
+                label: "Slide",
+                caption: None,
+                ends: Some(("Fast", "Slow")),
             },
             Row {
                 control: Control::Feature(Feature::ShowIndicators),
@@ -553,6 +574,9 @@ impl Window {
             Control::Feature(Feature::ClockWeekday) => {
                 bar && self.values.features.has(Feature::MenuBarDate)
             }
+            Control::RevealDelay | Control::RevealSpeed => {
+                self.values.dock_hides || self.values.hide_over_maximized
+            }
             Control::DownloadsView => self.values.features.has(Feature::ShowDownloads),
             Control::Corner(_) => self.values.features.has(Feature::HotCorners),
             _ => true,
@@ -563,6 +587,8 @@ impl Window {
     fn fraction(&self, control: Control) -> f32 {
         let (value, (low, high)) = match control {
             Control::Size => (self.values.icon_size, SIZE_RANGE),
+            Control::RevealDelay => (self.values.reveal_delay, DELAY_RANGE),
+            Control::RevealSpeed => (self.values.reveal_seconds, SLIDE_RANGE),
             _ => (self.values.magnification, MAGNIFY_RANGE),
         };
         ((value - low) / (high - low)).clamp(0.0, 1.0)
@@ -574,6 +600,16 @@ impl Window {
             Control::Size => {
                 let (low, high) = SIZE_RANGE;
                 self.values.icon_size = (low + (high - low) * fraction).round();
+            }
+            // To the nearest twentieth of a second.
+            Control::RevealDelay => {
+                let (low, high) = DELAY_RANGE;
+                self.values.reveal_delay = ((low + (high - low) * fraction) * 20.0).round() / 20.0;
+            }
+            Control::RevealSpeed => {
+                let (low, high) = SLIDE_RANGE;
+                self.values.reveal_seconds =
+                    ((low + (high - low) * fraction) * 20.0).round() / 20.0;
             }
             _ => {
                 let (low, high) = MAGNIFY_RANGE;
@@ -1233,6 +1269,8 @@ mod tests {
             },
             values: Values {
                 icon_size: 40.0,
+                reveal_delay: 0.0,
+                reveal_seconds: 0.2,
                 magnify: true,
                 magnification: 1.75,
                 dock_hides: false,
