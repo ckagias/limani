@@ -29,6 +29,9 @@ pub struct Settings {
     /// The menu bar shows only on the desktop, sliding down over apps when the pointer
     /// reaches the top of the screen, and takes no room from them.
     pub hide_menu_bar: bool,
+    /// The Dock and menu bar slide away while a maximized app is in front, as they do for a
+    /// full-screen app on macOS, and take no room from apps so it fills the screen.
+    pub hide_over_maximized: bool,
     /// Limani starts when the user logs in.
     pub start_at_login: bool,
     /// A tap of the Windows key opens Spotlight instead of the Start menu.
@@ -42,6 +45,7 @@ impl Default for Settings {
             magnification: 1.75,
             magnify: true,
             hide_menu_bar: true,
+            hide_over_maximized: true,
             start_at_login: true,
             spotlight_win_key: true,
         }
@@ -96,6 +100,7 @@ impl Settings {
                 "icon_size" => settings.icon_size = value.clamp(MIN_ICON, MAX_ICON),
                 "magnification" => settings.magnification = value.clamp(MIN_MAGNIFY, MAX_MAGNIFY),
                 "hide_menu_bar" => settings.hide_menu_bar = value != 0.0,
+                "hide_over_maximized" => settings.hide_over_maximized = value != 0.0,
                 "magnify" => settings.magnify = value != 0.0,
                 "start_at_login" => settings.start_at_login = value != 0.0,
                 "spotlight_win_key" => settings.spotlight_win_key = value != 0.0,
@@ -121,6 +126,10 @@ impl Settings {
              # reaches the top of the screen. 0: it always shows, and windows fit below it.\n\
              hide_menu_bar = {}\n\
              \n\
+             # 1: while a maximized app is in front, the Dock and menu bar slide away and it\n\
+             # fills the screen; they come back when the pointer reaches their edge. 0: they don't.\n\
+             hide_over_maximized = {}\n\
+             \n\
              # 1: Limani starts when you log in. 0: it doesn't.\n\
              start_at_login = {}\n\
              \n\
@@ -131,6 +140,7 @@ impl Settings {
             self.magnification,
             u8::from(self.magnify),
             u8::from(self.hide_menu_bar),
+            u8::from(self.hide_over_maximized),
             u8::from(self.start_at_login),
             u8::from(self.spotlight_win_key)
         )
@@ -197,6 +207,7 @@ mod tests {
             magnification: 1.35,
             magnify: false,
             hide_menu_bar: false,
+            hide_over_maximized: false,
             start_at_login: false,
             spotlight_win_key: false,
         };

@@ -55,6 +55,8 @@ pub struct MenuBar {
     /// Show only on the desktop, or while the pointer is at the top of the screen.
     auto_hide: bool,
     on_desktop: bool,
+    /// A maximized app is in front on the bar's screen and the bar should give it the room.
+    over_maximized: bool,
     /// The pointer reached the top of the screen and hasn't left the bar since.
     pointer_near: bool,
     /// How far the bar has slid into view, 0 to 1.
@@ -81,6 +83,7 @@ impl MenuBar {
             hidden: false,
             auto_hide: false,
             on_desktop: true,
+            over_maximized: false,
             pointer_near: false,
             shown: 1.0,
             last_step: std::time::Instant::now(),
@@ -121,13 +124,24 @@ impl MenuBar {
         self.on_desktop = on_desktop;
     }
 
+    /// A maximized app is in front and the bar slides away for it, whatever the auto-hide
+    /// setting.
+    pub fn set_over_maximized(&mut self, over_maximized: bool) {
+        self.over_maximized = over_maximized;
+    }
+
+    /// Whether the bar stays out of the way unless the pointer brings it down.
+    fn keeps_away(&self) -> bool {
+        (self.auto_hide && !self.on_desktop) || self.over_maximized
+    }
+
     fn wants_shown(&self) -> bool {
-        !self.auto_hide || self.on_desktop || self.pointer_near || self.open.is_some()
+        !self.keeps_away() || self.pointer_near || self.open.is_some()
     }
 
     /// Whether the bar needs `step` called: it's watching for the pointer or sliding.
     pub fn needs_steps(&self) -> bool {
-        (self.auto_hide && !self.on_desktop) || self.sliding()
+        self.keeps_away() || self.sliding()
     }
 
     pub fn sliding(&self) -> bool {
@@ -729,5 +743,11 @@ mod hiding_tests {
         settle(&mut bar, 900, 200);
         assert_eq!(bar.shown, 1.0, "with hiding off it always shows");
         assert!(!bar.needs_steps());
+
+        bar.set_over_maximized(true);
+        settle(&mut bar, 900, 200);
+        assert_eq!(bar.shown, 0.0, "a maximized app hides it even so");
+        settle(&mut bar, 900, 0);
+        assert_eq!(bar.shown, 1.0, "and the top edge still brings it down");
     }
 }

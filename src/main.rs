@@ -232,6 +232,11 @@ struct Dock {
     autohide: bool,
     /// A full-screen app is in front, so the dock stays out of the way.
     fullscreen: bool,
+    /// The screen the front app is maximized on, if it is.
+    front_maximized: Option<RECT>,
+    /// The dock slides away until the pointer reaches the bottom of the screen; what
+    /// `hides` said when last looked at.
+    hiding: bool,
     /// Whether the dock has taken the bottom of the work area for itself.
     reserving: bool,
     /// Times in a row the dock has had to set the work area, and when it last did.
@@ -672,7 +677,7 @@ impl Dock {
             active: &active,
             lifts: &lifts,
             drop,
-            edge_strip: self.autohide,
+            edge_strip: self.hiding,
             hidden: self.drag.as_ref().map(|drag| drag.index),
         };
         render::draw(&mut self.canvas, &self.layout, &self.frame, &scene);
@@ -696,10 +701,12 @@ impl Dock {
         let foreground = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
         if foreground.is_invalid() || running::is_desktop(foreground) {
             self.menubar.set_on_desktop(true);
+            self.front_maximized = None;
         } else if !running::is_own(foreground) {
             self.menubar.set_on_desktop(false);
+            self.front_maximized = running::maximized_on(foreground);
         }
-        self.keep_bar_stepping();
+        self.sync_hiding();
         let rebuilt = self.active.len() != self.apps.len();
         if rebuilt {
             self.active = (0..self.apps.len())
@@ -1081,11 +1088,45 @@ impl Dock {
         }
     }
 
-    /// With auto-hide on, slides the dock away unless the pointer is over the bar or on the
+    /// Whether the dock keeps out of the way until the pointer reaches the bottom of the
+    /// screen: the taskbar's auto-hide is on, or an app is maximized on the dock's screen
+    /// and the setting gives it the room.
+    fn hides(&self) -> bool {
+        self.autohide
+            || (self.settings.hide_over_maximized
+                && self.front_maximized == Some(self.screen().monitor))
+    }
+
+    /// Slides the dock and menu bar away or back after the front app was maximized or
+    /// restored, or a setting changed.
+    fn sync_hiding(&mut self) {
+        let primary = shell::primary_screen().monitor;
+        self.menubar.set_over_maximized(
+            self.settings.hide_over_maximized && self.front_maximized == Some(primary),
+        );
+        self.keep_bar_stepping();
+        let hides = self.hides();
+        if hides == self.hiding {
+            return;
+        }
+        self.hiding = hides;
+        place_edge(self.edge, &self.screen().monitor, hides && !self.fullscreen);
+        if hides {
+            if !self.tracking {
+                self.hide_unless_pointer_near();
+            }
+        } else {
+            self.reveal.target = 1.0;
+            self.dirty = true;
+            self.start_animating();
+        }
+    }
+
+    /// With the dock hiding, slides it away unless the pointer is over the bar or on the
     /// bottom row of the screen. Decided by position, since asking Windows which window is
     /// under the pointer can name the dock for its transparent parts too.
     fn hide_unless_pointer_near(&mut self) {
-        if self.autohide && !self.preview.visible() {
+        if self.hides() && !self.preview.visible() {
             let mut cursor = POINT::default();
             unsafe {
                 let _ = GetCursorPos(&mut cursor);
@@ -1378,6 +1419,8 @@ fn main() -> windows::core::Result<()> {
                 home: POINT::default(),
                 follow: Vec::new(),
                 fullscreen: false,
+                front_maximized: None,
+                hiding: shell::taskbar_autohides(),
                 reserving: false,
                 work_area_retries: 0,
                 last_work_area_set: Instant::now(),
@@ -1518,7 +1561,7 @@ fn refresh(hwnd: HWND) {
 fn fit_to_screen(hwnd: HWND) {
     let autohide = shell::taskbar_autohides();
     let primary = shell::primary_screen();
-    let Some((home, reserved, top_reserved, width, height, reserving, retries, edge, fullscreen)) =
+    let Some((home, reserved, top_reserved, width, height, reserving, retries, give_room)) =
         with_dock(|d| {
             if d.last_work_area_set.elapsed().as_secs() >= 5 {
                 d.work_area_retries = 0;
@@ -1529,7 +1572,7 @@ fn fit_to_screen(hwnd: HWND) {
                 {
                     // A menu bar that hides takes no room from apps.
                     d.menubar.set_auto_hide(d.settings.hide_menu_bar);
-                    if d.settings.hide_menu_bar {
+                    if d.settings.hide_menu_bar || d.settings.hide_over_maximized {
                         0
                     } else {
                         d.menubar.height()
@@ -1539,8 +1582,8 @@ fn fit_to_screen(hwnd: HWND) {
                 d.layout.window_height() as i32,
                 d.reserving,
                 d.work_area_retries,
-                d.edge,
-                d.fullscreen,
+                // Nor does a dock that hides over maximized apps, so they fill the screen.
+                d.settings.hide_over_maximized,
             )
         })
     else {
@@ -1560,7 +1603,7 @@ fn fit_to_screen(hwnd: HWND) {
         let wanted_bottom = if is_dock {
             if autohide && !reserving {
                 each.work.bottom
-            } else if autohide {
+            } else if autohide || give_room {
                 each.monitor.bottom
             } else {
                 each.monitor.bottom - reserved
@@ -1588,24 +1631,23 @@ fn fit_to_screen(hwnd: HWND) {
         });
     }
 
-    place_edge(edge, &screen.monitor, autohide && !fullscreen);
     place_follow_strips(&screens, &screen.monitor);
 
-    with_dock(|d| {
+    let Some((edge, edge_shown)) = with_dock(|d| {
         d.menubar.place(&primary.monitor);
-        let switched = d.autohide != autohide;
         d.autohide = autohide;
         d.reserving = !autohide;
         d.position = POINT {
             x: screen.work.left + (screen.work.right - screen.work.left - width) / 2,
             y: screen.monitor.bottom - height,
         };
-        if switched {
-            d.reveal.target = if autohide && !d.tracking { 0.0 } else { 1.0 };
-            d.start_animating();
-        }
+        d.sync_hiding();
         d.redraw();
-    });
+        (d.edge, d.hiding && !d.fullscreen)
+    }) else {
+        return;
+    };
+    place_edge(edge, &screen.monitor, edge_shown);
     // Keep the dock above the edge strip where they overlap.
     unsafe {
         let _ = SetWindowPos(
@@ -1830,6 +1872,7 @@ fn settings_values() -> settings_ui::Values {
         magnification: s.magnification,
         dock_hides: shell::taskbar_autohides(),
         hide_menu_bar: s.hide_menu_bar,
+        hide_over_maximized: s.hide_over_maximized,
         start_at_login: s.start_at_login,
         spotlight_win_key: s.spotlight_win_key,
     }
@@ -1844,6 +1887,7 @@ fn apply_settings_values(values: &settings_ui::Values, done: bool) {
     settings.magnify = values.magnify;
     settings.magnification = values.magnification;
     settings.hide_menu_bar = values.hide_menu_bar;
+    settings.hide_over_maximized = values.hide_over_maximized;
     settings.start_at_login = values.start_at_login;
     settings.spotlight_win_key = values.spotlight_win_key;
     if done {
@@ -2357,7 +2401,7 @@ unsafe extern "system" fn window_proc(
                 let _ = KillTimer(Some(hwnd), STARTUP_HIDE_TIMER);
             }
             with_dock(|d| {
-                if d.autohide && !d.tracking {
+                if d.hides() && !d.tracking {
                     d.reveal.target = 0.0;
                     d.start_animating();
                 }

@@ -3,7 +3,7 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DWMWA_CLOAKED, DWMWA_TRANSITIONS_FORCEDISABLED, DwmGetWindowAttribute, DwmSetWindowAttribute,
 };
@@ -13,12 +13,13 @@ use windows::Win32::System::Threading::{
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EVENT_OBJECT_CLOAKED, EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, EVENT_OBJECT_UNCLOAKED,
-    EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, EnumWindows,
-    GA_ROOTOWNER, GW_OWNER, GWL_EXSTYLE, GetAncestor, GetClassNameW, GetForegroundWindow,
-    GetWindow, GetWindowLongW, GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic,
-    IsWindowVisible, OBJID_WINDOW, PostMessageW, SW_MINIMIZE, SW_RESTORE, SetForegroundWindow,
-    ShowWindow, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    EVENT_OBJECT_CLOAKED, EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, EVENT_OBJECT_LOCATIONCHANGE,
+    EVENT_OBJECT_UNCLOAKED, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND,
+    EVENT_SYSTEM_MINIMIZESTART, EnumWindows, GA_ROOTOWNER, GW_OWNER, GWL_EXSTYLE, GetAncestor,
+    GetClassNameW, GetForegroundWindow, GetWindow, GetWindowLongW, GetWindowRect,
+    GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed,
+    OBJID_WINDOW, PostMessageW, SW_MINIMIZE, SW_RESTORE, SetForegroundWindow, ShowWindow,
+    WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
 use windows::core::{BOOL, PWSTR};
 
@@ -34,12 +35,14 @@ thread_local! {
     /// The window to tell, the message for windows coming and going, and the message for
     /// the foreground window changing.
     static NOTIFY: Cell<Option<(HWND, u32, u32)>> = const { Cell::new(None) };
+    /// Whether the front window was maximized when last seen, so only a change is reported.
+    static FRONT_ZOOMED: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Posts `message` to `hwnd` whenever a window anywhere appears, disappears, or is cloaked or
 /// uncloaked. These arrive in bursts, so the receiver should wait for quiet before looking.
-/// `focus_message` is posted when another window comes to the front or one is minimized or
-/// restored.
+/// `focus_message` is posted when another window comes to the front, one is minimized or
+/// restored, or the front window is maximized or un-maximized.
 pub fn watch(hwnd: HWND, message: u32, focus_message: u32) {
     NOTIFY.set(Some((hwnd, message, focus_message)));
     let ranges = [
@@ -47,6 +50,7 @@ pub fn watch(hwnd: HWND, message: u32, focus_message: u32) {
         (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
         (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
         (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
+        (EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE),
     ];
     for (first, last) in ranges {
         unsafe {
@@ -66,7 +70,7 @@ pub fn watch(hwnd: HWND, message: u32, focus_message: u32) {
 unsafe extern "system" fn on_window_event(
     _hook: HWINEVENTHOOK,
     event: u32,
-    _hwnd: HWND,
+    window: HWND,
     object: i32,
     child: i32,
     _thread: u32,
@@ -75,11 +79,25 @@ unsafe extern "system" fn on_window_event(
     if object != OBJID_WINDOW.0 || child != 0 {
         return;
     }
+    let front = unsafe { GetForegroundWindow() };
+    if event == EVENT_OBJECT_LOCATIONCHANGE {
+        // Windows move all the time; only the front one being maximized or restored matters.
+        if window != front {
+            return;
+        }
+        let zoomed = unsafe { IsZoomed(window).as_bool() };
+        if FRONT_ZOOMED.replace(zoomed) == zoomed {
+            return;
+        }
+    } else if event == EVENT_SYSTEM_FOREGROUND {
+        FRONT_ZOOMED.set(unsafe { IsZoomed(front).as_bool() });
+    }
     if let Some((hwnd, windows_message, focus_message)) = NOTIFY.get() {
         let message = match event {
-            EVENT_SYSTEM_FOREGROUND | EVENT_SYSTEM_MINIMIZESTART | EVENT_SYSTEM_MINIMIZEEND => {
-                focus_message
-            }
+            EVENT_SYSTEM_FOREGROUND
+            | EVENT_SYSTEM_MINIMIZESTART
+            | EVENT_SYSTEM_MINIMIZEEND
+            | EVENT_OBJECT_LOCATIONCHANGE => focus_message,
             _ => windows_message,
         };
         unsafe {
@@ -99,6 +117,21 @@ pub fn foreground_window() -> Option<HWND> {
         let root = GetAncestor(foreground, GA_ROOTOWNER);
         let root = if root.is_invalid() { foreground } else { root };
         (!IsIconic(root).as_bool()).then_some(root)
+    }
+}
+
+/// The screen (its whole area) that `hwnd`'s window fills, if it's maximized there. A dialog
+/// counts as the window that owns it.
+pub fn maximized_on(hwnd: HWND) -> Option<RECT> {
+    unsafe {
+        let root = GetAncestor(hwnd, GA_ROOTOWNER);
+        let root = if root.is_invalid() { hwnd } else { root };
+        if !IsZoomed(root).as_bool() || IsIconic(root).as_bool() {
+            return None;
+        }
+        let mut rect = RECT::default();
+        GetWindowRect(root, &mut rect).ok()?;
+        Some(crate::shell::screen_at(crate::shell::centre(&rect)).monitor)
     }
 }
 

@@ -37,6 +37,7 @@ pub struct Values {
     pub magnification: f32,
     pub dock_hides: bool,
     pub hide_menu_bar: bool,
+    pub hide_over_maximized: bool,
     pub start_at_login: bool,
     pub spotlight_win_key: bool,
 }
@@ -56,6 +57,7 @@ enum Control {
     Amount,
     DockHides,
     BarHides,
+    MaximizedHides,
     Login,
     WinKey,
 }
@@ -100,6 +102,12 @@ const GROUPS: [(&str, &[Row]); 4] = [
                 control: Control::DockHides,
                 label: "Automatically hide and show the Dock",
                 caption: None,
+                ends: None,
+            },
+            Row {
+                control: Control::MaximizedHides,
+                label: "Hide the Dock and menu bar over maximized apps",
+                caption: Some("The app fills the screen; they come back at the screen's edge."),
                 ends: None,
             },
         ],
@@ -332,6 +340,7 @@ impl Window {
             Control::Magnify => self.values.magnify,
             Control::DockHides => self.values.dock_hides,
             Control::BarHides => self.values.hide_menu_bar,
+            Control::MaximizedHides => self.values.hide_over_maximized,
             Control::Login => self.values.start_at_login,
             Control::WinKey => self.values.spotlight_win_key,
             _ => false,
@@ -344,6 +353,7 @@ impl Window {
             Control::Magnify => v.magnify = !v.magnify,
             Control::DockHides => v.dock_hides = !v.dock_hides,
             Control::BarHides => v.hide_menu_bar = !v.hide_menu_bar,
+            Control::MaximizedHides => v.hide_over_maximized = !v.hide_over_maximized,
             Control::Login => v.start_at_login = !v.start_at_login,
             Control::WinKey => v.spotlight_win_key = !v.spotlight_win_key,
             _ => {}
@@ -774,6 +784,7 @@ mod tests {
                 magnification: 1.75,
                 dock_hides: false,
                 hide_menu_bar: true,
+                hide_over_maximized: true,
                 start_at_login: true,
                 spotlight_win_key: true,
             },
@@ -806,7 +817,7 @@ mod tests {
     #[test]
     fn every_row_fits_in_the_window() {
         let (placed, bottom) = layout(1.0);
-        assert_eq!(placed.len(), 7);
+        assert_eq!(placed.len(), 8);
         assert!(
             placed
                 .iter()
