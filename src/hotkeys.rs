@@ -1,13 +1,14 @@
 //! Keyboard shortcuts the dock takes over from Windows: Win+1…9 and Win+0 open the dock's
 //! first ten apps (Win+Shift+number a new window of one), as the taskbar's do for its buttons,
-//! and Win+S, or a tap of the Windows key alone, opens Spotlight instead of Windows Search and
-//! the Start menu (Ctrl+Esc still opens Start). With the app switcher on, Alt+Tab opens Limani's
-//! switcher instead of Windows', except while a full-screen app (a game or video) is in front, where
-//! Windows' own stays. A low-level keyboard hook catches the keys
-//! before Windows does; the hook only notes them and posts a message, so typing never waits on
-//! the dock.
-
+//! Win+S opens Spotlight instead of Windows Search, and a tap of the Windows key alone opens
+//! Apps (or Spotlight) instead of the Start menu (Ctrl+Esc still opens Start). With the app
+//! switcher on, Alt+Tab opens Limani's switcher instead of Windows', except while a full-screen
+//! app (a game or video) is in front, where Windows' own stays. A low-level keyboard hook
+//! catches the keys before Windows does; the hook only notes them and posts a message, so
+//! typing never waits on the dock.
 use std::cell::Cell;
+
+use crate::settings::WinTap;
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -32,8 +33,10 @@ pub struct Target {
     /// Win+number: wParam is the app's place in the dock (0 for Win+1), lParam 1 if Shift was
     /// held.
     pub dock: u32,
-    /// Win+S or the Windows key alone.
+    /// Win+S, or the Windows key alone when it opens Spotlight.
     pub spotlight: u32,
+    /// The Windows key alone, when it opens Apps.
+    pub apps: u32,
     /// The app switcher: wParam is `OPEN_SWITCHER` (lParam 1 to start from the end, for
     /// Alt+Shift+Tab) or a `switcher::Command` code.
     pub switcher: u32,
@@ -45,7 +48,7 @@ pub const OPEN_SWITCHER: usize = 100;
 thread_local! {
     static TARGET: Cell<Option<Target>> = const { Cell::new(None) };
     /// A tap of the Windows key opens Spotlight rather than Start.
-    static WIN_ALONE: Cell<bool> = const { Cell::new(true) };
+    static WIN_TAP: Cell<WinTap> = const { Cell::new(WinTap::Apps) };
     /// Another key was pressed while Win was held, so letting go of it isn't a tap.
     static WIN_USED: Cell<bool> = const { Cell::new(false) };
     /// The hook let go of the Windows key itself, after a tap: that release passes.
@@ -110,8 +113,8 @@ pub fn set_fullscreen_front(on: bool) {
 }
 
 /// Whether a tap of the Windows key opens Spotlight (or, off, the Start menu).
-pub fn set_win_key_opens_spotlight(on: bool) {
-    WIN_ALONE.set(on);
+pub fn set_win_tap(tap: WinTap) {
+    WIN_TAP.set(tap);
 }
 
 /// The dock place a number key stands for: 1 is the first app, 0 the tenth.
@@ -214,13 +217,18 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
         // A tap of Win alone, or the end of Win+S: this release would open Start (or, after
         // Win+S, take the front back from Spotlight). Hold it back, and let Win go after the
         // mask key instead, so Windows sees a finished shortcut, then open Spotlight.
-        let tap = !WIN_USED.get() && WIN_ALONE.get();
-        if SPOTLIGHT_PENDING.replace(false) || tap {
-            // Start or Search (opened with Ctrl+Esc, say) would stay above Spotlight and keep
-            // the keyboard: Esc closes it first, and Spotlight waits for it to go.
+        let tap = !WIN_USED.get() && WIN_TAP.get() != WinTap::Start;
+        let win_s = SPOTLIGHT_PENDING.replace(false);
+        if win_s || tap {
+            // Start or Search (opened with Ctrl+Esc, say) would stay above Spotlight or Apps
+            // and keep the keyboard: Esc closes it first, and they wait for it to go.
             let flyout = crate::running::is_start_or_search(unsafe { GetForegroundWindow() });
             mask_win_then(Some(vk), flyout);
-            post(|t| t.spotlight, flyout as usize, 0);
+            if win_s || WIN_TAP.get() == WinTap::Spotlight {
+                post(|t| t.spotlight, flyout as usize, 0);
+            } else {
+                post(|t| t.apps, flyout as usize, 0);
+            }
             return LRESULT(1);
         }
         return next();

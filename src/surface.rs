@@ -61,6 +61,11 @@ impl Surface {
     }
 
     pub fn present(&self, hwnd: HWND, canvas: &Pixmap, position: POINT) {
+        self.present_faded(hwnd, canvas, position, 255);
+    }
+
+    /// Shows `canvas` as a whole `opacity` see-through.
+    pub fn present_faded(&self, hwnd: HWND, canvas: &Pixmap, position: POINT, opacity: u8) {
         let len = (self.width * self.height * 4) as usize;
         let target = unsafe { std::slice::from_raw_parts_mut(self.bits, len) };
         for (dst, src) in target
@@ -69,11 +74,16 @@ impl Surface {
         {
             dst.copy_from_slice(&[src[2], src[1], src[0], src[3]]);
         }
+        self.fade(hwnd, position, opacity);
+    }
 
+    /// Shows what was last presented again, as a whole `opacity` see-through: a fade costs
+    /// no drawing.
+    pub fn fade(&self, hwnd: HWND, position: POINT, opacity: u8) {
         let blend = BLENDFUNCTION {
             BlendOp: AC_SRC_OVER as u8,
             BlendFlags: 0,
-            SourceConstantAlpha: 255,
+            SourceConstantAlpha: opacity,
             AlphaFormat: AC_SRC_ALPHA as u8,
         };
         let size = SIZE {

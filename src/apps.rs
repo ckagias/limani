@@ -55,6 +55,8 @@ pub enum Kind {
     Spacer,
     /// A folder added to the dock, which opens as a stack like Downloads.
     Stack,
+    /// Opens Apps, every installed app, as on macOS.
+    AllApps,
 }
 
 /// What clicking the app starts, and where its icon comes from.
@@ -71,6 +73,7 @@ impl App {
     pub fn key(&self) -> String {
         match self.kind {
             Kind::Downloads => return "::downloads".into(),
+            Kind::AllApps => return ALL_APPS_KEY.into(),
             Kind::RecycleBin => return "::recycle-bin".into(),
             Kind::Spacer => return self.name.clone(),
             Kind::Stack => {
@@ -242,6 +245,21 @@ impl App {
             target,
             kind: Kind::App,
         }
+    }
+}
+
+/// The Apps icon's key in the Dock's order.
+pub const ALL_APPS_KEY: &str = "::apps";
+
+/// The Apps icon in the Dock, which opens every installed app.
+pub fn all_apps() -> App {
+    App {
+        name: "Apps".to_owned(),
+        aumid: None,
+        exe: None,
+        exe_names: Vec::new(),
+        target: Target::Parsing(String::new()),
+        kind: Kind::AllApps,
     }
 }
 

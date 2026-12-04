@@ -2,6 +2,7 @@
 
 mod alert;
 mod apps;
+mod apps_view;
 mod control;
 mod corners;
 mod dock_list;
@@ -156,6 +157,9 @@ const WM_HOT_CORNER: u32 = WM_APP + 12;
 const WM_NOW_PLAYING: u32 = WM_APP + 13;
 /// From the keyboard hook: Alt+Tab opened the app switcher, or a key was pressed in it.
 const WM_SWITCHER: u32 = WM_APP + 14;
+/// From the keyboard hook: a tap of the Windows key opens or closes Apps (wParam 1 to wait
+/// for Start or Search to go first).
+const WM_APPS_VIEW: u32 = WM_APP + 15;
 /// Starts the screen saver, through the system menu command Windows defines for it.
 const SC_SCREENSAVE: u32 = 0xF140;
 const FOCUS_TIMER: usize = 9;
@@ -169,6 +173,8 @@ const FOLLOW_MS: u32 = 250;
 /// Spotlight waits this long after Esc closes Start or Search, which would otherwise stay
 /// above it and keep the keyboard.
 const SPOTLIGHT_TIMER: usize = 27;
+/// Apps opens after this, when Start or Search had to be closed first.
+const APPS_VIEW_TIMER: usize = 47;
 /// While an app wants attention its icon bounces twice, rests, and bounces again; this timer
 /// starts each round, so the dock sleeps between them.
 const ATTENTION_TIMER: usize = 28;
@@ -651,11 +657,12 @@ impl Dock {
                 return;
             }
             // The folders stay where they are.
-            if self
-                .apps
-                .get(index)
-                .is_none_or(|app| !matches!(app.kind, apps::Kind::App | apps::Kind::Spacer))
-            {
+            if self.apps.get(index).is_none_or(|app| {
+                !matches!(
+                    app.kind,
+                    apps::Kind::App | apps::Kind::Spacer | apps::Kind::AllApps
+                )
+            }) {
                 return;
             }
             self.start_drag(index, px, py);
@@ -1029,14 +1036,25 @@ impl Dock {
             }
         }
         let kept: Vec<apps::App> = self.list.kept.iter().map(apps::App::from_kept).collect();
-        let docked = dock_list::docked(
-            self.pins.clone(),
+        let mut pins = self.pins.clone();
+        if self.settings.has(Feature::AllApps) {
+            pins.insert(0, apps::all_apps());
+        }
+        let mut docked = dock_list::docked(
+            pins,
             kept,
             &self.list,
             apps::App::key,
             apps::App::spacer,
             self.settings.has(Feature::DockSpacers),
         );
+        // Apps starts at the front of the Dock, until it's dragged elsewhere.
+        if !self.list.order.iter().any(|k| k == apps::ALL_APPS_KEY)
+            && let Some(at) = docked.iter().position(|a| a.kind == apps::Kind::AllApps)
+        {
+            let all_apps = docked.remove(at);
+            docked.insert(0, all_apps);
+        }
         self.windows = running::taskbar_windows();
         let mut apps = apps::arrange(&docked, &self.windows, &mut self.unpinned_order);
         let pinned = docked.len();
@@ -1194,7 +1212,7 @@ impl Dock {
     /// Passes the on/off settings to the parts that keep their own copy.
     fn apply_features(&mut self) {
         let s = &self.settings;
-        hotkeys::set_win_key_opens_spotlight(s.spotlight_win_key);
+        hotkeys::set_win_tap(s.win_key);
         hotkeys::set_numbers(s.has(Feature::NumberHotkeys));
         hotkeys::set_win_s(s.has(Feature::SpotlightWinS));
         hotkeys::set_app_switcher(s.has(Feature::AppSwitcher));
@@ -1243,6 +1261,7 @@ impl Dock {
             Feature::ShowDownloads,
             Feature::ShowRecycleBin,
             Feature::RecentApps,
+            Feature::AllApps,
         ]
         .iter()
         .any(|&f| settings.has(f) != self.settings.has(f));
@@ -1658,6 +1677,12 @@ fn load_icon(app: &apps::App, layout: &render::Layout) -> render::Icon {
             large: None,
         };
     }
+    if app.kind == apps::Kind::AllApps {
+        return render::Icon {
+            small: apps_view::dock_icon(layout.icon),
+            large: apps_view::dock_icon(layout.big),
+        };
+    }
     let item = app.shell_item();
     render::Icon {
         small: item
@@ -1985,13 +2010,14 @@ fn main() -> windows::core::Result<()> {
         SetTimer(Some(hwnd), STARTUP_HIDE_TIMER, STARTUP_HIDE_MS, None);
 
         // Win+number opens the dock's apps, as it does the taskbar's.
-        // And Win+S, or a tap of the Windows key, opens Spotlight.
+        // Win+S opens Spotlight, and a tap of the Windows key Apps (or Spotlight).
         if let Some((bar, settings)) = with_dock(|d| (d.menubar.hwnd, d.settings)) {
-            hotkeys::set_win_key_opens_spotlight(settings.spotlight_win_key);
+            hotkeys::set_win_tap(settings.win_key);
             hotkeys::install(hotkeys::Target {
                 hwnd: bar,
                 dock: WM_DOCK_SHORTCUT,
                 spotlight: WM_SPOTLIGHT,
+                apps: WM_APPS_VIEW,
                 switcher: WM_SWITCHER,
             });
         }
@@ -2429,7 +2455,7 @@ fn settings_values() -> settings_ui::Values {
         hide_menu_bar: s.hide_menu_bar,
         hide_over_maximized: s.hide_over_maximized,
         start_at_login: s.start_at_login,
-        spotlight_win_key: s.spotlight_win_key,
+        win_key: s.win_key,
         features: s.features,
         corners: s.corners,
         downloads_view: s.downloads_view,
@@ -2449,7 +2475,7 @@ fn apply_settings_values(values: &settings_ui::Values, done: bool) {
     settings.hide_menu_bar = values.hide_menu_bar;
     settings.hide_over_maximized = values.hide_over_maximized;
     settings.start_at_login = values.start_at_login;
-    settings.spotlight_win_key = values.spotlight_win_key;
+    settings.win_key = values.win_key;
     settings.features = values.features;
     settings.corners = values.corners;
     settings.downloads_view = values.downloads_view;
@@ -2666,6 +2692,7 @@ fn open_icon(index: usize, new_window: bool) {
         return;
     }
     match action {
+        Some(Click::Open(app)) if app.kind == apps::Kind::AllApps => apps_view::toggle(),
         Some(Click::Launch(app)) | Some(Click::Open(app)) => app.launch(),
         Some(Click::Activate(window)) => running::activate(window),
         Some(Click::Minimize(window)) => running::minimize(window),
@@ -2685,6 +2712,7 @@ const ICON_REMOVE_SPACER: usize = 9;
 const ICON_ADD_SMALL_SPACER: usize = 30;
 const ICON_ADD_FOLDER: usize = 10;
 const ICON_REMOVE_FOLDER: usize = 11;
+const ICON_REMOVE_ALL_APPS: usize = 12;
 /// Menu ids of the app's windows, in the order listed.
 const ICON_WINDOW: usize = 100;
 /// Menu ids of the newest downloads, in the order listed.
@@ -2896,6 +2924,11 @@ fn icon_menu(hwnd: HWND, index: usize) {
         apps::Kind::Spacer => {
             menu.add(ICON_REMOVE_SPACER, "Remove Spacer");
         }
+        apps::Kind::AllApps => {
+            menu.add(ICON_OPEN, "Open");
+            menu.separator();
+            menu.add(ICON_REMOVE_ALL_APPS, "Remove from Dock");
+        }
         apps::Kind::RecycleBin => {
             menu.add(ICON_OPEN, "Open");
             menu.separator();
@@ -2915,6 +2948,8 @@ fn icon_menu(hwnd: HWND, index: usize) {
 
     match choice {
         0 => {}
+        ICON_OPEN if app.kind == apps::Kind::AllApps => apps_view::toggle(),
+        ICON_REMOVE_ALL_APPS => remove_all_apps(hwnd),
         ICON_OPEN => {
             if app.kind == apps::Kind::App && windows.is_empty() {
                 with_dock(|d| d.bounce(index));
@@ -3050,6 +3085,7 @@ fn files_open(index: usize, data: &IDataObject) -> bool {
 /// Carries out a drop, then lets the dock catch up with whatever changed while dragging.
 fn finish_drop(hwnd: HWND, action: DropAction) {
     match action {
+        DropAction::Remove(app) if app.kind == apps::Kind::AllApps => remove_all_apps(hwnd),
         DropAction::Remove(app) => keep_in_dock(hwnd, &app, false),
         DropAction::Keep(app, to) => {
             keep_in_dock(hwnd, &app, true);
@@ -3134,6 +3170,11 @@ fn add_spacer(hwnd: HWND, app: &apps::App, small: bool) {
     if resized {
         fit_to_screen(hwnd);
     }
+}
+
+/// Takes Apps out of the Dock by turning its switch off, which also brings it back.
+fn remove_all_apps(hwnd: HWND) {
+    change_settings(hwnd, |s| s.features.set(Feature::AllApps, false));
 }
 
 fn keep_in_dock(hwnd: HWND, app: &apps::App, keep: bool) {
@@ -3766,6 +3807,21 @@ unsafe extern "system" fn menubar_proc(
             } else if let Some(command) = switcher::Command::from_code(wparam.0) {
                 switcher::command(command);
             }
+            LRESULT(0)
+        }
+        WM_APPS_VIEW if wparam.0 != 0 => {
+            unsafe { SetTimer(Some(hwnd), APPS_VIEW_TIMER, SPOTLIGHT_MS, None) };
+            LRESULT(0)
+        }
+        WM_APPS_VIEW => {
+            apps_view::toggle();
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == APPS_VIEW_TIMER => {
+            unsafe {
+                let _ = KillTimer(Some(hwnd), APPS_VIEW_TIMER);
+            }
+            apps_view::toggle();
             LRESULT(0)
         }
         WM_SPOTLIGHT if wparam.0 != 0 => {

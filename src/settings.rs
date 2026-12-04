@@ -40,6 +40,7 @@ pub enum Feature {
     ModifierClicks,
     ShowDownloads,
     ShowRecycleBin,
+    AllApps,
     RecentApps,
     FollowPointer,
     NumberHotkeys,
@@ -91,7 +92,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 35] = [
+pub const FEATURES: [FeatureInfo; 36] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -152,6 +153,11 @@ pub const FEATURES: [FeatureInfo; 35] = [
         Feature::ShowRecycleBin,
         "show_recycle_bin",
         "the Recycle Bin sits at the end of the Dock",
+    ),
+    on(
+        Feature::AllApps,
+        "show_apps",
+        "an Apps icon in the Dock shows every installed app, as on macOS Tahoe",
     ),
     on(
         Feature::RecentApps,
@@ -314,14 +320,50 @@ pub struct Settings {
     pub hide_over_maximized: bool,
     /// Limani starts when the user logs in.
     pub start_at_login: bool,
-    /// A tap of the Windows key opens Spotlight instead of the Start menu.
-    pub spotlight_win_key: bool,
+    /// What a tap of the Windows key alone opens.
+    pub win_key: WinTap,
     /// The features that can be turned on and off.
     pub features: Features,
     /// What each hot corner does, in the order of `corners::NAMES`.
     pub corners: [Action; 4],
     /// How the Downloads stack opens.
     pub downloads_view: crate::stack::View,
+}
+
+/// What a tap of the Windows key alone opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum WinTap {
+    /// Every installed app, as the Start menu lists them.
+    #[default]
+    Apps,
+    Spotlight,
+    /// Windows' own Start menu, as without Limani.
+    Start,
+}
+
+impl WinTap {
+    pub const ALL: [WinTap; 3] = [WinTap::Apps, WinTap::Spotlight, WinTap::Start];
+
+    /// Its name in the settings file.
+    pub fn key(self) -> &'static str {
+        match self {
+            WinTap::Apps => "apps",
+            WinTap::Spotlight => "spotlight",
+            WinTap::Start => "start",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            WinTap::Apps => "Apps",
+            WinTap::Spotlight => "Spotlight",
+            WinTap::Start => "Start menu",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<WinTap> {
+        WinTap::ALL.into_iter().find(|t| t.key() == key)
+    }
 }
 
 impl Default for Settings {
@@ -335,7 +377,7 @@ impl Default for Settings {
             hide_menu_bar: true,
             hide_over_maximized: true,
             start_at_login: true,
-            spotlight_win_key: true,
+            win_key: WinTap::Apps,
             features: Features::default(),
             corners: crate::corners::DEFAULT,
             downloads_view: crate::stack::View::Fan,
@@ -377,6 +419,9 @@ impl Settings {
 
     fn parse(text: &str) -> Self {
         let mut settings = Self::default();
+        // Before there was a choice, a switch: off meant Start.
+        let mut old_win_key: Option<bool> = None;
+        let mut win_key_given = false;
         for line in text.lines() {
             let line = line.trim();
             if line.starts_with(['#', ';', '[']) {
@@ -388,6 +433,13 @@ impl Settings {
             if let Some(corner) = NAMES.iter().position(|(name, _)| *name == key.trim()) {
                 if let Some(action) = Action::from_key(value.trim()) {
                     settings.corners[corner] = action;
+                }
+                continue;
+            }
+            if key.trim() == "win_key" {
+                if let Some(tap) = WinTap::from_key(value.trim()) {
+                    settings.win_key = tap;
+                    win_key_given = true;
                 }
                 continue;
             }
@@ -416,13 +468,16 @@ impl Settings {
                 "hide_over_maximized" => settings.hide_over_maximized = value != 0.0,
                 "magnify" => settings.magnify = value != 0.0,
                 "start_at_login" => settings.start_at_login = value != 0.0,
-                "spotlight_win_key" => settings.spotlight_win_key = value != 0.0,
+                "spotlight_win_key" => old_win_key = Some(value != 0.0),
                 key => {
                     if let Some(info) = FEATURES.iter().find(|info| info.key == key) {
                         settings.features.set(info.feature, value != 0.0);
                     }
                 }
             }
+        }
+        if !win_key_given && old_win_key == Some(false) {
+            settings.win_key = WinTap::Start;
         }
         settings
     }
@@ -455,9 +510,9 @@ impl Settings {
              # 1: Limani starts when you log in. 0: it doesn't.\n\
              start_at_login = {}\n\
              \n\
-             # 1: a tap of the Windows key opens Spotlight (Ctrl+Esc opens Start).\n\
-             # 0: it opens Start. Win+S opens Spotlight either way.\n\
-             spotlight_win_key = {}\n",
+             # What a tap of the Windows key alone opens: apps, spotlight or start.\n\
+             # Win+S opens Spotlight and Ctrl+Esc opens Start either way.\n\
+             win_key = {}\n",
             self.icon_size,
             self.magnification,
             u8::from(self.magnify),
@@ -466,7 +521,7 @@ impl Settings {
             u8::from(self.hide_menu_bar),
             u8::from(self.hide_over_maximized),
             u8::from(self.start_at_login),
-            u8::from(self.spotlight_win_key)
+            self.win_key.key()
         );
         text.push_str(
             "\n# What each hot corner does: nothing, desktop, task_view, notifications,\n\
@@ -556,7 +611,7 @@ mod tests {
             hide_menu_bar: false,
             hide_over_maximized: false,
             start_at_login: false,
-            spotlight_win_key: false,
+            win_key: WinTap::Spotlight,
             features: {
                 let mut features = Features::default();
                 features.set(Feature::AttentionBounce, false);
@@ -572,6 +627,24 @@ mod tests {
             downloads_view: crate::stack::View::Grid,
         };
         assert_eq!(Settings::parse(&settings.to_text()), settings);
+    }
+
+    #[test]
+    fn the_old_windows_key_switch_still_counts() {
+        assert_eq!(
+            Settings::parse("spotlight_win_key = 0").win_key,
+            WinTap::Start
+        );
+        // On was the old default; the new default, Apps, takes its place.
+        assert_eq!(
+            Settings::parse("spotlight_win_key = 1").win_key,
+            WinTap::Apps
+        );
+        assert_eq!(
+            Settings::parse("spotlight_win_key = 0\nwin_key = spotlight").win_key,
+            WinTap::Spotlight
+        );
+        assert_eq!(Settings::parse("").win_key, WinTap::Apps);
     }
 
     #[test]

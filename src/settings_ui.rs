@@ -43,7 +43,7 @@ pub struct Values {
     pub hide_menu_bar: bool,
     pub hide_over_maximized: bool,
     pub start_at_login: bool,
-    pub spotlight_win_key: bool,
+    pub win_key: crate::settings::WinTap,
     pub features: Features,
     pub corners: [Action; 4],
     pub downloads_view: crate::stack::View,
@@ -221,6 +221,12 @@ const GROUPS: [(&str, &[Row]); 6] = [
                 ends: None,
             },
             Row {
+                control: Control::Feature(Feature::AllApps),
+                label: "Show Apps",
+                caption: Some("Every installed app, by category, A to Z. Type to search."),
+                ends: None,
+            },
+            Row {
                 control: Control::Feature(Feature::ShowDownloads),
                 label: "Show the Downloads stack",
                 caption: None,
@@ -366,8 +372,8 @@ const GROUPS: [(&str, &[Row]); 6] = [
             },
             Row {
                 control: Control::WinKey,
-                label: "Open Spotlight with the Windows key",
-                caption: Some("A tap of the key alone. Ctrl+Esc opens Start."),
+                label: "The Windows key opens",
+                caption: Some("A tap of the key alone. Win+S opens Spotlight, Ctrl+Esc Start."),
                 ends: None,
             },
         ],
@@ -600,7 +606,10 @@ fn layout(scale: f32) -> (Vec<Placed>, f32) {
             let right = rect.right() - 16.0 * s;
             let target = if row.control.is_slider() {
                 Rect::from_ltrb(margin + 190.0 * s, y + 12.0 * s, right, y + 32.0 * s)
-            } else if matches!(row.control, Control::Corner(_) | Control::DownloadsView) {
+            } else if matches!(
+                row.control,
+                Control::Corner(_) | Control::DownloadsView | Control::WinKey
+            ) {
                 Rect::from_xywh(
                     right - 190.0 * s,
                     y + h / 2.0 - 12.0 * s,
@@ -701,7 +710,6 @@ impl Window {
             Control::BarHides => self.values.hide_menu_bar,
             Control::MaximizedHides => self.values.hide_over_maximized,
             Control::Login => self.values.start_at_login,
-            Control::WinKey => self.values.spotlight_win_key,
             Control::Feature(feature) => self.values.features.has(feature),
             _ => false,
         }
@@ -715,7 +723,6 @@ impl Window {
             Control::BarHides => v.hide_menu_bar = !v.hide_menu_bar,
             Control::MaximizedHides => v.hide_over_maximized = !v.hide_over_maximized,
             Control::Login => v.start_at_login = !v.start_at_login,
-            Control::WinKey => v.spotlight_win_key = !v.spotlight_win_key,
             Control::Feature(feature) => v.features.set(feature, !v.features.has(feature)),
             _ => {}
         }
@@ -735,7 +742,10 @@ impl Window {
         if !self.enabled(hit.control) {
             return None;
         }
-        if matches!(hit.control, Control::Corner(_) | Control::DownloadsView) {
+        if matches!(
+            hit.control,
+            Control::Corner(_) | Control::DownloadsView | Control::WinKey
+        ) {
             let mut below = POINT {
                 x: hit.target.left().round() as i32,
                 y: (hit.target.bottom() - self.scroll).round() as i32 + 4,
@@ -915,6 +925,9 @@ impl Window {
                     self.draw_choice(&mut canvas, p.target, label, dim);
                 } else if row.control == Control::DownloadsView {
                     let label = self.values.downloads_view.label();
+                    self.draw_choice(&mut canvas, p.target, label, dim);
+                } else if row.control == Control::WinKey {
+                    let label = self.values.win_key.label();
                     self.draw_choice(&mut canvas, p.target, label, dim);
                 } else {
                     self.draw_switch(&mut canvas, p.target, self.switched_on(row.control), dim);
@@ -1199,6 +1212,7 @@ unsafe extern "system" fn settings_proc(
             let change = match pending {
                 Some((Control::Corner(corner), below)) => choose_corner(hwnd, corner, below),
                 Some((Control::DownloadsView, below)) => choose_downloads_view(hwnd, below),
+                Some((Control::WinKey, below)) => choose_win_key(hwnd, below),
                 _ => None,
             };
             if change.is_some() {
@@ -1295,6 +1309,31 @@ fn choose_downloads_view(hwnd: HWND, below: POINT) -> Option<(Values, bool)> {
     })
 }
 
+fn choose_win_key(hwnd: HWND, below: POINT) -> Option<(Values, bool)> {
+    use crate::settings::WinTap;
+    let current = WINDOW.with_borrow(|w| w.as_ref().map(|w| w.values.win_key))?;
+    let mut menu = crate::menu::Menu::new();
+    for (i, tap) in WinTap::ALL.iter().enumerate() {
+        menu.add(i + 1, tap.label()).checked(*tap == current);
+    }
+    let chosen = crate::menu::show(
+        hwnd,
+        &menu,
+        crate::menu::Anchor {
+            point: below,
+            align: crate::menu::Align::Left,
+            edge: crate::menu::Edge::Top,
+        },
+    );
+    let tap = *WinTap::ALL.get(chosen.checked_sub(1)?)?;
+    WINDOW.with_borrow_mut(|w| {
+        let w = w.as_mut()?;
+        w.values.win_key = tap;
+        w.redraw();
+        Some((w.values, true))
+    })
+}
+
 /// Limani's own icon, built into the exe, at the size of system metric `size`.
 fn app_icon(
     instance: windows::Win32::Foundation::HINSTANCE,
@@ -1352,7 +1391,7 @@ mod tests {
                 hide_menu_bar: true,
                 hide_over_maximized: true,
                 start_at_login: true,
-                spotlight_win_key: true,
+                win_key: crate::settings::WinTap::Apps,
                 features: Features::default(),
                 corners: crate::corners::DEFAULT,
                 downloads_view: crate::stack::View::Fan,
