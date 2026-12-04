@@ -96,7 +96,7 @@ struct Row {
     ends: Option<(&'static str, &'static str)>,
 }
 
-const GROUPS: [(&str, &[Row]); 5] = [
+const GROUPS: [(&str, &[Row]); 6] = [
     (
         "Dock",
         &[
@@ -371,6 +371,17 @@ const GROUPS: [(&str, &[Row]); 5] = [
                 ends: None,
             },
         ],
+    ),
+    (
+        "App Switcher",
+        &[Row {
+            control: Control::Feature(Feature::AppSwitcher),
+            label: "Switch apps with Alt+Tab, as Cmd-Tab",
+            caption: Some(
+                "One icon per app. Q quits, H hides. Full-screen games keep Windows' own.",
+            ),
+            ends: None,
+        }],
     ),
     (
         "Hot Corners",

@@ -56,6 +56,7 @@ pub enum Feature {
     MenuIcons,
     SpotlightWinS,
     SpotlightRunAsAdmin,
+    AppSwitcher,
     HotCorners,
     DockSpacers,
     FolderStacks,
@@ -90,7 +91,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 34] = [
+pub const FEATURES: [FeatureInfo; 35] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -231,6 +232,11 @@ pub const FEATURES: [FeatureInfo; 34] = [
         Feature::SpotlightRunAsAdmin,
         "spotlight_run_as_admin",
         "Ctrl+Shift+Enter, Ctrl+Shift+click or the right-click menu runs a Spotlight result as administrator",
+    ),
+    off(
+        Feature::AppSwitcher,
+        "alt_tab_switcher",
+        "Alt+Tab shows one icon per app, as Cmd-Tab on macOS; full-screen games keep Windows' own",
     ),
     on(
         Feature::HotCorners,

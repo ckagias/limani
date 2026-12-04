@@ -134,19 +134,26 @@ impl Kept {
 /// the order they came, so a new pin lands at the end as it does on the taskbar.
 /// The start of a spacer's key in the dock's order: a blank gap between icons.
 pub const SPACER: &str = "::spacer-";
+/// The start of a small spacer's key: a gap half as wide.
+pub const SMALL_SPACER: &str = "::small-spacer-";
 
 pub fn is_spacer(key: &str) -> bool {
-    key.starts_with(SPACER)
+    key.starts_with(SPACER) || key.starts_with(SMALL_SPACER)
 }
 
-/// A key for a new spacer, unlike any in `order`.
-pub fn new_spacer(order: &[String]) -> String {
+pub fn is_small_spacer(key: &str) -> bool {
+    key.starts_with(SMALL_SPACER)
+}
+
+/// A key for a new spacer (`small` or not), unlike any in `order`.
+pub fn new_spacer(order: &[String], small: bool) -> String {
+    let prefix = if small { SMALL_SPACER } else { SPACER };
     let next = order
         .iter()
-        .filter_map(|k| k.strip_prefix(SPACER)?.parse::<u32>().ok())
+        .filter_map(|k| k.strip_prefix(prefix)?.parse::<u32>().ok())
         .max()
         .map_or(1, |n| n + 1);
-    format!("{SPACER}{next}")
+    format!("{prefix}{next}")
 }
 
 /// The dock's own apps in its order: the taskbar's pins and the kept apps, less the removed
@@ -236,8 +243,11 @@ mod tests {
             false,
         );
         assert_eq!(hidden, keys(&["a", "b"]));
-        assert_eq!(new_spacer(&l.order), "::spacer-2");
-        assert_eq!(new_spacer(&[]), "::spacer-1");
+        assert_eq!(new_spacer(&l.order, false), "::spacer-2");
+        assert_eq!(new_spacer(&[], false), "::spacer-1");
+        assert_eq!(new_spacer(&l.order, true), "::small-spacer-1");
+        assert!(is_spacer("::small-spacer-1") && is_small_spacer("::small-spacer-1"));
+        assert!(!is_small_spacer("::spacer-1"));
     }
 
     #[test]

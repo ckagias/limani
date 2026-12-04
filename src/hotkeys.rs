@@ -1,7 +1,9 @@
 //! Keyboard shortcuts the dock takes over from Windows: Win+1…9 and Win+0 open the dock's
 //! first ten apps (Win+Shift+number a new window of one), as the taskbar's do for its buttons,
 //! and Win+S, or a tap of the Windows key alone, opens Spotlight instead of Windows Search and
-//! the Start menu (Ctrl+Esc still opens Start). A low-level keyboard hook catches the keys
+//! the Start menu (Ctrl+Esc still opens Start). With the app switcher on, Alt+Tab opens Limani's
+//! switcher instead of Windows', except while a full-screen app (a game) is in front, where
+//! Windows' own stays. A low-level keyboard hook catches the keys
 //! before Windows does; the hook only notes them and posts a message, so typing never waits on
 //! the dock.
 
@@ -11,7 +13,8 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
-    VIRTUAL_KEY, VK_CONTROL, VK_ESCAPE, VK_LWIN, VK_MENU, VK_RWIN, VK_S, VK_SHIFT,
+    VIRTUAL_KEY, VK_CONTROL, VK_ESCAPE, VK_H, VK_LEFT, VK_LMENU, VK_LWIN, VK_MENU, VK_Q, VK_RETURN,
+    VK_RIGHT, VK_RMENU, VK_RWIN, VK_S, VK_SHIFT, VK_TAB,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, GetForegroundWindow, HHOOK, KBDLLHOOKSTRUCT, PostMessageW, SetWindowsHookExW,
@@ -31,7 +34,13 @@ pub struct Target {
     pub dock: u32,
     /// Win+S or the Windows key alone.
     pub spotlight: u32,
+    /// The app switcher: wParam is `OPEN_SWITCHER` (lParam 1 to start from the end, for
+    /// Alt+Shift+Tab) or a `switcher::Command` code.
+    pub switcher: u32,
 }
+
+/// wParam of the switcher message that opens it.
+pub const OPEN_SWITCHER: usize = 100;
 
 thread_local! {
     static TARGET: Cell<Option<Target>> = const { Cell::new(None) };
@@ -52,6 +61,11 @@ thread_local! {
     static HELD: Cell<Option<u32>> = const { Cell::new(None) };
     static NUMBERS: Cell<bool> = const { Cell::new(true) };
     static WIN_S: Cell<bool> = const { Cell::new(true) };
+    static SWITCHER_ON: Cell<bool> = const { Cell::new(false) };
+    /// A full-screen app is in front: Alt+Tab is left to Windows.
+    static FULLSCREEN_FRONT: Cell<bool> = const { Cell::new(false) };
+    /// The switcher is open: the keys held for it are the switcher's until Alt goes up.
+    static SWITCHING: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Starts watching the keyboard, posting each shortcut to `target`.
@@ -77,6 +91,16 @@ pub fn set_numbers(on: bool) {
 /// Whether Win+S opens Spotlight (or, off, Windows Search).
 pub fn set_win_s(on: bool) {
     WIN_S.set(on);
+}
+
+/// Whether Alt+Tab opens Limani's app switcher (or, off, Windows' own).
+pub fn set_app_switcher(on: bool) {
+    SWITCHER_ON.set(on);
+}
+
+/// Whether a full-screen app is in front, where Alt+Tab is always Windows' own.
+pub fn set_fullscreen_front(on: bool) {
+    FULLSCREEN_FRONT.set(on);
 }
 
 /// Whether a tap of the Windows key opens Spotlight (or, off, the Start menu).
@@ -166,6 +190,9 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
     if vk == MASK_KEY as u32 {
         return next();
     }
+    if let Some(handled) = switcher_key(vk, down) {
+        return if handled { LRESULT(1) } else { next() };
+    }
     if vk == VK_LWIN.0 as u32 || vk == VK_RWIN.0 as u32 {
         if down {
             if !WIN_DOWN.get() {
@@ -222,6 +249,72 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
         None => SPOTLIGHT_PENDING.set(true),
     }
     LRESULT(1)
+}
+
+fn is_alt(vk: u32) -> bool {
+    [VK_MENU, VK_LMENU, VK_RMENU]
+        .iter()
+        .any(|k| k.0 as u32 == vk)
+}
+
+fn post_switcher(code: usize, lparam: isize) {
+    post(|t| t.switcher, code, lparam);
+}
+
+/// Alt+Tab and the keys pressed while the switcher is open. Returns Some(true) to swallow
+/// the key, Some(false) to pass it on, or None when the switcher has nothing to do with it.
+fn switcher_key(vk: u32, down: bool) -> Option<bool> {
+    use crate::switcher::Command;
+    if !SWITCHING.get() {
+        let opens = down
+            && vk == VK_TAB.0 as u32
+            && SWITCHER_ON.get()
+            && !FULLSCREEN_FRONT.get()
+            && held(VK_MENU)
+            && !held(VK_CONTROL)
+            && !held(VK_LWIN)
+            && !held(VK_RWIN);
+        if !opens {
+            return None;
+        }
+        SWITCHING.set(true);
+        post_switcher(OPEN_SWITCHER, held(VK_SHIFT) as isize);
+        return Some(true);
+    }
+    if is_alt(vk) {
+        if down {
+            // Alt's own repeats while it's held.
+            return Some(false);
+        }
+        // Let Alt go as part of a finished shortcut, so the app in front doesn't take the
+        // release as a tap of Alt and open its menu.
+        SWITCHING.set(false);
+        mask_win();
+        post_switcher(Command::Finish.code(), 0);
+        return Some(false);
+    }
+    if !down {
+        // The release of a key the switcher used, or of any key while it's open.
+        return Some(true);
+    }
+    let command = match vk {
+        _ if vk == VK_TAB.0 as u32 && held(VK_SHIFT) => Command::Previous,
+        _ if vk == VK_TAB.0 as u32 || vk == VK_RIGHT.0 as u32 => Command::Next,
+        _ if vk == VK_LEFT.0 as u32 => Command::Previous,
+        _ if vk == VK_ESCAPE.0 as u32 => Command::Cancel,
+        _ if vk == VK_RETURN.0 as u32 => Command::Finish,
+        _ if vk == VK_Q.0 as u32 => Command::Quit,
+        _ if vk == VK_H.0 as u32 => Command::Hide,
+        // Shift is held for Shift+Tab; other keys do nothing while the switcher is open.
+        _ => return Some(vk != VK_SHIFT.0 as u32 && vk != 0xA0 && vk != 0xA1),
+    };
+    if matches!(command, Command::Cancel | Command::Finish) {
+        // Done with: the rest of the keys until Alt goes up are the app's again.
+        SWITCHING.set(false);
+        mask_win();
+    }
+    post_switcher(command.code(), 0);
+    Some(true)
 }
 
 #[cfg(test)]

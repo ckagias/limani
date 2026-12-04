@@ -28,6 +28,7 @@ mod spotlight;
 mod stack;
 mod status;
 mod surface;
+mod switcher;
 mod text;
 mod tray;
 mod zoom;
@@ -51,7 +52,7 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
-use windows::Win32::UI::Shell::{ABN_FULLSCREENAPP, ABN_STATECHANGE, IShellItem};
+use windows::Win32::UI::Shell::{ABN_FULLSCREENAPP, ABN_STATECHANGE};
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_DBLCLKS, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GA_ROOTOWNER,
     GetAncestor, GetCursorPos, GetWindowRect, HTCLIENT, HWND_TOPMOST, IDC_ARROW, IDC_HAND,
@@ -153,6 +154,8 @@ const WM_OPEN_SETTINGS: u32 = WM_APP + 11;
 const WM_HOT_CORNER: u32 = WM_APP + 12;
 /// What's playing changed; the menu bar reads it again.
 const WM_NOW_PLAYING: u32 = WM_APP + 13;
+/// From the keyboard hook: Alt+Tab opened the app switcher, or a key was pressed in it.
+const WM_SWITCHER: u32 = WM_APP + 14;
 /// Starts the screen saver, through the system menu command Windows defines for it.
 const SC_SCREENSAVE: u32 = 0xF140;
 const FOCUS_TIMER: usize = 9;
@@ -699,7 +702,7 @@ impl Dock {
     fn docked_centres(&self, skip: Option<usize>) -> Vec<f32> {
         (0..self.docked_end.min(self.frame.lefts.len()))
             .filter(|&i| Some(i) != skip)
-            .map(|i| self.frame.lefts[i] + self.frame.sizes[i] / 2.0)
+            .map(|i| self.frame.lefts[i] + self.frame.widths[i] / 2.0)
             .collect()
     }
 
@@ -764,7 +767,7 @@ impl Dock {
                     end => {
                         let last = end - 1;
                         let next = self.frame.lefts.get(end).copied().unwrap_or(f32::MAX);
-                        (self.frame.lefts[last] + self.frame.sizes[last] + next) / 2.0
+                        (self.frame.lefts[last] + self.frame.widths[last] + next) / 2.0
                     }
                 };
                 if !drag.out && (x as f32) < kept_end {
@@ -1109,7 +1112,9 @@ impl Dock {
                     .clone()
             })
             .collect();
-        let resized = apps.len() != self.apps.len() || breaks != self.breaks;
+        let resized = apps.len() != self.apps.len()
+            || breaks != self.breaks
+            || slot_widths(&apps) != slot_widths(&self.apps);
         self.apps = apps;
         self.breaks = breaks;
         self.docked_end = pinned;
@@ -1146,7 +1151,8 @@ impl Dock {
     }
 
     fn rebuild_layout(&mut self) {
-        self.layout = new_layout(self.apps.len(), self.scale, &self.settings, &self.breaks);
+        self.layout = new_layout(self.apps.len(), self.scale, &self.settings, &self.breaks)
+            .with_widths(slot_widths(&self.apps));
         self.canvas = Pixmap::new(self.layout.width(), self.layout.window_height())
             .expect("dock size is valid");
         if let Some(surface) = Surface::new(self.canvas.width(), self.canvas.height()) {
@@ -1191,6 +1197,7 @@ impl Dock {
         hotkeys::set_win_key_opens_spotlight(s.spotlight_win_key);
         hotkeys::set_numbers(s.has(Feature::NumberHotkeys));
         hotkeys::set_win_s(s.has(Feature::SpotlightWinS));
+        hotkeys::set_app_switcher(s.has(Feature::AppSwitcher));
         spotlight::set_run_as_admin(s.has(Feature::SpotlightRunAsAdmin));
         self.menubar.set_parts(
             s.has(Feature::MenuBarStatus),
@@ -1474,6 +1481,44 @@ impl Dock {
     }
 
     /// The windows of icon `index`, front to back.
+    /// The running apps for the app switcher, most recently used first, each with its
+    /// windows front to back and its large Dock icon.
+    fn switcher_entries(&self) -> Vec<switcher::Entry> {
+        let mut keys: Vec<String> = Vec::new();
+        let mut entries: Vec<switcher::Entry> = Vec::new();
+        for window in running::taskbar_windows() {
+            if running::is_own(window.hwnd) {
+                continue;
+            }
+            let index = self
+                .apps
+                .iter()
+                .position(|app| app.kind == apps::Kind::App && app.owns(&window));
+            let app = match index {
+                Some(i) => self.apps[i].clone(),
+                None => apps::App::unpinned(&window),
+            };
+            let key = app.key();
+            if let Some(at) = keys.iter().position(|k| *k == key) {
+                entries[at].windows.push(window.hwnd);
+                continue;
+            }
+            let icon = match index.and_then(|i| self.icons.get(i)) {
+                Some(icon) => icon.large.clone().or_else(|| icon.small.clone()),
+                None => app
+                    .shell_item()
+                    .and_then(|item| icons::load(&item, self.layout.big)),
+            };
+            keys.push(key);
+            entries.push(switcher::Entry {
+                name: app.name.clone(),
+                icon,
+                windows: vec![window.hwnd],
+            });
+        }
+        entries
+    }
+
     fn app_windows(&self, index: usize) -> Vec<HWND> {
         let Some(app) = self.apps.get(index) else {
             return Vec::new();
@@ -1577,6 +1622,19 @@ fn new_layout(
         settings.magnifying(),
         breaks,
     )
+}
+
+/// How wide each app's slot in the Dock is: a whole icon, or half for a small spacer.
+fn slot_widths(apps: &[apps::App]) -> Vec<f32> {
+    apps.iter()
+        .map(|app| {
+            if app.kind == apps::Kind::Spacer && dock_list::is_small_spacer(&app.key()) {
+                render::SMALL_SPACER
+            } else {
+                1.0
+            }
+        })
+        .collect()
 }
 
 /// Dividers between the sections: the pinned apps (the first `pinned`), the running apps that
@@ -1934,12 +1992,14 @@ fn main() -> windows::core::Result<()> {
                 hwnd: bar,
                 dock: WM_DOCK_SHORTCUT,
                 spotlight: WM_SPOTLIGHT,
+                switcher: WM_SWITCHER,
             });
         }
         let _ = RegisterDragDrop(
             hwnd,
             &drop::DockDrop::new(drop::Host {
                 over: files_over,
+                add_folder: folder_dropped,
                 leave: files_left,
                 open: files_open,
             }),
@@ -2622,6 +2682,7 @@ const ICON_OPEN_FOLDER: usize = 6;
 const ICON_EMPTY_BIN: usize = 7;
 const ICON_ADD_SPACER: usize = 8;
 const ICON_REMOVE_SPACER: usize = 9;
+const ICON_ADD_SMALL_SPACER: usize = 30;
 const ICON_ADD_FOLDER: usize = 10;
 const ICON_REMOVE_FOLDER: usize = 11;
 /// Menu ids of the app's windows, in the order listed.
@@ -2794,6 +2855,7 @@ fn icon_menu(hwnd: HWND, index: usize) {
             options.add(ICON_KEEP, "Keep in Dock").checked(docked);
             if docked && with_dock(|d| d.settings.has(Feature::DockSpacers)).unwrap_or(false) {
                 options.add(ICON_ADD_SPACER, "Add Spacer After");
+                options.add(ICON_ADD_SMALL_SPACER, "Add Small Spacer After");
             }
             options
                 .add(ICON_SHOW_FILE, "Show in File Explorer")
@@ -2860,7 +2922,8 @@ fn icon_menu(hwnd: HWND, index: usize) {
             app.launch();
         }
         ICON_KEEP => keep_in_dock(hwnd, &app, !docked),
-        ICON_ADD_SPACER => add_spacer(hwnd, &app),
+        ICON_ADD_SPACER => add_spacer(hwnd, &app, false),
+        ICON_ADD_SMALL_SPACER => add_spacer(hwnd, &app, true),
         ICON_REMOVE_SPACER => keep_in_dock(hwnd, &app, false),
         ICON_ADD_FOLDER => {
             if let Some(folder) = shell::pick_folder(hwnd) {
@@ -2901,7 +2964,7 @@ fn icon_menu(hwnd: HWND, index: usize) {
 
 /// Files being dragged are at screen point `at`: the dock magnifies under them as under the
 /// pointer, and names the icon they'd be dropped on.
-fn files_over(at: POINT) -> Option<(usize, Option<IShellItem>)> {
+fn files_over(at: POINT) -> drop::Over {
     with_dock(|d| {
         let (x, y) = (at.x - d.position.x, at.y - d.position.y);
         if !d.tracking {
@@ -2911,24 +2974,52 @@ fn files_over(at: POINT) -> Option<(usize, Option<IShellItem>)> {
         d.magnify.target = 1.0;
         d.dirty = true;
         d.start_animating();
-        let index = d.shown().then(|| d.layout.hit(&d.frame, x, y)).flatten()?;
+        if !d.shown() {
+            return drop::Over::Nothing;
+        }
+        // On the bar but not on an icon (a gap, a spacer, the ends): a folder can join the
+        // Dock there.
+        let (left, top, right, bottom) = d.layout.bar_bounds(&d.frame);
+        let (fx, fy) = (x as f32, y as f32);
+        let on_bar = fx >= left && fx < right && fy >= top && fy < bottom;
+        let bar = if on_bar && d.settings.has(Feature::FolderStacks) {
+            drop::Over::Bar
+        } else {
+            drop::Over::Nothing
+        };
+        let Some(index) = d.layout.hit(&d.frame, x, y) else {
+            return bar;
+        };
         if d.hovered_icon != Some(index) {
             d.hovered_icon = Some(index);
             d.update_label();
         }
-        let app = d.apps.get(index)?;
-        // Nothing can be dropped on a spacer.
+        let Some(app) = d.apps.get(index) else {
+            return bar;
+        };
+        // Nothing can be dropped on a spacer, but a folder can join the Dock beside it.
         if app.kind == apps::Kind::Spacer {
-            return None;
+            return bar;
         }
         // The folders hand the files to the shell; apps are given them by the dock.
-        let folder = match app.kind {
-            apps::Kind::App => None,
-            _ => Some(app.shell_item()?),
-        };
-        Some((index, folder))
+        match app.kind {
+            apps::Kind::App => drop::Over::Icon(index, None),
+            _ => match app.shell_item() {
+                Some(item) => drop::Over::Icon(index, Some(item)),
+                None => drop::Over::Nothing,
+            },
+        }
     })
-    .flatten()
+    .unwrap_or(drop::Over::Nothing)
+}
+
+/// A folder was let go on the Dock but not on an icon: it joins the Dock as a stack.
+fn folder_dropped(folder: &str) -> bool {
+    let Some(hwnd) = with_dock(|d| d.hwnd) else {
+        return false;
+    };
+    set_stack(hwnd, folder, true);
+    true
 }
 
 /// The dragged files left the dock, or were dropped.
@@ -3025,11 +3116,11 @@ fn set_stack(hwnd: HWND, folder: &str, add: bool) {
     }
 }
 
-/// Puts a new spacer in the dock right after `app`.
-fn add_spacer(hwnd: HWND, app: &apps::App) {
+/// Puts a new spacer, `small` or not, in the dock right after `app`.
+fn add_spacer(hwnd: HWND, app: &apps::App, small: bool) {
     let resized = with_dock(|d| {
         let mut order: Vec<String> = d.apps[..d.docked_end].iter().map(apps::App::key).collect();
-        let spacer = dock_list::new_spacer(&d.list.order);
+        let spacer = dock_list::new_spacer(&d.list.order, small);
         let at = order
             .iter()
             .position(|k| *k == app.key())
@@ -3355,6 +3446,7 @@ unsafe extern "system" fn window_proc(
                 ABN_STATECHANGE => check_soon(hwnd),
                 ABN_FULLSCREENAPP => {
                     let fullscreen = lparam.0 != 0;
+                    hotkeys::set_fullscreen_front(fullscreen);
                     with_dock(|d| {
                         d.fullscreen = fullscreen;
                         d.hide_preview();
@@ -3664,6 +3756,16 @@ unsafe extern "system" fn menubar_proc(
         }
         WM_DOCK_SHORTCUT => {
             dock_shortcut(wparam.0, lparam.0 != 0);
+            LRESULT(0)
+        }
+        WM_SWITCHER => {
+            if wparam.0 == hotkeys::OPEN_SWITCHER {
+                let entries = with_dock(|d| d.switcher_entries()).unwrap_or_default();
+                // Shows its window, so nothing may be borrowed.
+                switcher::start(entries, lparam.0 != 0);
+            } else if let Some(command) = switcher::Command::from_code(wparam.0) {
+                switcher::command(command);
+            }
             LRESULT(0)
         }
         WM_SPOTLIGHT if wparam.0 != 0 => {

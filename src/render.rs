@@ -24,18 +24,27 @@ pub struct Layout {
     divider: u32,
     /// Window x of the first icon's left edge when the dock is at rest.
     origin: u32,
+    /// How wide each slot is, as a part of an icon's width: 1 for icons, less for a small
+    /// spacer. Slots past the end of the list are icons.
+    widths: Vec<f32>,
 }
+
+/// How wide a small spacer is, as a part of an icon.
+pub const SMALL_SPACER: f32 = 0.5;
 
 /// Where each icon sits and how big it is for one moment of the animation.
 pub struct Frame {
     pub lefts: Vec<f32>,
+    /// How tall each icon is drawn.
     pub sizes: Vec<f32>,
+    /// How much room across each slot takes: its size, or less for a small spacer.
+    pub widths: Vec<f32>,
 }
 
 impl Frame {
     fn right(&self) -> f32 {
         let last = self.lefts.len() - 1;
-        self.lefts[last] + self.sizes[last]
+        self.lefts[last] + self.widths[last]
     }
 
     fn tallest(&self) -> f32 {
@@ -69,9 +78,22 @@ impl Layout {
             breaks,
             divider: px(icon_size * 10.0 / 48.0),
             origin: 0,
+            widths: Vec::new(),
         };
         layout.origin = layout.widest_reach().ceil() as u32 + 1;
         layout
+    }
+
+    /// The same layout with slot `i` `widths[i]` of an icon wide, for small spacers.
+    pub fn with_widths(mut self, widths: Vec<f32>) -> Self {
+        self.widths = widths;
+        self.origin = self.widest_reach().ceil() as u32 + 1;
+        self
+    }
+
+    /// Slot `i`'s width as a part of an icon's.
+    fn part(&self, i: usize) -> f32 {
+        self.widths.get(i).copied().unwrap_or(1.0)
     }
 
     fn base(&self) -> f32 {
@@ -85,12 +107,14 @@ impl Layout {
     /// Row x of icon `i`'s left edge at rest.
     fn rest_left(&self, i: usize) -> f32 {
         let dividers = self.breaks.iter().filter(|&&b| b <= i).count();
-        i as f32 * self.slot() + dividers as f32 * self.divider as f32
+        let narrowed: f32 = (0..i).map(|j| 1.0 - self.part(j)).sum();
+        i as f32 * self.slot() - narrowed * self.base() + dividers as f32 * self.divider as f32
     }
 
     /// Width of the icon row at rest, first icon's left edge to last icon's right edge.
     fn row(&self) -> f32 {
-        self.rest_left(self.count as usize - 1) + self.base()
+        let last = self.count as usize - 1;
+        self.rest_left(last) + self.base() * self.part(last)
     }
 
     /// Window x of the middle of each divider in `frame`.
@@ -98,7 +122,7 @@ impl Layout {
         self.breaks
             .iter()
             .filter_map(|&b| {
-                let left_end = frame.lefts.get(b - 1)? + frame.sizes.get(b - 1)?;
+                let left_end = frame.lefts.get(b - 1)? + frame.widths.get(b - 1)?;
                 Some((left_end + frame.lefts.get(b)?) / 2.0)
             })
             .collect()
@@ -170,7 +194,7 @@ impl Layout {
 
         let sizes: Vec<f32> = (0..n)
             .map(|i| {
-                let distance = (u - (self.rest_left(i) + base / 2.0)).abs();
+                let distance = (u - (self.rest_left(i) + base * self.part(i) / 2.0)).abs();
                 let weight = if distance < reach {
                     (1.0 + (std::f32::consts::PI * distance / reach).cos()) / 2.0
                 } else {
@@ -180,17 +204,22 @@ impl Layout {
             })
             .collect();
 
+        let widths: Vec<f32> = sizes
+            .iter()
+            .enumerate()
+            .map(|(i, size)| size * self.part(i))
+            .collect();
         let gap = self.gap as f32;
         let mut lefts = Vec::with_capacity(n);
         let mut x = 0.0;
-        for (i, size) in sizes.iter().enumerate() {
+        for (i, width) in widths.iter().enumerate() {
             if self.breaks.contains(&i) {
                 x += self.divider as f32;
             }
             lefts.push(x);
-            x += size + gap;
+            x += width + gap;
         }
-        let end = lefts[n - 1] + sizes[n - 1];
+        let end = lefts[n - 1] + widths[n - 1];
 
         let mapped = if u <= 0.0 {
             u
@@ -214,7 +243,11 @@ impl Layout {
         for left in &mut lefts {
             *left += shift;
         }
-        Frame { lefts, sizes }
+        Frame {
+            lefts,
+            sizes,
+            widths,
+        }
     }
 
     /// The bar's left, top, right and bottom edges in window coordinates, when fully shown.
@@ -235,9 +268,9 @@ impl Layout {
         frame
             .lefts
             .iter()
-            .zip(&frame.sizes)
-            .position(|(&left, &size)| {
-                x >= left && x < left + size && y >= bottom - size && y < bottom
+            .zip(frame.sizes.iter().zip(&frame.widths))
+            .position(|(&left, (&size, &width))| {
+                x >= left && x < left + width && y >= bottom - size && y < bottom
             })
     }
 }
@@ -535,6 +568,32 @@ mod tests {
             all.push(Layout::new(count, 1.0, 48.0, MAGNIFY, &[2, count - 1]));
         }
         all
+    }
+
+    #[test]
+    fn a_small_spacer_takes_half_a_slot_and_never_steals_a_click() {
+        let plain = layout(4);
+        let narrow = layout(4).with_widths(vec![1.0, SMALL_SPACER, 1.0, 1.0]);
+        let (a, b) = (plain.rest(), narrow.rest());
+        assert!((b.widths[1] - 24.0).abs() < 0.01);
+        let row = |f: &Frame| f.right() - f.lefts[0];
+        assert!(
+            (row(&a) - row(&b) - 24.0).abs() < 0.01,
+            "the row is half an icon shorter"
+        );
+        let gap = narrow.gap as f32;
+        assert!((b.lefts[2] - (b.lefts[1] + 24.0 + gap)).abs() < 0.01);
+        // Just past the spacer is the next icon, not the spacer.
+        let y = (narrow.height() - narrow.pad) as i32 - 5;
+        assert_eq!(narrow.hit(&b, (b.lefts[2] + 2.0) as i32, y), Some(2));
+        assert_eq!(narrow.hit(&b, (b.lefts[1] + 2.0) as i32, y), Some(1));
+        // Magnified, icons still never overlap.
+        for x in (0..narrow.width()).step_by(7) {
+            let f = narrow.frame(x as f32, 1.0);
+            for i in 1..4 {
+                assert!(f.lefts[i] >= f.lefts[i - 1] + f.widths[i - 1] - 0.01);
+            }
+        }
     }
 
     #[test]

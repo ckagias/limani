@@ -1,25 +1,37 @@
 //! Files dragged onto the dock. An app opens them; the folders pass them on to the shell's own
 //! drop handler, as File Explorer does, so the Recycle Bin recycles them and Downloads takes
-//! them in, with Windows' own copy or move cursor.
+//! them in, with Windows' own copy or move cursor. A single folder let go on the Dock but not
+//! on an icon joins the Dock as a stack, as on macOS.
 
 use std::sync::{Mutex, MutexGuard};
 
 use windows::Win32::Foundation::{POINT, POINTL};
 use windows::Win32::System::Com::{DVASPECT_CONTENT, FORMATETC, IDataObject, TYMED_HGLOBAL};
 use windows::Win32::System::Ole::{
-    CF_HDROP, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_NONE, IDropTarget, IDropTarget_Impl,
-    ReleaseStgMedium,
+    CF_HDROP, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_NONE, IDropTarget,
+    IDropTarget_Impl, ReleaseStgMedium,
 };
 use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
 use windows::Win32::UI::Shell::{BHID_SFUIObject, IShellItem};
 use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
 use windows::core::{Ref, Result, implement};
 
+/// What's under the pointer as files pass over the dock.
+pub enum Over {
+    /// Icon `index`, and the folder it stands for if the shell should take the files, or
+    /// None if the dock opens them itself.
+    Icon(usize, Option<IShellItem>),
+    /// The Dock, but no icon that takes files: a folder let go here joins the Dock.
+    Bar,
+    Nothing,
+}
+
 /// What the dock does as files pass over it.
 pub struct Host {
-    /// The pointer is at this screen point: returns the icon under it, and the folder it
-    /// stands for if the shell should take the files, or None if the dock opens them itself.
-    pub over: fn(POINT) -> Option<(usize, Option<IShellItem>)>,
+    /// The pointer is at this screen point: what's under it.
+    pub over: fn(POINT) -> Over,
+    /// Add `folder` to the Dock as a stack. Returns whether it did.
+    pub add_folder: fn(&str) -> bool,
     /// The files left the dock, or were dropped.
     pub leave: fn(),
     /// Open the files in the app of icon `index`. Returns whether it did.
@@ -40,6 +52,8 @@ struct State {
     target: Option<IDropTarget>,
     /// The icon is an app the dock gives the files to.
     opens: bool,
+    /// Over the bar with a single folder, which would join the Dock.
+    adds: Option<String>,
 }
 
 // OLE only calls a registered drop target on the thread that registered it, the dock's own,
@@ -64,10 +78,40 @@ impl DockDrop {
     /// dropping here would do.
     fn track(&self, keys: MODIFIERKEYS_FLAGS, pt: &POINTL, effect: *mut DROPEFFECT) {
         let allowed = unsafe { *effect };
-        let hit = (self.host.over)(POINT { x: pt.x, y: pt.y });
+        let over = (self.host.over)(POINT { x: pt.x, y: pt.y });
+        // A folder over the bar: shown as a link, as it adds a pointer to it, not a copy.
+        if let Over::Bar = over {
+            let (current, data) = {
+                let state = self.state();
+                (state.target.clone(), state.data.clone())
+            };
+            if let Some(old) = current {
+                unsafe {
+                    let _ = old.DragLeave();
+                }
+            }
+            let folder = data.as_ref().and_then(single_folder);
+            let result = match &folder {
+                Some(_) if allowed.0 & DROPEFFECT_LINK.0 != 0 => DROPEFFECT_LINK,
+                Some(_) => allowed,
+                None => DROPEFFECT_NONE,
+            };
+            let mut state = self.state();
+            state.index = None;
+            state.target = None;
+            state.opens = false;
+            state.adds = folder;
+            unsafe { *effect = result };
+            return;
+        }
+        let hit = match over {
+            Over::Icon(index, item) => Some((index, item)),
+            _ => None,
+        };
         let index = hit.as_ref().map(|(i, _)| *i);
         let (same, current, opens, data) = {
-            let state = self.state();
+            let mut state = self.state();
+            state.adds = None;
             (
                 state.index == index,
                 state.target.clone(),
@@ -126,11 +170,16 @@ impl DockDrop {
     }
 
     /// Lets go of the icon's handler and the files.
-    fn reset(&self) -> (Option<usize>, Option<IDropTarget>, bool) {
+    fn reset(&self) -> (Option<usize>, Option<IDropTarget>, bool, Option<String>) {
         let mut state = self.state();
         state.data = None;
         let opens = std::mem::take(&mut state.opens);
-        (state.index.take(), state.target.take(), opens)
+        (
+            state.index.take(),
+            state.target.take(),
+            opens,
+            state.adds.take(),
+        )
     }
 }
 
@@ -164,7 +213,7 @@ impl IDropTarget_Impl for DockDrop_Impl {
     }
 
     fn DragLeave(&self) -> Result<()> {
-        if let (_, Some(target), _) = self.reset() {
+        if let (_, Some(target), _, _) = self.reset() {
             unsafe {
                 let _ = target.DragLeave();
             }
@@ -180,8 +229,16 @@ impl IDropTarget_Impl for DockDrop_Impl {
         pt: &POINTL,
         effect: *mut DROPEFFECT,
     ) -> Result<()> {
-        let (index, target, opens) = self.reset();
+        let (index, target, opens, adds) = self.reset();
         let mut done = DROPEFFECT_NONE;
+        if let Some(folder) = adds {
+            if (self.host.add_folder)(&folder) {
+                done = DROPEFFECT_LINK;
+            }
+            unsafe { *effect = done };
+            (self.host.leave)();
+            return Ok(());
+        }
         match (index, target, data.cloned()) {
             (Some(_), Some(target), Some(data)) => {
                 let mut e = unsafe { *effect };
@@ -199,6 +256,14 @@ impl IDropTarget_Impl for DockDrop_Impl {
         unsafe { *effect = done };
         (self.host.leave)();
         Ok(())
+    }
+}
+
+/// The folder being dragged, if it's exactly one folder.
+fn single_folder(data: &IDataObject) -> Option<String> {
+    match files(data).as_slice() {
+        [one] if std::path::Path::new(one).is_dir() => Some(one.clone()),
+        _ => None,
     }
 }
 
