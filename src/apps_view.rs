@@ -764,6 +764,19 @@ pub fn toggle() {
     }
 }
 
+/// Opens Apps searching for `query`, as Ctrl+1 in Spotlight does, giving the front back to
+/// `previous` when it's put away without opening anything.
+pub fn open_with(query: &str, previous: Option<HWND>) {
+    open();
+    with(|p| {
+        if previous.is_some() {
+            p.previous = previous;
+        }
+        p.query = query.to_owned();
+        p.refilter();
+    });
+}
+
 fn view_path() -> Option<std::path::PathBuf> {
     Some(crate::settings::path()?.with_file_name("apps.txt"))
 }

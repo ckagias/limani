@@ -1,7 +1,8 @@
 //! Spotlight: a search field in the middle of the screen, as on macOS. Typing lists apps,
 //! settings, files and folders, sums and a web search as you go; Return opens the one marked
-//! (Ctrl+Return shows a file in its folder), the arrows move between them, and Esc or a click
-//! elsewhere puts it away. It opens with Win+S, or a tap of the Windows key.
+//! (Ctrl+Return shows a file in its folder), the arrows move between them, Ctrl+1 switches to
+//! Apps, and Esc or a click elsewhere puts it away. It opens with Win+S, or with a tap of the
+//! Windows key if that's chosen in Settings.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -919,6 +920,21 @@ unsafe extern "system" fn spotlight_proc(
         }
         WM_KEYDOWN => {
             match wparam.0 as u16 {
+                // Ctrl+1 switches to Apps, as Cmd+1 does on macOS, taking what's typed along.
+                0x31 if unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0 => {
+                    let carried = with(|s| {
+                        let query = if s.all_selected {
+                            String::new()
+                        } else {
+                            s.query.clone()
+                        };
+                        (query, s.previous)
+                    });
+                    hide();
+                    if let Some((query, previous)) = carried {
+                        crate::apps_view::open_with(&query, previous);
+                    }
+                }
                 k if k == VK_DOWN.0 || (k == VK_TAB.0) => {
                     with(|s| s.move_selection(true));
                 }
