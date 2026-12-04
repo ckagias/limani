@@ -52,6 +52,7 @@ pub enum Feature {
     NowPlaying,
     PrivacyDots,
     ControlCenter,
+    MenuIcons,
     SpotlightWinS,
     SpotlightRunAsAdmin,
     HotCorners,
@@ -88,7 +89,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 32] = [
+pub const FEATURES: [FeatureInfo; 33] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -209,6 +210,11 @@ pub const FEATURES: [FeatureInfo; 32] = [
         Feature::ControlCenter,
         "menu_bar_control_center",
         "Control Center in the menu bar: Wi-Fi, Bluetooth, brightness, sound and what's playing",
+    ),
+    on(
+        Feature::MenuIcons,
+        "menu_bar_menu_icons",
+        "small icons beside the items of the menu bar's system menu",
     ),
     on(
         Feature::SpotlightWinS,

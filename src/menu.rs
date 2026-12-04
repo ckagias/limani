@@ -48,10 +48,35 @@ pub struct Item {
     text: String,
     enabled: bool,
     checked: bool,
+    icon: Option<Icon>,
     submenu: Option<Menu>,
 }
 
+/// A small line drawing to the left of an item's name, as macOS's menus have.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Icon {
+    /// A screen on a stand.
+    Computer,
+    Gear,
+    /// Limani's mark: four rounded squares.
+    Limani,
+    /// A pulse line, for Task Manager.
+    Activity,
+    Moon,
+    /// A circling arrow.
+    Restart,
+    Power,
+    Lock,
+    /// A person in a circle.
+    Person,
+}
+
 impl Item {
+    pub fn icon(&mut self, icon: Icon) -> &mut Self {
+        self.icon = Some(icon);
+        self
+    }
+
     pub fn checked(&mut self, checked: bool) -> &mut Self {
         self.checked = checked;
         self
@@ -79,6 +104,7 @@ impl Menu {
             text: text.into(),
             enabled: true,
             checked: false,
+            icon: None,
             submenu: None,
         })
     }
@@ -93,6 +119,7 @@ impl Menu {
             text: text.into(),
             enabled: !menu.is_empty(),
             checked: false,
+            icon: None,
             submenu: Some(menu),
         })
     }
@@ -662,6 +689,22 @@ impl<'a> Level<'a> {
                             1.7 * s,
                         );
                     }
+                    if let Some(icon) = item.icon
+                        && let Some(picture) = icon_picture(icon, s)
+                    {
+                        let half = picture.width() as f32 / 2.0;
+                        canvas.draw_pixmap(
+                            (x + 12.0 * s - half).round() as i32,
+                            (mid - half).round() as i32,
+                            picture.as_ref(),
+                            &PixmapPaint {
+                                opacity: opacity * 0.92,
+                                ..PixmapPaint::default()
+                            },
+                            id,
+                            None,
+                        );
+                    }
                     if let Some(glyphs) = &self.texts[row] {
                         canvas.draw_pixmap(
                             (x + 24.0 * s) as i32,
@@ -708,6 +751,165 @@ impl Drop for Level<'_> {
             let _ = DestroyWindow(self.hwnd);
         }
     }
+}
+
+/// `icon` drawn in white on a small clear square, `s` being the display scale.
+fn icon_picture(icon: Icon, s: f32) -> Option<Pixmap> {
+    let size = (18.0 * s).ceil() as u32;
+    let mut canvas = Pixmap::new(size, size)?;
+    let (cx, cy) = (size as f32 / 2.0, size as f32 / 2.0);
+    let white = {
+        let mut paint = Paint {
+            anti_alias: true,
+            ..Paint::default()
+        };
+        paint.set_color(Color::WHITE);
+        paint
+    };
+    let id = Transform::identity();
+    let pen = |width: f32| Stroke {
+        width: width * s,
+        line_cap: LineCap::Round,
+        line_join: LineJoin::Round,
+        ..Stroke::default()
+    };
+    // An arc around the centre, `from` and `to` in degrees counter-clockwise from the right.
+    let arc = |path: &mut PathBuilder, x: f32, y: f32, r: f32, from: f32, to: f32| {
+        let steps = 24;
+        for i in 0..=steps {
+            let a = (from + (to - from) * i as f32 / steps as f32).to_radians();
+            let (px, py) = (x + r * a.cos(), y - r * a.sin());
+            if i == 0 {
+                path.move_to(px, py);
+            } else {
+                path.line_to(px, py);
+            }
+        }
+    };
+    let mut stroke = PathBuilder::new();
+    let mut fill = PathBuilder::new();
+    let mut width = 1.4;
+    match icon {
+        Icon::Computer => {
+            if let Some(screen) =
+                rounded_rect(cx - 6.0 * s, cy - 5.5 * s, 12.0 * s, 8.5 * s, 1.8 * s)
+            {
+                stroke.push_path(&screen);
+            }
+            stroke.move_to(cx - 3.0 * s, cy + 5.5 * s);
+            stroke.line_to(cx + 3.0 * s, cy + 5.5 * s);
+        }
+        Icon::Gear => {
+            // Eight square teeth around a ring with a hole.
+            for i in 0..8 {
+                let a = (i as f32 * 45.0).to_radians();
+                let (dx, dy) = (a.cos(), a.sin());
+                let (nx, ny) = (-dy, dx);
+                let (inner, outer, half) = (3.5 * s, 6.6 * s, 1.35 * s);
+                fill.move_to(cx + dx * inner + nx * half, cy + dy * inner + ny * half);
+                fill.line_to(cx + dx * outer + nx * half, cy + dy * outer + ny * half);
+                fill.line_to(cx + dx * outer - nx * half, cy + dy * outer - ny * half);
+                fill.line_to(cx + dx * inner - nx * half, cy + dy * inner - ny * half);
+                fill.close();
+            }
+            arc(&mut stroke, cx, cy, 3.6 * s, 0.0, 360.0);
+            width = 2.6;
+        }
+        Icon::Limani => {
+            let gap = 1.6 * s;
+            let cell = (12.0 * s - gap) / 2.0;
+            for (col, row) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
+                if let Some(square) = rounded_rect(
+                    cx - 6.0 * s + col * (cell + gap),
+                    cy - 6.0 * s + row * (cell + gap),
+                    cell,
+                    cell,
+                    cell * 0.3,
+                ) {
+                    fill.push_path(&square);
+                }
+            }
+        }
+        Icon::Activity => {
+            let points = [
+                (-6.5, 0.0),
+                (-3.5, 0.0),
+                (-1.5, -5.0),
+                (1.5, 5.0),
+                (3.5, 0.0),
+                (6.5, 0.0),
+            ];
+            stroke.move_to(cx + points[0].0 * s, cy + points[0].1 * s);
+            for (x, y) in &points[1..] {
+                stroke.line_to(cx + x * s, cy + y * s);
+            }
+        }
+        Icon::Moon => {
+            if let Some(disc) = PathBuilder::from_circle(cx - 0.5 * s, cy + 0.5 * s, 6.0 * s) {
+                canvas.fill_path(&disc, &white, FillRule::Winding, id, None);
+            }
+            // Bite a smaller disc out of it.
+            if let Some(bite) = PathBuilder::from_circle(cx + 3.0 * s, cy - 2.5 * s, 5.0 * s) {
+                let clear = Paint {
+                    anti_alias: true,
+                    blend_mode: tiny_skia::BlendMode::Clear,
+                    ..Paint::default()
+                };
+                canvas.fill_path(&bite, &clear, FillRule::Winding, id, None);
+            }
+        }
+        Icon::Restart => {
+            // Round the long way from the top, ending in an arrowhead pointing on.
+            let (r, from, to) = (5.2 * s, 95.0f32, 395.0f32);
+            arc(&mut stroke, cx, cy + 0.5 * s, r, from, to);
+            let a = to.to_radians();
+            let (ex, ey) = (cx + r * a.cos(), cy + 0.5 * s - r * a.sin());
+            // Which way the arc runs at its end, and across it.
+            let (tx, ty) = (-a.sin(), -a.cos());
+            let (nx, ny) = (-ty, tx);
+            fill.move_to(ex + 2.6 * s * tx, ey + 2.6 * s * ty);
+            fill.line_to(
+                ex - 1.2 * s * tx + 3.0 * s * nx,
+                ey - 1.2 * s * ty + 3.0 * s * ny,
+            );
+            fill.line_to(
+                ex - 1.2 * s * tx - 3.0 * s * nx,
+                ey - 1.2 * s * ty - 3.0 * s * ny,
+            );
+            fill.close();
+        }
+        Icon::Power => {
+            arc(&mut stroke, cx, cy + 0.5 * s, 5.5 * s, 125.0, 415.0);
+            stroke.move_to(cx, cy - 6.5 * s);
+            stroke.line_to(cx, cy - 0.5 * s);
+            width = 1.5;
+        }
+        Icon::Lock => {
+            if let Some(body) = rounded_rect(cx - 5.0 * s, cy - 1.0 * s, 10.0 * s, 7.5 * s, 1.6 * s)
+            {
+                fill.push_path(&body);
+            }
+            stroke.move_to(cx - 3.2 * s, cy - 1.0 * s);
+            stroke.line_to(cx - 3.2 * s, cy - 3.0 * s);
+            arc(&mut stroke, cx, cy - 3.0 * s, 3.2 * s, 180.0, 0.0);
+            stroke.line_to(cx + 3.2 * s, cy - 1.0 * s);
+        }
+        Icon::Person => {
+            arc(&mut stroke, cx, cy, 6.5 * s, 0.0, 360.0);
+            if let Some(head) = PathBuilder::from_circle(cx, cy - 1.8 * s, 2.3 * s) {
+                fill.push_path(&head);
+            }
+            arc(&mut stroke, cx, cy + 6.2 * s, 4.0 * s, 35.0, 145.0);
+            width = 1.2;
+        }
+    }
+    if let Some(path) = fill.finish() {
+        canvas.fill_path(&path, &white, FillRule::Winding, id, None);
+    }
+    if let Some(path) = stroke.finish() {
+        canvas.stroke_path(&path, &white, &pen(width), id, None);
+    }
+    Some(canvas)
 }
 
 /// The screen holding `point`.
@@ -779,6 +981,39 @@ mod tests {
         menu.add(1, "Off").enabled(false);
         menu.separator();
         assert_eq!(menu.next_selectable(None, true), None);
+    }
+
+    /// Draws every icon large on a dark backdrop, for a look.
+    #[test]
+    #[ignore = "writes menu-icons.png"]
+    fn preview_icons() {
+        let icons = [
+            Icon::Computer,
+            Icon::Gear,
+            Icon::Limani,
+            Icon::Activity,
+            Icon::Moon,
+            Icon::Restart,
+            Icon::Power,
+            Icon::Lock,
+            Icon::Person,
+        ];
+        let scale = 4.0;
+        let cell = (18.0 * scale) as u32 + 8;
+        let mut sheet = Pixmap::new(cell * icons.len() as u32, cell).unwrap();
+        sheet.fill(Color::from_rgba8(34, 34, 38, 255));
+        for (i, icon) in icons.into_iter().enumerate() {
+            let picture = icon_picture(icon, scale).unwrap();
+            sheet.draw_pixmap(
+                (i as u32 * cell + 4) as i32,
+                4,
+                picture.as_ref(),
+                &PixmapPaint::default(),
+                Transform::identity(),
+                None,
+            );
+        }
+        sheet.save_png("menu-icons.png").unwrap();
     }
 
     #[test]

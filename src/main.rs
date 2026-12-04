@@ -3815,26 +3815,31 @@ fn menubar_menu(hwnd: HWND, item: menubar::Item, menu: menu::Menu) -> usize {
 }
 
 fn system_menu(hwnd: HWND) {
+    use menu::Icon;
     let mut menu = menu::Menu::new();
-    let items: [(usize, &str); 12] = [
-        (MENU_ABOUT, "About This PC"),
-        (0, ""),
-        (MENU_SETTINGS, "System Settings…"),
-        (MENU_LIMANI_SETTINGS, "Limani Settings…"),
-        (MENU_TASK_MANAGER, "Task Manager…"),
-        (0, ""),
-        (MENU_SLEEP, "Sleep"),
-        (MENU_RESTART, "Restart…"),
-        (MENU_SHUT_DOWN, "Shut Down…"),
-        (0, ""),
-        (MENU_LOCK, "Lock Screen"),
-        (MENU_LOG_OUT, "Log Out…"),
+    let icons = with_dock(|d| d.settings.has(Feature::MenuIcons)).unwrap_or(true);
+    let items: [(usize, &str, Icon); 12] = [
+        (MENU_ABOUT, "About This PC", Icon::Computer),
+        (0, "", Icon::Computer),
+        (MENU_SETTINGS, "System Settings…", Icon::Gear),
+        (MENU_LIMANI_SETTINGS, "Limani Settings…", Icon::Limani),
+        (MENU_TASK_MANAGER, "Task Manager…", Icon::Activity),
+        (0, "", Icon::Computer),
+        (MENU_SLEEP, "Sleep", Icon::Moon),
+        (MENU_RESTART, "Restart…", Icon::Restart),
+        (MENU_SHUT_DOWN, "Shut Down…", Icon::Power),
+        (0, "", Icon::Computer),
+        (MENU_LOCK, "Lock Screen", Icon::Lock),
+        (MENU_LOG_OUT, "Log Out…", Icon::Person),
     ];
-    for (id, name) in items {
+    for (id, name, icon) in items {
         if id == 0 {
             menu.separator();
         } else {
-            menu.add(id, name);
+            let item = menu.add(id, name);
+            if icons {
+                item.icon(icon);
+            }
         }
     }
     match menubar_menu(hwnd, menubar::Item::System, menu) {

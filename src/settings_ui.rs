@@ -330,6 +330,12 @@ const GROUPS: [(&str, &[Row]); 5] = [
                 ends: None,
             },
             Row {
+                control: Control::Feature(Feature::MenuIcons),
+                label: "Show icons in the system menu",
+                caption: Some("A small icon beside each item, as on macOS."),
+                ends: None,
+            },
+            Row {
                 control: Control::Feature(Feature::PowerCountdown),
                 label: "Shut down automatically if left unanswered",
                 caption: Some("Restart, Shut Down and Log Out go ahead after 60 seconds."),
@@ -614,7 +620,8 @@ impl Window {
                 | Feature::Clock24Hour
                 | Feature::NowPlaying
                 | Feature::PrivacyDots
-                | Feature::ControlCenter,
+                | Feature::ControlCenter
+                | Feature::MenuIcons,
             ) => bar,
             Control::Feature(Feature::ClockWeekday) => {
                 bar && self.values.features.has(Feature::MenuBarDate)
