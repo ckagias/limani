@@ -697,15 +697,22 @@ impl Dock {
             .map_or("Desktop", |i| self.apps[i].name.as_str())
             .to_owned();
         self.menubar.set_app_name(&name);
-        // The menu bar shows on the desktop; the dock's own windows change nothing.
+        // The menu bar and Dock show on the desktop. The foreground window alone can't tell:
+        // after the last app is minimized Windows may leave that window, its hidden taskbar
+        // or the dock in front, so then the window actually showing on top decides.
         let foreground = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
-        if foreground.is_invalid() || running::is_desktop(foreground) {
-            self.menubar.set_on_desktop(true);
-            self.front_maximized = None;
-        } else if !running::is_own(foreground) {
-            self.menubar.set_on_desktop(false);
-            self.front_maximized = running::maximized_on(foreground);
-        }
+        let front_window = if foreground.is_invalid() || running::is_desktop(foreground) {
+            None
+        } else if running::is_own(foreground)
+            || unsafe { windows::Win32::UI::WindowsAndMessaging::IsIconic(foreground).as_bool() }
+            || running::is_shell(foreground)
+        {
+            running::front_app_window()
+        } else {
+            Some(foreground)
+        };
+        self.menubar.set_on_desktop(front_window.is_none());
+        self.front_maximized = front_window.and_then(running::maximized_on);
         self.sync_hiding();
         let rebuilt = self.active.len() != self.apps.len();
         if rebuilt {

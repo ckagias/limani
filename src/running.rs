@@ -135,6 +135,30 @@ pub fn maximized_on(hwnd: HWND) -> Option<RECT> {
     }
 }
 
+/// The app window showing in front, as the user sees it: the frontmost visible, unminimized
+/// window with a taskbar button, leaving out the shell and the dock's own windows. `None`
+/// means the desktop is all there is to see. Asked when the foreground window says little,
+/// since Windows can leave a just-minimized window, its hidden taskbar or the dock in front.
+pub fn front_app_window() -> Option<HWND> {
+    unsafe extern "system" fn visit_front(hwnd: HWND, found: LPARAM) -> BOOL {
+        let found = unsafe { &mut *(found.0 as *mut Option<HWND>) };
+        if !is_taskbar_window(hwnd)
+            || unsafe { IsIconic(hwnd).as_bool() }
+            || is_own(hwnd)
+            || SHELL_CLASSES.contains(&class_name(hwnd).as_str())
+        {
+            return true.into();
+        }
+        *found = Some(hwnd);
+        false.into()
+    }
+    let mut found: Option<HWND> = None;
+    unsafe {
+        let _ = EnumWindows(Some(visit_front), LPARAM((&raw mut found) as isize));
+    }
+    found
+}
+
 /// A window the taskbar would show a button for.
 pub struct Window {
     pub hwnd: HWND,
@@ -232,6 +256,11 @@ fn is_taskbar_window(hwnd: HWND) -> bool {
 /// Whether `hwnd` is the desktop itself rather than an app's window.
 pub fn is_desktop(hwnd: HWND) -> bool {
     matches!(class_name(hwnd).as_str(), "Progman" | "WorkerW")
+}
+
+/// Whether `hwnd` is part of the shell: the desktop or Windows' (hidden) taskbar.
+pub fn is_shell(hwnd: HWND) -> bool {
+    SHELL_CLASSES.contains(&class_name(hwnd).as_str())
 }
 
 /// Whether `hwnd` belongs to the dock itself.
