@@ -56,6 +56,7 @@ pub enum Feature {
     HotCorners,
     DockSpacers,
     FolderStacks,
+    DividerResize,
     PowerCountdown,
 }
 
@@ -85,7 +86,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 29] = [
+pub const FEATURES: [FeatureInfo; 30] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -226,6 +227,11 @@ pub const FEATURES: [FeatureInfo; 29] = [
         Feature::FolderStacks,
         "folder_stacks",
         "folders added to the Dock show past the divider and open as stacks",
+    ),
+    on(
+        Feature::DividerResize,
+        "divider_resize",
+        "dragging a divider in the Dock up or down resizes it",
     ),
     on(
         Feature::PowerCountdown,

@@ -52,16 +52,16 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, Tr
 use windows::Win32::UI::Shell::{ABN_FULLSCREENAPP, ABN_STATECHANGE, IShellItem};
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_DBLCLKS, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GA_ROOTOWNER,
-    GetAncestor, GetCursorPos, GetWindowRect, HWND_TOPMOST, IDC_ARROW, IDC_HAND, KillTimer,
-    LoadCursorW, MA_NOACTIVATE, MSG, MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW,
-    PostMessageW, PostQuitMessage, QS_ALLINPUT, RegisterClassExW, RegisterShellHookWindow,
-    RegisterWindowMessageW, SC_MONITORPOWER, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SetCursor, SetTimer, SetWindowPos, ShowWindow, TranslateMessage,
-    WM_APP, WM_CAPTURECHANGED, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_LBUTTONDBLCLK,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_QUIT,
-    WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE, WM_SYSCOMMAND,
-    WM_TIMER, WNDCLASSEXW, WS_CHILD, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WindowFromPoint,
+    GetAncestor, GetCursorPos, GetWindowRect, HTCLIENT, HWND_TOPMOST, IDC_ARROW, IDC_HAND,
+    IDC_SIZENS, KillTimer, LoadCursorW, MA_NOACTIVATE, MSG, MsgWaitForMultipleObjects, PM_REMOVE,
+    PeekMessageW, PostMessageW, PostQuitMessage, QS_ALLINPUT, RegisterClassExW,
+    RegisterShellHookWindow, RegisterWindowMessageW, SC_MONITORPOWER, SW_HIDE, SW_SHOWNOACTIVATE,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetCursor, SetTimer, SetWindowPos, ShowWindow,
+    TranslateMessage, WM_APP, WM_CAPTURECHANGED, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE,
+    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
+    WM_QUIT, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE,
+    WM_SYSCOMMAND, WM_TIMER, WNDCLASSEXW, WS_CHILD, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WindowFromPoint,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
@@ -262,6 +262,9 @@ struct Dock {
     /// Where the left button went down on an icon (its index and the window point), until it
     /// comes up or the press turns into a drag.
     press: Option<(usize, i32, i32)>,
+    /// Dragging a divider resizes the dock, as on macOS: the screen y the drag started at,
+    /// and the icon size then.
+    resizing: Option<(i32, f32)>,
     drag: Option<Drag>,
     /// The dragged icon, floating under the pointer.
     floating: drag::Floating,
@@ -578,6 +581,37 @@ impl Dock {
             self.quiet(window);
             self.start_animating();
         }
+    }
+
+    /// Whether window point `(x, y)` is on a divider, where dragging resizes the dock.
+    fn on_divider(&self, x: i32, y: i32) -> bool {
+        if !self.shown() || !self.settings.has(Feature::DividerResize) {
+            return false;
+        }
+        let (_, top, _, bottom) = self.layout.bar_bounds(&self.frame);
+        let (x, y) = (x as f32, y as f32);
+        let reach = 5.0 * self.scale;
+        y >= top
+            && y < bottom
+            && self
+                .layout
+                .dividers(&self.frame)
+                .iter()
+                .any(|d| (x - d).abs() <= reach)
+    }
+
+    /// The divider is being dragged to screen y `y`: up makes the icons bigger, down smaller.
+    /// Returns the settings to take on, if the size changed.
+    fn resize_to(&self, y: i32) -> Option<settings::Settings> {
+        let (start_y, start_size) = self.resizing?;
+        let (low, high) = settings::SIZE_RANGE;
+        let size = (start_size + (start_y - y) as f32 / self.scale)
+            .round()
+            .clamp(low, high);
+        (size != self.settings.icon_size).then(|| settings::Settings {
+            icon_size: size,
+            ..self.settings
+        })
     }
 
     /// The left button went down at window point `(x, y)`. Returns whether it's on an icon,
@@ -1774,6 +1808,7 @@ fn main() -> windows::core::Result<()> {
                 quiet_windows: Vec::new(),
                 animation_was_on: false,
                 press: None,
+                resizing: None,
                 drag: None,
                 floating: drag::Floating::new(floating_window),
                 refresh_waiting: None,
@@ -2185,6 +2220,7 @@ fn reload_settings(hwnd: HWND) {
     if with_dock(|d| d.apply_settings(settings)).unwrap_or(false) {
         fit_to_screen(hwnd);
     }
+    settings_ui::show_values(settings_values());
 }
 
 /// Saves the settings and applies them straight away, without waiting for the file watcher.
@@ -2995,12 +3031,47 @@ unsafe extern "system" fn window_proc(
         // thread, it would hand the front to the dock, and a click on Limani's icon would
         // bring Settings back instead of minimizing it.
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        // An up-and-down arrow over a divider, which resizes the dock.
+        WM_SETCURSOR if (lparam.0 & 0xFFFF) as u32 == HTCLIENT as u32 => {
+            let mut point = POINT::default();
+            unsafe {
+                let _ = GetCursorPos(&mut point);
+                let _ = ScreenToClient(hwnd, &mut point);
+            }
+            let resize = with_dock(|d| d.resizing.is_some() || d.on_divider(point.x, point.y))
+                .unwrap_or(false);
+            let shape = if resize { IDC_SIZENS } else { IDC_ARROW };
+            unsafe {
+                if let Ok(cursor) = LoadCursorW(None, shape) {
+                    SetCursor(Some(cursor));
+                }
+            }
+            LRESULT(1)
+        }
         WM_HOT_CORNER => {
             hot_corner(hwnd, wparam.0);
             LRESULT(0)
         }
         WM_LBUTTONDOWN => {
             let (x, y) = cursor_from(lparam);
+            let resizing = with_dock(|d| {
+                if !d.on_divider(x, y) {
+                    return false;
+                }
+                let mut screen = POINT::default();
+                unsafe {
+                    let _ = GetCursorPos(&mut screen);
+                }
+                d.resizing = Some((screen.y, d.settings.icon_size));
+                d.magnify.target = 0.0;
+                d.start_animating();
+                true
+            })
+            .unwrap_or(false);
+            if resizing {
+                unsafe { SetCapture(hwnd) };
+                return LRESULT(0);
+            }
             if with_dock(|d| d.press_icon(x, y)).unwrap_or(false) {
                 // Keep getting the pointer's moves even outside the dock, for dragging.
                 unsafe { SetCapture(hwnd) };
@@ -3008,6 +3079,14 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_LBUTTONUP => {
+            // The end of a resize: keep the new size.
+            if let Some(settings) = with_dock(|d| d.resizing.take().map(|_| d.settings)).flatten() {
+                unsafe {
+                    let _ = ReleaseCapture();
+                }
+                settings.save();
+                return LRESULT(0);
+            }
             let (x, y) = cursor_from(lparam);
             let dropped = with_dock(|d| {
                 d.press = None;
@@ -3031,6 +3110,10 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_CAPTURECHANGED => {
+            // A resize cut short keeps the size reached so far.
+            if let Some(settings) = with_dock(|d| d.resizing.take().map(|_| d.settings)).flatten() {
+                settings.save();
+            }
             let cancelled = with_dock(|d| {
                 let dragging = d.drag.is_some();
                 d.cancel_drag();
@@ -3048,6 +3131,19 @@ unsafe extern "system" fn window_proc(
         }
         WM_MOUSEMOVE => {
             let (x, y) = cursor_from(lparam);
+            let mut screen = POINT::default();
+            unsafe {
+                let _ = GetCursorPos(&mut screen);
+            }
+            if let Some(resize) = with_dock(|d| d.resizing.map(|_| d.resize_to(screen.y))).flatten()
+            {
+                if let Some(settings) = resize
+                    && with_dock(|d| d.apply_settings(settings)).unwrap_or(false)
+                {
+                    fit_to_screen(hwnd);
+                }
+                return LRESULT(0);
+            }
             let start_tracking = with_dock(|d| {
                 d.drag_to(x, y);
                 d.pointer_entered(x, y);

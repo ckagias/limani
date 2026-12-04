@@ -191,6 +191,12 @@ const GROUPS: [(&str, &[Row]); 5] = [
                 ends: None,
             },
             Row {
+                control: Control::Feature(Feature::DividerResize),
+                label: "Resize by dragging the divider",
+                caption: Some("Drag a divider in the Dock up or down."),
+                ends: None,
+            },
+            Row {
                 control: Control::Feature(Feature::DockSpacers),
                 label: "Show spacers",
                 caption: Some("Add one from an app's menu: Options, Add Spacer After."),
@@ -419,6 +425,20 @@ thread_local! {
 }
 
 /// Opens the settings window, or brings it forward if it's open.
+/// Shows `values` in the window if it's open, after the settings changed elsewhere (the file
+/// was edited, or the Dock was resized by its divider).
+pub fn show_values(values: Values) {
+    WINDOW.with(|w| {
+        if let Ok(mut w) = w.try_borrow_mut()
+            && let Some(w) = w.as_mut()
+            && w.values != values
+        {
+            w.values = values;
+            w.redraw();
+        }
+    });
+}
+
 pub fn open(host: Host) {
     let open = WINDOW.with_borrow(|w| w.as_ref().map(|w| w.hwnd));
     if let Some(hwnd) = open {
