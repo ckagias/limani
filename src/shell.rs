@@ -26,16 +26,13 @@ use windows::Win32::UI::Shell::{
     APPBARDATA, SHAppBarMessage,
 };
 use windows::Win32::UI::Shell::{SHEmptyRecycleBinW, ShellExecuteW};
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::Win32::UI::WindowsAndMessaging::{
     EVENT_OBJECT_SHOW, EnumWindows, FindWindowExW, FindWindowW, GetWindowRect,
     GetWindowThreadProcessId, HWND_BROADCAST, IsWindowVisible, IsZoomed, OBJID_WINDOW,
     PostMessageW, SMTO_ABORTIFHUNG, SPI_SETWORKAREA, SW_HIDE, SW_SHOWNA, SWP_ASYNCWINDOWPOS,
     SWP_NOACTIVATE, SWP_NOZORDER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SendMessageTimeoutW,
     SetWindowPos, ShowWindow, SystemParametersInfoW, WINEVENT_OUTOFCONTEXT, WM_SETTINGCHANGE,
-};
-use windows::Win32::UI::WindowsAndMessaging::{
-    IDYES, MB_DEFBUTTON2, MB_ICONQUESTION, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO, MessageBoxW,
-    SW_SHOWNORMAL,
 };
 use windows::core::{BOOL, HSTRING, PCWSTR, w};
 
@@ -496,18 +493,6 @@ pub fn empty_recycle_bin(owner: HWND) {
 /// Runs a program without a window, such as shutdown.exe.
 pub fn run_hidden(program: PCWSTR, arguments: PCWSTR) {
     unsafe { ShellExecuteW(None, w!("open"), program, arguments, None, SW_HIDE) };
-}
-
-/// Asks a yes-or-no question, defaulting to no.
-pub fn confirm(owner: HWND, question: PCWSTR) -> bool {
-    unsafe {
-        MessageBoxW(
-            Some(owner),
-            question,
-            w!("Limani"),
-            MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_TOPMOST | MB_SETFOREGROUND,
-        ) == IDYES
-    }
 }
 
 pub fn sleep() {

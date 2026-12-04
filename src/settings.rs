@@ -47,6 +47,7 @@ pub enum Feature {
     SpotlightWinS,
     SpotlightRunAsAdmin,
     HotCorners,
+    PowerCountdown,
 }
 
 /// Each feature's key in the settings file, whether it starts on, and the file's comment.
@@ -67,7 +68,7 @@ const fn on(feature: Feature, key: &'static str, comment: &'static str) -> Featu
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 23] = [
+pub const FEATURES: [FeatureInfo; 24] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -183,6 +184,11 @@ pub const FEATURES: [FeatureInfo; 23] = [
         Feature::HotCorners,
         "hot_corners",
         "pushing the pointer into a corner of the main screen does what's set for that corner below",
+    ),
+    on(
+        Feature::PowerCountdown,
+        "power_countdown",
+        "Restart, Shut Down and Log Out go ahead by themselves after 60 seconds if left unanswered",
     ),
 ];
 

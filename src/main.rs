@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod alert;
 mod apps;
 mod corners;
 mod dock_list;
@@ -3440,29 +3441,64 @@ fn system_menu(hwnd: HWND) {
         MENU_TASK_MANAGER => shell::open(w!("taskmgr.exe")),
         MENU_SLEEP => shell::sleep(),
         MENU_RESTART => {
-            if shell::confirm(
-                hwnd,
-                w!("Are you sure you want to restart your computer now?"),
+            if power_alert(
+                "Are you sure you want to restart your computer now?",
+                "Restart",
+                |left| match left {
+                    Some(s) => format!(
+                        "If you do nothing, the computer will restart automatically in {s} seconds."
+                    ),
+                    None => "Unsaved work in open apps may be lost.".to_owned(),
+                },
             ) {
                 shell::run_hidden(w!("shutdown.exe"), w!("/r /t 0"));
             }
         }
         MENU_SHUT_DOWN => {
-            if shell::confirm(
-                hwnd,
-                w!("Are you sure you want to shut down your computer now?"),
+            if power_alert(
+                "Are you sure you want to shut down your computer now?",
+                "Shut Down",
+                |left| match left {
+                    Some(s) => format!(
+                        "If you do nothing, the computer will shut down automatically in {s} seconds."
+                    ),
+                    None => "Unsaved work in open apps may be lost.".to_owned(),
+                },
             ) {
                 shell::run_hidden(w!("shutdown.exe"), w!("/s /t 0"));
             }
         }
         MENU_LOCK => shell::lock(),
         MENU_LOG_OUT => {
-            if shell::confirm(hwnd, w!("Are you sure you want to log out now?")) {
+            if power_alert(
+                "Are you sure you want to quit all apps and log out now?",
+                "Log Out",
+                |left| match left {
+                    Some(s) => {
+                        format!(
+                            "If you do nothing, you will be logged out automatically in {s} seconds."
+                        )
+                    }
+                    None => "Unsaved work in open apps may be lost.".to_owned(),
+                },
+            ) {
                 shell::log_out();
             }
         }
         _ => {}
     }
+}
+
+/// Asks before restarting, shutting down or logging out, the way macOS does; with the
+/// countdown on, it goes ahead by itself after a minute.
+fn power_alert(title: &str, confirm: &'static str, message: fn(Option<u32>) -> String) -> bool {
+    let countdown = with_dock(|d| d.settings.has(Feature::PowerCountdown)).unwrap_or(false);
+    alert::ask(alert::Alert {
+        title: title.to_owned(),
+        message,
+        confirm,
+        countdown: countdown.then_some(60),
+    })
 }
 
 /// The front app's menu: hide or quit it.

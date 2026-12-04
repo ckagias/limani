@@ -251,6 +251,12 @@ const GROUPS: [(&str, &[Row]); 5] = [
                 caption: Some("Orange while an app uses the mic, green for the camera."),
                 ends: None,
             },
+            Row {
+                control: Control::Feature(Feature::PowerCountdown),
+                label: "Shut down automatically if left unanswered",
+                caption: Some("Restart, Shut Down and Log Out go ahead after 60 seconds."),
+                ends: None,
+            },
         ],
     ),
     (
