@@ -249,6 +249,24 @@ const GROUPS: [(&str, &[Row]); 5] = [
                 ends: None,
             },
             Row {
+                control: Control::Feature(Feature::ClockWeekday),
+                label: "Show the day of the week",
+                caption: None,
+                ends: None,
+            },
+            Row {
+                control: Control::Feature(Feature::ClockSeconds),
+                label: "Show seconds",
+                caption: None,
+                ends: None,
+            },
+            Row {
+                control: Control::Feature(Feature::Clock24Hour),
+                label: "Use a 24-hour clock",
+                caption: Some("Off follows Windows' own time format."),
+                ends: None,
+            },
+            Row {
                 control: Control::Feature(Feature::NowPlaying),
                 label: "Show Now Playing",
                 caption: Some("What's playing, with play, pause and skip."),
@@ -527,9 +545,14 @@ impl Window {
                 Feature::MenuBarStatus
                 | Feature::MenuBarTray
                 | Feature::MenuBarDate
+                | Feature::ClockSeconds
+                | Feature::Clock24Hour
                 | Feature::NowPlaying
                 | Feature::PrivacyDots,
             ) => bar,
+            Control::Feature(Feature::ClockWeekday) => {
+                bar && self.values.features.has(Feature::MenuBarDate)
+            }
             Control::DownloadsView => self.values.features.has(Feature::ShowDownloads),
             Control::Corner(_) => self.values.features.has(Feature::HotCorners),
             _ => true,

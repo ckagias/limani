@@ -42,6 +42,9 @@ pub enum Feature {
     MenuBarStatus,
     MenuBarTray,
     MenuBarDate,
+    ClockWeekday,
+    ClockSeconds,
+    Clock24Hour,
     NowPlaying,
     PrivacyDots,
     SpotlightWinS,
@@ -67,8 +70,16 @@ const fn on(feature: Feature, key: &'static str, comment: &'static str) -> Featu
     }
 }
 
+/// A feature that starts off.
+const fn off(feature: Feature, key: &'static str, comment: &'static str) -> FeatureInfo {
+    FeatureInfo {
+        default: false,
+        ..on(feature, key, comment)
+    }
+}
+
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 24] = [
+pub const FEATURES: [FeatureInfo; 27] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -159,6 +170,21 @@ pub const FEATURES: [FeatureInfo; 24] = [
         Feature::MenuBarDate,
         "menu_bar_date",
         "the date beside the clock",
+    ),
+    on(
+        Feature::ClockWeekday,
+        "clock_weekday",
+        "the day of the week before the date",
+    ),
+    off(
+        Feature::ClockSeconds,
+        "clock_seconds",
+        "the clock shows seconds",
+    ),
+    off(
+        Feature::Clock24Hour,
+        "clock_24_hour",
+        "a 24-hour clock; off follows Windows' own time format",
     ),
     on(
         Feature::NowPlaying,

@@ -62,6 +62,8 @@ pub struct MenuBar {
     show_status: bool,
     show_tray: bool,
     show_date: bool,
+    /// How the clock reads, besides the date.
+    clock_format: ClockFormat,
     show_now_playing: bool,
     show_privacy: bool,
     now_playing: Option<crate::media::NowPlaying>,
@@ -90,7 +92,7 @@ impl MenuBar {
             status: None,
             tray: Vec::new(),
             tips: Vec::new(),
-            clock: clock_text(true),
+            clock: clock_text(true, ClockFormat::default()),
             items: Vec::new(),
             open: None,
             hovered: None,
@@ -99,6 +101,7 @@ impl MenuBar {
             show_status: true,
             show_tray: true,
             show_date: true,
+            clock_format: ClockFormat::default(),
             show_now_playing: true,
             show_privacy: true,
             now_playing: None,
@@ -144,12 +147,37 @@ impl MenuBar {
         }
     }
 
-    /// Which parts of the bar show.
-    pub fn set_parts(&mut self, status: bool, tray: bool, date: bool) {
-        if (status, tray, date) != (self.show_status, self.show_tray, self.show_date) {
-            (self.show_status, self.show_tray, self.show_date) = (status, tray, date);
-            self.clock = clock_text(date);
+    /// Which parts of the bar show, and how the clock reads.
+    pub fn set_parts(&mut self, status: bool, tray: bool, date: bool, clock: ClockFormat) {
+        let parts = (status, tray, date, clock);
+        if parts
+            != (
+                self.show_status,
+                self.show_tray,
+                self.show_date,
+                self.clock_format,
+            )
+        {
+            (
+                self.show_status,
+                self.show_tray,
+                self.show_date,
+                self.clock_format,
+            ) = parts;
+            self.clock = clock_text(date, clock);
             self.draw();
+        }
+    }
+
+    /// Milliseconds until the clock next changes: the next second if it shows seconds,
+    /// otherwise the next minute.
+    pub fn ms_to_next_tick(&self) -> u32 {
+        let now: SYSTEMTIME = unsafe { GetLocalTime() };
+        if self.clock_format.seconds {
+            1000 - (now.wMilliseconds as u32).min(999)
+        } else {
+            let into_minute = now.wSecond as u32 * 1000 + now.wMilliseconds as u32;
+            60_000 - into_minute.min(59_999)
         }
     }
 
@@ -297,7 +325,7 @@ impl MenuBar {
 
     /// Reads the clock again; redraws only when the text changed.
     pub fn tick_clock(&mut self) {
-        let clock = clock_text(self.show_date);
+        let clock = clock_text(self.show_date, self.clock_format);
         if clock != self.clock {
             self.clock = clock;
             self.draw();
@@ -805,27 +833,57 @@ fn draw_battery(canvas: &mut Pixmap, x: f32, mid: f32, s: f32, battery: Battery)
     }
 }
 
+/// How the clock reads, as macOS's Clock options.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ClockFormat {
+    /// The day of the week before the date.
+    pub weekday: bool,
+    pub seconds: bool,
+    /// A 24-hour clock, whatever Windows' own format says.
+    pub hour24: bool,
+}
+
+impl Default for ClockFormat {
+    fn default() -> Self {
+        Self {
+            weekday: true,
+            seconds: false,
+            hour24: false,
+        }
+    }
+}
+
 /// The date and time in the user's own format, like "Wed 2 Dec  18:49".
-fn clock_text(with_date: bool) -> String {
+fn clock_text(with_date: bool, clock: ClockFormat) -> String {
     let now = unsafe { GetLocalTime() };
+    let date_format = if clock.weekday {
+        w!("ddd d MMM")
+    } else {
+        w!("d MMM")
+    };
     let date = format_with(|buffer| unsafe {
         GetDateFormatEx(
             PCWSTR::null(),
             Default::default(),
             Some(&now),
-            w!("ddd d MMM"),
+            date_format,
             buffer,
             PCWSTR::null(),
         )
     });
+    // Windows' own time format, unless a 24-hour clock is asked for.
+    let time_format = match (clock.hour24, clock.seconds) {
+        (true, true) => w!("HH:mm:ss"),
+        (true, false) => w!("HH:mm"),
+        (false, _) => PCWSTR::null(),
+    };
+    let flags = if clock.seconds {
+        Default::default()
+    } else {
+        TIME_NOSECONDS
+    };
     let time = format_with(|buffer| unsafe {
-        GetTimeFormatEx(
-            PCWSTR::null(),
-            TIME_NOSECONDS,
-            Some(&now),
-            PCWSTR::null(),
-            buffer,
-        )
+        GetTimeFormatEx(PCWSTR::null(), flags, Some(&now), time_format, buffer)
     });
     if with_date {
         format!("{date}   {time}")
@@ -839,13 +897,6 @@ fn format_with(format: impl FnOnce(Option<&mut [u16]>) -> i32) -> String {
     let written = format(Some(&mut buffer));
     let len = (written.max(1) - 1) as usize;
     String::from_utf16_lossy(&buffer[..len.min(buffer.len())])
-}
-
-/// Milliseconds until the clock next changes: the start of the next minute.
-pub fn ms_to_next_minute() -> u32 {
-    let now: SYSTEMTIME = unsafe { GetLocalTime() };
-    let into_minute = now.wSecond as u32 * 1000 + now.wMilliseconds as u32;
-    60_000 - into_minute.min(59_999)
 }
 
 #[cfg(test)]

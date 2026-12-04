@@ -1122,7 +1122,23 @@ impl Dock {
             s.has(Feature::MenuBarStatus),
             s.has(Feature::MenuBarTray),
             s.has(Feature::MenuBarDate),
+            menubar::ClockFormat {
+                weekday: s.has(Feature::ClockWeekday),
+                seconds: s.has(Feature::ClockSeconds),
+                hour24: s.has(Feature::Clock24Hour),
+            },
         );
+        // The clock may now change every second, or every minute.
+        if !self.menubar.hwnd.is_invalid() {
+            unsafe {
+                SetTimer(
+                    Some(self.menubar.hwnd),
+                    CLOCK_TIMER,
+                    self.menubar.ms_to_next_tick(),
+                    None,
+                );
+            }
+        }
         self.menubar.set_off(!s.has(Feature::ShowMenuBar));
         self.menubar
             .set_extras(s.has(Feature::NowPlaying), s.has(Feature::PrivacyDots));
@@ -1713,7 +1729,7 @@ fn main() -> windows::core::Result<()> {
         SetTimer(
             Some(menubar_window),
             CLOCK_TIMER,
-            menubar::ms_to_next_minute(),
+            with_dock(|d| d.menubar.ms_to_next_tick()).unwrap_or(1000),
             None,
         );
         SetTimer(Some(menubar_window), STATUS_TIMER, STATUS_MS, None);
@@ -3335,8 +3351,12 @@ unsafe extern "system" fn menubar_proc(
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == CLOCK_TIMER => {
-            with_dock(|d| d.menubar.tick_clock());
-            unsafe { SetTimer(Some(hwnd), CLOCK_TIMER, menubar::ms_to_next_minute(), None) };
+            let next = with_dock(|d| {
+                d.menubar.tick_clock();
+                d.menubar.ms_to_next_tick()
+            })
+            .unwrap_or(60_000);
+            unsafe { SetTimer(Some(hwnd), CLOCK_TIMER, next, None) };
             LRESULT(0)
         }
         WM_NOW_PLAYING => {
