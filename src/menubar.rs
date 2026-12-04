@@ -52,6 +52,12 @@ pub struct MenuBar {
     hovered: Option<Item>,
     /// A full-screen app is in front.
     hidden: bool,
+    /// Turned off in the settings.
+    off: bool,
+    /// Which parts show: the status icons, the apps' tray icons, and the date by the clock.
+    show_status: bool,
+    show_tray: bool,
+    show_date: bool,
     /// Show only on the desktop, or while the pointer is at the top of the screen.
     auto_hide: bool,
     on_desktop: bool,
@@ -76,11 +82,15 @@ impl MenuBar {
             status: None,
             tray: Vec::new(),
             tips: Vec::new(),
-            clock: clock_text(),
+            clock: clock_text(true),
             items: Vec::new(),
             open: None,
             hovered: None,
             hidden: false,
+            off: false,
+            show_status: true,
+            show_tray: true,
+            show_date: true,
             auto_hide: false,
             on_desktop: true,
             over_maximized: false,
@@ -113,6 +123,24 @@ impl MenuBar {
         }
     }
 
+    /// Turns the bar off altogether, or back on.
+    pub fn set_off(&mut self, off: bool) {
+        if off != self.off {
+            self.off = off;
+            self.update_window();
+            self.draw();
+        }
+    }
+
+    /// Which parts of the bar show.
+    pub fn set_parts(&mut self, status: bool, tray: bool, date: bool) {
+        if (status, tray, date) != (self.show_status, self.show_tray, self.show_date) {
+            (self.show_status, self.show_tray, self.show_date) = (status, tray, date);
+            self.clock = clock_text(date);
+            self.draw();
+        }
+    }
+
     /// Whether the bar keeps out of the way of apps, as macOS's "Automatically hide and show
     /// the menu bar: On desktop only".
     pub fn set_auto_hide(&mut self, auto_hide: bool) {
@@ -141,7 +169,7 @@ impl MenuBar {
 
     /// Whether the bar needs `step` called: it's watching for the pointer or sliding.
     pub fn needs_steps(&self) -> bool {
-        self.keeps_away() || self.sliding()
+        !self.off && (self.keeps_away() || self.sliding())
     }
 
     pub fn sliding(&self) -> bool {
@@ -178,7 +206,7 @@ impl MenuBar {
 
     /// Shows the bar's window when there's something of it to see.
     fn update_window(&mut self) {
-        let visible = !self.hidden && self.shown > 0.0;
+        let visible = !self.hidden && !self.off && self.shown > 0.0;
         if visible != self.window_visible {
             self.window_visible = visible;
             unsafe {
@@ -227,7 +255,7 @@ impl MenuBar {
 
     /// Reads the clock again; redraws only when the text changed.
     pub fn tick_clock(&mut self) {
-        let clock = clock_text();
+        let clock = clock_text(self.show_date);
         if clock != self.clock {
             self.clock = clock;
             self.draw();
@@ -285,7 +313,7 @@ impl MenuBar {
     pub fn draw(&mut self) {
         let width = (self.monitor.right - self.monitor.left).max(0) as u32;
         let height = self.height() as u32;
-        if width == 0 || height == 0 || self.hidden || self.shown == 0.0 {
+        if width == 0 || height == 0 || self.hidden || self.off || self.shown == 0.0 {
             return;
         }
         let resized = self
@@ -350,7 +378,7 @@ impl MenuBar {
             draw_text(canvas, &text, left + pad, height);
             right = left;
         }
-        if let Some(status) = self.status {
+        if let Some(status) = self.status.filter(|_| self.show_status) {
             let gap = 12.0 * s;
             let icon = 18.0 * s;
             let battery_text = status
@@ -387,7 +415,8 @@ impl MenuBar {
         let size = self.tray_icon_size() as f32;
         let slot = size + 10.0 * s;
         let tray = std::mem::take(&mut self.tray);
-        for (i, picture) in tray.iter().enumerate() {
+        let shown = if self.show_tray { tray.len() } else { 0 };
+        for (i, picture) in tray.iter().take(shown).enumerate() {
             let left = right - slot;
             if left < width / 2.0 {
                 break;
@@ -656,7 +685,7 @@ fn draw_battery(canvas: &mut Pixmap, x: f32, mid: f32, s: f32, battery: Battery)
 }
 
 /// The date and time in the user's own format, like "Wed 2 Dec  18:49".
-fn clock_text() -> String {
+fn clock_text(with_date: bool) -> String {
     let now = unsafe { GetLocalTime() };
     let date = format_with(|buffer| unsafe {
         GetDateFormatEx(
@@ -677,7 +706,11 @@ fn clock_text() -> String {
             buffer,
         )
     });
-    format!("{date}   {time}")
+    if with_date {
+        format!("{date}   {time}")
+    } else {
+        time
+    }
 }
 
 fn format_with(format: impl FnOnce(Option<&mut [u16]>) -> i32) -> String {

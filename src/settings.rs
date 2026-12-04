@@ -18,6 +18,153 @@ const MAX_MAGNIFY: f32 = 3.0;
 pub const SIZE_RANGE: (f32, f32) = (24.0, 96.0);
 pub const MAGNIFY_RANGE: (f32, f32) = (1.15, 2.5);
 
+/// A part of Limani that can be turned on and off. Every feature gets one, so none is
+/// forced on anyone; adding a feature means adding it here and to `FEATURES`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Feature {
+    ShowNames,
+    ShowPreviews,
+    ShowIndicators,
+    LaunchBounce,
+    AttentionBounce,
+    MinimizeAnimation,
+    Rearrange,
+    ShowDownloads,
+    ShowRecycleBin,
+    FollowPointer,
+    NumberHotkeys,
+    ShowMenuBar,
+    MenuBarStatus,
+    MenuBarTray,
+    MenuBarDate,
+    SpotlightWinS,
+}
+
+/// Each feature's key in the settings file, whether it starts on, and the file's comment.
+pub struct FeatureInfo {
+    pub feature: Feature,
+    pub key: &'static str,
+    pub default: bool,
+    pub comment: &'static str,
+}
+
+const fn on(feature: Feature, key: &'static str, comment: &'static str) -> FeatureInfo {
+    FeatureInfo {
+        feature,
+        key,
+        default: true,
+        comment,
+    }
+}
+
+/// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
+pub const FEATURES: [FeatureInfo; 16] = [
+    on(
+        Feature::ShowNames,
+        "show_names",
+        "the app's name shows above the icon under the pointer",
+    ),
+    on(
+        Feature::ShowPreviews,
+        "show_previews",
+        "resting on a running app shows previews of its windows",
+    ),
+    on(
+        Feature::ShowIndicators,
+        "show_indicators",
+        "a dot marks each running app, a bar the app in front",
+    ),
+    on(
+        Feature::LaunchBounce,
+        "bounce_on_launch",
+        "an app's icon bounces while it opens",
+    ),
+    on(
+        Feature::AttentionBounce,
+        "bounce_for_attention",
+        "an app that needs you (its taskbar button would flash) bounces until you go to it",
+    ),
+    on(
+        Feature::MinimizeAnimation,
+        "minimize_animation",
+        "windows shrink into their icon when minimized from the Dock",
+    ),
+    on(
+        Feature::Rearrange,
+        "rearrange_by_dragging",
+        "icons can be dragged to reorder them, or off the Dock to remove them",
+    ),
+    on(
+        Feature::ShowDownloads,
+        "show_downloads",
+        "the Downloads stack sits at the end of the Dock",
+    ),
+    on(
+        Feature::ShowRecycleBin,
+        "show_recycle_bin",
+        "the Recycle Bin sits at the end of the Dock",
+    ),
+    on(
+        Feature::FollowPointer,
+        "follow_pointer",
+        "with more than one screen, the Dock moves to the screen the pointer goes to the bottom of",
+    ),
+    on(
+        Feature::NumberHotkeys,
+        "number_hotkeys",
+        "Win+1...9 and Win+0 open the Dock's apps",
+    ),
+    on(
+        Feature::ShowMenuBar,
+        "show_menu_bar",
+        "the menu bar at the top of the screen",
+    ),
+    on(
+        Feature::MenuBarStatus,
+        "menu_bar_status",
+        "network, volume and battery in the menu bar",
+    ),
+    on(
+        Feature::MenuBarTray,
+        "menu_bar_tray",
+        "apps' tray icons in the menu bar",
+    ),
+    on(
+        Feature::MenuBarDate,
+        "menu_bar_date",
+        "the date beside the clock",
+    ),
+    on(
+        Feature::SpotlightWinS,
+        "spotlight_win_s",
+        "Win+S opens Spotlight",
+    ),
+];
+
+/// Which features are on, indexed by `Feature as usize`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Features([bool; FEATURES.len()]);
+
+impl Default for Features {
+    fn default() -> Self {
+        let mut on = [true; FEATURES.len()];
+        for (i, info) in FEATURES.iter().enumerate() {
+            on[i] = info.default;
+        }
+        Self(on)
+    }
+}
+
+impl Features {
+    pub fn has(&self, feature: Feature) -> bool {
+        self.0[feature as usize]
+    }
+
+    pub fn set(&mut self, feature: Feature, on: bool) {
+        self.0[feature as usize] = on;
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Settings {
     /// Resting icon size in pixels at 100% display scaling.
@@ -36,6 +183,8 @@ pub struct Settings {
     pub start_at_login: bool,
     /// A tap of the Windows key opens Spotlight instead of the Start menu.
     pub spotlight_win_key: bool,
+    /// The features that can be turned on and off.
+    pub features: Features,
 }
 
 impl Default for Settings {
@@ -48,11 +197,16 @@ impl Default for Settings {
             hide_over_maximized: true,
             start_at_login: true,
             spotlight_win_key: true,
+            features: Features::default(),
         }
     }
 }
 
 impl Settings {
+    pub fn has(&self, feature: Feature) -> bool {
+        self.features.has(feature)
+    }
+
     /// How much the icon under the pointer grows, taking the on/off switch into account.
     pub fn magnifying(&self) -> f32 {
         if self.magnify {
@@ -104,14 +258,18 @@ impl Settings {
                 "magnify" => settings.magnify = value != 0.0,
                 "start_at_login" => settings.start_at_login = value != 0.0,
                 "spotlight_win_key" => settings.spotlight_win_key = value != 0.0,
-                _ => {}
+                key => {
+                    if let Some(info) = FEATURES.iter().find(|info| info.key == key) {
+                        settings.features.set(info.feature, value != 0.0);
+                    }
+                }
             }
         }
         settings
     }
 
     fn to_text(self) -> String {
-        format!(
+        let mut text = format!(
             "# Limani dock settings. Changes apply as soon as the file is saved.\n\
              \n\
              # Resting icon size in pixels at 100% display scaling ({MIN_ICON}-{MAX_ICON}).\n\
@@ -143,7 +301,17 @@ impl Settings {
             u8::from(self.hide_over_maximized),
             u8::from(self.start_at_login),
             u8::from(self.spotlight_win_key)
-        )
+        );
+        text.push_str("\n# Features: 1 turns each on, 0 off.\n");
+        for info in &FEATURES {
+            text.push_str(&format!(
+                "\n# {}.\n{} = {}\n",
+                info.comment,
+                info.key,
+                u8::from(self.has(info.feature))
+            ));
+        }
+        text
     }
 
     pub fn save(self) {
@@ -210,8 +378,21 @@ mod tests {
             hide_over_maximized: false,
             start_at_login: false,
             spotlight_win_key: false,
+            features: {
+                let mut features = Features::default();
+                features.set(Feature::AttentionBounce, false);
+                features.set(Feature::MenuBarDate, false);
+                features
+            },
         };
         assert_eq!(Settings::parse(&settings.to_text()), settings);
+    }
+
+    #[test]
+    fn features_are_listed_in_their_own_order() {
+        for (i, info) in FEATURES.iter().enumerate() {
+            assert_eq!(info.feature as usize, i, "{} is out of place", info.key);
+        }
     }
 
     #[test]

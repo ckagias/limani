@@ -50,6 +50,8 @@ thread_local! {
     /// The number key being held as part of a shortcut, so its repeats and release are
     /// swallowed too.
     static HELD: Cell<Option<u32>> = const { Cell::new(None) };
+    static NUMBERS: Cell<bool> = const { Cell::new(true) };
+    static WIN_S: Cell<bool> = const { Cell::new(true) };
 }
 
 /// Starts watching the keyboard, posting each shortcut to `target`.
@@ -65,6 +67,16 @@ pub fn install(target: Target) -> bool {
         }
         Err(_) => false,
     }
+}
+
+/// Whether Win+1...9 and Win+0 open the dock's apps.
+pub fn set_numbers(on: bool) {
+    NUMBERS.set(on);
+}
+
+/// Whether Win+S opens Spotlight (or, off, Windows Search).
+pub fn set_win_s(on: bool) {
+    WIN_S.set(on);
 }
 
 /// Whether a tap of the Windows key opens Spotlight (or, off, the Start menu).
@@ -179,8 +191,8 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
         }
         return LRESULT(1);
     }
-    let spotlight = vk == VK_S.0 as u32;
-    let place = place(vk);
+    let spotlight = vk == VK_S.0 as u32 && WIN_S.get();
+    let place = place(vk).filter(|_| NUMBERS.get());
     if !spotlight && place.is_none() {
         return next();
     }

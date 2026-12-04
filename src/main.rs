@@ -15,6 +15,7 @@ mod running;
 mod search;
 mod search_sources;
 mod settings;
+use settings::Feature;
 mod settings_ui;
 mod shell;
 mod spotlight;
@@ -401,6 +402,9 @@ impl Dock {
 
     /// Starts icon `index` bouncing while its app starts up.
     fn bounce(&mut self, index: usize) {
+        if !self.settings.has(Feature::LaunchBounce) {
+            return;
+        }
         let Some(app) = self.apps.get(index) else {
             return;
         };
@@ -432,6 +436,9 @@ impl Dock {
 
     /// Shrinks `window` into icon `index`; the caller minimizes it right after.
     fn zoom_minimize(&mut self, index: usize, window: HWND) {
+        if !self.settings.has(Feature::MinimizeAnimation) {
+            return;
+        }
         let mut place = RECT::default();
         if unsafe { GetWindowRect(window, &mut place) }.is_err() {
             return;
@@ -464,7 +471,7 @@ impl Dock {
                 return;
             };
             let moved = (((x - px).pow(2) + (y - py).pow(2)) as f32).sqrt();
-            if moved < 6.0 * self.scale {
+            if moved < 6.0 * self.scale || !self.settings.has(Feature::Rearrange) {
                 return;
             }
             // The folders stay where they are.
@@ -670,10 +677,20 @@ impl Dock {
         self.frame = self.layout.frame(self.cursor, self.magnify.eased());
         let drop = (1.0 - self.reveal.eased()) * self.layout.hidden_drop();
         let lifts = self.lifts();
-        let active: Vec<f32> = self.active.iter().map(Animated::eased).collect();
+        let indicators = self.settings.has(Feature::ShowIndicators);
+        let active: Vec<f32> = self
+            .active
+            .iter()
+            .map(|a| if indicators { a.eased() } else { 0.0 })
+            .collect();
+        let none_running = vec![false; self.running.len()];
         let scene = render::Scene {
             icons: &self.icons,
-            running: &self.running,
+            running: if indicators {
+                &self.running
+            } else {
+                &none_running
+            },
             active: &active,
             lifts: &lifts,
             drop,
@@ -736,9 +753,9 @@ impl Dock {
     /// Shows the hovered app's name above its icon, following the icon as it grows and
     /// bounces. The previews show the names of the windows instead, so they replace it.
     fn update_label(&mut self) {
-        let hovered = self
-            .hovered_icon
-            .filter(|_| self.shown() && !self.preview.visible());
+        let hovered = self.hovered_icon.filter(|_| {
+            self.shown() && !self.preview.visible() && self.settings.has(Feature::ShowNames)
+        });
         let placed = hovered.and_then(|i| {
             Some((
                 self.apps.get(i)?,
@@ -814,7 +831,17 @@ impl Dock {
         self.windows = running::taskbar_windows();
         let mut apps = apps::arrange(&docked, &self.windows, &mut self.unpinned_order);
         let (pinned, running_end) = (docked.len(), apps.len());
-        apps.extend(self.folders.iter().cloned());
+        let settings = &self.settings;
+        apps.extend(
+            self.folders
+                .iter()
+                .filter(|folder| match folder.kind {
+                    apps::Kind::Downloads => settings.has(Feature::ShowDownloads),
+                    apps::Kind::RecycleBin => settings.has(Feature::ShowRecycleBin),
+                    _ => true,
+                })
+                .cloned(),
+        );
         let breaks = section_breaks(pinned, running_end);
         // A launched app whose new window has appeared stops bouncing.
         let now = Instant::now();
@@ -903,16 +930,36 @@ impl Dock {
         self.redraw();
     }
 
+    /// Passes the on/off settings to the parts that keep their own copy.
+    fn apply_features(&mut self) {
+        let s = &self.settings;
+        hotkeys::set_win_key_opens_spotlight(s.spotlight_win_key);
+        hotkeys::set_numbers(s.has(Feature::NumberHotkeys));
+        hotkeys::set_win_s(s.has(Feature::SpotlightWinS));
+        self.menubar.set_parts(
+            s.has(Feature::MenuBarStatus),
+            s.has(Feature::MenuBarTray),
+            s.has(Feature::MenuBarDate),
+        );
+        self.menubar.set_off(!s.has(Feature::ShowMenuBar));
+    }
+
     /// Takes on new settings. Returns whether the dock changed size, so it needs placing again.
     fn apply_settings(&mut self, settings: settings::Settings) -> bool {
         if settings == self.settings {
             return false;
         }
-        hotkeys::set_win_key_opens_spotlight(settings.spotlight_win_key);
         if settings.start_at_login != self.settings.start_at_login {
             shell::set_start_at_login(settings.start_at_login);
         }
+        let folders_changed = [Feature::ShowDownloads, Feature::ShowRecycleBin]
+            .iter()
+            .any(|&f| settings.has(f) != self.settings.has(f));
         self.settings = settings;
+        self.apply_features();
+        if folders_changed {
+            self.refresh(false);
+        }
         self.hide_preview();
         self.rebuild_layout();
         // Icons are drawn from pictures loaded at the old size.
@@ -1043,7 +1090,7 @@ impl Dock {
     /// Opens the previews for icon `index` above it, or closes them if it has no windows.
     fn show_preview(&mut self, index: usize) {
         let windows = self.app_windows(index);
-        if windows.is_empty() || !self.shown() {
+        if windows.is_empty() || !self.shown() || !self.settings.has(Feature::ShowPreviews) {
             self.preview.hide();
             return;
         }
@@ -1435,6 +1482,7 @@ fn main() -> windows::core::Result<()> {
         });
 
         with_dock(|d| {
+            d.apply_features();
             d.refresh(true);
             d.update_active();
         });
@@ -1579,7 +1627,10 @@ fn fit_to_screen(hwnd: HWND) {
                 {
                     // A menu bar that hides takes no room from apps.
                     d.menubar.set_auto_hide(d.settings.hide_menu_bar);
-                    if d.settings.hide_menu_bar || d.settings.hide_over_maximized {
+                    if d.settings.hide_menu_bar
+                        || d.settings.hide_over_maximized
+                        || !d.settings.has(Feature::ShowMenuBar)
+                    {
                         0
                     } else {
                         d.menubar.height()
@@ -1671,10 +1722,11 @@ fn fit_to_screen(hwnd: HWND) {
 
 /// Lines the bottom of every screen but the dock's with a strip that moves the dock there.
 fn place_follow_strips(screens: &[shell::Screen], dock: &RECT) {
+    let follow = with_dock(|d| d.settings.has(Feature::FollowPointer)).unwrap_or(true);
     let others: Vec<RECT> = screens
         .iter()
         .map(|s| s.monitor)
-        .filter(|m| m != dock)
+        .filter(|m| m != dock && follow)
         .collect();
     let Some(mut strips) = with_dock(|d| std::mem::take(&mut d.follow)) else {
         return;
@@ -1882,6 +1934,7 @@ fn settings_values() -> settings_ui::Values {
         hide_over_maximized: s.hide_over_maximized,
         start_at_login: s.start_at_login,
         spotlight_win_key: s.spotlight_win_key,
+        features: s.features,
     }
 }
 
@@ -1897,6 +1950,7 @@ fn apply_settings_values(values: &settings_ui::Values, done: bool) {
     settings.hide_over_maximized = values.hide_over_maximized;
     settings.start_at_login = values.start_at_login;
     settings.spotlight_win_key = values.spotlight_win_key;
+    settings.features = values.features;
     if done {
         settings.save();
         if values.dock_hides != shell::taskbar_autohides() {

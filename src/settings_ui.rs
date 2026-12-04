@@ -17,16 +17,16 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForSystem};
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, IDC_ARROW, IsIconic, LoadCursorW, RegisterClassExW,
-    SW_RESTORE, SW_SHOWNORMAL, SetForegroundWindow, ShowWindow, WINDOW_EX_STYLE, WM_DESTROY,
-    WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WNDCLASSEXW, WS_CAPTION,
-    WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
+    CreateWindowExW, DefWindowProcW, GetClientRect, IDC_ARROW, IsIconic, LoadCursorW,
+    RegisterClassExW, SW_RESTORE, SW_SHOWNORMAL, SetForegroundWindow, ShowWindow, WINDOW_EX_STYLE,
+    WM_DESTROY, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT,
+    WNDCLASSEXW, WS_CAPTION, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
 };
 use windows::Win32::UI::WindowsAndMessaging::{SM_CXICON, SM_CXSMICON};
 use windows::core::w;
 
 use crate::render::rounded_rect;
-use crate::settings::{MAGNIFY_RANGE, SIZE_RANGE};
+use crate::settings::{Feature, Features, MAGNIFY_RANGE, SIZE_RANGE};
 use crate::text;
 
 /// What the window shows and changes.
@@ -40,6 +40,7 @@ pub struct Values {
     pub hide_over_maximized: bool,
     pub start_at_login: bool,
     pub spotlight_win_key: bool,
+    pub features: Features,
 }
 
 /// How the window reaches the dock.
@@ -60,6 +61,8 @@ enum Control {
     MaximizedHides,
     Login,
     WinKey,
+    /// A feature's on/off switch.
+    Feature(Feature),
 }
 
 impl Control {
@@ -110,25 +113,127 @@ const GROUPS: [(&str, &[Row]); 4] = [
                 caption: Some("The app fills the screen; they come back at the screen's edge."),
                 ends: None,
             },
+            Row {
+                control: Control::Feature(Feature::ShowIndicators),
+                label: "Show indicators for open apps",
+                caption: None,
+                ends: None,
+            },
+            Row {
+                control: Control::Feature(Feature::ShowNames),
+                label: "Show app names on hover",
+                caption: None,
+                ends: None,
+            },
+            Row {
+                control: Control::Feature(Feature::ShowPreviews),
+                label: "Show window previews on hover",
+                caption: None,
+                ends: None,
+            },
+            Row {
+                control: Control::Feature(Feature::LaunchBounce),
+                label: "Animate opening apps",
+                caption: None,
+                ends: None,
+            },
+            Row {
+                control: Control::Feature(Feature::AttentionBounce),
+                label: "Bounce apps that need your attention",
+                caption: Some("Until you switch to them, where the taskbar would flash them."),
+                ends: None,
+            },
+            Row {
+                control: Control::Feature(Feature::MinimizeAnimation),
+                label: "Animate minimizing into the Dock",
+                caption: None,
+                ends: None,
+            },
+            Row {
+                control: Control::Feature(Feature::Rearrange),
+                label: "Rearrange icons by dragging",
+                caption: Some("Drag one off the Dock to remove it."),
+                ends: None,
+            },
+            Row {
+                control: Control::Feature(Feature::ShowDownloads),
+                label: "Show the Downloads stack",
+                caption: None,
+                ends: None,
+            },
+            Row {
+                control: Control::Feature(Feature::ShowRecycleBin),
+                label: "Show the Recycle Bin",
+                caption: None,
+                ends: None,
+            },
+            Row {
+                control: Control::Feature(Feature::FollowPointer),
+                label: "Move the Dock to the screen with the pointer",
+                caption: Some("With more than one screen, at the bottom edge of another."),
+                ends: None,
+            },
+            Row {
+                control: Control::Feature(Feature::NumberHotkeys),
+                label: "Open Dock apps with Win+1 to 9 and Win+0",
+                caption: None,
+                ends: None,
+            },
         ],
     ),
     (
         "Menu Bar",
-        &[Row {
-            control: Control::BarHides,
-            label: "Automatically hide and show the menu bar",
-            caption: Some("Always on the desktop; over apps, when the pointer reaches the top."),
-            ends: None,
-        }],
+        &[
+            Row {
+                control: Control::Feature(Feature::ShowMenuBar),
+                label: "Show the menu bar",
+                caption: None,
+                ends: None,
+            },
+            Row {
+                control: Control::BarHides,
+                label: "Automatically hide and show the menu bar",
+                caption: Some(
+                    "Always on the desktop; over apps, when the pointer reaches the top.",
+                ),
+                ends: None,
+            },
+            Row {
+                control: Control::Feature(Feature::MenuBarStatus),
+                label: "Show network, volume and battery",
+                caption: None,
+                ends: None,
+            },
+            Row {
+                control: Control::Feature(Feature::MenuBarTray),
+                label: "Show apps' tray icons",
+                caption: None,
+                ends: None,
+            },
+            Row {
+                control: Control::Feature(Feature::MenuBarDate),
+                label: "Show the date",
+                caption: None,
+                ends: None,
+            },
+        ],
     ),
     (
         "Spotlight",
-        &[Row {
-            control: Control::WinKey,
-            label: "Open Spotlight with the Windows key",
-            caption: Some("Win+S always opens it. Ctrl+Esc opens Start."),
-            ends: None,
-        }],
+        &[
+            Row {
+                control: Control::Feature(Feature::SpotlightWinS),
+                label: "Open Spotlight with Win+S",
+                caption: None,
+                ends: None,
+            },
+            Row {
+                control: Control::WinKey,
+                label: "Open Spotlight with the Windows key",
+                caption: Some("A tap of the key alone. Ctrl+Esc opens Start."),
+                ends: None,
+            },
+        ],
     ),
     (
         "General",
@@ -152,6 +257,8 @@ struct Window {
     /// The slider being dragged.
     dragging: Option<Control>,
     last_live: Instant,
+    /// How far the content is scrolled down, in pixels, when it's taller than the window.
+    scroll: f32,
 }
 
 /// Where a row and its control are, in pixels within the window.
@@ -181,7 +288,9 @@ pub fn open(host: Host) {
     register_class();
     let dpi = unsafe { GetDpiForSystem() };
     let scale = dpi as f32 / 96.0;
-    let height = content_height(scale);
+    // Taller than the screen allows, the content scrolls.
+    let screen = crate::shell::primary_screen().work;
+    let height = content_height(scale).min(((screen.bottom - screen.top) as f32 * 0.85) as i32);
     let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     let mut frame = RECT {
         left: 0,
@@ -193,7 +302,6 @@ pub fn open(host: Host) {
         let _ = AdjustWindowRectExForDpi(&mut frame, style, false, WINDOW_EX_STYLE(0), dpi);
     }
     let (width, height) = (frame.right - frame.left, frame.bottom - frame.top);
-    let screen = crate::shell::primary_screen().work;
     let x = screen.left + (screen.right - screen.left - width) / 2;
     let y = screen.top + (screen.bottom - screen.top - height) / 3;
     let Ok(hwnd) = (unsafe {
@@ -245,6 +353,7 @@ pub fn open(host: Host) {
             values,
             dragging: None,
             last_live: Instant::now(),
+            scroll: 0.0,
         })
     });
     unsafe {
@@ -308,7 +417,15 @@ fn layout(scale: f32) -> (Vec<Placed>, f32) {
 
 impl Window {
     fn enabled(&self, control: Control) -> bool {
-        control != Control::Amount || self.values.magnify
+        let bar = self.values.features.has(Feature::ShowMenuBar);
+        match control {
+            Control::Amount => self.values.magnify,
+            Control::BarHides
+            | Control::Feature(
+                Feature::MenuBarStatus | Feature::MenuBarTray | Feature::MenuBarDate,
+            ) => bar,
+            _ => true,
+        }
     }
 
     /// A slider's value as a fraction of its range, and back.
@@ -343,6 +460,7 @@ impl Window {
             Control::MaximizedHides => self.values.hide_over_maximized,
             Control::Login => self.values.start_at_login,
             Control::WinKey => self.values.spotlight_win_key,
+            Control::Feature(feature) => self.values.features.has(feature),
             _ => false,
         }
     }
@@ -356,12 +474,14 @@ impl Window {
             Control::MaximizedHides => v.hide_over_maximized = !v.hide_over_maximized,
             Control::Login => v.start_at_login = !v.start_at_login,
             Control::WinKey => v.spotlight_win_key = !v.spotlight_win_key,
+            Control::Feature(feature) => v.features.set(feature, !v.features.has(feature)),
             _ => {}
         }
     }
 
     /// The pointer went down at `(x, y)`. Returns values to apply, and whether they're final.
     fn press(&mut self, x: f32, y: f32) -> Option<(Values, bool)> {
+        let y = y + self.scroll;
         let (placed, _) = layout(self.scale);
         let hit = placed.iter().find(|p| {
             let grow = 6.0 * self.scale;
@@ -538,7 +658,7 @@ impl Window {
                         }
                     }
                 } else {
-                    self.draw_switch(&mut canvas, p.target, self.switched_on(row.control));
+                    self.draw_switch(&mut canvas, p.target, self.switched_on(row.control), dim);
                 }
             }
             index += rows.len();
@@ -598,7 +718,7 @@ impl Window {
         }
     }
 
-    fn draw_switch(&self, canvas: &mut Pixmap, area: Rect, on: bool) {
+    fn draw_switch(&self, canvas: &mut Pixmap, area: Rect, on: bool, opacity: f32) {
         let s = self.scale;
         let mut paint = Paint {
             anti_alias: true,
@@ -613,7 +733,7 @@ impl Window {
             area.height() / 2.0,
         ) {
             let (r, g, b) = if on { BLUE } else { TRACK };
-            paint.set_color(Color::from_rgba8(r, g, b, 255));
+            paint.set_color(Color::from_rgba8(r, g, b, (opacity * 255.0) as u8));
             canvas.fill_path(&pill, &paint, FillRule::Winding, id, None);
         }
         let r = area.height() / 2.0 - 2.0 * s;
@@ -625,8 +745,28 @@ impl Window {
         if let Some(knob) =
             tiny_skia::PathBuilder::from_circle(cx, (area.top() + area.bottom()) / 2.0, r)
         {
-            paint.set_color(Color::WHITE);
+            paint.set_color(Color::from_rgba8(255, 255, 255, (opacity * 255.0) as u8));
             canvas.fill_path(&knob, &paint, FillRule::Winding, id, None);
+        }
+    }
+
+    /// The window's inside height, in pixels.
+    fn view_height(&self) -> f32 {
+        let mut client = RECT::default();
+        unsafe {
+            let _ = GetClientRect(self.hwnd, &mut client);
+        }
+        (client.bottom - client.top) as f32
+    }
+
+    /// Scrolls by `lines` wheel notches (positive is down), within the content.
+    fn scroll_by(&mut self, lines: f32) {
+        let (_, bottom) = layout(self.scale);
+        let most = (bottom - self.view_height()).max(0.0);
+        let scroll = (self.scroll + lines * 60.0 * self.scale).clamp(0.0, most);
+        if scroll != self.scroll {
+            self.scroll = scroll;
+            self.redraw();
         }
     }
 
@@ -634,9 +774,34 @@ impl Window {
         let hwnd = self.hwnd;
         let mut ps = PAINTSTRUCT::default();
         let dc = unsafe { BeginPaint(hwnd, &mut ps) };
-        if let Some(canvas) = self.draw() {
+        if let Some(mut canvas) = self.draw() {
+            let view = (self.view_height().round() as u32).clamp(1, canvas.height());
+            let top = (self.scroll.round() as u32).min(canvas.height() - view);
+            if view < canvas.height() {
+                // A thin scroll bar, as macOS shows while there's more to see.
+                let s = self.scale;
+                let total = canvas.height() as f32;
+                let length = view as f32 * view as f32 / total;
+                let at = top as f32 + view as f32 * top as f32 / total;
+                if let Some(bar) = rounded_rect(
+                    canvas.width() as f32 - 8.0 * s,
+                    at + 2.0 * s,
+                    4.0 * s,
+                    length - 4.0 * s,
+                    2.0 * s,
+                ) {
+                    let mut paint = Paint {
+                        anti_alias: true,
+                        ..Paint::default()
+                    };
+                    paint.set_color(Color::from_rgba8(255, 255, 255, 70));
+                    canvas.fill_path(&bar, &paint, FillRule::Winding, Transform::identity(), None);
+                }
+            }
+            let row = canvas.width() as usize * 4;
+            let canvas_height = view;
             // Windows wants blue, green, red; the picture is opaque, so no alpha to undo.
-            let mut bits = canvas.data().to_vec();
+            let mut bits = canvas.data()[top as usize * row..(top + view) as usize * row].to_vec();
             for pixel in bits.chunks_exact_mut(4) {
                 pixel.swap(0, 2);
             }
@@ -644,7 +809,7 @@ impl Window {
                 bmiHeader: BITMAPINFOHEADER {
                     biSize: size_of::<BITMAPINFOHEADER>() as u32,
                     biWidth: canvas.width() as i32,
-                    biHeight: -(canvas.height() as i32),
+                    biHeight: -(canvas_height as i32),
                     biPlanes: 1,
                     biBitCount: 32,
                     biCompression: BI_RGB.0,
@@ -658,11 +823,11 @@ impl Window {
                     0,
                     0,
                     canvas.width(),
-                    canvas.height(),
+                    canvas_height,
                     0,
                     0,
                     0,
-                    canvas.height(),
+                    canvas_height,
                     bits.as_ptr().cast(),
                     &info,
                     DIB_RGB_COLORS,
@@ -716,6 +881,15 @@ unsafe extern "system" fn settings_proc(
             let (x, _) = point();
             let change = WINDOW.with_borrow_mut(|w| w.as_mut().map(|w| w.drag(x)));
             apply(change, host());
+            LRESULT(0)
+        }
+        WM_MOUSEWHEEL => {
+            let notches = -((wparam.0 >> 16) as u16 as i16 as f32) / 120.0;
+            WINDOW.with_borrow_mut(|w| {
+                if let Some(w) = w.as_mut() {
+                    w.scroll_by(notches);
+                }
+            });
             LRESULT(0)
         }
         WM_LBUTTONUP => {
@@ -787,9 +961,11 @@ mod tests {
                 hide_over_maximized: true,
                 start_at_login: true,
                 spotlight_win_key: true,
+                features: Features::default(),
             },
             dragging: None,
             last_live: Instant::now(),
+            scroll: 0.0,
         }
     }
 
@@ -812,12 +988,30 @@ mod tests {
         assert!(!w.enabled(Control::Amount));
         w.flip(Control::Login);
         assert!(!w.values.start_at_login);
+        w.flip(Control::Feature(Feature::ShowMenuBar));
+        assert!(!w.values.features.has(Feature::ShowMenuBar));
+        assert!(!w.enabled(Control::Feature(Feature::MenuBarTray)));
+    }
+
+    #[test]
+    fn every_feature_has_a_switch() {
+        for info in &crate::settings::FEATURES {
+            let control = Control::Feature(info.feature);
+            assert!(
+                GROUPS
+                    .iter()
+                    .any(|(_, rows)| rows.iter().any(|row| row.control == control)),
+                "{} has no switch in the settings window",
+                info.key
+            );
+        }
     }
 
     #[test]
     fn every_row_fits_in_the_window() {
         let (placed, bottom) = layout(1.0);
-        assert_eq!(placed.len(), 8);
+        let rows: usize = GROUPS.iter().map(|(_, rows)| rows.len()).sum();
+        assert_eq!(placed.len(), rows);
         assert!(
             placed
                 .iter()
