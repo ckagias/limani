@@ -1,7 +1,7 @@
 //! Spotlight: a search field in the middle of the screen, as on macOS. Typing lists apps,
 //! settings, files and folders, sums and a web search as you go; Return opens the one marked
 //! (Ctrl+Return shows a file in its folder), the arrows move between them, Ctrl+1 switches to
-//! Apps, and Esc or a click elsewhere puts it away. It opens with Win+S, or with a tap of the
+//! Apps, Ctrl+4 to the clipboard history, and Esc or a click elsewhere puts it away. It opens with Win+S, or with a tap of the
 //! Windows key if that's chosen in Settings.
 
 use std::cell::RefCell;
@@ -60,6 +60,8 @@ const ROW: f32 = 34.0;
 const ICON: f32 = 24.0;
 /// Room around the panel for its shadow.
 const MARGIN: f32 = 24.0;
+/// How many copies the clipboard history lists at once.
+const CLIPS_SHOWN: usize = 12;
 
 /// What Spotlight asks of the dock.
 pub struct Host {
@@ -95,6 +97,8 @@ struct Spot {
     last_mouse: (i32, i32),
     icons: HashMap<String, Option<Pixmap>>,
     texts: HashMap<(String, u32, bool), Option<(Pixmap, u32)>>,
+    /// Searching the clipboard history (Ctrl+4) rather than everything.
+    clipboard: bool,
 }
 
 /// Opens Spotlight, or puts it away if it's open, as Cmd+Space does.
@@ -146,12 +150,14 @@ fn show(host: Host) {
             last_mouse: (-1, -1),
             icons: HashMap::new(),
             texts: HashMap::new(),
+            clipboard: false,
         }));
     }
     let front = unsafe { GetForegroundWindow() };
     let Some(hwnd) = with(|s| {
         s.previous = usable_previous(front, s.hwnd);
         s.visible = true;
+        s.clipboard = false;
         s.caret_on = true;
         // The last search stays, marked so typing replaces it, as on macOS.
         s.all_selected = !s.query.is_empty();
@@ -252,7 +258,22 @@ impl Spot {
     }
 
     fn search(&mut self) {
-        let lines = {
+        let lines = if self.clipboard {
+            let found = crate::clipboard::find(&crate::clipboard::history(), &self.query);
+            let mut lines = vec![Line::Heading(if found.is_empty() {
+                "Nothing copied yet"
+            } else {
+                "Clipboard History"
+            })];
+            // The newest that fit on screen; typing finds older ones.
+            lines.extend(
+                found
+                    .into_iter()
+                    .take(CLIPS_SHOWN)
+                    .map(|text| Line::Hit(Hit::Clip(text))),
+            );
+            lines
+        } else {
             let index = search::index().lock().unwrap_or_else(|e| e.into_inner());
             search::find(&index.entries, &self.query, &index.uses)
         };
@@ -355,6 +376,7 @@ impl Spot {
                 r"shell:AppsFolder\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App".to_owned()
             }
             Hit::Web(_) => browser()?,
+            Hit::Clip(_) => return None,
         })
     }
 
@@ -449,7 +471,12 @@ impl Spot {
         let room = width - 46.0 * s - 20.0 * s;
         let field_size = 22.0 * s;
         let (shown, opacity) = if self.query.is_empty() {
-            ("Spotlight Search".to_owned(), 0.38)
+            let name = if self.clipboard {
+                "Search Clipboard"
+            } else {
+                "Spotlight Search"
+            };
+            (name.to_owned(), 0.38)
         } else {
             (self.query.clone(), 1.0)
         };
@@ -638,6 +665,17 @@ fn describe(hit: &Hit) -> (String, String) {
         }
         Hit::Sum(answer) => (format!("= {answer}"), "Return to copy".to_owned()),
         Hit::Web(query) => (format!("Search the web for “{query}”"), String::new()),
+        Hit::Clip(text) => {
+            // The first line that says something, and how much more there is.
+            let first = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
+            let lines = text.lines().count();
+            let detail = if lines > 1 {
+                format!("{lines} lines")
+            } else {
+                String::new()
+            };
+            (first.trim().chars().take(200).collect(), detail)
+        }
     }
 }
 
@@ -850,6 +888,8 @@ fn open_selected(how: How) {
             }
         }
         Hit::Sum(answer) => set_clipboard(hwnd, &answer),
+        // Copied again, ready to paste where it's wanted, as macOS's clipboard history does.
+        Hit::Clip(text) => set_clipboard(hwnd, &text),
         Hit::Web(query) => shell_open(&format!(
             "https://www.google.com/search?q={}",
             url_encode(&query)
@@ -933,6 +973,16 @@ unsafe extern "system" fn spotlight_proc(
                     hide();
                     if let Some((query, previous)) = carried {
                         crate::apps_view::open_with(&query, previous);
+                    }
+                }
+                // Ctrl+4 switches to the clipboard history and back, as Cmd+4 on Tahoe.
+                0x34 if unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0 => {
+                    if crate::clipboard::on() {
+                        with(|s| {
+                            s.clipboard = !s.clipboard;
+                            s.all_selected = false;
+                            s.search();
+                        });
                     }
                 }
                 k if k == VK_DOWN.0 || (k == VK_TAB.0) => {

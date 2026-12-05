@@ -70,6 +70,7 @@ pub enum Feature {
     ForceQuitWindow,
     HideShortcuts,
     AboutWindow,
+    ClipboardHistory,
 }
 
 /// Each feature's key in the settings file, whether it starts on, and the file's comment.
@@ -98,7 +99,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 42] = [
+pub const FEATURES: [FeatureInfo; 43] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -309,6 +310,11 @@ pub const FEATURES: [FeatureInfo; 42] = [
         Feature::AboutWindow,
         "about_window",
         "About This PC shows the PC's name, processor, graphics, memory, disk and Windows version, as About This Mac does",
+    ),
+    on(
+        Feature::ClipboardHistory,
+        "clipboard_history",
+        "Ctrl+4 in Spotlight lists the text copied lately, kept in memory only and never what apps mark as private",
     ),
 ];
 

@@ -175,6 +175,8 @@ pub enum Hit {
     Sum(String),
     /// Search the web for the query.
     Web(String),
+    /// Something copied earlier, from the clipboard history.
+    Clip(String),
 }
 
 /// The lines of the result list: headings and the hits under them.

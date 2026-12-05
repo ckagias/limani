@@ -389,6 +389,12 @@ const GROUPS: [(&str, &[Row]); 7] = [
                 ends: None,
             },
             Row {
+                control: Control::Feature(Feature::ClipboardHistory),
+                label: "Clipboard history with Ctrl+4",
+                caption: Some("Text you copy, in memory only. Passwords are never kept."),
+                ends: None,
+            },
+            Row {
                 control: Control::WinKey,
                 label: "The Windows key opens",
                 caption: Some("A tap of the key alone. Ctrl+Esc still opens Start."),

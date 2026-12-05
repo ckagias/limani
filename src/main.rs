@@ -4,6 +4,7 @@ mod about;
 mod alert;
 mod apps;
 mod apps_view;
+mod clipboard;
 mod control;
 mod corners;
 mod dock_list;
@@ -180,6 +181,8 @@ const WM_LANGUAGE: u32 = WM_APP + 16;
 /// switch has reached the app in front.
 const LANGUAGE_TIMER: usize = 48;
 const LANGUAGE_MS: u32 = 120;
+/// Sent to the menu bar after each copy, for the clipboard history.
+const WM_CLIPBOARDUPDATE: u32 = 0x031D;
 /// From the keyboard hook: one of the macOS shortcuts (wParam a `hotkeys::Shortcut` code).
 const WM_SHORTCUT: u32 = WM_APP + 17;
 /// Starts the screen saver, through the system menu command Windows defines for it.
@@ -1304,6 +1307,9 @@ impl Dock {
             force_quit: s.has(Feature::ForceQuitWindow),
             hide: s.has(Feature::HideShortcuts),
         });
+        if !self.menubar.hwnd.is_invalid() {
+            clipboard::set_on(self.menubar.hwnd, s.has(Feature::ClipboardHistory));
+        }
         spotlight::set_run_as_admin(s.has(Feature::SpotlightRunAsAdmin));
         self.menubar.set_parts(
             s.has(Feature::MenuBarStatus),
@@ -2116,6 +2122,7 @@ fn main() -> windows::core::Result<()> {
                 language: WM_LANGUAGE,
                 shortcut: WM_SHORTCUT,
             });
+            clipboard::set_on(bar, settings.has(Feature::ClipboardHistory));
         }
         let _ = RegisterDragDrop(
             hwnd,
@@ -4013,6 +4020,10 @@ unsafe extern "system" fn menubar_proc(
         }
         WM_LANGUAGE => {
             unsafe { SetTimer(Some(hwnd), LANGUAGE_TIMER, LANGUAGE_MS, None) };
+            LRESULT(0)
+        }
+        WM_CLIPBOARDUPDATE => {
+            clipboard::changed(hwnd);
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == LANGUAGE_TIMER => {
