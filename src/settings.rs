@@ -73,6 +73,7 @@ pub enum Feature {
     ClipboardHistory,
     Screenshots,
     MinimizedTiles,
+    NotificationCenter,
 }
 
 /// Each feature's key in the settings file, whether it starts on, and the file's comment.
@@ -101,7 +102,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 45] = [
+pub const FEATURES: [FeatureInfo; 46] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -327,6 +328,11 @@ pub const FEATURES: [FeatureInfo; 45] = [
         Feature::MinimizedTiles,
         "minimized_tiles",
         "minimized windows get tiles of their own past the divider, showing the window, as on macOS; off, they go into their app's icon",
+    ),
+    on(
+        Feature::NotificationCenter,
+        "notification_center",
+        "clicking the clock opens Limani's Notification Center with a calendar, as on macOS; off, it opens Windows' own",
     ),
 ];
 

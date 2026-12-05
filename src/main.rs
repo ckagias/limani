@@ -19,6 +19,7 @@ mod language;
 mod media;
 mod menu;
 mod menubar;
+mod notifications;
 mod preview;
 mod privacy;
 mod recent;
@@ -4184,7 +4185,13 @@ fn menubar_click(hwnd: HWND, item: menubar::Item) {
             }
         }
         menubar::Item::ControlCenter => control_center(item),
-        menubar::Item::Clock => shell::press_win_key(b'N'),
+        menubar::Item::Clock => {
+            if with_dock(|d| d.settings.has(Feature::NotificationCenter)).unwrap_or(false) {
+                notification_center();
+            } else {
+                shell::press_win_key(b'N');
+            }
+        }
         menubar::Item::Tray(_) => {}
         menubar::Item::NowPlaying => now_playing_menu(hwnd),
         menubar::Item::Privacy => privacy_menu(hwnd),
@@ -4236,6 +4243,22 @@ fn control_center(item: menubar::Item) {
         d.menubar.set_open(None);
         let status = d.status.read();
         d.menubar.set_status(status);
+        d.keep_bar_stepping();
+    });
+}
+
+/// Notification Center, hanging below the clock at the right of the screen.
+fn notification_center() {
+    let Some(anchor) = with_dock(|d| {
+        d.menubar.set_open(Some(menubar::Item::Clock));
+        d.menubar.menu_point_right(menubar::Item::Clock)
+    }) else {
+        return;
+    };
+    // Runs its own message loop, so nothing may be borrowed meanwhile.
+    notifications::show(anchor);
+    with_dock(|d| {
+        d.menubar.set_open(None);
         d.keep_bar_stepping();
     });
 }

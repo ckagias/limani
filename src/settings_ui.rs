@@ -348,6 +348,12 @@ const GROUPS: [(&str, &[Row]); 7] = [
                 ends: None,
             },
             Row {
+                control: Control::Feature(Feature::NotificationCenter),
+                label: "Clicking the clock opens Notification Center",
+                caption: Some("Notifications and a calendar, as on macOS. Off: Windows' own."),
+                ends: None,
+            },
+            Row {
                 control: Control::Feature(Feature::ControlCenter),
                 label: "Show Control Center",
                 caption: Some("Wi-Fi, Bluetooth, brightness, sound and what's playing."),
@@ -718,7 +724,8 @@ impl Window {
                 | Feature::ControlCenter
                 | Feature::MenuIcons
                 | Feature::RecentItems
-                | Feature::AboutWindow,
+                | Feature::AboutWindow
+                | Feature::NotificationCenter,
             ) => bar,
             Control::Feature(Feature::ClockWeekday) => {
                 bar && self.values.features.has(Feature::MenuBarDate)
