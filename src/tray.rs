@@ -15,12 +15,13 @@ use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, DI_NORMAL, DefWindowProcW, DrawIconEx, EnumWindows, FindWindowW,
-    GWL_STYLE, GetWindowLongW, GetWindowThreadProcessId, HICON, HWND_BOTTOM, HWND_BROADCAST,
-    HWND_TOPMOST, IsWindow, PostMessageW, RegisterWindowMessageW, SMTO_ABORTIFHUNG, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SendMessageTimeoutW, SendNotifyMessageW, SetTimer,
-    SetWindowLongW, SetWindowPos, WINDOWPOS, WM_ACTIVATEAPP, WM_COMMAND, WM_CONTEXTMENU,
-    WM_COPYDATA, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN,
-    WM_RBUTTONUP, WM_TIMER, WM_USER, WM_WINDOWPOSCHANGED, WS_VISIBLE,
+    GWL_STYLE, GetPropW, GetWindowLongW, GetWindowThreadProcessId, HICON, HWND_BOTTOM,
+    HWND_BROADCAST, HWND_TOPMOST, IsWindow, PostMessageW, RegisterWindowMessageW, SMTO_ABORTIFHUNG,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SendMessageTimeoutW,
+    SendNotifyMessageW, SetPropW, SetTimer, SetWindowLongW, SetWindowPos, WINDOWPOS,
+    WM_ACTIVATEAPP, WM_COMMAND, WM_CONTEXTMENU, WM_COPYDATA, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_TIMER, WM_USER,
+    WM_WINDOWPOSCHANGED, WS_VISIBLE,
 };
 use windows::core::{BOOL, GUID, w};
 
@@ -206,6 +207,7 @@ pub fn take_front() -> bool {
 /// Called every few milliseconds: takes the front back if Explorer got it, and then, at most
 /// every few seconds, asks apps for their icons again in case changes went to Explorer.
 fn keep_front() {
+    share_taskband();
     if take_front() {
         schedule_resend();
         return;
@@ -227,6 +229,26 @@ fn keep_front() {
     });
     if due {
         ask_apps_for_icons();
+    }
+}
+
+/// Points the dock's tray window at Explorer's task buttons, as Explorer's own taskbar window
+/// does. Apps find the dock's window first when they ask Windows for the taskbar, and the
+/// taskbar button API (progress bars, overlay icons, thumbnail buttons) reads this property
+/// from it: without it, WPF windows with taskbar info fail to open ("not implemented").
+/// Checked with the front, as Explorer makes a new one when it restarts.
+fn share_taskband() {
+    let Some(hwnd) = TRAY.with(|cell| cell.try_borrow().ok()?.as_ref().map(|t| t.hwnd)) else {
+        return;
+    };
+    let Some(explorer) = shell::explorer_tray() else {
+        return;
+    };
+    unsafe {
+        let taskband = GetPropW(explorer, w!("TaskbandHWND"));
+        if GetPropW(hwnd, w!("TaskbandHWND")) != taskband {
+            let _ = SetPropW(hwnd, w!("TaskbandHWND"), Some(taskband));
+        }
     }
 }
 
