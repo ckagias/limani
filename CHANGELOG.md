@@ -1,0 +1,52 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.9.0] - 2026-12-05
+
+The first release, a pre-release: every main feature is in, and some are new. Please [report anything](https://github.com/ckagias/limani/issues) that misbehaves.
+
+### Added
+
+#### Dock
+
+- The taskbar's pinned and running apps, with magnification, app names, running dots and live window previews
+- Launch and attention bounces, faded icons for apps with every window minimized, and up to three recently closed apps past the divider
+- The genie effect, both ways: windows pour into their icon however they're minimized (the Dock, the title bar, Win+Down, Hide) and flow back out when their icon is clicked
+- Minimized windows can get tiles of their own past the divider (off by default)
+- Downloads as a fan, grid or list stack, any folder as a stack, the Recycle Bin, spacers, and dividers that resize the Dock
+- Ctrl-, Alt- and right-click actions, drag to reorder or remove, drop files on an app to open them
+- Win+1…9 and Win+0 open the Dock's apps; the Dock follows the pointer across screens and slides away over maximized apps
+
+#### Menu bar
+
+- The front app's name with Hide, Hide Others and Show All; the clock, status icons, tray icons and the keyboard language
+- The system menu with About This PC, Recent Items, Force Quit and macOS-style Restart, Shut Down and Log Out alerts
+- Control Center with Wi-Fi, Bluetooth, volume, Now Playing and per-display brightness
+- Now Playing, and orange and green dots while the microphone or camera is in use
+- Notification Center from the clock, with the month's calendar
+
+#### Apps and Spotlight
+
+- Apps, as on macOS Tahoe: most-used apps first, then A to Z, with categories and grid or list views
+- Spotlight (Win+S) for apps, settings, files, sums and web searches; Ctrl+1 for Apps and Ctrl+4 for clipboard history
+
+#### Windows and shortcuts
+
+- An app switcher with one icon per app on Alt+Tab (off by default), and Alt+\` to cycle the front app's windows
+- Hide (Win+H) and Hide Others (Win+Alt+H)
+- The Force Quit Applications window (Ctrl+Alt+Esc)
+- Screenshots: Win+Shift+3, 4 and 5, with a floating thumbnail; Ctrl copies to the clipboard
+- Quick Look: Space in File Explorer previews the selected file, PDFs included
+- Hot corners
+
+#### Settings
+
+- A settings window with a switch for every feature, kept in `%APPDATA%\Limani\settings.ini`
+
+[Unreleased]: https://github.com/ckagias/limani/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/ckagias/limani/releases/tag/v0.9.0
