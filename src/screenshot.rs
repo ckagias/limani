@@ -574,7 +574,10 @@ impl Overlay {
         let width = pad * 2.0 + b * 4.0 + gap * 4.0 + self.px(10.0) + capture_w;
         let height = b + pad * 2.0;
         let left = (primary.left + primary.right) as f32 / 2.0 - width / 2.0;
-        let top = primary.bottom as f32 - height - self.px(30.0);
+        // Just above the Dock, as macOS keeps it clear of the Dock; it covers the bottom of
+        // the screen without taking it from the work area.
+        let bottom = dock_top(primary).unwrap_or(primary.bottom as f32) - self.px(14.0);
+        let top = bottom - height;
         let mut x = left + pad;
         let mut buttons = Vec::new();
         let mut put = |button, w: f32, x: &mut f32| {
@@ -741,22 +744,45 @@ impl Overlay {
             }
             // The size of the part being dragged, or where the crosshair is, beside it.
             if self.mode == Mode::Selection {
-                let label = match (self.drag_from, self.selection) {
-                    (Some(_), Some(sel)) => {
-                        format!("{}  {}", sel.right - sel.left, sel.bottom - sel.top)
-                    }
-                    _ => format!(
-                        "{}  {}",
-                        self.pointer.x - self.origin.x,
-                        self.pointer.y - self.origin.y
+                // While dragging, or with the toolbar's selection kept, its size beside its
+                // corner; otherwise where the crosshair is on its own screen.
+                let gap = self.px(14.0) as i32;
+                let (label, corner) = match (self.drag_from, self.selection) {
+                    (Some(_), Some(sel)) => (
+                        format!("{}  {}", sel.right - sel.left, sel.bottom - sel.top),
+                        POINT {
+                            x: self.pointer.x + gap,
+                            y: self.pointer.y + gap,
+                        },
                     ),
+                    (None, Some(sel)) if self.toolbar => (
+                        format!("{}  {}", sel.right - sel.left, sel.bottom - sel.top),
+                        POINT {
+                            x: sel.right - self.px(70.0) as i32,
+                            y: sel.bottom + self.px(6.0) as i32,
+                        },
+                    ),
+                    _ => {
+                        let screen = crate::shell::screen_at(self.pointer).monitor;
+                        (
+                            format!(
+                                "{}  {}",
+                                self.pointer.x - screen.left,
+                                self.pointer.y - screen.top
+                            ),
+                            POINT {
+                                x: self.pointer.x + gap,
+                                y: self.pointer.y + gap,
+                            },
+                        )
+                    }
                 };
                 if let Some(pixmap) = self.label(&label)
                     && let Some(dib) = Dib::from_pixmap(&pixmap)
                 {
                     let at = local(RECT {
-                        left: self.pointer.x + self.px(14.0) as i32,
-                        top: self.pointer.y + self.px(14.0) as i32,
+                        left: corner.x,
+                        top: corner.y,
                         right: 0,
                         bottom: 0,
                     });
@@ -1293,6 +1319,16 @@ fn register_classes() {
             ..Default::default()
         });
     });
+}
+
+/// The top of the Dock's icons on the main screen, if the Dock is showing there.
+fn dock_top(primary: RECT) -> Option<f32> {
+    let icon = crate::with_dock(|d| d.icon_rect(0)).flatten()?;
+    let on_primary = icon.left >= primary.left
+        && icon.right <= primary.right
+        && icon.top < primary.bottom
+        && icon.top > primary.bottom - 400;
+    on_primary.then_some(icon.top as f32)
 }
 
 #[cfg(test)]
