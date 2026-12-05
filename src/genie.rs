@@ -1,5 +1,6 @@
 //! The genie effect, as macOS minimizes windows: the window's bottom is drawn down into its
-//! Dock icon like a funnel, then the rest pours in after it.
+//! Dock icon like a funnel, then the rest pours in after it. Restoring a window from the Dock
+//! plays it backwards, the window flowing out of its icon.
 //!
 //! Windows can only scale a window's live picture, not bend it, so the picture is cut into
 //! thin horizontal strips. Each strip is its own picture from the desktop compositor, placed
@@ -28,9 +29,17 @@ const STRIPS: (usize, usize) = (20, 72);
 pub struct Genie {
     hwnd: HWND,
     run: Option<Run>,
+    /// A window whose picture has flowed out of its icon, to be restored now.
+    restore: Option<HWND>,
 }
 
 struct Run {
+    /// The window being minimized or restored.
+    target: HWND,
+    /// Flowing out of the icon rather than into it.
+    reverse: bool,
+    /// A reverse run has handed its window over to be restored, and ends on the next step.
+    handed_over: bool,
     /// One picture of the window per strip, top to bottom.
     strips: Vec<isize>,
     source: SIZE,
@@ -43,7 +52,25 @@ struct Run {
 
 impl Genie {
     pub fn new(hwnd: HWND) -> Self {
-        Self { hwnd, run: None }
+        Self {
+            hwnd,
+            run: None,
+            restore: None,
+        }
+    }
+
+    /// The window a reverse run is restoring, if one is.
+    pub fn restoring(&self) -> Option<HWND> {
+        self.run
+            .as_ref()
+            .filter(|run| run.reverse)
+            .map(|run| run.target)
+    }
+
+    /// The window to restore now, once its picture has flowed out of its icon (or the run
+    /// was cut short). The caller restores it with nothing borrowed.
+    pub fn take_restore(&mut self) -> Option<HWND> {
+        self.restore.take()
     }
 
     pub fn active(&self) -> bool {
@@ -51,9 +78,17 @@ impl Genie {
     }
 
     /// Starts pouring `window`'s picture from `place` (its rectangle on screen, including the
-    /// invisible resize borders) into `icon`. Kept below `below`, the Dock. Returns false,
-    /// doing nothing, if Windows has no picture of the window to show.
-    pub fn start(&mut self, window: HWND, icon: RECT, place: RECT, below: HWND) -> bool {
+    /// invisible resize borders) into `icon`, or with `reverse` out of `icon` into `place`.
+    /// Kept below `below`, the Dock. Returns false, doing nothing, if Windows has no picture
+    /// of the window to show.
+    pub fn start(
+        &mut self,
+        window: HWND,
+        icon: RECT,
+        place: RECT,
+        below: HWND,
+        reverse: bool,
+    ) -> bool {
         self.stop();
         let (width, height) = (place.right - place.left, place.bottom - place.top);
         if width <= 0 || height <= 0 {
@@ -79,6 +114,9 @@ impl Genie {
             }
             return false;
         }
+        // A maximized window's picture is a little bigger than the work area it fills, its
+        // invisible borders hanging over the edges: centre the picture on it.
+        let place = centred(place, source);
         // The host covers both the window and the icon, for the whole run.
         let host = RECT {
             left: place.left.min(icon.left),
@@ -87,6 +125,9 @@ impl Genie {
             bottom: place.bottom.max(icon.bottom),
         };
         self.run = Some(Run {
+            target: window,
+            reverse,
+            handed_over: false,
             strips,
             source,
             window: to_floats(place),
@@ -94,7 +135,7 @@ impl Genie {
             origin: (host.left, host.top),
             started: Instant::now(),
         });
-        self.show_frame(0.0);
+        self.show_frame(if reverse { 1.0 } else { 0.0 });
         unsafe {
             let _ = SetWindowPos(
                 self.hwnd,
@@ -111,10 +152,17 @@ impl Genie {
 
     /// Places the strips where they should be now, and takes them away at the end.
     pub fn step(&mut self, now: Instant) {
-        let Some(run) = &self.run else { return };
+        let Some(run) = &mut self.run else { return };
         let t = now.duration_since(run.started).as_secs_f32() / SECONDS;
         if t < 1.0 {
+            let t = if run.reverse { 1.0 - t } else { t };
             self.show_frame(t);
+        } else if run.reverse && !run.handed_over {
+            // The picture stays whole over the window for one more frame while the window is
+            // restored underneath it, so there's no blink between the two.
+            run.handed_over = true;
+            self.restore = Some(run.target);
+            self.show_frame(0.0);
         } else {
             self.stop();
         }
@@ -122,6 +170,10 @@ impl Genie {
 
     pub fn stop(&mut self) {
         if let Some(run) = self.run.take() {
+            // A window cut short on its way out of the Dock is still restored.
+            if run.reverse && !run.handed_over {
+                self.restore = Some(run.target);
+            }
             unsafe {
                 let _ = ShowWindow(self.hwnd, SW_HIDE);
                 for strip in run.strips {
@@ -170,6 +222,22 @@ impl Genie {
                 let _ = DwmUpdateThumbnailProperties(strip, &properties);
             }
         }
+    }
+}
+
+/// `place` with its size swapped for `size`'s, around the same centre.
+fn centred(place: RECT, size: SIZE) -> RECT {
+    let (width, height) = (place.right - place.left, place.bottom - place.top);
+    if (width, height) == (size.cx, size.cy) {
+        return place;
+    }
+    let left = place.left + (width - size.cx) / 2;
+    let top = place.top + (height - size.cy) / 2;
+    RECT {
+        left,
+        top,
+        right: left + size.cx,
+        bottom: top + size.cy,
     }
 }
 
@@ -298,6 +366,23 @@ mod tests {
             sheet.fill_rect(r, &paint, Transform::identity(), None);
         }
         sheet.save_png("genie.png").unwrap();
+    }
+
+    #[test]
+    fn a_bigger_picture_is_centred_on_its_place() {
+        let work = RECT {
+            left: 0,
+            top: 28,
+            right: 1920,
+            bottom: 1040,
+        };
+        let picture = centred(work, SIZE { cx: 1936, cy: 1028 });
+        assert_eq!(
+            (picture.left, picture.top, picture.right, picture.bottom),
+            (-8, 20, 1928, 1048)
+        );
+        let same = centred(work, SIZE { cx: 1920, cy: 1012 });
+        assert_eq!((same.left, same.top), (0, 28));
     }
 
     #[test]

@@ -593,7 +593,7 @@ impl Dock {
             return;
         };
         let started = if self.settings.has(Feature::Genie) {
-            self.genie.start(window, icon, place, self.hwnd)
+            self.genie.start(window, icon, place, self.hwnd, false)
         } else {
             self.zoom.start(window, icon, place, self.hwnd)
         };
@@ -601,6 +601,31 @@ impl Dock {
             self.quiet(window);
             self.start_animating();
         }
+    }
+
+    /// Pours minimized `window` back out of icon `index` with the genie effect; the window
+    /// itself is restored once the picture has reached its place (see `Genie::take_restore`).
+    /// Returns false if the genie is off or can't play, and the caller restores it at once.
+    fn genie_restore(&mut self, index: usize, window: HWND) -> bool {
+        if !self.settings.has(Feature::MinimizeAnimation) || !self.settings.has(Feature::Genie) {
+            return false;
+        }
+        // Already on its way out: another click changes nothing.
+        if self.genie.restoring() == Some(window) {
+            return true;
+        }
+        let Some(place) = running::restored_place(window) else {
+            return false;
+        };
+        let Some(icon) = self.icon_rect(index) else {
+            return false;
+        };
+        let started = self.genie.start(window, icon, place, self.hwnd, true);
+        if started {
+            self.quiet(window);
+            self.start_animating();
+        }
+        started
     }
 
     /// Whether window point `(x, y)` is on a divider, where dragging resizes the dock.
@@ -2087,12 +2112,24 @@ fn run_message_loop(hwnd: HWND) {
                 DispatchMessageW(&msg);
             }
         }
-        with_dock(|d| {
+        let restore = with_dock(|d| {
             if d.animating {
                 d.tick();
             }
-        });
+            d.genie.take_restore()
+        })
+        .flatten();
+        if let Some(window) = restore {
+            restore_from_genie(window);
+        }
     }
+}
+
+/// Restores `window` once the genie has poured its picture out of the Dock, with Windows' own
+/// restore animation kept off so it doesn't play a second time.
+fn restore_from_genie(window: HWND) {
+    with_dock(|d| d.quiet(window));
+    running::activate(window);
 }
 
 thread_local! {
@@ -2332,6 +2369,15 @@ fn check(hwnd: HWND) {
 }
 
 fn shut_down(hwnd: HWND) {
+    // A window on its way out of the Dock still comes back.
+    let restore = with_dock(|d| {
+        d.genie.stop();
+        d.genie.take_restore()
+    })
+    .flatten();
+    if let Some(window) = restore {
+        running::activate(window);
+    }
     with_dock(|d| d.restore_animations());
     unsafe {
         let _ = RevokeDragDrop(hwnd);
@@ -2682,6 +2728,7 @@ fn open_icon(index: usize, new_window: bool) {
         match action {
             Some(Click::Launch(_)) => d.bounce(index),
             Some(Click::Minimize(window)) => d.zoom_minimize(index, window),
+            Some(Click::Activate(window)) if d.genie_restore(index, window) => return None,
             _ => {}
         }
         action
@@ -3910,6 +3957,7 @@ fn menubar_click(hwnd: HWND, item: menubar::Item) {
         menubar::Item::Privacy => privacy_menu(hwnd),
     }
 }
+
 
 /// Opens Control Center under the menu bar `item` that was clicked.
 fn control_center(item: menubar::Item) {

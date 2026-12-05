@@ -475,6 +475,37 @@ pub fn set_animations(hwnd: HWND, on: bool) {
     }
 }
 
+/// Where minimized `hwnd` will be on screen once restored: its normal rectangle, or the work
+/// area of its screen if it was maximized. None if it isn't minimized.
+pub fn restored_place(hwnd: HWND) -> Option<RECT> {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowPlacement, WINDOWPLACEMENT, WPF_RESTORETOMAXIMIZED,
+    };
+    let mut placement = WINDOWPLACEMENT {
+        length: size_of::<WINDOWPLACEMENT>() as u32,
+        ..Default::default()
+    };
+    unsafe {
+        if !IsIconic(hwnd).as_bool() || GetWindowPlacement(hwnd, &mut placement).is_err() {
+            return None;
+        }
+    }
+    let mut place = placement.rcNormalPosition;
+    // Ordinary windows give it relative to the primary screen's work area, not the screen.
+    let style = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32;
+    if style & WS_EX_TOOLWINDOW.0 == 0 {
+        let work = crate::shell::primary_screen().work;
+        place.left += work.left;
+        place.right += work.left;
+        place.top += work.top;
+        place.bottom += work.top;
+    }
+    if placement.flags.contains(WPF_RESTORETOMAXIMIZED) {
+        place = crate::shell::screen_at(crate::shell::centre(&place)).work;
+    }
+    Some(place)
+}
+
 pub fn minimize(hwnd: HWND) {
     unsafe {
         let _ = ShowWindow(hwnd, SW_MINIMIZE);
