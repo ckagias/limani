@@ -170,6 +170,8 @@ const WM_LANGUAGE: u32 = WM_APP + 16;
 /// switch has reached the app in front.
 const LANGUAGE_TIMER: usize = 48;
 const LANGUAGE_MS: u32 = 120;
+/// From the keyboard hook: one of the macOS shortcuts (wParam a `hotkeys::Shortcut` code).
+const WM_SHORTCUT: u32 = WM_APP + 17;
 /// Starts the screen saver, through the system menu command Windows defines for it.
 const SC_SCREENSAVE: u32 = 0xF140;
 const FOCUS_TIMER: usize = 9;
@@ -1261,6 +1263,9 @@ impl Dock {
         hotkeys::set_numbers(s.has(Feature::NumberHotkeys));
         hotkeys::set_win_s(s.has(Feature::SpotlightWinS));
         hotkeys::set_app_switcher(s.has(Feature::AppSwitcher));
+        hotkeys::set_shortcuts(hotkeys::Shortcuts {
+            cycle_windows: s.has(Feature::CycleWindows),
+        });
         spotlight::set_run_as_admin(s.has(Feature::SpotlightRunAsAdmin));
         self.menubar.set_parts(
             s.has(Feature::MenuBarStatus),
@@ -2068,6 +2073,7 @@ fn main() -> windows::core::Result<()> {
                 apps: WM_APPS_VIEW,
                 switcher: WM_SWITCHER,
                 language: WM_LANGUAGE,
+                shortcut: WM_SHORTCUT,
             });
         }
         let _ = RegisterDragDrop(
@@ -3893,6 +3899,12 @@ unsafe extern "system" fn menubar_proc(
             dock_shortcut(wparam.0, lparam.0 != 0);
             LRESULT(0)
         }
+        WM_SHORTCUT => {
+            if let Some(shortcut) = hotkeys::Shortcut::from_code(wparam.0) {
+                run_shortcut(shortcut);
+            }
+            LRESULT(0)
+        }
         WM_SWITCHER => {
             if wparam.0 == hotkeys::OPEN_SWITCHER {
                 let entries = with_dock(|d| d.switcher_entries()).unwrap_or_default();
@@ -4232,6 +4244,53 @@ fn power_alert(title: &str, confirm: &'static str, message: fn(Option<u32>) -> S
         confirm,
         countdown: countdown.then_some(60),
     })
+}
+
+/// Does what a macOS shortcut from the keyboard hook asks.
+fn run_shortcut(shortcut: hotkeys::Shortcut) {
+    use hotkeys::Shortcut;
+    match shortcut {
+        Shortcut::NextWindow => cycle_windows(false),
+        Shortcut::PreviousWindow => cycle_windows(true),
+    }
+}
+
+/// Brings the front app's next window forward, as Cmd+` does on macOS: the one furthest back
+/// comes to the front, so pressing again goes through them all in turn. Backwards, the front
+/// window goes to the back and the one behind it comes forward. Minimized windows stay put.
+fn cycle_windows(backwards: bool) {
+    let Some(windows) = with_dock(|d| {
+        let app = d.apps.get(d.front?)?.clone();
+        Some(
+            running::taskbar_windows()
+                .into_iter()
+                .filter(|w| app.owns(w) && !running::is_minimized(w.hwnd))
+                .map(|w| w.hwnd)
+                .collect::<Vec<_>>(),
+        )
+    })
+    .flatten() else {
+        return;
+    };
+    let [front, behind, ..] = windows[..] else {
+        return;
+    };
+    if backwards {
+        running::activate(behind);
+        unsafe {
+            let _ = SetWindowPos(
+                front,
+                Some(windows::Win32::UI::WindowsAndMessaging::HWND_BOTTOM),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
+    } else if let Some(&last) = windows.last() {
+        running::activate(last);
+    }
 }
 
 /// The front app's menu: hide or quit it.

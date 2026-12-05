@@ -65,6 +65,7 @@ pub enum Feature {
     DividerResize,
     ScrollPreviews,
     PowerCountdown,
+    CycleWindows,
 }
 
 /// Each feature's key in the settings file, whether it starts on, and the file's comment.
@@ -93,7 +94,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 37] = [
+pub const FEATURES: [FeatureInfo; 38] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -279,6 +280,11 @@ pub const FEATURES: [FeatureInfo; 37] = [
         Feature::PowerCountdown,
         "power_countdown",
         "Restart, Shut Down and Log Out go ahead by themselves after 60 seconds if left unanswered",
+    ),
+    on(
+        Feature::CycleWindows,
+        "cycle_windows",
+        "Alt+` brings the next window of the app in front forward, as Cmd+` on macOS (Shift goes back)",
     ),
 ];
 

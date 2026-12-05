@@ -96,7 +96,7 @@ struct Row {
     ends: Option<(&'static str, &'static str)>,
 }
 
-const GROUPS: [(&str, &[Row]); 6] = [
+const GROUPS: [(&str, &[Row]); 7] = [
     (
         "Dock",
         &[
@@ -392,6 +392,15 @@ const GROUPS: [(&str, &[Row]); 6] = [
             caption: Some(
                 "One icon per app. Q quits, H hides. Full-screen games keep Windows' own.",
             ),
+            ends: None,
+        }],
+    ),
+    (
+        "Shortcuts",
+        &[Row {
+            control: Control::Feature(Feature::CycleWindows),
+            label: "Cycle an app's windows with Alt+`",
+            caption: Some("As Cmd+` on macOS. Shift goes back. Full-screen games keep the keys."),
             ends: None,
         }],
     ),

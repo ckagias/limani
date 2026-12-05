@@ -43,6 +43,35 @@ pub struct Target {
     /// A key that may have switched the keyboard language (Alt+Shift, Ctrl+Shift, Win+Space)
     /// was let go: the menu bar looks at the language again.
     pub language: u32,
+    /// One of the macOS shortcuts below: wParam is a `Shortcut` code.
+    pub shortcut: u32,
+}
+
+/// Shortcuts that do what their macOS counterparts do, Alt standing in for Cmd.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shortcut {
+    /// Alt+` (Cmd+`): the app in front's next window.
+    NextWindow,
+    /// Alt+Shift+`: its previous window.
+    PreviousWindow,
+}
+
+impl Shortcut {
+    const ALL: [Shortcut; 2] = [Shortcut::NextWindow, Shortcut::PreviousWindow];
+
+    pub fn code(self) -> usize {
+        self as usize
+    }
+
+    pub fn from_code(code: usize) -> Option<Self> {
+        Self::ALL.get(code).copied()
+    }
+}
+
+/// Which of the shortcuts are on.
+#[derive(Clone, Copy, Default)]
+pub struct Shortcuts {
+    pub cycle_windows: bool,
 }
 
 /// wParam of the switcher message that opens it.
@@ -68,6 +97,11 @@ thread_local! {
     static NUMBERS: Cell<bool> = const { Cell::new(true) };
     static WIN_S: Cell<bool> = const { Cell::new(true) };
     static SWITCHER_ON: Cell<bool> = const { Cell::new(false) };
+    static SHORTCUTS: Cell<Shortcuts> = const {
+        Cell::new(Shortcuts {
+            cycle_windows: false,
+        })
+    };
     /// A full-screen app is in front: Alt+Tab is left to Windows.
     static FULLSCREEN_FRONT: Cell<bool> = const { Cell::new(false) };
     /// The switcher is open: the keys held for it are the switcher's until Alt goes up.
@@ -108,6 +142,11 @@ pub fn set_win_s(on: bool) {
 /// Whether Alt+Tab opens Limani's app switcher (or, off, Windows' own).
 pub fn set_app_switcher(on: bool) {
     SWITCHER_ON.set(on);
+}
+
+/// Which of the macOS shortcuts are on.
+pub fn set_shortcuts(on: Shortcuts) {
+    SHORTCUTS.set(on);
 }
 
 /// Whether a full-screen app is in front, where Alt+Tab is always Windows' own.
@@ -249,6 +288,14 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
         }
         return LRESULT(1);
     }
+    if down && let Some(shortcut) = shortcut_key(vk, info.scanCode) {
+        // Its repeats and release are swallowed too; the mask key keeps the held Alt or Win
+        // from opening the app's menu or Start when let go.
+        HELD.set(Some(vk));
+        mask_win();
+        post(|t| t.shortcut, shortcut.code(), 0);
+        return LRESULT(1);
+    }
     let spotlight = vk == VK_S.0 as u32 && WIN_S.get();
     let place = place(vk).filter(|_| NUMBERS.get());
     if !spotlight && place.is_none() {
@@ -269,6 +316,32 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
         None => SPOTLIGHT_PENDING.set(true),
     }
     LRESULT(1)
+}
+
+/// The scan code of the key left of 1, whatever the layout calls it (` in English).
+const GRAVE_SCAN: u32 = 0x29;
+
+/// The shortcut a key pressed now makes, if it's one that's on. A full-screen app in front (a
+/// game) keeps every key to itself.
+fn shortcut_key(_vk: u32, scan: u32) -> Option<Shortcut> {
+    let on = SHORTCUTS.get();
+    let ctrl = held(VK_CONTROL);
+    let alt = held(VK_MENU);
+    let shift = held(VK_SHIFT);
+    let win = WIN_DOWN.get() && (held(VK_LWIN) || held(VK_RWIN));
+    // Ctrl+Alt is AltGr on many layouts, typing a character: never taken for Alt.
+    let shortcut = if on.cycle_windows && scan == GRAVE_SCAN && alt && !ctrl && !win {
+        if shift {
+            Shortcut::PreviousWindow
+        } else {
+            Shortcut::NextWindow
+        }
+    } else {
+        return None;
+    };
+    let fullscreen =
+        FULLSCREEN_FRONT.get() || crate::running::is_fullscreen(unsafe { GetForegroundWindow() });
+    (!fullscreen).then_some(shortcut)
 }
 
 fn is_alt(vk: u32) -> bool {
@@ -388,6 +461,14 @@ mod tests {
         assert!(!swallowed(VK_TAB.0 as u32, false), "and only once");
         swallowed(0xFE, true);
         assert!(swallowed(0xFE, false), "the highest key codes fit too");
+    }
+
+    #[test]
+    fn shortcut_codes_go_both_ways() {
+        for shortcut in Shortcut::ALL {
+            assert_eq!(Shortcut::from_code(shortcut.code()), Some(shortcut));
+        }
+        assert_eq!(Shortcut::from_code(Shortcut::ALL.len()), None);
     }
 
     #[test]
