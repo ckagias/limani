@@ -75,6 +75,7 @@ pub enum Feature {
     MinimizedTiles,
     NotificationCenter,
     QuickLook,
+    TitleBarGenie,
 }
 
 /// Each feature's key in the settings file, whether it starts on, and the file's comment.
@@ -103,7 +104,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 47] = [
+pub const FEATURES: [FeatureInfo; 48] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -339,6 +340,11 @@ pub const FEATURES: [FeatureInfo; 47] = [
         Feature::QuickLook,
         "quick_look",
         "Space in File Explorer's file list previews the selected file, as on macOS; Space or Esc closes it",
+    ),
+    on(
+        Feature::TitleBarGenie,
+        "minimize_genie_everywhere",
+        "with the genie on, windows minimized from their title bar (or Win+Down, or Hide) pour into their Dock icon too; Windows' own minimize animation is off meanwhile, and put back after",
     ),
 ];
 

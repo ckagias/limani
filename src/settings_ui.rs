@@ -203,6 +203,12 @@ const GROUPS: [(&str, &[Row]); 7] = [
                 ends: None,
             },
             Row {
+                control: Control::Feature(Feature::TitleBarGenie),
+                label: "Genie from the title bar too",
+                caption: Some("However a window is minimized. Turns Windows' own animation off."),
+                ends: None,
+            },
+            Row {
                 control: Control::Feature(Feature::Rearrange),
                 label: "Rearrange icons by dragging",
                 caption: Some("Drag one off the Dock to remove it."),
@@ -716,6 +722,10 @@ impl Window {
             Control::Amount => self.values.magnify,
             Control::Feature(Feature::Genie) => {
                 self.values.features.has(Feature::MinimizeAnimation)
+            }
+            Control::Feature(Feature::TitleBarGenie) => {
+                self.values.features.has(Feature::MinimizeAnimation)
+                    && self.values.features.has(Feature::Genie)
             }
             Control::BarHides
             | Control::Feature(

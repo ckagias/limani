@@ -41,6 +41,39 @@ thread_local! {
     static NOTIFY: Cell<Option<(HWND, u32, u32)>> = const { Cell::new(None) };
     /// Whether the front window was maximized when last seen, so only a change is reported.
     static FRONT_ZOOMED: Cell<bool> = const { Cell::new(false) };
+    /// The message posted, with the window in wParam, when a window starts to minimize.
+    static MINIMIZE_NOTIFY: Cell<Option<u32>> = const { Cell::new(None) };
+    /// Where each top-level window last was on screen while not minimized, for the genie
+    /// from the title bar: a snapped window's place is known only this way.
+    static LAST_PLACE: std::cell::RefCell<std::collections::HashMap<isize, RECT>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// Also posts `message`, with the window in wParam, whenever a window starts to minimize,
+/// however it was minimized.
+pub fn watch_minimizes(message: u32) {
+    MINIMIZE_NOTIFY.set(Some(message));
+}
+
+/// Where `hwnd` last was on screen before it was minimized, if it was seen moving.
+pub fn last_place(hwnd: HWND) -> Option<RECT> {
+    LAST_PLACE.with_borrow(|places| places.get(&(hwnd.0 as isize)).copied())
+}
+
+/// Notes where top-level `window` is, unless it's minimized.
+fn note_place(window: HWND) {
+    use windows::Win32::UI::WindowsAndMessaging::{GA_ROOT, GetAncestor};
+    unsafe {
+        if IsIconic(window).as_bool() || GetAncestor(window, GA_ROOT) != window {
+            return;
+        }
+        let mut rect = RECT::default();
+        if GetWindowRect(window, &mut rect).is_ok() && rect.right > rect.left {
+            LAST_PLACE.with_borrow_mut(|places| {
+                places.insert(window.0 as isize, rect);
+            });
+        }
+    }
 }
 
 /// Posts `message` to `hwnd` whenever a window anywhere appears, disappears, or is cloaked or
@@ -84,6 +117,20 @@ unsafe extern "system" fn on_window_event(
         return;
     }
     let front = unsafe { GetForegroundWindow() };
+    match event {
+        EVENT_OBJECT_LOCATIONCHANGE | EVENT_SYSTEM_FOREGROUND => note_place(window),
+        EVENT_OBJECT_DESTROY => LAST_PLACE.with_borrow_mut(|places| {
+            places.remove(&(window.0 as isize));
+        }),
+        EVENT_SYSTEM_MINIMIZESTART => {
+            if let (Some(message), Some((hwnd, _, _))) = (MINIMIZE_NOTIFY.get(), NOTIFY.get()) {
+                unsafe {
+                    let _ = PostMessageW(Some(hwnd), message, WPARAM(window.0 as usize), LPARAM(0));
+                }
+            }
+        }
+        _ => {}
+    }
     if event == EVENT_OBJECT_LOCATIONCHANGE {
         // Windows move all the time; only the front one being maximized or restored matters.
         if window != front {

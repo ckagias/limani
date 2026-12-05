@@ -160,6 +160,8 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 const WM_APPBAR: u32 = WM_APP + 1;
 /// Posted when windows anywhere appear, disappear, or are cloaked or uncloaked.
 const WM_WINDOWS_CHANGED: u32 = WM_APP + 2;
+/// A window started to minimize, however it was (wParam: the window).
+const WM_WINDOW_MINIMIZED: u32 = WM_APP + 18;
 const WM_FOCUS_CHANGED: u32 = WM_APP + 3;
 /// Sent to the menu bar when the apps' tray icons change.
 const WM_TRAY_CHANGED: u32 = WM_APP + 4;
@@ -313,6 +315,9 @@ struct Dock {
     quiet_windows: Vec<HWND>,
     /// Windows' minimize animation was on before the dock turned it off for a zoom.
     animation_was_on: bool,
+    /// Windows' own minimize animation was turned off for the genie from the title bar; and
+    /// whether it was on before.
+    title_genie: Option<bool>,
     /// Where the left button went down on an icon (its index and the window point), until it
     /// comes up or the press turns into a drag.
     press: Option<(usize, i32, i32)>,
@@ -912,8 +917,63 @@ impl Dock {
         for window in self.quiet_windows.drain(..) {
             running::set_animations(window, true);
         }
-        if self.animation_was_on {
+        // Off for the genie from the title bar, it stays off.
+        if self.animation_was_on && self.title_genie.is_none() {
             running::set_minimize_animation(true);
+        }
+    }
+
+    /// Turns the genie from the title bar on or off as the settings say: while it's on,
+    /// Windows' own minimize animation is off, so it doesn't play alongside.
+    fn apply_title_genie(&mut self) {
+        let s = &self.settings;
+        let want = s.has(Feature::MinimizeAnimation)
+            && s.has(Feature::Genie)
+            && s.has(Feature::TitleBarGenie);
+        match (want, self.title_genie) {
+            (true, None) => {
+                // A Dock minimize under way already turned it off: what it saw counts.
+                let was_on = running::set_minimize_animation(false)
+                    || (!self.quiet_windows.is_empty() && self.animation_was_on);
+                self.title_genie = Some(was_on);
+            }
+            (false, Some(was_on)) => {
+                self.title_genie = None;
+                if was_on && self.quiet_windows.is_empty() {
+                    running::set_minimize_animation(true);
+                } else if was_on {
+                    self.animation_was_on = true;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// `window` started to minimize outside the Dock (its title bar, Win+Down, Hide): pours
+    /// it into its app's icon, as macOS does however a window is minimized.
+    fn title_bar_genie(&mut self, window: HWND) {
+        if self.title_genie.is_none() || self.genie.target() == Some(window) {
+            return;
+        }
+        let Some(seen) = self.windows.iter().find(|w| w.hwnd == window) else {
+            return;
+        };
+        let Some(index) = self
+            .apps
+            .iter()
+            .position(|app| app.kind == apps::Kind::App && app.owns(seen))
+        else {
+            return;
+        };
+        let Some(place) = running::last_place(window).or_else(|| running::restored_place(window))
+        else {
+            return;
+        };
+        let Some(icon) = self.icon_rect(index) else {
+            return;
+        };
+        if self.genie.start(window, icon, place, self.hwnd, false) {
+            self.start_animating();
         }
     }
 
@@ -1392,6 +1452,7 @@ impl Dock {
             self.attention.clear();
         }
         self.update_language();
+        self.apply_title_genie();
     }
 
     /// Takes on new settings. Returns whether the dock changed size, so it needs placing again.
@@ -2146,6 +2207,7 @@ fn main() -> windows::core::Result<()> {
                 minimized_order: Vec::new(),
                 quiet_windows: Vec::new(),
                 animation_was_on: false,
+                title_genie: None,
                 press: None,
                 resizing: None,
                 drag: None,
@@ -2174,6 +2236,7 @@ fn main() -> windows::core::Result<()> {
         });
         shell::register_appbar(hwnd, WM_APPBAR);
         running::watch(hwnd, WM_WINDOWS_CHANGED, WM_FOCUS_CHANGED);
+        running::watch_minimizes(WM_WINDOW_MINIMIZED);
         corners::create(hwnd, WM_HOT_CORNER);
         // The shell tells hook windows when an app flashes its taskbar button.
         SHELL_HOOK.set(RegisterWindowMessageW(w!("SHELLHOOK")));
@@ -2576,6 +2639,9 @@ fn shut_down(hwnd: HWND) {
     }
     with_dock(|d| {
         d.restore_animations();
+        if d.title_genie.take() == Some(true) {
+            running::set_minimize_animation(true);
+        }
         d.tiles.clear();
     });
     unsafe {
@@ -3660,6 +3726,11 @@ unsafe extern "system" fn window_proc(
             shell::hide_taskbar();
             with_dock(|d| d.work_area_retries = 0);
             fit_to_screen(hwnd);
+            LRESULT(0)
+        }
+        WM_WINDOW_MINIMIZED => {
+            let window = HWND(wparam.0 as *mut _);
+            with_dock(|d| d.title_bar_genie(window));
             LRESULT(0)
         }
         WM_WINDOWS_CHANGED => {

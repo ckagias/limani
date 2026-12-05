@@ -73,6 +73,11 @@ impl Genie {
         self.restore.take()
     }
 
+    /// The window the genie is pouring, either way.
+    pub fn target(&self) -> Option<HWND> {
+        self.run.as_ref().map(|run| run.target)
+    }
+
     pub fn active(&self) -> bool {
         self.run.is_some()
     }
