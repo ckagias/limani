@@ -139,6 +139,8 @@ const MENU_RECENT_APP: usize = 100;
 const MENU_RECENT_DOCUMENT: usize = 200;
 const MENU_HIDE_APP: usize = 1;
 const MENU_QUIT_APP: usize = 2;
+const MENU_HIDE_OTHERS: usize = 3;
+const MENU_SHOW_ALL: usize = 4;
 const MENU_PLAY_PAUSE: usize = 1;
 const MENU_NEXT: usize = 2;
 const MENU_PREVIOUS: usize = 3;
@@ -259,6 +261,8 @@ struct Dock {
     /// The keys of the apps running at the last look, so newly opened ones join the recent
     /// items; None before the first look.
     running_keys: Option<Vec<String>>,
+    /// Windows put away by Hide or Hide Others, which Show All brings back.
+    hidden: Vec<HWND>,
     /// Apps whose windows are all minimized, drawn faded.
     faded: Vec<bool>,
     /// Taskbar windows, front to back, as of the last look.
@@ -1297,6 +1301,7 @@ impl Dock {
         hotkeys::set_shortcuts(hotkeys::Shortcuts {
             cycle_windows: s.has(Feature::CycleWindows),
             force_quit: s.has(Feature::ForceQuitWindow),
+            hide: s.has(Feature::HideShortcuts),
         });
         spotlight::set_run_as_admin(s.has(Feature::SpotlightRunAsAdmin));
         self.menubar.set_parts(
@@ -2014,6 +2019,7 @@ fn main() -> windows::core::Result<()> {
                 running_unpinned: Vec::new(),
                 recent_items: recent::Recent::load(),
                 running_keys: None,
+                hidden: Vec::new(),
                 faded: Vec::new(),
                 windows: Vec::new(),
                 icons: Vec::new(),
@@ -2730,7 +2736,7 @@ fn modifier_click(lparam: LPARAM, ctrl: bool, alt: bool) -> bool {
                 shell::show_in_explorer(&file);
             }
         }
-        Plan::Hide(windows) => windows.into_iter().for_each(running::minimize),
+        Plan::Hide(windows) => hide_windows(windows),
         Plan::SwitchTo(app, index, bring, hide) => {
             match bring {
                 Some(window) => running::activate(window),
@@ -3109,7 +3115,7 @@ fn icon_menu(hwnd: HWND, index: usize) {
                 shell::show_in_explorer(&file);
             }
         }
-        ICON_HIDE => windows.iter().for_each(|&window| running::minimize(window)),
+        ICON_HIDE => hide_windows(windows),
         ICON_QUIT if force_quit => running::force_quit(&windows),
         ICON_QUIT => windows.iter().for_each(|&window| unsafe {
             let _ = PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0));
@@ -4382,6 +4388,60 @@ fn run_shortcut(shortcut: hotkeys::Shortcut) {
         Shortcut::NextWindow => cycle_windows(false),
         Shortcut::PreviousWindow => cycle_windows(true),
         Shortcut::ForceQuit => open_force_quit(),
+        Shortcut::Hide => hide_front_app(),
+        Shortcut::HideOthers => hide_others(),
+    }
+}
+
+/// Hides `windows`, as Hide does on macOS: Windows has no hiding, so they're minimized, and
+/// noted so Show All can bring them back.
+fn hide_windows(windows: Vec<HWND>) {
+    let windows: Vec<HWND> = windows
+        .into_iter()
+        .filter(|&w| !running::is_minimized(w))
+        .collect();
+    with_dock(|d| {
+        d.hidden.retain(|w| !windows.contains(w));
+        d.hidden.extend(&windows);
+    });
+    windows.into_iter().for_each(running::minimize);
+}
+
+/// Hides the app in front (Cmd+H).
+fn hide_front_app() {
+    let windows = with_dock(|d| d.front.map(|i| d.app_windows(i)))
+        .flatten()
+        .unwrap_or_default();
+    hide_windows(windows);
+}
+
+/// Hides every app but the one in front (Cmd+Option+H). With the desktop in front, every
+/// app hides.
+fn hide_others() {
+    let windows = with_dock(|d| {
+        let front = d.front.and_then(|i| d.apps.get(i)).cloned();
+        running::taskbar_windows()
+            .into_iter()
+            .filter(|w| !running::is_own(w.hwnd))
+            .filter(|w| front.as_ref().is_none_or(|app| !app.owns(w)))
+            .map(|w| w.hwnd)
+            .collect::<Vec<_>>()
+    })
+    .unwrap_or_default();
+    hide_windows(windows);
+}
+
+/// Brings back every window Hide and Hide Others put away that's still minimized, behind
+/// the app in front, as Show All does on macOS.
+fn show_all() {
+    use windows::Win32::UI::WindowsAndMessaging::{IsWindow, SW_SHOWNOACTIVATE, ShowWindow};
+    let hidden = with_dock(|d| std::mem::take(&mut d.hidden)).unwrap_or_default();
+    for window in hidden {
+        unsafe {
+            if IsWindow(Some(window)).as_bool() && running::is_minimized(window) {
+                let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
+            }
+        }
     }
 }
 
@@ -4438,16 +4498,23 @@ fn app_menu(hwnd: HWND) {
     .flatten() else {
         return;
     };
+    let can_show_all = with_dock(|d| {
+        d.hidden.iter().any(|&w| {
+            unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(w)) }.as_bool()
+                && running::is_minimized(w)
+        })
+    })
+    .unwrap_or(false);
     let mut menu = menu::Menu::new();
     menu.add(MENU_HIDE_APP, format!("Hide {name}"));
+    menu.add(MENU_HIDE_OTHERS, "Hide Others");
+    menu.add(MENU_SHOW_ALL, "Show All").enabled(can_show_all);
     menu.separator();
     menu.add(MENU_QUIT_APP, format!("Quit {name}"));
     match menubar_menu(hwnd, menubar::Item::App, menu) {
-        MENU_HIDE_APP => {
-            for window in windows {
-                running::minimize(window);
-            }
-        }
+        MENU_HIDE_APP => hide_windows(windows),
+        MENU_HIDE_OTHERS => hide_others(),
+        MENU_SHOW_ALL => show_all(),
         MENU_QUIT_APP => {
             for window in windows {
                 unsafe {

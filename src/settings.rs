@@ -68,6 +68,7 @@ pub enum Feature {
     CycleWindows,
     RecentItems,
     ForceQuitWindow,
+    HideShortcuts,
 }
 
 /// Each feature's key in the settings file, whether it starts on, and the file's comment.
@@ -96,7 +97,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 40] = [
+pub const FEATURES: [FeatureInfo; 41] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -297,6 +298,11 @@ pub const FEATURES: [FeatureInfo; 40] = [
         Feature::ForceQuitWindow,
         "force_quit_window",
         "Ctrl+Alt+Esc and the system menu open a Force Quit window, as Cmd+Option+Esc on macOS",
+    ),
+    on(
+        Feature::HideShortcuts,
+        "hide_shortcuts",
+        "Win+H hides the app in front and Win+Alt+H every other app, as Cmd+H and Cmd+Option+H on macOS (instead of Windows' voice typing)",
     ),
 ];
 

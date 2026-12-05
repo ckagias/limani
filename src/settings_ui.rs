@@ -418,6 +418,14 @@ const GROUPS: [(&str, &[Row]); 7] = [
                 caption: Some("As Cmd+Option+Esc. Also in the system menu."),
                 ends: None,
             },
+            Row {
+                control: Control::Feature(Feature::HideShortcuts),
+                label: "Hide apps with Win+H",
+                caption: Some(
+                    "Win+Alt+H hides the others, as Cmd+Option+H. Replaces voice typing's Win+H.",
+                ),
+                ends: None,
+            },
         ],
     ),
     (

@@ -56,13 +56,19 @@ pub enum Shortcut {
     PreviousWindow,
     /// Ctrl+Alt+Esc (Cmd+Option+Esc): the Force Quit window.
     ForceQuit,
+    /// Win+H (Cmd+H): hide the app in front.
+    Hide,
+    /// Win+Alt+H (Cmd+Option+H): hide every other app.
+    HideOthers,
 }
 
 impl Shortcut {
-    const ALL: [Shortcut; 3] = [
+    const ALL: [Shortcut; 5] = [
         Shortcut::NextWindow,
         Shortcut::PreviousWindow,
         Shortcut::ForceQuit,
+        Shortcut::Hide,
+        Shortcut::HideOthers,
     ];
 
     pub fn code(self) -> usize {
@@ -79,6 +85,7 @@ impl Shortcut {
 pub struct Shortcuts {
     pub cycle_windows: bool,
     pub force_quit: bool,
+    pub hide: bool,
 }
 
 /// wParam of the switcher message that opens it.
@@ -108,6 +115,7 @@ thread_local! {
         Cell::new(Shortcuts {
             cycle_windows: false,
             force_quit: false,
+            hide: false,
         })
     };
     /// A full-screen app is in front: Alt+Tab is left to Windows.
@@ -346,6 +354,12 @@ fn shortcut_key(vk: u32, scan: u32) -> Option<Shortcut> {
         }
     } else if on.force_quit && vk == VK_ESCAPE.0 as u32 && ctrl && alt && !shift && !win {
         Shortcut::ForceQuit
+    } else if on.hide && vk == VK_H.0 as u32 && win && !ctrl && !shift {
+        if alt {
+            Shortcut::HideOthers
+        } else {
+            Shortcut::Hide
+        }
     } else {
         return None;
     };
