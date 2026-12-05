@@ -1,3 +1,5 @@
+//! Icons and thumbnails of files and apps, from the Windows shell, as pictures to draw.
+
 use tiny_skia::{IntSize, Pixmap};
 use windows::Win32::Foundation::SIZE;
 use windows::Win32::Graphics::Gdi::{

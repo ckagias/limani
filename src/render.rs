@@ -1,3 +1,6 @@
+//! Draws the Dock: where each icon sits and how big it is as the pointer passes (the
+//! magnification), and each frame of the icons, dots, dividers and bounces into a picture.
+
 use std::rc::Rc;
 
 use tiny_skia::{

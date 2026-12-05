@@ -1,3 +1,6 @@
+//! Limani: a macOS-style Dock and menu bar in place of the Windows 11 taskbar. This is the
+//! entry point and the Dock's window, whose message loop ties every other part together.
+
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod about;

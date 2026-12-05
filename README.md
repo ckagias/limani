@@ -1,31 +1,48 @@
 # Limani
 
-Replaces the Windows 11 taskbar with a macOS-style dock, menu bar, Apps and Spotlight search.
+Replaces the Windows 11 taskbar with a macOS-style Dock, menu bar, Apps and Spotlight, with the macOS touches that go with them: Notification Center, Quick Look, screenshots, the genie effect and more.
+
+> **0.9.0 is a pre-release.** Every main feature is in, but some are new. If something misbehaves, please [open an issue](https://github.com/ckagias/limani/issues). Every feature has its own switch in Settings, so you can turn off anything that gets in your way.
 
 ![Limani on a Windows 11 desktop](docs/desktop.png)
 
+## Install
+
+1. Download `limani-0.9.0.zip` from [Releases](https://github.com/ckagias/limani/releases) and unzip it anywhere, for example in `C:\Program Files\Limani` or your user folder.
+2. Run `limani.exe`. The Windows taskbar hides and the Dock and menu bar take its place.
+3. Limani starts by itself when you sign in from then on. To stop that, open Limani Settings from the menu at the top left and turn off **Open Limani at login**.
+
+Limani isn't signed, so the first time you run it Windows SmartScreen may say it "prevented an unrecognized app from starting". Click **More info**, then **Run anyway**. You can also [build it yourself](#building).
+
+Limani needs Windows 11 on an x64 PC. It doesn't need administrator rights or an installer.
+
+### Uninstall
+
+Turn off **Open Limani at login** in Limani Settings, then right-click an empty part of the Dock and choose **Quit Limani**: the taskbar comes back. Then delete `limani.exe` and the `%APPDATA%\Limani` folder, which holds the settings.
+
 ## Dock
 
-The dock shows the same pinned and running apps as the taskbar, and hides the taskbar while it runs.
+The Dock shows the same pinned and running apps as the taskbar, and hides the taskbar while it runs.
 
 - Icons grow as the pointer passes over them, with the app's name above
 - A dot marks running apps, and a wider, brighter one the app in front
 - Hovering a running app shows live previews of its windows
-- Apps bounce while they launch, and windows minimized from the dock pour into their icon with the genie effect
-- An app that needs your attention bounces until you switch to it, where the taskbar would flash it
+- Apps bounce while they launch, and an app that needs your attention bounces until you switch to it, where the taskbar would flash it
+- Windows pour into their icon with the genie effect when minimized, whether from the Dock, their title bar, Win+Down or Hide, and flow back out when you click the icon
+- Minimized windows can get tiles of their own past the divider, showing the window, as macOS does (Settings → Dock)
 - Icons of apps with every window minimized fade, as hidden apps do on macOS
 - Up to three recently closed apps stay past the divider
 - Ctrl-click an icon to show its app in File Explorer, Alt-click to switch to it and hide the app you were in, and hold Alt in an icon's menu for Force Quit
 - Right-click an icon for its windows, a new window, options, Hide and Quit; scroll up over an icon to show its windows
-- Drag icons to reorder them, or off the dock to remove them; drop files on an icon to open them with that app
+- Drag icons to reorder them, or off the Dock to remove them; drop files on an icon to open them with that app
 - The Apps icon at the front opens every installed app (see [Apps](#apps))
 - Downloads and the Recycle Bin sit at the end, past a divider; Downloads opens as a stack of its newest files, as a fan, a grid or a list
-- Any folder can join the dock as a stack too: drag it onto the dock, or choose Add Folder to Dock… in the Downloads menu
+- Any folder can join the Dock as a stack too: drag it onto the Dock, or choose Add Folder to Dock… in the Downloads menu
 - Spacers and small spacers separate groups of icons (an icon's Options menu adds them)
-- Drag the divider up or down to resize the dock
-- Win+1…9 and Win+0 open the dock's apps, like the taskbar's shortcuts
-- On more than one screen, the dock follows the pointer to the screen it's on
-- The dock and menu bar slide out of the way over maximized apps, and come back at the screen's edge
+- Drag the divider up or down to resize the Dock
+- Win+1…9 and Win+0 open the Dock's apps, like the taskbar's shortcuts
+- On more than one screen, the Dock follows the pointer to the screen it's on
+- The Dock and menu bar slide out of the way over maximized apps, and come back at the screen's edge
 
 ![Magnification and app names](docs/dock-magnification.png)
 
@@ -37,43 +54,91 @@ The dock shows the same pinned and running apps as the taskbar, and hides the ta
 
 ## Menu bar
 
-A bar along the top of the screen with the name of the app in front, the clock, status icons and the apps' tray icons. It shows on the desktop, and slides down over apps when the pointer reaches the top. The clock can show the weekday and seconds, in 12- or 24-hour time.
+A bar along the top of the screen with the name of the app in front, the clock, status icons, the keyboard language and the apps' tray icons. It shows on the desktop, and slides down over apps when the pointer reaches the top. The clock can show the weekday and seconds, in 12- or 24-hour time.
 
-The menu at the top left opens System Settings, Limani Settings and Task Manager, and puts the PC to sleep, restarts, shuts down, locks or logs out, each with an icon beside it. Restarting, shutting down and logging out ask first in a macOS-style alert, which goes ahead by itself after 60 seconds, as on macOS.
+The menu at the top left has About This PC, System Settings, Limani Settings, Task Manager, Recent Items and Force Quit, and puts the PC to sleep, restarts, shuts down, locks or logs out. Restarting, shutting down and logging out ask first in a macOS-style alert, which goes ahead by itself after 60 seconds, as on macOS.
 
-Control Center, the switches icon left of the clock, turns Wi-Fi and Bluetooth on and off, opens Windows' notifications (for Do Not Disturb) and Quick Settings, and has a volume slider, Now Playing, and a brightness slider for each display that supports it (over DDC/CI).
-
-Next to the status icons, Now Playing shows the song or video playing in any app that reports to Windows' media controls, such as Spotify or a browser; click it to play, pause or skip. An orange dot shows while an app uses the microphone and a green one for the camera; click a dot to see which app.
+- **The app menu** (the bold name) has Hide, Hide Others and Show All, as on macOS.
+- **Recent Items** lists the apps you opened lately and Windows' recent documents. Clear Menu empties the list without deleting anything.
+- **Force Quit** (also Ctrl+Alt+Esc) lists the running apps and marks any that stopped responding. It asks before it quits one, and it works over full-screen games too.
+- **About This PC** shows the PC's name and model, processor, graphics, memory, startup disk and Windows version.
+- **The keyboard language** (like EN) opens a menu of your keyboard languages, the one in use ticked: choosing one switches the app you're typing in to it, as macOS's input menu does. Language & Region Settings… is at the bottom.
+- **Control Center**, the switches icon left of the clock, turns Wi-Fi and Bluetooth on and off, opens Windows' notifications (for Do Not Disturb) and Quick Settings, and has a volume slider, Now Playing, and a brightness slider for each display that supports it (over DDC/CI).
+- **Now Playing** shows the song or video playing in any app that reports to Windows' media controls, such as Spotify or a browser; click it to play, pause or skip.
+- **An orange dot** shows while an app uses the microphone, and a green one for the camera; click a dot to see which app.
 
 ![The menu bar's status icons and clock](docs/menu-bar-status.png)
 
 ![The menu bar's menu](docs/menu-bar.png)
 
+![Recent Items](docs/recent-items.png)
+
+![The keyboard language menu](docs/language-menu.png)
+
 ![Control Center](docs/control-center.png)
 
 ![Now Playing](docs/now-playing.png)
 
+![Force Quit Applications](docs/force-quit.png) ![About This PC](docs/about.png)
+
 ![Asking before shutting down](docs/shutdown-alert.png)
+
+## Notification Center
+
+Clicking the clock opens Notification Center: the notifications waiting in Windows as cards, newest first, and the month's calendar below them. Hover a card for its ✕ to clear it, or clear them all with Clear All. Clicking a card brings its app forward, and clicking the calendar opens Windows' own calendar and notifications.
+
+Limani reads notifications only with your permission, under Windows Settings → Privacy & security → Notifications; until then, Notification Center shows how to allow it. Windows doesn't let other programs press a notification's own buttons, so a click can only bring its app forward.
+
+![Notification Center](docs/notification-center.png)
 
 ## Apps
 
-A tap of the Windows key, or the Apps icon in the dock, shows every installed app, as Apps does on macOS Tahoe, where it took Launchpad's place. The apps you open most come first, then every app A to Z. Tags along the top show one category at a time (Windows doesn't sort apps into categories, so Limani tells them from the apps' names), and the ⋯ button switches between a grid and a list. Typing searches, the arrow keys and Return open an app, Tab steps through the categories, and Esc or a click anywhere else puts it away.
+A tap of the Windows key, or the Apps icon in the Dock, shows every installed app, as Apps does on macOS Tahoe, where it took Launchpad's place. The apps you open most come first, then every app A to Z. Tags along the top show one category at a time (Windows doesn't sort apps into categories, so Limani tells them from the apps' names), and the ⋯ button switches between a grid and a list. Typing searches, the arrow keys and Return open an app, Tab steps through the categories, and Esc or a click anywhere else puts it away.
 
 ![Apps](docs/apps.png)
 
 ## Spotlight
 
-Opens with Win+S (Ctrl+Esc still opens Start, and Settings can make a tap of the Windows key open Spotlight instead of Apps). Ctrl+1 switches to Apps with what you've typed, as Cmd+1 does on macOS. It finds apps, individual Windows settings, and files and folders, works out sums as you type, and searches the web. Return opens the result marked, and results you open often rank higher. Ctrl+Shift+Enter or Ctrl+Shift+click runs an app as administrator, and right-clicking a result offers Open, Run as administrator, Show in File Explorer and Copy Path.
+Opens with Win+S (Ctrl+Esc still opens Start, and Settings can make a tap of the Windows key open Spotlight instead of Apps). It finds apps, individual Windows settings, and files and folders, works out sums as you type, and searches the web. Return opens the result marked, and results you open often rank higher. Ctrl+Shift+Enter or Ctrl+Shift+click runs an app as administrator, and right-clicking a result offers Open, Run as administrator, Show in File Explorer and Copy Path.
+
+- **Ctrl+1** switches to Apps with what you've typed, as Cmd+1 does on macOS.
+- **Ctrl+4** shows your clipboard history, as Cmd+4 does on macOS Tahoe: the text you copied lately, newest first, filtered as you type. Return copies the one marked back to the clipboard. The history is kept in memory only, so it's gone when Limani quits, and it never holds what apps mark as private, such as passwords copied from a password manager.
 
 ![Spotlight finding apps](docs/spotlight-apps.png)
 
 ![Spotlight finding settings](docs/spotlight-settings.png)
 
+![Clipboard history (Ctrl+4)](docs/clipboard-history.png)
+
 ![A result's right-click menu](docs/spotlight-menu.png)
+
+## Quick Look
+
+Select a file in File Explorer and press Space to preview it, as on macOS. The arrow keys still move through the files and the preview follows; Space or Esc closes it. Previews come from the same previewers as File Explorer's preview pane (pictures, text, Office files and others), and PDFs are drawn by Windows' own PDF reader, every page, scrolled with the mouse wheel. Files with no preview show a large thumbnail or their icon.
+
+Space is only taken in File Explorer's list of files, never while you rename a file or type in the address bar or the search box.
+
+![Quick Look previewing a picture](docs/quick-look.png)
+
+## Screenshots
+
+As on macOS, with a floating thumbnail at the bottom right afterwards: click it to open the picture, or right-click it to show it in File Explorer or delete it. Pictures are saved in Pictures\Screenshots.
+
+- **Win+Shift+3** takes the screen the pointer is on.
+- **Win+Shift+4** lets you drag to take a part of the screen. Press Space to take one window instead.
+- **Win+Shift+5** shows the toolbar: the screen, a window or a selection.
+- **Add Ctrl** to any of them to copy the picture to the clipboard instead of saving it.
+- **Esc** or a right-click cancels.
+
+![The screenshot toolbar](docs/screenshot-toolbar.png)
+
+![The floating thumbnail after a screenshot](docs/screenshot-thumbnail.png)
 
 ## App switcher
 
 With its switch on, Alt+Tab shows one icon per app, as Cmd-Tab does on macOS, rather than one thumbnail per window. Tab and Shift+Tab or the arrows move between apps, Q quits the one marked and H hides it, and letting go of Alt switches to it. While a full-screen game or video is in front, Alt+Tab stays Windows' own.
+
+**Alt+\`** (the key above Tab) brings the front app's next window forward, as Cmd+\` does on macOS, and Alt+Shift+\` its previous one.
 
 ![The app switcher](docs/app-switcher.png)
 
@@ -81,26 +146,55 @@ With its switch on, Alt+Tab shows one icon per app, as Cmd-Tab does on macOS, ra
 
 Pushing the pointer into a corner of the main screen shows the desktop, opens Task View, Notifications, Quick Settings, Spotlight or Start, locks the PC, starts the screen saver or puts the display to sleep, whichever is set for that corner. Corners do nothing while a full-screen app or game is in front.
 
+## Keyboard shortcuts
+
+| Shortcut | What it does | Windows' own use |
+|---|---|---|
+| Windows key (tap) | Apps (or Spotlight or Start, in Settings) | Start |
+| Win+S | Spotlight | Windows Search |
+| Ctrl+Esc | Start | Start |
+| Win+1…9, Win+0 | Open the Dock's apps | Open the taskbar's apps |
+| Alt+Tab | The app switcher, when it's on | Windows' switcher |
+| Alt+\`, Alt+Shift+\` | The front app's next or previous window | — |
+| Win+H | Hide the app in front | Voice typing |
+| Win+Alt+H | Hide every other app | — |
+| Win+Shift+3, 4, 5 | Screenshots (with Ctrl: to the clipboard) | Win+Shift+3…5 opened taskbar apps 3 to 5 as new windows |
+| Ctrl+Alt+Esc | Force Quit | — |
+| Space (File Explorer) | Quick Look | — |
+| Ctrl+1, Ctrl+4 (Spotlight) | Apps, clipboard history | — |
+
+Each of these has a switch in Settings, which gives the keys back to Windows (Ctrl+Esc is never taken, and Ctrl+1 only works inside Spotlight). While a full-screen game or video is in front, Limani leaves every key to Windows, except Ctrl+Alt+Esc for Force Quit.
+
 ## Settings
 
-The settings window sets the dock's size and magnification, hides the dock or the menu bar automatically (with how long the pointer waits at the edge and how fast the dock slides in), chooses what a tap of the Windows key opens (Apps, Spotlight or the Start menu) and what each hot corner does, and starts Limani at login. Every feature has its own switch.
+The settings window sets the Dock's size and magnification, hides the Dock or the menu bar automatically (with how long the pointer waits at the edge and how fast the Dock slides in), chooses what a tap of the Windows key opens (Apps, Spotlight or the Start menu) and what each hot corner does, and starts Limani at login. Every feature has its own switch.
 
 ![Settings](docs/settings.png)
 
 ![Menu bar settings](docs/settings-menu-bar.png)
 
-![Spotlight, app switcher and hot corner settings](docs/settings-corners.png)
+![App switcher, shortcut and hot corner settings](docs/settings-corners.png)
 
 The same settings are kept in `%APPDATA%\Limani\settings.ini`, and changes apply as soon as the file is saved.
 
+## Privacy
+
+Limani runs entirely on your PC and makes no network connections of its own; web searches from Spotlight open in your browser. What it keeps is in `%APPDATA%\Limani`: your settings, the Dock's order, Spotlight's most-used results, Recent Items, the Apps view's layout, and your own "Show my taskbar on all displays" choice while Limani has it off, so it can be put back. The clipboard history stays in memory and is never written to disk. Notifications are read only if you allow it in Windows Settings, and only to show them in Notification Center.
+
+## Known limitations
+
+- Limani hides the Windows taskbar rather than removing it, so Explorer keeps running alongside it. Quitting Limani brings the taskbar back.
+- Badges on taskbar buttons (such as unread counts) aren't shown: Windows keeps them to its own taskbar.
+- Notification Center can't press a notification's buttons or turn on Do Not Disturb: Windows offers no way to.
+- While the genie plays for windows minimized from their title bar, Windows' own minimize animation is turned off, so windows restored some other way (such as with Alt+Tab) appear without one.
+- Quick Look takes Space in File Explorer's file list, so a name with a space in it can't be typed there to jump to a file.
+
 ## Resource use
 
-Measured after an hour of use, with Spotlight's search index loaded:
+Measured after an hour of use that included Spotlight, Quick Look, screenshots and Notification Center:
 
-- **Memory:** about 26 MB of its own (68 MB working set, which counts Windows libraries shared with other apps)
-- **CPU:** 0% while idle; it draws only when something moves
-
-Limani hides the Windows taskbar rather than removing it, so Explorer keeps running alongside it.
+- **Memory:** about 70 MB of its own (a 125 MB working set, which counts Windows libraries shared with other apps)
+- **CPU:** close to 0% while idle; it draws only when something moves
 
 ## Building
 
@@ -110,4 +204,8 @@ Limani is written in Rust and runs on Windows 11.
 cargo build --release
 ```
 
-Then run `target\release\limani.exe`. Quitting Limani brings the taskbar back.
+Then run `target\release\limani.exe`. Quitting Limani brings the taskbar back. See [CONTRIBUTING.md](CONTRIBUTING.md) for tests and how to report bugs, and [CHANGELOG.md](CHANGELOG.md) for what changed in each release.
+
+## License
+
+[MIT](LICENSE)

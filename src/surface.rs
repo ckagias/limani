@@ -1,3 +1,6 @@
+//! A window's picture: a bitmap the size of the window that each frame is drawn into and
+//! shown with per-pixel transparency.
+
 use tiny_skia::Pixmap;
 use windows::Win32::Foundation::{COLORREF, HWND, POINT, SIZE};
 use windows::Win32::Graphics::Gdi::{
