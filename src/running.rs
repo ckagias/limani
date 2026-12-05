@@ -385,7 +385,7 @@ fn fills_screen(window: RECT, monitor: RECT, maximized: bool) -> bool {
     covers && !(maximized && overhangs)
 }
 
-fn class_name(hwnd: HWND) -> String {
+pub fn class_name(hwnd: HWND) -> String {
     let mut buffer = [0u16; 64];
     let len = unsafe { GetClassNameW(hwnd, &mut buffer) };
     String::from_utf16_lossy(&buffer[..len.max(0) as usize])

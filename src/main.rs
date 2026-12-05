@@ -1655,7 +1655,9 @@ impl Dock {
         let mut keys: Vec<String> = Vec::new();
         let mut entries: Vec<switcher::Entry> = Vec::new();
         for window in running::taskbar_windows() {
-            if running::is_own(window.hwnd) {
+            // Limani's own windows stay out, but for Settings, a window like any app's.
+            if running::is_own(window.hwnd) && running::class_name(window.hwnd) != "LimaniSettings"
+            {
                 continue;
             }
             let index = self
