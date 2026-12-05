@@ -2,8 +2,8 @@
 //! first ten apps (Win+Shift+number a new window of one), as the taskbar's do for its buttons,
 //! Win+S opens Spotlight instead of Windows Search, and a tap of the Windows key alone opens
 //! Apps (or Spotlight) instead of the Start menu (Ctrl+Esc still opens Start). With the app
-//! switcher on, Alt+Tab opens Limani's switcher instead of Windows', except while a full-screen
-//! app (a game or video) is in front, where Windows' own stays. A low-level keyboard hook
+//! switcher on, Alt+Tab opens Limani's switcher instead of Windows'. While a full-screen app
+//! (a game or video) is in front, every key but Force Quit's (Ctrl+Alt+Esc) stays Windows' own. A low-level keyboard hook
 //! catches the keys before Windows does; the hook only notes them and posts a message, so
 //! typing never waits on the dock.
 use std::cell::Cell;
@@ -303,7 +303,8 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
         // mask key instead, so Windows sees a finished shortcut, then open Spotlight.
         let tap = !WIN_USED.get() && WIN_TAP.get() != WinTap::Start;
         let win_s = SPOTLIGHT_PENDING.replace(false);
-        if win_s || tap {
+        // Over a full-screen game a tap is Windows' own, as every other key is.
+        if win_s || (tap && !fullscreen_front()) {
             // Start or Search (opened with Ctrl+Esc, say) would stay above Spotlight or Apps
             // and keep the keyboard: Esc closes it first, and they wait for it to go.
             let flyout = crate::running::is_start_or_search(unsafe { GetForegroundWindow() });
@@ -348,6 +349,10 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
     let win = WIN_DOWN.get() && (held(VK_LWIN) || held(VK_RWIN));
     let shift = held(VK_SHIFT);
     if !down || !win || held(VK_CONTROL) || held(VK_MENU) || (spotlight && shift) {
+        return next();
+    }
+    // A full-screen app in front (a game) keeps Win+S and Win+number to Windows.
+    if fullscreen_front() {
         return next();
     }
     HELD.set(Some(vk));
@@ -408,9 +413,13 @@ fn shortcut_key(vk: u32, scan: u32) -> Option<Shortcut> {
     if shortcut == Shortcut::ForceQuit {
         return Some(shortcut);
     }
-    let fullscreen =
-        FULLSCREEN_FRONT.get() || crate::running::is_fullscreen(unsafe { GetForegroundWindow() });
-    (!fullscreen).then_some(shortcut)
+    (!fullscreen_front()).then_some(shortcut)
+}
+
+/// Whether a full-screen app (a game or video) is in front, where every key but Force Quit's
+/// is Windows' own.
+fn fullscreen_front() -> bool {
+    FULLSCREEN_FRONT.get() || crate::running::is_fullscreen(unsafe { GetForegroundWindow() })
 }
 
 fn is_alt(vk: u32) -> bool {
@@ -462,9 +471,7 @@ fn switcher_key(vk: u32, down: bool) -> Option<bool> {
         }
         // Asked of the window in front now, as well as of Windows' notice, which can be late
         // or missed (a borderless game, a video).
-        let fullscreen = FULLSCREEN_FRONT.get()
-            || crate::running::is_fullscreen(unsafe { GetForegroundWindow() });
-        if fullscreen {
+        if fullscreen_front() {
             PASSING.set(true);
             return None;
         }
