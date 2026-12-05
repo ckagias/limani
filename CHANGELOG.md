@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- Choosing an app in the app switcher brought only its last-used window forward, leaving its other windows behind other apps. All of the app's open windows now come forward together, in their previous order, as on macOS.
+
 ## [0.9.0] - 2026-12-05
 
 The first release, a pre-release: every main feature is in, and some are new. Please [report anything](https://github.com/ckagias/limani/issues) that misbehaves.

@@ -201,16 +201,12 @@ pub fn command(command: Command) {
 
 /// Switches to the chosen app and closes the switcher.
 fn finish() {
-    let window = with(|s| {
-        s.entries
-            .get(s.selected)
-            .and_then(|e| e.windows.first().copied())
-    })
-    .flatten();
+    let windows = with(|s| s.entries.get(s.selected).map(|e| e.windows.clone()))
+        .flatten()
+        .unwrap_or_default();
     close();
-    if let Some(window) = window {
-        crate::running::activate(window);
-    }
+    // Every window of the app comes forward, as on macOS, not just the last one used.
+    crate::running::activate_app(&windows);
 }
 
 fn close() {

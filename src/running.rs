@@ -474,6 +474,41 @@ pub fn activate(hwnd: HWND) {
     }
 }
 
+/// Brings an app forward, as macOS does when it's chosen in Cmd-Tab: `windows` (front to
+/// back) all come up together, the first in front with the others right behind it in the
+/// order they were. Minimized windows stay minimized, unless every window is.
+pub fn activate_app(windows: &[HWND]) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SetWindowPos,
+    };
+    let open: Vec<HWND> = windows
+        .iter()
+        .copied()
+        .filter(|&w| !unsafe { IsIconic(w) }.as_bool())
+        .collect();
+    let Some(&front) = open.first().or(windows.first()) else {
+        return;
+    };
+    activate(front);
+    // Each of the others goes just behind the one before it, so the app's windows end up
+    // above every other app's, keeping their own order.
+    let mut above = front;
+    for &window in open.iter().skip(1) {
+        unsafe {
+            let _ = SetWindowPos(
+                window,
+                Some(above),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+            );
+        }
+        above = window;
+    }
+}
+
 /// Brings `hwnd` forward when Windows won't let the dock: after a keyboard shortcut, the key
 /// went to the app in front, not the dock. Sharing that app's input state for a moment lets
 /// the switch through, as the taskbar's own shortcuts do.
