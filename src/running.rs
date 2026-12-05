@@ -175,8 +175,22 @@ pub fn maximized_on(hwnd: HWND) -> Option<RECT> {
 /// means the desktop is all there is to see. Asked when the foreground window says little,
 /// since Windows can leave a just-minimized window, its hidden taskbar or the dock in front.
 pub fn front_app_window() -> Option<HWND> {
-    unsafe extern "system" fn visit_front(hwnd: HWND, found: LPARAM) -> BOOL {
-        let found = unsafe { &mut *(found.0 as *mut Option<HWND>) };
+    first_app_window(None)
+}
+
+/// The app window showing in front on the screen with rectangle `monitor`, judged as
+/// `front_app_window` does; a window belongs to the screen holding its centre.
+pub fn front_app_window_on(monitor: RECT) -> Option<HWND> {
+    first_app_window(Some(monitor))
+}
+
+fn first_app_window(on: Option<RECT>) -> Option<HWND> {
+    struct Search {
+        on: Option<RECT>,
+        found: Option<HWND>,
+    }
+    unsafe extern "system" fn visit_front(hwnd: HWND, search: LPARAM) -> BOOL {
+        let search = unsafe { &mut *(search.0 as *mut Search) };
         if !is_taskbar_window(hwnd)
             || unsafe { IsIconic(hwnd).as_bool() }
             || is_own(hwnd)
@@ -184,14 +198,22 @@ pub fn front_app_window() -> Option<HWND> {
         {
             return true.into();
         }
-        *found = Some(hwnd);
+        if let Some(monitor) = search.on {
+            let mut rect = RECT::default();
+            if unsafe { GetWindowRect(hwnd, &mut rect) }.is_err()
+                || crate::shell::screen_at(crate::shell::centre(&rect)).monitor != monitor
+            {
+                return true.into();
+            }
+        }
+        search.found = Some(hwnd);
         false.into()
     }
-    let mut found: Option<HWND> = None;
+    let mut search = Search { on, found: None };
     unsafe {
-        let _ = EnumWindows(Some(visit_front), LPARAM((&raw mut found) as isize));
+        let _ = EnumWindows(Some(visit_front), LPARAM((&raw mut search) as isize));
     }
-    found
+    search.found
 }
 
 /// A window the taskbar would show a button for.

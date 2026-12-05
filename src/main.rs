@@ -307,8 +307,9 @@ struct Dock {
     autohide: bool,
     /// A full-screen app is in front, so the dock stays out of the way.
     fullscreen: bool,
-    /// The screen the front app is maximized on, if it is.
-    front_maximized: Option<RECT>,
+    /// The screens whose frontmost app window is maximized. Each screen counts on its own:
+    /// working on another screen doesn't uncover a maximized app on the dock's.
+    front_maximized: Vec<RECT>,
     /// The dock slides away until the pointer reaches the bottom of the screen; what
     /// `hides` said when last looked at.
     hiding: bool,
@@ -960,7 +961,7 @@ impl Dock {
             Some(foreground)
         };
         self.menubar.set_on_desktop(front_window.is_none());
-        self.front_maximized = front_window.and_then(running::maximized_on);
+        self.front_maximized = maximized_screens(front_window);
         self.sync_hiding();
         let rebuilt = self.active.len() != self.apps.len();
         if rebuilt {
@@ -1618,7 +1619,7 @@ impl Dock {
     fn hides(&self) -> bool {
         self.autohide
             || (self.settings.hide_over_maximized
-                && self.front_maximized == Some(self.screen().monitor))
+                && self.front_maximized.contains(&self.screen().monitor))
     }
 
     /// Slides the dock and menu bar away or back after the front app was maximized or
@@ -1626,7 +1627,7 @@ impl Dock {
     fn sync_hiding(&mut self) {
         let primary = shell::primary_screen().monitor;
         self.menubar.set_over_maximized(
-            self.settings.hide_over_maximized && self.front_maximized == Some(primary),
+            self.settings.hide_over_maximized && self.front_maximized.contains(&primary),
         );
         self.keep_bar_stepping();
         let hides = self.hides();
@@ -2012,7 +2013,7 @@ fn main() -> windows::core::Result<()> {
                 home: POINT::default(),
                 follow: Vec::new(),
                 fullscreen: false,
-                front_maximized: None,
+                front_maximized: Vec::new(),
                 hiding: shell::taskbar_autohides(),
                 reserving: false,
                 work_area_retries: 0,
@@ -2177,6 +2178,29 @@ fn refresh(hwnd: HWND) {
     if resized.unwrap_or(false) {
         fit_to_screen(hwnd);
     }
+}
+
+/// The screens whose frontmost app window is maximized. `front` is the window in front
+/// (None for the desktop) and decides for its own screen, since it may be a dialog of a
+/// maximized app; every other screen goes by its frontmost app window.
+fn maximized_screens(front: Option<HWND>) -> Vec<RECT> {
+    let front_screen = front.and_then(|hwnd| {
+        let mut rect = RECT::default();
+        unsafe { GetWindowRect(hwnd, &mut rect) }.ok()?;
+        Some(shell::screen_at(shell::centre(&rect)).monitor)
+    });
+    shell::screens()
+        .into_iter()
+        .map(|screen| screen.monitor)
+        .filter(|&monitor| {
+            let window = if front_screen == Some(monitor) {
+                front
+            } else {
+                running::front_app_window_on(monitor)
+            };
+            window.and_then(running::maximized_on) == Some(monitor)
+        })
+        .collect()
 }
 
 /// Places the dock on the primary screen and follows the taskbar auto-hide setting. With
