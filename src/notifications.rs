@@ -498,13 +498,33 @@ impl State {
         if let Some((glyphs, _)) =
             text::render("Notifications", &self.style(15.0, true), width as u32)
         {
-            put(
-                &mut canvas,
-                &glyphs,
+            let (x, ty) = (
                 m + self.px(6.0),
                 y + (self.px(HEADER) - glyphs.height() as f32) / 2.0,
-                1.0,
             );
+            // It sits on the wallpaper: a soft dark shadow keeps it readable on a light one.
+            let mut shadow = glyphs.clone();
+            for pixel in shadow.pixels_mut() {
+                *pixel = tiny_skia::PremultipliedColorU8::from_rgba(0, 0, 0, pixel.alpha())
+                    .unwrap_or(*pixel);
+            }
+            for (dx, dy) in [
+                (0.0, 1.0),
+                (1.0, 1.0),
+                (-1.0, 1.0),
+                (0.0, 2.0),
+                (1.0, 0.0),
+                (-1.0, 0.0),
+            ] {
+                put(
+                    &mut canvas,
+                    &shadow,
+                    x + dx * self.scale,
+                    ty + dy * self.scale,
+                    0.22,
+                );
+            }
+            put(&mut canvas, &glyphs, x, ty, 1.0);
         }
         if self.access == Access::Allowed && !self.notes.is_empty() {
             let lit = self.hovered == Some(Target::ClearAll);
@@ -517,7 +537,7 @@ impl State {
                     anti_alias: true,
                     ..Paint::default()
                 };
-                paint.set_color(Color::from_rgba8(255, 255, 255, if lit { 70 } else { 40 }));
+                paint.set_color(Color::from_rgba8(58, 58, 62, if lit { 245 } else { 215 }));
                 if let Some(shape) = rounded_rect(bx, by, bw, bh, bh / 2.0) {
                     canvas.fill_path(&shape, &paint, FillRule::Winding, id, None);
                 }
