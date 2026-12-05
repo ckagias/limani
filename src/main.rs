@@ -22,6 +22,7 @@ mod menubar;
 mod notifications;
 mod preview;
 mod privacy;
+mod quicklook;
 mod recent;
 mod render;
 mod running;
@@ -1353,6 +1354,7 @@ impl Dock {
             force_quit: s.has(Feature::ForceQuitWindow),
             hide: s.has(Feature::HideShortcuts),
             screenshots: s.has(Feature::Screenshots),
+            quick_look: s.has(Feature::QuickLook),
         });
         if !self.menubar.hwnd.is_invalid() {
             clipboard::set_on(self.menubar.hwnd, s.has(Feature::ClipboardHistory));
@@ -4542,6 +4544,7 @@ fn run_shortcut(shortcut: hotkeys::Shortcut, ctrl: bool) {
         Shortcut::ScreenshotScreen => screenshot::take(screenshot::Kind::Screen, ctrl),
         Shortcut::ScreenshotArea => screenshot::take(screenshot::Kind::Area, ctrl),
         Shortcut::ScreenshotToolbar => screenshot::take(screenshot::Kind::Toolbar, ctrl),
+        Shortcut::QuickLook => quicklook::toggle(),
     }
 }
 

@@ -15,7 +15,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
     VIRTUAL_KEY, VK_CONTROL, VK_ESCAPE, VK_H, VK_LEFT, VK_LMENU, VK_LWIN, VK_MENU, VK_Q, VK_RETURN,
-    VK_RIGHT, VK_RMENU, VK_RWIN, VK_S, VK_SHIFT, VK_TAB,
+    VK_RIGHT, VK_RMENU, VK_RWIN, VK_S, VK_SHIFT, VK_SPACE, VK_TAB,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, GetForegroundWindow, HHOOK, KBDLLHOOKSTRUCT, PostMessageW, SetWindowsHookExW,
@@ -67,10 +67,12 @@ pub enum Shortcut {
     ScreenshotArea,
     /// Win+Shift+5: the screenshot toolbar.
     ScreenshotToolbar,
+    /// Space in File Explorer's file list: Quick Look opens or closes. Esc closes it too.
+    QuickLook,
 }
 
 impl Shortcut {
-    const ALL: [Shortcut; 8] = [
+    const ALL: [Shortcut; 9] = [
         Shortcut::NextWindow,
         Shortcut::PreviousWindow,
         Shortcut::ForceQuit,
@@ -79,6 +81,7 @@ impl Shortcut {
         Shortcut::ScreenshotScreen,
         Shortcut::ScreenshotArea,
         Shortcut::ScreenshotToolbar,
+        Shortcut::QuickLook,
     ];
 
     pub fn code(self) -> usize {
@@ -97,6 +100,7 @@ pub struct Shortcuts {
     pub force_quit: bool,
     pub hide: bool,
     pub screenshots: bool,
+    pub quick_look: bool,
 }
 
 /// wParam of the switcher message that opens it.
@@ -122,12 +126,14 @@ thread_local! {
     static NUMBERS: Cell<bool> = const { Cell::new(true) };
     static WIN_S: Cell<bool> = const { Cell::new(true) };
     static SWITCHER_ON: Cell<bool> = const { Cell::new(false) };
+    static QUICK_LOOK_OPEN: Cell<bool> = const { Cell::new(false) };
     static SHORTCUTS: Cell<Shortcuts> = const {
         Cell::new(Shortcuts {
             cycle_windows: false,
             force_quit: false,
             hide: false,
             screenshots: false,
+            quick_look: false,
         })
     };
     /// A full-screen app is in front: Alt+Tab is left to Windows.
@@ -175,6 +181,11 @@ pub fn set_app_switcher(on: bool) {
 /// Which of the macOS shortcuts are on.
 pub fn set_shortcuts(on: Shortcuts) {
     SHORTCUTS.set(on);
+}
+
+/// Whether Quick Look is showing, when Esc closes it.
+pub fn set_quick_look_open(open: bool) {
+    QUICK_LOOK_OPEN.set(open);
 }
 
 /// Whether a full-screen app is in front, where Alt+Tab is always Windows' own.
@@ -320,7 +331,9 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
         // Its repeats and release are swallowed too; the mask key keeps the held Alt or Win
         // from opening the app's menu or Start when let go.
         HELD.set(Some(vk));
-        mask_win();
+        if shortcut != Shortcut::QuickLook {
+            mask_win();
+        }
         post(|t| t.shortcut, shortcut.code(), held(VK_CONTROL) as isize);
         return LRESULT(1);
     }
@@ -372,6 +385,16 @@ fn shortcut_key(vk: u32, scan: u32) -> Option<Shortcut> {
         } else {
             Shortcut::Hide
         }
+    } else if on.quick_look
+        && !ctrl
+        && !alt
+        && !shift
+        && !win
+        && ((vk == VK_SPACE.0 as u32
+            && (QUICK_LOOK_OPEN.get() || crate::quicklook::file_list_focused()))
+            || (vk == VK_ESCAPE.0 as u32 && QUICK_LOOK_OPEN.get()))
+    {
+        Shortcut::QuickLook
     } else if on.screenshots && win && shift && !alt && matches!(vk, 0x33..=0x35) {
         match vk {
             0x33 => Shortcut::ScreenshotScreen,

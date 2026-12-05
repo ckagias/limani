@@ -74,6 +74,7 @@ pub enum Feature {
     Screenshots,
     MinimizedTiles,
     NotificationCenter,
+    QuickLook,
 }
 
 /// Each feature's key in the settings file, whether it starts on, and the file's comment.
@@ -102,7 +103,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 46] = [
+pub const FEATURES: [FeatureInfo; 47] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -333,6 +334,11 @@ pub const FEATURES: [FeatureInfo; 46] = [
         Feature::NotificationCenter,
         "notification_center",
         "clicking the clock opens Limani's Notification Center with a calendar, as on macOS; off, it opens Windows' own",
+    ),
+    on(
+        Feature::QuickLook,
+        "quick_look",
+        "Space in File Explorer's file list previews the selected file, as on macOS; Space or Esc closes it",
     ),
 ];
 

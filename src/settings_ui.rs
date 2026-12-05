@@ -451,6 +451,12 @@ const GROUPS: [(&str, &[Row]); 7] = [
                 ends: None,
             },
             Row {
+                control: Control::Feature(Feature::QuickLook),
+                label: "Quick Look (Space in File Explorer)",
+                caption: Some("Previews the selected file. Never while typing a name."),
+                ends: None,
+            },
+            Row {
                 control: Control::Feature(Feature::Screenshots),
                 label: "Screenshots with Win+Shift+3, 4 and 5",
                 caption: Some(
