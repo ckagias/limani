@@ -354,6 +354,12 @@ const GROUPS: [(&str, &[Row]); 7] = [
                 ends: None,
             },
             Row {
+                control: Control::Feature(Feature::RecentItems),
+                label: "Show Recent Items in the system menu",
+                caption: Some("The apps and documents you opened lately."),
+                ends: None,
+            },
+            Row {
                 control: Control::Feature(Feature::PowerCountdown),
                 label: "Shut down automatically if left unanswered",
                 caption: Some("Restart, Shut Down and Log Out go ahead after 60 seconds."),
@@ -666,7 +672,8 @@ impl Window {
                 | Feature::PrivacyDots
                 | Feature::MenuBarLanguage
                 | Feature::ControlCenter
-                | Feature::MenuIcons,
+                | Feature::MenuIcons
+                | Feature::RecentItems,
             ) => bar,
             Control::Feature(Feature::ClockWeekday) => {
                 bar && self.values.features.has(Feature::MenuBarDate)

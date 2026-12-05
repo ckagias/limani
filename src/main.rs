@@ -18,6 +18,7 @@ mod menu;
 mod menubar;
 mod preview;
 mod privacy;
+mod recent;
 mod render;
 mod running;
 mod search;
@@ -130,6 +131,10 @@ const MENU_SHUT_DOWN: usize = 6;
 const MENU_LOCK: usize = 7;
 const MENU_LOG_OUT: usize = 8;
 const MENU_LIMANI_SETTINGS: usize = 9;
+const MENU_RECENT_CLEAR: usize = 10;
+/// Recent Items' apps and documents are numbered from here.
+const MENU_RECENT_APP: usize = 100;
+const MENU_RECENT_DOCUMENT: usize = 200;
 const MENU_HIDE_APP: usize = 1;
 const MENU_QUIT_APP: usize = 2;
 const MENU_PLAY_PAUSE: usize = 1;
@@ -247,6 +252,11 @@ struct Dock {
     /// The running apps that aren't kept in the dock, as of the last look; one that's gone
     /// since was closed, and joins the recent apps.
     running_unpinned: Vec<apps::App>,
+    /// The system menu's Recent Items.
+    recent_items: recent::Recent,
+    /// The keys of the apps running at the last look, so newly opened ones join the recent
+    /// items; None before the first look.
+    running_keys: Option<Vec<String>>,
     /// Apps whose windows are all minimized, drawn faded.
     faded: Vec<bool>,
     /// Taskbar windows, front to back, as of the last look.
@@ -1106,6 +1116,7 @@ impl Dock {
         let mut apps = apps::arrange(&docked, &self.windows, &mut self.unpinned_order);
         let pinned = docked.len();
         self.note_recent(&apps[..pinned], &apps[pinned..]);
+        self.note_opened(&apps);
         // Recent apps that aren't open again follow the running ones, newest first.
         if self.settings.has(Feature::RecentApps) {
             for kept in &self.list.recent {
@@ -1213,6 +1224,24 @@ impl Dock {
             self.list.save();
         }
         self.running_unpinned = running.to_vec();
+    }
+
+    /// Apps that have started since the last look go to the front of the recent items. The
+    /// apps running when Limani starts are only noted, not counted as opened.
+    fn note_opened(&mut self, apps: &[apps::App]) {
+        let running: Vec<&apps::App> = apps
+            .iter()
+            .filter(|app| self.windows.iter().any(|w| app.owns(w)))
+            .collect();
+        let keys: Vec<String> = running.iter().map(|app| app.key()).collect();
+        if let Some(before) = self.running_keys.replace(keys) {
+            let opened = running
+                .iter()
+                .filter(|app| !before.contains(&app.key()))
+                .filter_map(|app| recent_entry(app))
+                .collect();
+            self.recent_items.note_opened(opened);
+        }
     }
 
     fn rebuild_layout(&mut self) {
@@ -1980,6 +2009,8 @@ fn main() -> windows::core::Result<()> {
                 recycle_bin_full: apps::recycle_bin_full(),
                 unpinned_order: Vec::new(),
                 running_unpinned: Vec::new(),
+                recent_items: recent::Recent::load(),
+                running_keys: None,
                 faded: Vec::new(),
                 windows: Vec::new(),
                 icons: Vec::new(),
@@ -4169,6 +4200,12 @@ fn system_menu(hwnd: HWND) {
         (MENU_LOCK, "Lock Screen", Icon::Lock),
         (MENU_LOG_OUT, "Log Out…", Icon::Person),
     ];
+    let recent = with_dock(|d| d.settings.has(Feature::RecentItems)).unwrap_or(false);
+    let (mut recent_menu, recent_apps, recent_documents) = if recent {
+        recent_items_menu()
+    } else {
+        (menu::Menu::new(), Vec::new(), Vec::new())
+    };
     for (id, name, icon) in items {
         if id == 0 {
             menu.separator();
@@ -4178,8 +4215,34 @@ fn system_menu(hwnd: HWND) {
                 item.icon(icon);
             }
         }
+        // As on macOS, Recent Items has a group of its own after the settings.
+        if id == MENU_TASK_MANAGER && recent {
+            menu.separator();
+            let item = menu.submenu("Recent Items", std::mem::take(&mut recent_menu));
+            if icons {
+                item.icon(Icon::Clock);
+            }
+        }
     }
-    match menubar_menu(hwnd, menubar::Item::System, menu) {
+    let choice = menubar_menu(hwnd, menubar::Item::System, menu);
+    if let Some(app) = choice
+        .checked_sub(MENU_RECENT_APP)
+        .and_then(|i| recent_apps.get(i).filter(|_| i < recent::MAX))
+    {
+        apps::App::from_kept(app).launch();
+        return;
+    }
+    if let Some(file) = choice
+        .checked_sub(MENU_RECENT_DOCUMENT)
+        .and_then(|i| recent_documents.get(i).filter(|_| i < recent::MAX))
+    {
+        shell::open(PCWSTR(HSTRING::from(file.as_os_str()).as_ptr()));
+        return;
+    }
+    match choice {
+        MENU_RECENT_CLEAR => {
+            with_dock(|d| d.recent_items.clear());
+        }
         MENU_ABOUT => shell::open(w!("ms-settings:about")),
         MENU_SETTINGS => shell::open(w!("ms-settings:")),
         MENU_LIMANI_SETTINGS => open_settings(),
@@ -4244,6 +4307,58 @@ fn power_alert(title: &str, confirm: &'static str, message: fn(Option<u32>) -> S
         confirm,
         countdown: countdown.then_some(60),
     })
+}
+
+/// How to open `app` again from Recent Items: its kept target, or else its program or app ID.
+/// Limani itself is left out.
+fn recent_entry(app: &apps::App) -> Option<dock_list::Kept> {
+    if app.kind != apps::Kind::App {
+        return None;
+    }
+    let own = std::env::current_exe()
+        .ok()
+        .map(|path| path.to_string_lossy().to_lowercase());
+    if app.exe.is_some() && app.exe == own {
+        return None;
+    }
+    let target = match &app.target {
+        apps::Target::Parsing(target) if !target.is_empty() => target.clone(),
+        _ => match (&app.exe, &app.aumid) {
+            (Some(exe), _) => exe.clone(),
+            (None, Some(aumid)) => format!(r"shell:AppsFolder\{aumid}"),
+            (None, None) => return None,
+        },
+    };
+    Some(dock_list::Kept {
+        name: app.name.clone(),
+        target,
+        aumid: app.aumid.clone(),
+        exe: app.exe.clone(),
+    })
+}
+
+/// The system menu's Recent Items: apps opened lately, then documents, then Clear Menu.
+fn recent_items_menu() -> (menu::Menu, Vec<dock_list::Kept>, Vec<std::path::PathBuf>) {
+    let (apps, documents) =
+        with_dock(|d| (d.recent_items.apps.clone(), d.recent_items.documents()))
+            .unwrap_or_default();
+    let mut menu = menu::Menu::new();
+    menu.add(0, "Applications").enabled(false);
+    for (i, app) in apps.iter().enumerate() {
+        menu.add(MENU_RECENT_APP + i, menu_text(&app.name));
+    }
+    menu.separator();
+    menu.add(0, "Documents").enabled(false);
+    for (i, file) in documents.iter().enumerate() {
+        menu.add(
+            MENU_RECENT_DOCUMENT + i,
+            menu_text(&recent::document_name(file)),
+        );
+    }
+    menu.separator();
+    menu.add(MENU_RECENT_CLEAR, "Clear Menu")
+        .enabled(!apps.is_empty() || !documents.is_empty());
+    (menu, apps, documents)
 }
 
 /// Does what a macOS shortcut from the keyboard hook asks.

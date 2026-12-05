@@ -69,6 +69,8 @@ pub enum Icon {
     Lock,
     /// A person in a circle.
     Person,
+    /// A clock face, for Recent Items.
+    Clock,
 }
 
 impl Item {
@@ -901,6 +903,13 @@ fn icon_picture(icon: Icon, s: f32) -> Option<Pixmap> {
             }
             arc(&mut stroke, cx, cy + 6.2 * s, 4.0 * s, 35.0, 145.0);
             width = 1.2;
+        }
+        Icon::Clock => {
+            arc(&mut stroke, cx, cy, 6.3 * s, 0.0, 360.0);
+            stroke.move_to(cx, cy - 3.8 * s);
+            stroke.line_to(cx, cy);
+            stroke.line_to(cx + 2.8 * s, cy + 1.6 * s);
+            width = 1.3;
         }
     }
     if let Some(path) = fill.finish() {

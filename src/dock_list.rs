@@ -100,7 +100,7 @@ impl DockList {
 
 impl Kept {
     /// Reads the tab-separated fields of a `keep` or `recent` line.
-    fn parse(fields: &str) -> Option<Self> {
+    pub fn parse(fields: &str) -> Option<Self> {
         let fields: Vec<&str> = fields.split('\t').collect();
         let [name, target, aumid, exe] = fields[..] else {
             return None;
@@ -117,7 +117,7 @@ impl Kept {
         })
     }
 
-    fn to_line(&self) -> String {
+    pub fn to_line(&self) -> String {
         let clean = |s: &str| s.replace(['\t', '\n', '\r'], " ");
         format!(
             "{}\t{}\t{}\t{}",
