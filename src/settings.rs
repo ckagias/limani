@@ -69,6 +69,7 @@ pub enum Feature {
     RecentItems,
     ForceQuitWindow,
     HideShortcuts,
+    AboutWindow,
 }
 
 /// Each feature's key in the settings file, whether it starts on, and the file's comment.
@@ -97,7 +98,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 41] = [
+pub const FEATURES: [FeatureInfo; 42] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -303,6 +304,11 @@ pub const FEATURES: [FeatureInfo; 41] = [
         Feature::HideShortcuts,
         "hide_shortcuts",
         "Win+H hides the app in front and Win+Alt+H every other app, as Cmd+H and Cmd+Option+H on macOS (instead of Windows' voice typing)",
+    ),
+    on(
+        Feature::AboutWindow,
+        "about_window",
+        "About This PC shows the PC's name, processor, graphics, memory, disk and Windows version, as About This Mac does",
     ),
 ];
 

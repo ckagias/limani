@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod about;
 mod alert;
 mod apps;
 mod apps_view;
@@ -4262,6 +4263,9 @@ fn system_menu(hwnd: HWND) {
             with_dock(|d| d.recent_items.clear());
         }
         MENU_FORCE_QUIT => open_force_quit(),
+        MENU_ABOUT if with_dock(|d| d.settings.has(Feature::AboutWindow)).unwrap_or(false) => {
+            about::show();
+        }
         MENU_ABOUT => shell::open(w!("ms-settings:about")),
         MENU_SETTINGS => shell::open(w!("ms-settings:")),
         MENU_LIMANI_SETTINGS => open_settings(),

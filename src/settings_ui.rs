@@ -354,6 +354,12 @@ const GROUPS: [(&str, &[Row]); 7] = [
                 ends: None,
             },
             Row {
+                control: Control::Feature(Feature::AboutWindow),
+                label: "About This PC opens Limani's own window",
+                caption: Some("As About This Mac. Off, it opens Windows' About page."),
+                ends: None,
+            },
+            Row {
                 control: Control::Feature(Feature::RecentItems),
                 label: "Show Recent Items in the system menu",
                 caption: Some("The apps and documents you opened lately."),
@@ -691,7 +697,8 @@ impl Window {
                 | Feature::MenuBarLanguage
                 | Feature::ControlCenter
                 | Feature::MenuIcons
-                | Feature::RecentItems,
+                | Feature::RecentItems
+                | Feature::AboutWindow,
             ) => bar,
             Control::Feature(Feature::ClockWeekday) => {
                 bar && self.values.features.has(Feature::MenuBarDate)
