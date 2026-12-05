@@ -438,6 +438,14 @@ const GROUPS: [(&str, &[Row]); 7] = [
                 ),
                 ends: None,
             },
+            Row {
+                control: Control::Feature(Feature::Screenshots),
+                label: "Screenshots with Win+Shift+3, 4 and 5",
+                caption: Some(
+                    "Screen, part (Space: window) and toolbar. Add Ctrl to copy instead of saving.",
+                ),
+                ends: None,
+            },
         ],
     ),
     (

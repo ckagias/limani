@@ -24,6 +24,7 @@ mod privacy;
 mod recent;
 mod render;
 mod running;
+mod screenshot;
 mod search;
 mod search_sources;
 mod settings;
@@ -1306,6 +1307,7 @@ impl Dock {
             cycle_windows: s.has(Feature::CycleWindows),
             force_quit: s.has(Feature::ForceQuitWindow),
             hide: s.has(Feature::HideShortcuts),
+            screenshots: s.has(Feature::Screenshots),
         });
         if !self.menubar.hwnd.is_invalid() {
             clipboard::set_on(self.menubar.hwnd, s.has(Feature::ClipboardHistory));
@@ -2123,6 +2125,7 @@ fn main() -> windows::core::Result<()> {
                 shortcut: WM_SHORTCUT,
             });
             clipboard::set_on(bar, settings.has(Feature::ClipboardHistory));
+            screenshot::set_clipboard_owner(bar);
         }
         let _ = RegisterDragDrop(
             hwnd,
@@ -3949,7 +3952,7 @@ unsafe extern "system" fn menubar_proc(
         }
         WM_SHORTCUT => {
             if let Some(shortcut) = hotkeys::Shortcut::from_code(wparam.0) {
-                run_shortcut(shortcut);
+                run_shortcut(shortcut, lparam.0 != 0);
             }
             LRESULT(0)
         }
@@ -4397,7 +4400,7 @@ fn recent_items_menu() -> (menu::Menu, Vec<dock_list::Kept>, Vec<std::path::Path
 }
 
 /// Does what a macOS shortcut from the keyboard hook asks.
-fn run_shortcut(shortcut: hotkeys::Shortcut) {
+fn run_shortcut(shortcut: hotkeys::Shortcut, ctrl: bool) {
     use hotkeys::Shortcut;
     match shortcut {
         Shortcut::NextWindow => cycle_windows(false),
@@ -4405,6 +4408,10 @@ fn run_shortcut(shortcut: hotkeys::Shortcut) {
         Shortcut::ForceQuit => open_force_quit(),
         Shortcut::Hide => hide_front_app(),
         Shortcut::HideOthers => hide_others(),
+        // Each shows its own windows and loop, so nothing is borrowed here.
+        Shortcut::ScreenshotScreen => screenshot::take(screenshot::Kind::Screen, ctrl),
+        Shortcut::ScreenshotArea => screenshot::take(screenshot::Kind::Area, ctrl),
+        Shortcut::ScreenshotToolbar => screenshot::take(screenshot::Kind::Toolbar, ctrl),
     }
 }
 

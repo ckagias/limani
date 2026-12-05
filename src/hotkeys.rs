@@ -60,15 +60,25 @@ pub enum Shortcut {
     Hide,
     /// Win+Alt+H (Cmd+Option+H): hide every other app.
     HideOthers,
+    /// Win+Shift+3 (Cmd+Shift+3): a screenshot of the screen. With Ctrl, lParam is 1: to the
+    /// clipboard, for these three.
+    ScreenshotScreen,
+    /// Win+Shift+4: a screenshot of a part, or of a window after Space.
+    ScreenshotArea,
+    /// Win+Shift+5: the screenshot toolbar.
+    ScreenshotToolbar,
 }
 
 impl Shortcut {
-    const ALL: [Shortcut; 5] = [
+    const ALL: [Shortcut; 8] = [
         Shortcut::NextWindow,
         Shortcut::PreviousWindow,
         Shortcut::ForceQuit,
         Shortcut::Hide,
         Shortcut::HideOthers,
+        Shortcut::ScreenshotScreen,
+        Shortcut::ScreenshotArea,
+        Shortcut::ScreenshotToolbar,
     ];
 
     pub fn code(self) -> usize {
@@ -86,6 +96,7 @@ pub struct Shortcuts {
     pub cycle_windows: bool,
     pub force_quit: bool,
     pub hide: bool,
+    pub screenshots: bool,
 }
 
 /// wParam of the switcher message that opens it.
@@ -116,6 +127,7 @@ thread_local! {
             cycle_windows: false,
             force_quit: false,
             hide: false,
+            screenshots: false,
         })
     };
     /// A full-screen app is in front: Alt+Tab is left to Windows.
@@ -309,7 +321,7 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
         // from opening the app's menu or Start when let go.
         HELD.set(Some(vk));
         mask_win();
-        post(|t| t.shortcut, shortcut.code(), 0);
+        post(|t| t.shortcut, shortcut.code(), held(VK_CONTROL) as isize);
         return LRESULT(1);
     }
     let spotlight = vk == VK_S.0 as u32 && WIN_S.get();
@@ -359,6 +371,12 @@ fn shortcut_key(vk: u32, scan: u32) -> Option<Shortcut> {
             Shortcut::HideOthers
         } else {
             Shortcut::Hide
+        }
+    } else if on.screenshots && win && shift && !alt && matches!(vk, 0x33..=0x35) {
+        match vk {
+            0x33 => Shortcut::ScreenshotScreen,
+            0x34 => Shortcut::ScreenshotArea,
+            _ => Shortcut::ScreenshotToolbar,
         }
     } else {
         return None;

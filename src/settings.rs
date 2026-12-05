@@ -71,6 +71,7 @@ pub enum Feature {
     HideShortcuts,
     AboutWindow,
     ClipboardHistory,
+    Screenshots,
 }
 
 /// Each feature's key in the settings file, whether it starts on, and the file's comment.
@@ -99,7 +100,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 43] = [
+pub const FEATURES: [FeatureInfo; 44] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -315,6 +316,11 @@ pub const FEATURES: [FeatureInfo; 43] = [
         Feature::ClipboardHistory,
         "clipboard_history",
         "Ctrl+4 in Spotlight lists the text copied lately, kept in memory only and never what apps mark as private",
+    ),
+    on(
+        Feature::Screenshots,
+        "screenshots",
+        "Win+Shift+3 takes the screen, Win+Shift+4 a part or window and Win+Shift+5 shows the screenshot toolbar, as Cmd+Shift+3/4/5 on macOS (Ctrl too copies instead)",
     ),
 ];
 
