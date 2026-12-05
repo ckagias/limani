@@ -403,12 +403,22 @@ const GROUPS: [(&str, &[Row]); 7] = [
     ),
     (
         "Shortcuts",
-        &[Row {
-            control: Control::Feature(Feature::CycleWindows),
-            label: "Cycle an app's windows with Alt+`",
-            caption: Some("As Cmd+` on macOS. Shift goes back. Full-screen games keep the keys."),
-            ends: None,
-        }],
+        &[
+            Row {
+                control: Control::Feature(Feature::CycleWindows),
+                label: "Cycle an app's windows with Alt+`",
+                caption: Some(
+                    "As Cmd+` on macOS. Shift goes back. Full-screen games keep the keys.",
+                ),
+                ends: None,
+            },
+            Row {
+                control: Control::Feature(Feature::ForceQuitWindow),
+                label: "Force Quit window with Ctrl+Alt+Esc",
+                caption: Some("As Cmd+Option+Esc. Also in the system menu."),
+                ends: None,
+            },
+        ],
     ),
     (
         "Hot Corners",

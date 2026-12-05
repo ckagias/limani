@@ -41,6 +41,8 @@ pub struct Alert {
     pub confirm: &'static str,
     /// Seconds until the alert acts by itself.
     pub countdown: Option<u32>,
+    /// The picture at the top: an app's icon, or the power symbol if None.
+    pub icon: Option<Pixmap>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -300,12 +302,31 @@ impl State {
             None,
         );
 
-        draw_power(
-            &mut canvas,
-            m + width / 2.0,
-            m + (20.0 + ICON / 2.0) * s,
-            ICON * s,
-        );
+        match &self.alert.icon {
+            Some(icon) => {
+                let size = ICON * s;
+                let scale = size / icon.width().max(icon.height()).max(1) as f32;
+                let paint = PixmapPaint {
+                    quality: tiny_skia::FilterQuality::Bicubic,
+                    ..PixmapPaint::default()
+                };
+                canvas.draw_pixmap(
+                    0,
+                    0,
+                    icon.as_ref(),
+                    &paint,
+                    Transform::from_scale(scale, scale)
+                        .post_translate(m + (width - size) / 2.0, m + 20.0 * s),
+                    None,
+                );
+            }
+            None => draw_power(
+                &mut canvas,
+                m + width / 2.0,
+                m + (20.0 + ICON / 2.0) * s,
+                ICON * s,
+            ),
+        }
 
         // The question, then the detail, each line centred.
         let mut y = m + (20.0 + ICON + 14.0) * s;
@@ -405,7 +426,7 @@ fn draw_power(canvas: &mut Pixmap, cx: f32, cy: f32, size: f32) {
 }
 
 /// Breaks `text` into lines no wider than `width` in `style`.
-fn wrap(text: &str, style: &text::Style, width: u32) -> Vec<String> {
+pub fn wrap(text: &str, style: &text::Style, width: u32) -> Vec<String> {
     let fits =
         |line: &str| text::render(line, style, 4 * width).is_some_and(|(_, used)| used <= width);
     let mut lines = Vec::new();

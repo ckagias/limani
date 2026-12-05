@@ -54,10 +54,16 @@ pub enum Shortcut {
     NextWindow,
     /// Alt+Shift+`: its previous window.
     PreviousWindow,
+    /// Ctrl+Alt+Esc (Cmd+Option+Esc): the Force Quit window.
+    ForceQuit,
 }
 
 impl Shortcut {
-    const ALL: [Shortcut; 2] = [Shortcut::NextWindow, Shortcut::PreviousWindow];
+    const ALL: [Shortcut; 3] = [
+        Shortcut::NextWindow,
+        Shortcut::PreviousWindow,
+        Shortcut::ForceQuit,
+    ];
 
     pub fn code(self) -> usize {
         self as usize
@@ -72,6 +78,7 @@ impl Shortcut {
 #[derive(Clone, Copy, Default)]
 pub struct Shortcuts {
     pub cycle_windows: bool,
+    pub force_quit: bool,
 }
 
 /// wParam of the switcher message that opens it.
@@ -100,6 +107,7 @@ thread_local! {
     static SHORTCUTS: Cell<Shortcuts> = const {
         Cell::new(Shortcuts {
             cycle_windows: false,
+            force_quit: false,
         })
     };
     /// A full-screen app is in front: Alt+Tab is left to Windows.
@@ -323,7 +331,7 @@ const GRAVE_SCAN: u32 = 0x29;
 
 /// The shortcut a key pressed now makes, if it's one that's on. A full-screen app in front (a
 /// game) keeps every key to itself.
-fn shortcut_key(_vk: u32, scan: u32) -> Option<Shortcut> {
+fn shortcut_key(vk: u32, scan: u32) -> Option<Shortcut> {
     let on = SHORTCUTS.get();
     let ctrl = held(VK_CONTROL);
     let alt = held(VK_MENU);
@@ -336,9 +344,15 @@ fn shortcut_key(_vk: u32, scan: u32) -> Option<Shortcut> {
         } else {
             Shortcut::NextWindow
         }
+    } else if on.force_quit && vk == VK_ESCAPE.0 as u32 && ctrl && alt && !shift && !win {
+        Shortcut::ForceQuit
     } else {
         return None;
     };
+    // Force Quit still works over a game: a hung one is what it's for.
+    if shortcut == Shortcut::ForceQuit {
+        return Some(shortcut);
+    }
     let fullscreen =
         FULLSCREEN_FRONT.get() || crate::running::is_fullscreen(unsafe { GetForegroundWindow() });
     (!fullscreen).then_some(shortcut)

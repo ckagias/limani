@@ -67,6 +67,7 @@ pub enum Feature {
     PowerCountdown,
     CycleWindows,
     RecentItems,
+    ForceQuitWindow,
 }
 
 /// Each feature's key in the settings file, whether it starts on, and the file's comment.
@@ -95,7 +96,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 39] = [
+pub const FEATURES: [FeatureInfo; 40] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -291,6 +292,11 @@ pub const FEATURES: [FeatureInfo; 39] = [
         Feature::RecentItems,
         "recent_items",
         "the system menu lists the apps and documents opened lately under Recent Items",
+    ),
+    on(
+        Feature::ForceQuitWindow,
+        "force_quit_window",
+        "Ctrl+Alt+Esc and the system menu open a Force Quit window, as Cmd+Option+Esc on macOS",
     ),
 ];
 

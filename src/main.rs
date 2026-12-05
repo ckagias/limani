@@ -8,6 +8,7 @@ mod corners;
 mod dock_list;
 mod drag;
 mod drop;
+mod forcequit;
 mod genie;
 mod hotkeys;
 mod icons;
@@ -132,6 +133,7 @@ const MENU_LOCK: usize = 7;
 const MENU_LOG_OUT: usize = 8;
 const MENU_LIMANI_SETTINGS: usize = 9;
 const MENU_RECENT_CLEAR: usize = 10;
+const MENU_FORCE_QUIT: usize = 11;
 /// Recent Items' apps and documents are numbered from here.
 const MENU_RECENT_APP: usize = 100;
 const MENU_RECENT_DOCUMENT: usize = 200;
@@ -1294,6 +1296,7 @@ impl Dock {
         hotkeys::set_app_switcher(s.has(Feature::AppSwitcher));
         hotkeys::set_shortcuts(hotkeys::Shortcuts {
             cycle_windows: s.has(Feature::CycleWindows),
+            force_quit: s.has(Feature::ForceQuitWindow),
         });
         spotlight::set_run_as_admin(s.has(Feature::SpotlightRunAsAdmin));
         self.menubar.set_parts(
@@ -4201,6 +4204,7 @@ fn system_menu(hwnd: HWND) {
         (MENU_LOG_OUT, "Log Out…", Icon::Person),
     ];
     let recent = with_dock(|d| d.settings.has(Feature::RecentItems)).unwrap_or(false);
+    let force_quit = with_dock(|d| d.settings.has(Feature::ForceQuitWindow)).unwrap_or(false);
     let (mut recent_menu, recent_apps, recent_documents) = if recent {
         recent_items_menu()
     } else {
@@ -4215,12 +4219,20 @@ fn system_menu(hwnd: HWND) {
                 item.icon(icon);
             }
         }
-        // As on macOS, Recent Items has a group of its own after the settings.
+        // As on macOS, Recent Items and Force Quit have groups of their own after the
+        // settings.
         if id == MENU_TASK_MANAGER && recent {
             menu.separator();
             let item = menu.submenu("Recent Items", std::mem::take(&mut recent_menu));
             if icons {
                 item.icon(Icon::Clock);
+            }
+        }
+        if id == MENU_TASK_MANAGER && force_quit {
+            menu.separator();
+            let item = menu.add(MENU_FORCE_QUIT, "Force Quit…");
+            if icons {
+                item.icon(Icon::ForceQuit);
             }
         }
     }
@@ -4243,6 +4255,7 @@ fn system_menu(hwnd: HWND) {
         MENU_RECENT_CLEAR => {
             with_dock(|d| d.recent_items.clear());
         }
+        MENU_FORCE_QUIT => open_force_quit(),
         MENU_ABOUT => shell::open(w!("ms-settings:about")),
         MENU_SETTINGS => shell::open(w!("ms-settings:")),
         MENU_LIMANI_SETTINGS => open_settings(),
@@ -4306,6 +4319,7 @@ fn power_alert(title: &str, confirm: &'static str, message: fn(Option<u32>) -> S
         message,
         confirm,
         countdown: countdown.then_some(60),
+        icon: None,
     })
 }
 
@@ -4367,7 +4381,14 @@ fn run_shortcut(shortcut: hotkeys::Shortcut) {
     match shortcut {
         Shortcut::NextWindow => cycle_windows(false),
         Shortcut::PreviousWindow => cycle_windows(true),
+        Shortcut::ForceQuit => open_force_quit(),
     }
+}
+
+/// Opens the Force Quit window, listing the running apps as the app switcher does.
+fn open_force_quit() {
+    // Shows its own window and loop, so nothing may be borrowed.
+    forcequit::show(|| with_dock(|d| d.switcher_entries()).unwrap_or_default());
 }
 
 /// Brings the front app's next window forward, as Cmd+` does on macOS: the one furthest back

@@ -71,6 +71,8 @@ pub enum Icon {
     Person,
     /// A clock face, for Recent Items.
     Clock,
+    /// A cross in a circle, for Force Quit.
+    ForceQuit,
 }
 
 impl Item {
@@ -909,6 +911,15 @@ fn icon_picture(icon: Icon, s: f32) -> Option<Pixmap> {
             stroke.move_to(cx, cy - 3.8 * s);
             stroke.line_to(cx, cy);
             stroke.line_to(cx + 2.8 * s, cy + 1.6 * s);
+            width = 1.3;
+        }
+        Icon::ForceQuit => {
+            arc(&mut stroke, cx, cy, 6.3 * s, 0.0, 360.0);
+            let r = 2.6 * s;
+            stroke.move_to(cx - r, cy - r);
+            stroke.line_to(cx + r, cy + r);
+            stroke.move_to(cx + r, cy - r);
+            stroke.line_to(cx - r, cy + r);
             width = 1.3;
         }
     }
