@@ -2,7 +2,7 @@
 //! apps that aren't pinned. Windows belong to an app the way the taskbar groups them: by
 //! app ID when the window or shortcut declares one, otherwise by executable.
 
-use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND};
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
 use windows::Win32::Storage::FileSystem::{
     GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
@@ -57,8 +57,12 @@ pub enum Kind {
     Stack,
     /// Opens Apps, every installed app, as on macOS.
     AllApps,
+    /// A minimized window shown as a tile of its own past the divider; its target names it.
+    Window,
 }
 
+/// The start of a window tile's key.
+const WINDOW_TILE: &str = "::window:";
 /// What clicking the app starts, and where its icon comes from.
 #[derive(Clone)]
 pub enum Target {
@@ -76,6 +80,11 @@ impl App {
             Kind::AllApps => return ALL_APPS_KEY.into(),
             Kind::RecycleBin => return "::recycle-bin".into(),
             Kind::Spacer => return self.name.clone(),
+            Kind::Window => {
+                if let Target::Parsing(name) = &self.target {
+                    return name.clone();
+                }
+            }
             Kind::Stack => {
                 if let Target::Parsing(path) = &self.target {
                     return format!("::stack:{}", path.to_lowercase());
@@ -103,6 +112,9 @@ impl App {
     }
 
     pub fn shell_item(&self) -> Option<IShellItem> {
+        if self.kind == Kind::Window {
+            return None;
+        }
         unsafe {
             match &self.target {
                 Target::Pin(id_list) => {
@@ -171,6 +183,27 @@ impl App {
             target: Target::Parsing(String::new()),
             kind: Kind::Spacer,
         }
+    }
+
+    /// A tile for minimized `window`, named by its title.
+    pub fn window_tile(window: HWND, title: String) -> App {
+        App {
+            name: title,
+            aumid: None,
+            exe: None,
+            exe_names: Vec::new(),
+            target: Target::Parsing(format!("{WINDOW_TILE}{}", window.0 as usize)),
+            kind: Kind::Window,
+        }
+    }
+
+    /// The window a tile stands for.
+    pub fn tile_window(&self) -> Option<HWND> {
+        let Target::Parsing(name) = &self.target else {
+            return None;
+        };
+        let raw: usize = name.strip_prefix(WINDOW_TILE)?.parse().ok()?;
+        (self.kind == Kind::Window).then_some(HWND(raw as _))
     }
 
     /// An app kept in the dock that isn't pinned to the taskbar.

@@ -72,6 +72,7 @@ pub enum Feature {
     AboutWindow,
     ClipboardHistory,
     Screenshots,
+    MinimizedTiles,
 }
 
 /// Each feature's key in the settings file, whether it starts on, and the file's comment.
@@ -100,7 +101,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 44] = [
+pub const FEATURES: [FeatureInfo; 45] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -321,6 +322,11 @@ pub const FEATURES: [FeatureInfo; 44] = [
         Feature::Screenshots,
         "screenshots",
         "Win+Shift+3 takes the screen, Win+Shift+4 a part or window and Win+Shift+5 shows the screenshot toolbar, as Cmd+Shift+3/4/5 on macOS (Ctrl too copies instead)",
+    ),
+    off(
+        Feature::MinimizedTiles,
+        "minimized_tiles",
+        "minimized windows get tiles of their own past the divider, showing the window, as on macOS; off, they go into their app's icon",
     ),
 ];
 

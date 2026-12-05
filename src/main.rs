@@ -37,6 +37,7 @@ mod status;
 mod surface;
 mod switcher;
 mod text;
+mod tiles;
 mod tray;
 mod zoom;
 
@@ -302,6 +303,10 @@ struct Dock {
     zoom: zoom::Zoom,
     /// A window pouring into its icon, as macOS's genie effect.
     genie: genie::Genie,
+    /// The minimized windows' tiles.
+    tiles: tiles::Tiles,
+    /// Minimized windows in the order they were minimized, for their tiles.
+    minimized_order: Vec<HWND>,
     /// Windows whose own animations are off while the dock's zoom stands in for them.
     quiet_windows: Vec<HWND>,
     /// Windows' minimize animation was on before the dock turned it off for a zoom.
@@ -910,6 +915,23 @@ impl Dock {
         }
     }
 
+    /// Puts the minimized windows' pictures over their tiles, where the Dock now draws them.
+    fn sync_tiles(&mut self) {
+        let tiles: Vec<(HWND, RECT)> = (0..self.apps.len())
+            .filter_map(|i| Some((self.apps[i].tile_window()?, self.icon_rect(i)?)))
+            .collect();
+        let area = RECT {
+            left: self.position.x,
+            top: self.position.y,
+            right: self.position.x + self.canvas.width() as i32,
+            bottom: self.position.y + self.canvas.height() as i32,
+        };
+        let shown = unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(self.hwnd) }
+            .as_bool()
+            && self.drag.is_none();
+        self.tiles.sync(&tiles, area, shown);
+    }
+
     fn shown(&self) -> bool {
         self.reveal.value == 1.0
     }
@@ -943,6 +965,7 @@ impl Dock {
         render::draw(&mut self.canvas, &self.layout, &self.frame, &scene);
         self.surface.present(self.hwnd, &self.canvas, self.position);
         self.lifts = lifts;
+        self.sync_tiles();
         self.update_label();
     }
 
@@ -1138,6 +1161,27 @@ impl Dock {
             }
         }
         let running_end = apps.len();
+        // Minimized windows' tiles come first past the divider, oldest first.
+        let minimized: Vec<HWND> = self
+            .windows
+            .iter()
+            .map(|w| w.hwnd)
+            .filter(|&w| running::is_minimized(w))
+            .collect();
+        self.minimized_order.retain(|w| minimized.contains(w));
+        for &window in &minimized {
+            if !self.minimized_order.contains(&window) {
+                self.minimized_order.push(window);
+            }
+        }
+        if self.settings.has(Feature::MinimizedTiles) {
+            for &window in &self.minimized_order {
+                apps.push(apps::App::window_tile(
+                    window,
+                    preview::window_title(window),
+                ));
+            }
+        }
         let settings = &self.settings;
         if self.settings.has(Feature::FolderStacks) {
             apps.extend(self.stacks.iter().cloned());
@@ -1396,6 +1440,9 @@ impl Dock {
         let app = self.apps.get(index)?;
         if app.kind == apps::Kind::Spacer {
             return None;
+        }
+        if app.kind == apps::Kind::Window {
+            return app.tile_window().map(Click::Activate);
         }
         if app.kind != apps::Kind::App {
             return Some(Click::Open(app.clone()));
@@ -1782,6 +1829,19 @@ fn load_icon(app: &apps::App, layout: &render::Layout) -> render::Icon {
             large: apps_view::dock_icon(layout.big),
         };
     }
+    // A tile's window is drawn over it by the compositor; the slot is all but clear, just
+    // enough for it to take clicks.
+    if app.kind == apps::Kind::Window {
+        let slot = |size: u32| {
+            let mut pixmap = Pixmap::new(size.max(1), size.max(1))?;
+            pixmap.fill(tiny_skia::Color::from_rgba8(0, 0, 0, 2));
+            Some(pixmap)
+        };
+        return render::Icon {
+            small: slot(layout.icon as u32),
+            large: slot(layout.big as u32),
+        };
+    }
     let item = app.shell_item();
     render::Icon {
         small: item
@@ -1899,6 +1959,29 @@ fn main() -> windows::core::Result<()> {
         let genie_window = CreateWindowExW(
             WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP,
             w!("LimaniGenie"),
+            w!("Limani"),
+            WS_POPUP,
+            0,
+            0,
+            0,
+            0,
+            None,
+            None,
+            Some(instance.into()),
+            None,
+        )?;
+        // The minimized windows' tiles are compositor thumbnails over the Dock, on a window
+        // with no surface that lets the pointer through to the Dock below.
+        RegisterClassExW(&WNDCLASSEXW {
+            cbSize: size_of::<WNDCLASSEXW>() as u32,
+            lpfnWndProc: Some(see_through_proc),
+            hInstance: instance.into(),
+            lpszClassName: w!("LimaniTiles"),
+            ..Default::default()
+        });
+        let tiles_window = CreateWindowExW(
+            WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP,
+            w!("LimaniTiles"),
             w!("Limani"),
             WS_POPUP,
             0,
@@ -2054,6 +2137,8 @@ fn main() -> windows::core::Result<()> {
                 attention: HashMap::new(),
                 zoom: zoom::Zoom::new(zoom_window),
                 genie: genie::Genie::new(genie_window),
+                tiles: tiles::Tiles::new(tiles_window),
+                minimized_order: Vec::new(),
                 quiet_windows: Vec::new(),
                 animation_was_on: false,
                 press: None,
@@ -2378,6 +2463,8 @@ fn fit_to_screen(hwnd: HWND) {
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
         );
     }
+    // The minimized windows' pictures stay above their tiles.
+    with_dock(|d| d.tiles.raise());
 }
 
 /// Lines the bottom of every screen but the dock's with a strip that moves the dock there.
@@ -2482,7 +2569,10 @@ fn shut_down(hwnd: HWND) {
     if let Some(window) = restore {
         running::activate(window);
     }
-    with_dock(|d| d.restore_animations());
+    with_dock(|d| {
+        d.restore_animations();
+        d.tiles.clear();
+    });
     unsafe {
         let _ = RevokeDragDrop(hwnd);
     }
@@ -3075,6 +3165,11 @@ fn icon_menu(hwnd: HWND, index: usize) {
         apps::Kind::Spacer => {
             menu.add(ICON_REMOVE_SPACER, "Remove Spacer");
         }
+        apps::Kind::Window => {
+            menu.add(ICON_OPEN, "Open");
+            menu.separator();
+            menu.add(ICON_QUIT, "Close Window");
+        }
         apps::Kind::AllApps => {
             menu.add(ICON_OPEN, "Open");
             menu.separator();
@@ -3099,6 +3194,18 @@ fn icon_menu(hwnd: HWND, index: usize) {
 
     match choice {
         0 => {}
+        ICON_OPEN if app.kind == apps::Kind::Window => {
+            if let Some(window) = app.tile_window() {
+                running::activate(window);
+            }
+        }
+        ICON_QUIT if app.kind == apps::Kind::Window => {
+            if let Some(window) = app.tile_window() {
+                unsafe {
+                    let _ = PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0));
+                }
+            }
+        }
         ICON_OPEN if app.kind == apps::Kind::AllApps => apps_view::toggle(),
         ICON_REMOVE_ALL_APPS => remove_all_apps(hwnd),
         ICON_OPEN => {
@@ -4546,6 +4653,21 @@ fn app_menu(hwnd: HWND) {
         }
         _ => {}
     }
+}
+
+/// A window the pointer passes through to the Dock's windows below it.
+unsafe extern "system" fn see_through_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    const WM_NCHITTEST: u32 = 0x0084;
+    const HTTRANSPARENT: isize = -1;
+    if message == WM_NCHITTEST {
+        return LRESULT(HTTRANSPARENT);
+    }
+    unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
 }
 
 /// A window that only shows what's drawn onto it.
