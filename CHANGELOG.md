@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- In the app switcher, ↓ lists the chosen app's windows by title, as App Exposé does on macOS: ↑ and ↓ move through them, and letting go of Alt brings just that window forward. Minimized windows are shown dimmed.
+
 ### Fixed
 
 - Choosing an app in the app switcher brought only its last-used window forward, leaving its other windows behind other apps. All of the app's open windows now come forward together, in their previous order, as on macOS.

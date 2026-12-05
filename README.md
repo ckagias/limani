@@ -136,7 +136,7 @@ As on macOS, with a floating thumbnail at the bottom right afterwards: click it 
 
 ## App switcher
 
-With its switch on, Alt+Tab shows one icon per app, as Cmd-Tab does on macOS, rather than one thumbnail per window. Tab and Shift+Tab or the arrows move between apps, Q quits the one marked and H hides it, and letting go of Alt switches to it. While a full-screen game or video is in front, Alt+Tab stays Windows' own.
+With its switch on, Alt+Tab shows one icon per app, as Cmd-Tab does on macOS, rather than one thumbnail per window. Tab and Shift+Tab or ← and → move between apps, Q quits the one marked and H hides it, and letting go of Alt switches to it with all its windows. ↓ lists the marked app's windows by title, to bring just one of them forward. While a full-screen game or video is in front, Alt+Tab stays Windows' own.
 
 **Alt+\`** (the key above Tab) brings the front app's next window forward, as Cmd+\` does on macOS, and Alt+Shift+\` its previous one.
 

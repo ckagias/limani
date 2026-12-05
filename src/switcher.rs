@@ -1,7 +1,9 @@
 //! The app switcher, as macOS's Cmd-Tab: while Alt is held after Tab, a panel in the middle
 //! of the screen shows one icon per running app, the most recently used first. Tab moves on,
 //! Shift+Tab back, and letting go of Alt switches to the chosen app; Esc cancels. Q quits the
-//! chosen app and H hides it, as on macOS. The pointer can choose too.
+//! chosen app and H hides it, as on macOS. The pointer can choose too. Down lists the chosen
+//! app's windows by title under its icon, as Down shows them in App Exposé on macOS: Up and
+//! Down move through them, and letting go of Alt brings just that window forward.
 //!
 //! The keyboard hook does the listening (Alt stays with the app in front, so the panel never
 //! takes the keyboard); this module keeps the panel and its choice. A quick Alt+Tab switches
@@ -18,8 +20,8 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, GetForegroundWindow, HWND_TOPMOST, IDC_ARROW, KillTimer,
-    LoadCursorW, MA_NOACTIVATE, PostMessageW, RegisterClassExW, SW_HIDE, SW_MINIMIZE,
+    CreateWindowExW, DefWindowProcW, GetForegroundWindow, HWND_TOPMOST, IDC_ARROW, IsIconic,
+    KillTimer, LoadCursorW, MA_NOACTIVATE, PostMessageW, RegisterClassExW, SW_HIDE, SW_MINIMIZE,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetTimer, SetWindowPos, ShowWindow,
     WM_CLOSE, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED,
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
@@ -50,6 +52,10 @@ pub enum Command {
     Quit,
     /// Minimize the chosen app's windows.
     Hide,
+    /// List the chosen app's windows, or move down the list.
+    Down,
+    /// Move up the list of windows, or close it from its top.
+    Up,
 }
 
 impl Command {
@@ -62,6 +68,8 @@ impl Command {
             Command::Cancel,
             Command::Quit,
             Command::Hide,
+            Command::Down,
+            Command::Up,
         ]
         .get(code)
         .copied()
@@ -81,6 +89,25 @@ const GAP: f32 = 14.0;
 const PAD: f32 = 16.0;
 const NAME_H: f32 = 30.0;
 const MARGIN: f32 = 24.0;
+/// The list of an app's windows: each row's height, the most rows shown at once, and the
+/// list's width at least.
+const ROW_H: f32 = 28.0;
+const MOST_ROWS: usize = 8;
+const LIST_W: f32 = 420.0;
+
+/// The chosen app's windows, listed under its icon.
+struct WindowList {
+    titles: Vec<String>,
+    minimized: Vec<bool>,
+    chosen: usize,
+}
+
+impl WindowList {
+    /// The first row shown, so the chosen one is always in view.
+    fn first(&self) -> usize {
+        (self.chosen + 1).saturating_sub(MOST_ROWS)
+    }
+}
 
 struct State {
     hwnd: HWND,
@@ -94,6 +121,9 @@ struct State {
     surface: Option<Surface>,
     position: POINT,
     size: (i32, i32),
+    /// Where the row of icons starts, centring it when the window list is wider.
+    icons_left: f32,
+    list: Option<WindowList>,
 }
 
 thread_local! {
@@ -143,6 +173,8 @@ pub fn start(entries: Vec<Entry>, backwards: bool) {
         surface: None,
         position: POINT::default(),
         size: (0, 0),
+        icons_left: 0.0,
+        list: None,
     };
     state.lay_out();
     STATE.with_borrow_mut(|s| *s = Some(state));
@@ -154,6 +186,7 @@ pub fn command(command: Command) {
     match command {
         Command::Next | Command::Previous => {
             with(|s| {
+                s.close_list();
                 let n = s.entries.len();
                 s.selected = if command == Command::Next {
                     (s.selected + 1) % n
@@ -165,7 +198,14 @@ pub fn command(command: Command) {
         }
         Command::Finish => finish(),
         Command::Cancel => close(),
+        Command::Down | Command::Up => {
+            with(|s| {
+                s.move_in_list(command == Command::Down);
+                s.draw();
+            });
+        }
         Command::Quit | Command::Hide => {
+            with(|s| s.close_list());
             let windows = with(|s| s.entries.get(s.selected).map(|e| e.windows.clone()))
                 .flatten()
                 .unwrap_or_default();
@@ -201,12 +241,22 @@ pub fn command(command: Command) {
 
 /// Switches to the chosen app and closes the switcher.
 fn finish() {
-    let windows = with(|s| s.entries.get(s.selected).map(|e| e.windows.clone()))
-        .flatten()
-        .unwrap_or_default();
+    let (windows, chosen) = with(|s| {
+        let windows = s
+            .entries
+            .get(s.selected)
+            .map(|e| e.windows.clone())
+            .unwrap_or_default();
+        (windows, s.list.as_ref().map(|l| l.chosen))
+    })
+    .unwrap_or_default();
     close();
-    // Every window of the app comes forward, as on macOS, not just the last one used.
-    crate::running::activate_app(&windows);
+    match chosen.and_then(|i| windows.get(i)) {
+        // A window chosen from the list comes forward on its own.
+        Some(&window) => crate::running::activate(window),
+        // Every window of the app comes forward, as on macOS, not just the last one used.
+        None => crate::running::activate_app(&windows),
+    }
 }
 
 fn close() {
@@ -232,8 +282,14 @@ impl State {
         let (gap, pad, m) = (self.px(GAP), self.px(PAD), self.px(MARGIN));
         let fits = (room - 2.0 * pad - (n - 1.0) * gap) / n;
         self.icon = self.px(ICON).min(fits).max(self.px(24.0));
-        let width = 2.0 * pad + n * self.icon + (n - 1.0) * gap;
-        let height = pad + self.icon + self.px(NAME_H) + pad * 0.5;
+        let icons = n * self.icon + (n - 1.0) * gap;
+        let mut width = 2.0 * pad + icons;
+        let mut height = pad + self.icon + self.px(NAME_H) + pad * 0.5;
+        if let Some(list) = &self.list {
+            width = width.max(self.px(LIST_W).min(room));
+            height += list.titles.len().min(MOST_ROWS) as f32 * self.px(ROW_H) + pad * 0.5;
+        }
+        self.icons_left = m + (width - icons) / 2.0;
         self.size = (
             (width + 2.0 * m).round() as i32,
             (height + 2.0 * m).round() as i32,
@@ -252,7 +308,7 @@ impl State {
     /// Where icon `i` sits in the window.
     fn icon_rect(&self, i: usize) -> RECT {
         let (gap, pad, m) = (self.px(GAP), self.px(PAD), self.px(MARGIN));
-        let left = m + pad + i as f32 * (self.icon + gap);
+        let left = self.icons_left + i as f32 * (self.icon + gap);
         let top = m + pad;
         RECT {
             left: left.round() as i32,
@@ -272,6 +328,78 @@ impl State {
                 && y >= r.top - half_gap
                 && y < r.bottom + self.px(NAME_H) as i32
         })
+    }
+
+    /// Row `i` of the window list (counting from the first row shown) in the window.
+    fn row_rect(&self, i: usize) -> RECT {
+        let (pad, m) = (self.px(PAD), self.px(MARGIN));
+        let top = m + pad + self.icon + self.px(NAME_H) + i as f32 * self.px(ROW_H);
+        RECT {
+            left: (m + pad * 0.5).round() as i32,
+            top: top.round() as i32,
+            right: (self.size.0 as f32 - m - pad * 0.5).round() as i32,
+            bottom: (top + self.px(ROW_H)).round() as i32,
+        }
+    }
+
+    /// The listed window under window point `(x, y)`.
+    fn row_at(&self, x: i32, y: i32) -> Option<usize> {
+        let list = self.list.as_ref()?;
+        let shown = list.titles.len().min(MOST_ROWS);
+        (0..shown)
+            .find(|&i| {
+                let r = self.row_rect(i);
+                x >= r.left && x < r.right && y >= r.top && y < r.bottom
+            })
+            .map(|i| list.first() + i)
+    }
+
+    /// Down opens the chosen app's window list, then moves down it; Up moves up it, closing
+    /// it from its top row.
+    fn move_in_list(&mut self, down: bool) {
+        match &mut self.list {
+            Some(list) if down => list.chosen = (list.chosen + 1).min(list.titles.len() - 1),
+            Some(list) if list.chosen > 0 => list.chosen -= 1,
+            Some(_) => self.close_list(),
+            None if down => {
+                let Some(entry) = self.entries.get(self.selected) else {
+                    return;
+                };
+                if entry.windows.is_empty() {
+                    return;
+                }
+                let titles = entry
+                    .windows
+                    .iter()
+                    .map(|&w| {
+                        let title = crate::preview::window_title(w);
+                        if title.trim().is_empty() {
+                            entry.name.clone()
+                        } else {
+                            title
+                        }
+                    })
+                    .collect();
+                let minimized = entry
+                    .windows
+                    .iter()
+                    .map(|&w| unsafe { IsIconic(w) }.as_bool())
+                    .collect();
+                self.list = Some(WindowList {
+                    titles,
+                    minimized,
+                    chosen: 0,
+                });
+                self.lay_out();
+            }
+            None => {}
+        }
+    }
+
+    fn close_list(&mut self) {
+        if self.list.take().is_some() {
+            self.lay_out();
+        }
     }
 
     fn show(&mut self) {
@@ -398,6 +526,45 @@ impl State {
                 );
             }
         }
+        if let Some(list) = &self.list {
+            let style = text::Style {
+                size: 13.0 * s,
+                bold: false,
+            };
+            let first = list.first();
+            for (row, i) in (first..list.titles.len()).take(MOST_ROWS).enumerate() {
+                let r = self.row_rect(row);
+                let (x, y) = (r.left as f32, r.top as f32);
+                let (rw, rh) = ((r.right - r.left) as f32, (r.bottom - r.top) as f32);
+                if i == list.chosen {
+                    fill(
+                        &mut canvas,
+                        x,
+                        y + 1.0 * s,
+                        rw,
+                        rh - 2.0 * s,
+                        6.0 * s,
+                        Color::from_rgba8(10, 100, 220, 235),
+                    );
+                }
+                let room = (rw - 24.0 * s).max(1.0) as u32;
+                if let Some((title, _)) = text::render(&list.titles[i], &style, room) {
+                    // Minimized windows are dimmed, as on macOS.
+                    let opacity = if list.minimized[i] { 0.55 } else { 1.0 };
+                    canvas.draw_pixmap(
+                        (x + 12.0 * s).round() as i32,
+                        (y + (rh - title.height() as f32) / 2.0).round() as i32,
+                        title.as_ref(),
+                        &PixmapPaint {
+                            opacity,
+                            ..PixmapPaint::default()
+                        },
+                        Transform::identity(),
+                        None,
+                    );
+                }
+            }
+        }
         Some(canvas)
     }
 }
@@ -482,10 +649,18 @@ unsafe extern "system" fn switcher_proc(
         WM_MOUSEMOVE => {
             let (x, y) = point();
             with(|s| {
-                if let Some(i) = s.icon_at(x, y)
+                if let Some(row) = s.row_at(x, y) {
+                    if let Some(list) = &mut s.list
+                        && list.chosen != row
+                    {
+                        list.chosen = row;
+                        s.draw();
+                    }
+                } else if let Some(i) = s.icon_at(x, y)
                     && i != s.selected
                 {
                     s.selected = i;
+                    s.close_list();
                     s.draw();
                 }
             });
@@ -494,8 +669,13 @@ unsafe extern "system" fn switcher_proc(
         WM_LBUTTONUP => {
             let (x, y) = point();
             let chosen = with(|s| {
+                if let Some(row) = s.row_at(x, y) {
+                    s.list.as_mut()?.chosen = row;
+                    return Some(());
+                }
                 let i = s.icon_at(x, y)?;
                 s.selected = i;
+                s.list = None;
                 Some(())
             })
             .flatten();
@@ -535,6 +715,8 @@ mod tests {
             surface: None,
             position: POINT::default(),
             size: (0, 0),
+            icons_left: 0.0,
+            list: None,
         };
         state.lay_out();
         state
@@ -560,9 +742,29 @@ mod tests {
 
     #[test]
     fn commands_survive_the_trip_through_a_message() {
-        for code in 0..6 {
+        for code in 0..8 {
             assert_eq!(Command::from_code(code).map(Command::code), Some(code));
         }
-        assert_eq!(Command::from_code(6), None);
+        assert_eq!(Command::from_code(8), None);
+    }
+
+    #[test]
+    fn the_window_list_widens_the_panel_and_finds_its_rows() {
+        let mut s = state(2, 1920);
+        let (width, height) = s.size;
+        s.list = Some(WindowList {
+            titles: (0..12).map(|i| format!("Window {i}")).collect(),
+            minimized: vec![false; 12],
+            chosen: 0,
+        });
+        s.lay_out();
+        assert!(s.size.0 > width && s.size.1 > height);
+        // Only MOST_ROWS rows show, and the icons stay centred over them.
+        assert_eq!(s.position.x + s.size.0 / 2, 960);
+        let r = s.row_rect(2);
+        assert_eq!(s.row_at(r.left + 5, r.top + 5), Some(2));
+        // Moving past the last row shown scrolls the list.
+        s.list.as_mut().unwrap().chosen = 10;
+        assert_eq!(s.row_at(r.left + 5, r.top + 5), Some(5));
     }
 }

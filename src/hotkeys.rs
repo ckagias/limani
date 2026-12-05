@@ -14,8 +14,8 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
-    VIRTUAL_KEY, VK_CONTROL, VK_ESCAPE, VK_H, VK_LEFT, VK_LMENU, VK_LWIN, VK_MENU, VK_Q, VK_RETURN,
-    VK_RIGHT, VK_RMENU, VK_RWIN, VK_S, VK_SHIFT, VK_SPACE, VK_TAB,
+    VIRTUAL_KEY, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_H, VK_LEFT, VK_LMENU, VK_LWIN, VK_MENU, VK_Q,
+    VK_RETURN, VK_RIGHT, VK_RMENU, VK_RWIN, VK_S, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, GetForegroundWindow, HHOOK, KBDLLHOOKSTRUCT, PostMessageW, SetWindowsHookExW,
@@ -501,6 +501,8 @@ fn switcher_key(vk: u32, down: bool) -> Option<bool> {
         _ if vk == VK_TAB.0 as u32 && held(VK_SHIFT) => Command::Previous,
         _ if vk == VK_TAB.0 as u32 || vk == VK_RIGHT.0 as u32 => Command::Next,
         _ if vk == VK_LEFT.0 as u32 => Command::Previous,
+        _ if vk == VK_DOWN.0 as u32 => Command::Down,
+        _ if vk == VK_UP.0 as u32 => Command::Up,
         _ if vk == VK_ESCAPE.0 as u32 => Command::Cancel,
         _ if vk == VK_RETURN.0 as u32 => Command::Finish,
         _ if vk == VK_Q.0 as u32 => Command::Quit,
