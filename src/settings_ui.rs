@@ -336,6 +336,12 @@ const GROUPS: [(&str, &[Row]); 6] = [
                 ends: None,
             },
             Row {
+                control: Control::Feature(Feature::MenuBarLanguage),
+                label: "Show the keyboard language",
+                caption: Some("Click it to switch languages, as the input menu on macOS."),
+                ends: None,
+            },
+            Row {
                 control: Control::Feature(Feature::ControlCenter),
                 label: "Show Control Center",
                 caption: Some("Wi-Fi, Bluetooth, brightness, sound and what's playing."),
@@ -649,6 +655,7 @@ impl Window {
                 | Feature::Clock24Hour
                 | Feature::NowPlaying
                 | Feature::PrivacyDots
+                | Feature::MenuBarLanguage
                 | Feature::ControlCenter
                 | Feature::MenuIcons,
             ) => bar,

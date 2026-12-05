@@ -12,6 +12,7 @@ mod genie;
 mod hotkeys;
 mod icons;
 mod label;
+mod language;
 mod media;
 mod menu;
 mod menubar;
@@ -134,6 +135,9 @@ const MENU_QUIT_APP: usize = 2;
 const MENU_PLAY_PAUSE: usize = 1;
 const MENU_NEXT: usize = 2;
 const MENU_PREVIOUS: usize = 3;
+/// The input menu's languages are numbered from here, in Windows' order.
+const MENU_LANGUAGE_FIRST: usize = 100;
+const MENU_LANGUAGE_SETTINGS: usize = 99;
 const MENU_MIC_SETTINGS: usize = 1;
 const MENU_CAMERA_SETTINGS: usize = 2;
 const WM_MOUSELEAVE: u32 = 0x02A3;
@@ -160,6 +164,12 @@ const WM_SWITCHER: u32 = WM_APP + 14;
 /// From the keyboard hook: a tap of the Windows key opens or closes Apps (wParam 1 to wait
 /// for Start or Search to go first).
 const WM_APPS_VIEW: u32 = WM_APP + 15;
+/// From the keyboard hook: a key that can switch the keyboard language was let go.
+const WM_LANGUAGE: u32 = WM_APP + 16;
+/// Looks at the keyboard language a moment after a key that may have switched it, once the
+/// switch has reached the app in front.
+const LANGUAGE_TIMER: usize = 48;
+const LANGUAGE_MS: u32 = 120;
 /// Starts the screen saver, through the system menu command Windows defines for it.
 const SC_SCREENSAVE: u32 = 0xF140;
 const FOCUS_TIMER: usize = 9;
@@ -912,6 +922,14 @@ impl Dock {
         self.update_label();
     }
 
+    /// Shows the keyboard language of the app in front in the menu bar.
+    fn update_language(&mut self) {
+        if self.settings.has(Feature::MenuBarLanguage) {
+            self.menubar
+                .set_language(&language::code(language::current()));
+        }
+    }
+
     /// Marks the app whose window is in front. A newly built dock shows it straight away;
     /// otherwise the indicator moves smoothly from one app to the next.
     fn update_active(&mut self) {
@@ -926,6 +944,7 @@ impl Dock {
             .map_or("Desktop", |i| self.apps[i].name.as_str())
             .to_owned();
         self.menubar.set_app_name(&name);
+        self.update_language();
         // The menu bar and Dock show on the desktop. The foreground window alone can't tell:
         // after the last app is minimized Windows may leave that window, its hidden taskbar
         // or the dock in front, so then the window actually showing on top decides.
@@ -1268,9 +1287,12 @@ impl Dock {
             .set_extras(s.has(Feature::NowPlaying), s.has(Feature::PrivacyDots));
         self.menubar
             .set_control_center(s.has(Feature::ControlCenter));
+        self.menubar
+            .set_show_language(s.has(Feature::MenuBarLanguage));
         if !s.has(Feature::AttentionBounce) {
             self.attention.clear();
         }
+        self.update_language();
     }
 
     /// Takes on new settings. Returns whether the dock changed size, so it needs placing again.
@@ -2044,6 +2066,7 @@ fn main() -> windows::core::Result<()> {
                 spotlight: WM_SPOTLIGHT,
                 apps: WM_APPS_VIEW,
                 switcher: WM_SWITCHER,
+                language: WM_LANGUAGE,
             });
         }
         let _ = RegisterDragDrop(
@@ -3911,11 +3934,23 @@ unsafe extern "system" fn menubar_proc(
             with_dock(|d| d.menubar.set_now_playing(media::now_playing()));
             LRESULT(0)
         }
+        WM_LANGUAGE => {
+            unsafe { SetTimer(Some(hwnd), LANGUAGE_TIMER, LANGUAGE_MS, None) };
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == LANGUAGE_TIMER => {
+            unsafe {
+                let _ = KillTimer(Some(hwnd), LANGUAGE_TIMER);
+            }
+            with_dock(|d| d.update_language());
+            LRESULT(0)
+        }
         WM_TIMER if wparam.0 == STATUS_TIMER => {
             with_dock(|d| {
                 let status = d.status.read();
                 d.menubar.set_status(status);
                 d.check_recycle_bin();
+                d.update_language();
             });
             tray::prune();
             LRESULT(0)
@@ -3955,9 +3990,35 @@ fn menubar_click(hwnd: HWND, item: menubar::Item) {
         menubar::Item::Tray(_) => {}
         menubar::Item::NowPlaying => now_playing_menu(hwnd),
         menubar::Item::Privacy => privacy_menu(hwnd),
+        menubar::Item::Language => language_menu(hwnd),
     }
 }
 
+/// The keyboard languages the user has added, the one in use ticked; choosing one switches
+/// the app in front to it, as macOS's input menu does.
+fn language_menu(hwnd: HWND) {
+    // The app that types: the menu takes the front while it's open.
+    let front = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+    let current = language::current();
+    let layouts = language::installed();
+    let mut menu = menu::Menu::new();
+    for (i, &layout) in layouts.iter().enumerate() {
+        menu.add(MENU_LANGUAGE_FIRST + i, language::name(layout))
+            .checked(layout == current);
+    }
+    menu.separator();
+    menu.add(MENU_LANGUAGE_SETTINGS, "Language & Region Settings…");
+    match menubar_menu(hwnd, menubar::Item::Language, menu) {
+        MENU_LANGUAGE_SETTINGS => shell::open(w!("ms-settings:regionlanguage")),
+        choice if choice >= MENU_LANGUAGE_FIRST => {
+            if let Some(&layout) = layouts.get(choice - MENU_LANGUAGE_FIRST) {
+                language::switch(front, layout);
+                unsafe { SetTimer(Some(hwnd), LANGUAGE_TIMER, LANGUAGE_MS, None) };
+            }
+        }
+        _ => {}
+    }
+}
 
 /// Opens Control Center under the menu bar `item` that was clicked.
 fn control_center(item: menubar::Item) {

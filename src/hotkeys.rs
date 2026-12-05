@@ -40,6 +40,9 @@ pub struct Target {
     /// The app switcher: wParam is `OPEN_SWITCHER` (lParam 1 to start from the end, for
     /// Alt+Shift+Tab) or a `switcher::Command` code.
     pub switcher: u32,
+    /// A key that may have switched the keyboard language (Alt+Shift, Ctrl+Shift, Win+Space)
+    /// was let go: the menu bar looks at the language again.
+    pub language: u32,
 }
 
 /// wParam of the switcher message that opens it.
@@ -198,6 +201,9 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
     let down = matches!(wparam.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
     if vk == MASK_KEY as u32 {
         return next();
+    }
+    if !down && matches!(vk, 0x10..=0x12 | 0xA0..=0xA5 | 0x20) {
+        post(|t| t.language, 0, 0);
     }
     if let Some(handled) = switcher_key(vk, down) {
         return if handled { LRESULT(1) } else { next() };

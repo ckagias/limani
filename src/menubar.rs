@@ -35,6 +35,8 @@ pub enum Item {
     Privacy,
     /// Two switches, opening Control Center.
     ControlCenter,
+    /// The keyboard language, like "EN", opening the input menu.
+    Language,
 }
 
 pub struct MenuBar {
@@ -69,6 +71,9 @@ pub struct MenuBar {
     show_now_playing: bool,
     show_privacy: bool,
     show_control_center: bool,
+    show_language: bool,
+    /// The keyboard language's two-letter code, like "EN".
+    language: String,
     now_playing: Option<crate::media::NowPlaying>,
     privacy: crate::privacy::InUse,
     /// Show only on the desktop, or while the pointer is at the top of the screen.
@@ -108,6 +113,8 @@ impl MenuBar {
             show_now_playing: true,
             show_privacy: true,
             show_control_center: true,
+            show_language: true,
+            language: String::new(),
             now_playing: None,
             privacy: crate::privacy::InUse::default(),
             auto_hide: false,
@@ -279,6 +286,22 @@ impl MenuBar {
     pub fn set_control_center(&mut self, on: bool) {
         if on != self.show_control_center {
             self.show_control_center = on;
+            self.draw();
+        }
+    }
+
+    /// Whether the keyboard language shows.
+    pub fn set_show_language(&mut self, on: bool) {
+        if on != self.show_language {
+            self.show_language = on;
+            self.draw();
+        }
+    }
+
+    /// The keyboard language's two-letter code, like "EN".
+    pub fn set_language(&mut self, code: &str) {
+        if code != self.language {
+            self.language = code.to_owned();
             self.draw();
         }
     }
@@ -512,6 +535,15 @@ impl MenuBar {
             }
             right = left;
         }
+        // The keyboard language, as plain text on the same line as the clock.
+        if self.show_language
+            && let Some((text, used)) = self.text(&self.language.clone(), false)
+        {
+            let left = right - used - 2.0 * pad;
+            self.add_item(canvas, Item::Language, left, right);
+            draw_text(canvas, &text, left + pad, height);
+            right = left;
+        }
         if let Some(status) = self.status.filter(|_| self.show_status) {
             let gap = 12.0 * s;
             let icon = 18.0 * s;
@@ -526,7 +558,8 @@ impl MenuBar {
             } else {
                 0.0
             };
-            let total = battery_width + icon + volume_width + 2.0 * pad - gap;
+            // The battery's width ends with its gap, and the volume's starts with one.
+            let total = battery_width + icon + volume_width + 2.0 * pad;
             let left = right - total;
             self.add_item(canvas, Item::Status, left, right);
             let mid = height / 2.0;
@@ -669,8 +702,11 @@ fn draw_play_mark(canvas: &mut Pixmap, x: f32, mid: f32, size: f32, playing: boo
     }
 }
 
+/// Draws a line of text centred on the bar. The line keeps room below for the tails of
+/// letters like g and y, so an odd pixel left over goes above rather than below: that puts
+/// the letters themselves in line with the icons' middle.
 fn draw_text(canvas: &mut Pixmap, text: &Pixmap, x: f32, bar_height: f32) {
-    let y = ((bar_height - text.height() as f32) / 2.0).round() as i32;
+    let y = ((bar_height - text.height() as f32) / 2.0).floor() as i32;
     canvas.draw_pixmap(
         x.round() as i32,
         y,
@@ -972,6 +1008,48 @@ fn format_with(format: impl FnOnce(Option<&mut [u16]>) -> i32) -> String {
 #[cfg(test)]
 mod hiding_tests {
     use super::*;
+
+    /// Draws the bar's right end four times, with nothing, the status icons, the language and
+    /// Control Center hovered, one under the other, to check each item's background.
+    #[test]
+    #[ignore = "writes menubar-items.png"]
+    fn preview_items() {
+        let (width, height) = (420u32, 28u32);
+        let mut sheet = Pixmap::new(width, height * 4).unwrap();
+        for (row, hovered) in [
+            None,
+            Some(Item::Status),
+            Some(Item::Language),
+            Some(Item::ControlCenter),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut bar = MenuBar::new(HWND::default(), 1.0);
+            bar.status = Some(Status {
+                network: crate::status::Network::Wired,
+                volume: Some(crate::status::Volume {
+                    level: 0.6,
+                    muted: false,
+                }),
+                battery: None,
+            });
+            bar.language = "EN".to_owned();
+            bar.clock = "Fri 4 Dec 23:45".to_owned();
+            bar.hovered = hovered;
+            let mut canvas = Pixmap::new(width, height).unwrap();
+            bar.paint(&mut canvas);
+            sheet.draw_pixmap(
+                0,
+                (row as u32 * height) as i32,
+                canvas.as_ref(),
+                &PixmapPaint::default(),
+                Transform::identity(),
+                None,
+            );
+        }
+        sheet.save_png("menubar-items.png").unwrap();
+    }
 
     /// Steps the bar with the pointer at `(x, y)` until it stops sliding.
     fn settle(bar: &mut MenuBar, x: i32, y: i32) {

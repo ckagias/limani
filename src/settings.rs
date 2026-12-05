@@ -53,6 +53,7 @@ pub enum Feature {
     Clock24Hour,
     NowPlaying,
     PrivacyDots,
+    MenuBarLanguage,
     ControlCenter,
     MenuIcons,
     SpotlightWinS,
@@ -92,7 +93,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 36] = [
+pub const FEATURES: [FeatureInfo; 37] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -218,6 +219,11 @@ pub const FEATURES: [FeatureInfo; 36] = [
         Feature::PrivacyDots,
         "menu_bar_privacy_dots",
         "an orange dot in the menu bar while an app uses the microphone, a green one for the camera",
+    ),
+    on(
+        Feature::MenuBarLanguage,
+        "menu_bar_language",
+        "the keyboard language in the menu bar, as macOS's input menu; click it to switch",
     ),
     on(
         Feature::ControlCenter,
