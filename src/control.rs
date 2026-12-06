@@ -1259,6 +1259,9 @@ unsafe extern "system" fn control_proc(
             let (x, y) = point();
             with(|s| {
                 if !s.on_panel(x, y) {
+                    if message == WM_LBUTTONDOWN {
+                        crate::win::pressed_outside(crate::win::cursor());
+                    }
                     s.done = true;
                     return;
                 }

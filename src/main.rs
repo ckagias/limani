@@ -4091,6 +4091,7 @@ fn language_menu(hwnd: HWND) {
 
 /// Opens Control Center under the menu bar `item` that was clicked.
 fn control_center(item: menubar::Item) {
+    win::take_pressed_outside();
     let Some((anchor, info)) = with_dock(|d| {
         d.menubar.set_open(Some(item));
         let info = control::Info {
@@ -4109,10 +4110,12 @@ fn control_center(item: menubar::Item) {
         d.menubar.set_status(status);
         d.keep_bar_stepping();
     });
+    pass_press_to_bar(item);
 }
 
 /// Notification Center, hanging below the clock at the right of the screen.
 fn notification_center() {
+    win::take_pressed_outside();
     let Some(anchor) = with_dock(|d| {
         d.menubar.set_open(Some(menubar::Item::Clock));
         d.menubar.menu_point_right(menubar::Item::Clock)
@@ -4125,6 +4128,7 @@ fn notification_center() {
         d.menubar.set_open(None);
         d.keep_bar_stepping();
     });
+    pass_press_to_bar(menubar::Item::Clock);
 }
 
 /// What's playing, and buttons to play, pause or skip it.
@@ -4177,6 +4181,7 @@ fn privacy_menu(hwnd: HWND) {
 /// Opens a menu under menu bar item `item`, highlighting the item meanwhile, and returns the
 /// chosen id. The dock isn't borrowed while the menu is open, so it keeps animating.
 fn menubar_menu(hwnd: HWND, item: menubar::Item, menu: menu::Menu) -> usize {
+    win::take_pressed_outside();
     let Some(at) = with_dock(|d| {
         d.menubar.set_open(Some(item));
         d.menubar.menu_point(item)
@@ -4197,7 +4202,53 @@ fn menubar_menu(hwnd: HWND, item: menubar::Item, menu: menu::Menu) -> usize {
         // A bar shown only for its menu slides away again.
         d.keep_bar_stepping();
     });
+    pass_press_to_bar(item);
     choice
+}
+
+/// A press that closed the menu or panel of menu bar `from` lands on the bar again, so
+/// clicking another item opens it straight away, as on macOS, instead of only closing the
+/// first. A press on `from` itself only closed it.
+fn pass_press_to_bar(from: menubar::Item) {
+    use menubar::Item::{ControlCenter, Status};
+    use windows::Win32::System::SystemServices::MK_LBUTTON;
+    use windows::Win32::UI::WindowsAndMessaging::IsWindowVisible;
+    let Some(at) = win::take_pressed_outside() else {
+        return;
+    };
+    let Some(bar) = with_dock(|d| d.menubar.hwnd) else {
+        return;
+    };
+    let mut rect = RECT::default();
+    unsafe {
+        if !IsWindowVisible(bar).as_bool() || GetWindowRect(bar, &mut rect).is_err() {
+            return;
+        }
+    }
+    if at.x < rect.left || at.x >= rect.right || at.y < rect.top || at.y >= rect.bottom {
+        return;
+    }
+    let (x, y) = (at.x - rect.left, at.y - rect.top);
+    let Some(item) = with_dock(|d| d.menubar.hit(x)).flatten() else {
+        return;
+    };
+    // The status icons and the Control Center item open the same panel.
+    let same = item == from
+        || matches!(
+            (item, from),
+            (Status | ControlCenter, Status | ControlCenter)
+        ) && with_dock(|d| d.menubar.control_center()).unwrap_or(false);
+    if !same {
+        let lparam = ((y & 0xFFFF) << 16 | (x & 0xFFFF)) as isize;
+        unsafe {
+            let _ = PostMessageW(
+                Some(bar),
+                WM_LBUTTONDOWN,
+                WPARAM(MK_LBUTTON.0 as usize),
+                LPARAM(lparam),
+            );
+        }
+    }
 }
 
 fn system_menu(hwnd: HWND) {

@@ -1,6 +1,8 @@
 //! Window plumbing every Limani window shares: registering a class, creating a popup, raising
 //! it above other windows, and the message loop a panel runs while it's open.
 
+use std::cell::Cell;
+
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -126,4 +128,19 @@ pub fn cursor() -> POINT {
         let _ = GetCursorPos(&mut point);
     }
     point
+}
+
+thread_local! {
+    static PRESSED_OUTSIDE: Cell<Option<POINT>> = const { Cell::new(None) };
+}
+
+/// An open panel or menu closed because the left button went down at screen `point` outside
+/// it. Its window had the mouse captured, so nothing else saw the press.
+pub fn pressed_outside(point: POINT) {
+    PRESSED_OUTSIDE.set(Some(point));
+}
+
+/// Where the press that closed the last panel or menu was, if one did; forgets it.
+pub fn take_pressed_outside() -> Option<POINT> {
+    PRESSED_OUTSIDE.take()
 }

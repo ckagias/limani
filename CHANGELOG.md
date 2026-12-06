@@ -14,6 +14,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Choosing an app in the app switcher brought only its last-used window forward, leaving its other windows behind other apps. All of the app's open windows now come forward together, in their previous order, as on macOS.
 - Clicking a Dock icon brought forward only one of the app's windows. When another app is in front, all of the app's open windows now come forward together, as in the app switcher and on macOS. Clicking again while the app is in front still steps through its windows.
+- With Control Center, Notification Center or a menu bar menu open, clicking another item in the menu bar only closed the open one, so it took a second click to open the other. The click now opens the other item straight away, as on macOS; clicking the same item again still closes it.
 
 ## [0.9.0] - 2026-12-05
 

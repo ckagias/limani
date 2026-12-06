@@ -820,6 +820,9 @@ unsafe extern "system" fn notifications_proc(
             // A click outside the cards puts the panel away; it was captured, so it came here.
             with(|s| {
                 if !s.inside(x, y) {
+                    if message == WM_LBUTTONDOWN {
+                        crate::win::pressed_outside(crate::win::cursor());
+                    }
                     s.done = true;
                 }
             });

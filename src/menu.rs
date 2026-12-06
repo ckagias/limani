@@ -239,6 +239,9 @@ impl Menus<'_> {
                 WM_MOUSEMOVE => self.hover(pt),
                 WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN => {
                     if self.hit(pt).is_none() {
+                        if msg.message == WM_LBUTTONDOWN {
+                            crate::win::pressed_outside(pt);
+                        }
                         return 0;
                     }
                 }
