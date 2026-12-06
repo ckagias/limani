@@ -14,7 +14,7 @@ use tiny_skia::{
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
+    CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
 };
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
@@ -34,6 +34,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
+use crate::field::{Change, Field, Place};
 use crate::render::Canvas;
 use crate::render::rounded_rect;
 use crate::search::{self, Hit, Kind, LIMANI_SETTINGS, Line};
@@ -73,15 +74,10 @@ struct Spot {
     host: Host,
     scale: f32,
     surface: Option<Surface>,
-    query: String,
-    /// Typing replaces the whole query, as after reopening.
-    all_selected: bool,
-    /// Half of a character typed as two UTF-16 units, waiting for the other half.
-    high_surrogate: Option<u16>,
+    field: Field,
     lines: Vec<Line>,
     /// The line marked, always a hit.
     selected: Option<usize>,
-    caret_on: bool,
     visible: bool,
     /// Tries left at taking the front.
     focus_tries: u32,
@@ -121,12 +117,9 @@ fn show(host: Host) {
             host,
             scale: unsafe { GetDpiForSystem() } as f32 / 96.0,
             surface: None,
-            query: String::new(),
-            all_selected: false,
-            high_surrogate: None,
+            field: Field::default(),
             lines: Vec::new(),
             selected: None,
-            caret_on: true,
             visible: false,
             focus_tries: 0,
             previous: None,
@@ -142,9 +135,9 @@ fn show(host: Host) {
         s.previous = usable_previous(front, s.hwnd);
         s.visible = true;
         s.clipboard = false;
-        s.caret_on = true;
+        s.field.caret_on = true;
         // The last search stays, marked so typing replaces it, as on macOS.
-        s.all_selected = !s.query.is_empty();
+        s.field.select_all();
         s.place();
         s.search();
         s.hwnd
@@ -221,7 +214,7 @@ impl Spot {
 
     fn search(&mut self) {
         let lines = if self.clipboard {
-            let found = crate::clipboard::find(&crate::clipboard::history(), &self.query);
+            let found = crate::clipboard::find(&crate::clipboard::history(), &self.field.query);
             let mut lines = vec![Line::Heading(if found.is_empty() {
                 "Nothing copied yet"
             } else {
@@ -237,7 +230,7 @@ impl Spot {
             lines
         } else {
             let index = search::index().lock().unwrap_or_else(|e| e.into_inner());
-            search::find(&index.entries, &self.query, &index.uses)
+            search::find(&index.entries, &self.field.query, &index.uses)
         };
         self.lines = lines;
         self.selected = self.lines.iter().position(|l| matches!(l, Line::Hit(_)));
@@ -295,33 +288,6 @@ impl Spot {
         self.draw();
     }
 
-    fn type_text(&mut self, text: &str) {
-        if self.all_selected {
-            self.query.clear();
-            self.all_selected = false;
-        }
-        self.query.push_str(text);
-        self.caret_on = true;
-        self.search();
-    }
-
-    fn backspace(&mut self, word: bool) {
-        if self.all_selected {
-            self.query.clear();
-            self.all_selected = false;
-        } else if word {
-            let kept = self.query.trim_end().len();
-            let start = self.query[..kept]
-                .rfind(char::is_whitespace)
-                .map_or(0, |i| i + 1);
-            self.query.truncate(start);
-        } else {
-            self.query.pop();
-        }
-        self.caret_on = true;
-        self.search();
-    }
-
     /// Where an icon for `hit` comes from: something the shell can name.
     fn icon_source(hit: &Hit) -> Option<String> {
         const SETTINGS_APP: &str = r"shell:AppsFolder\windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel";
@@ -367,17 +333,29 @@ impl Spot {
         if !self.visible {
             return;
         }
+        let Some(canvas) = self.paint() else { return };
+        let size = (canvas.width(), canvas.height());
+        if self.surface.as_ref().map(Surface::size) != Some(size) {
+            self.surface = Surface::new(size.0, size.1);
+        }
+        let m = self.px(MARGIN);
+        let origin = POINT {
+            x: self.origin.x - m as i32,
+            y: self.origin.y - m as i32,
+        };
+        if let Some(surface) = &self.surface {
+            surface.present(self.hwnd, &canvas, origin);
+        }
+    }
+
+    /// The panel's picture, with room around it for the shadow.
+    fn paint(&mut self) -> Option<Pixmap> {
         let s = self.scale;
         let m = self.px(MARGIN);
         let width = self.px(WIDTH);
         let height = self.panel_height();
         let (sw, sh) = ((width + 2.0 * m) as u32, (height + 2.0 * m) as u32);
-        if self.surface.as_ref().map(Surface::size) != Some((sw, sh)) {
-            self.surface = Surface::new(sw, sh);
-        }
-        let Some(mut canvas) = Pixmap::new(sw, sh) else {
-            return;
-        };
+        let mut canvas = Pixmap::new(sw, sh)?;
         let id = Transform::identity();
         let mut paint = Paint::default();
         let radius = 14.0 * s;
@@ -397,9 +375,7 @@ impl Spot {
                 alpha: 8,
             },
         );
-        let Some(panel) = rounded_rect(m + 0.5, m + 0.5, width - 1.0, height - 1.0, radius) else {
-            return;
-        };
+        let panel = rounded_rect(m + 0.5, m + 0.5, width - 1.0, height - 1.0, radius)?;
         paint.set_color(Color::from_rgba8(32, 32, 36, 253));
         canvas.fill_shape(&panel, &paint);
         crate::render::edge(&mut canvas, &panel, 46);
@@ -425,67 +401,22 @@ impl Spot {
         let text_x = m + 46.0 * s;
         let room = width - 46.0 * s - 20.0 * s;
         let field_size = 22.0 * s;
-        let (shown, opacity) = if self.query.is_empty() {
-            let name = if self.clipboard {
-                "Search Clipboard"
-            } else {
-                "Spotlight Search"
-            };
-            (name.to_owned(), 0.38)
-        } else {
-            (self.query.clone(), 1.0)
+        let shown = match (self.field.is_empty(), self.clipboard) {
+            (false, _) => self.field.query.clone(),
+            (true, true) => "Search Clipboard".to_owned(),
+            (true, false) => "Spotlight Search".to_owned(),
         };
-        let all_selected = self.all_selected;
-        let caret_on = self.caret_on;
-        let empty = self.query.is_empty();
-        let mut end = text_x;
-        if let Some((glyphs, used)) = self.text(&shown, field_size, false).cloned() {
-            let used = used as f32;
-            // A long query scrolls left so its end, where typing goes, stays in view.
-            let skip = (used - room).max(0.0);
-            let visible = used.min(room);
-            let top = (field_mid - glyphs.height() as f32 / 2.0).round();
-            if all_selected {
-                if let Some(mark) = tiny_skia::Rect::from_xywh(
-                    text_x - 1.0 * s,
-                    field_mid - 14.0 * s,
-                    visible + 2.0 * s,
-                    28.0 * s,
-                ) {
-                    paint.set_color(Color::from_rgba8(10, 98, 230, 150));
-                    canvas.fill_rect(mark, &paint, id, None);
-                }
-            }
-            let crop =
-                IntRect::from_xywh(skip as i32, 0, (visible.max(1.0)) as u32, glyphs.height());
-            if let Some(part) = crop.and_then(|r| glyphs.clone_rect(r)) {
-                canvas.draw_pixmap(
-                    text_x as i32,
-                    top as i32,
-                    part.as_ref(),
-                    &PixmapPaint {
-                        opacity,
-                        ..PixmapPaint::default()
-                    },
-                    id,
-                    None,
-                );
-            }
-            if !empty {
-                end = text_x + visible;
-            }
-        }
-        if caret_on && !all_selected {
-            if let Some(caret) = tiny_skia::Rect::from_xywh(
-                end + 1.0 * s,
-                field_mid - 12.0 * s,
-                (1.5 * s).max(1.0),
-                24.0 * s,
-            ) {
-                paint.set_color(Color::from_rgba8(10, 132, 255, 255));
-                canvas.fill_rect(caret, &paint, id, None);
-            }
-        }
+        let glyphs = self.text(&shown, field_size, false).cloned();
+        let place = Place {
+            x: text_x,
+            mid: field_mid,
+            room,
+            caret_height: 24.0 * s,
+            empty_caret: 0.0,
+            faint: 0.38,
+            scale: s,
+        };
+        self.field.draw(&mut canvas, glyphs.as_ref(), &place);
 
         if !self.lines.is_empty() {
             if let Some(rule) = tiny_skia::Rect::from_xywh(m, m + self.px(FIELD), width, 1.0) {
@@ -585,14 +516,7 @@ impl Spot {
                 }
             }
         }
-
-        let origin = POINT {
-            x: self.origin.x - m as i32,
-            y: self.origin.y - m as i32,
-        };
-        if let Some(surface) = &self.surface {
-            surface.present(self.hwnd, &canvas, origin);
-        }
+        Some(canvas)
     }
 }
 
@@ -862,29 +786,6 @@ fn set_clipboard(hwnd: HWND, text: &str) {
     }
 }
 
-/// The clipboard's text, its first line only.
-fn clipboard_text(hwnd: HWND) -> Option<String> {
-    unsafe {
-        OpenClipboard(Some(hwnd)).ok()?;
-        let text = GetClipboardData(CF_UNICODETEXT).ok().and_then(|data| {
-            let memory = windows::Win32::Foundation::HGLOBAL(data.0);
-            let start = GlobalLock(memory).cast::<u16>();
-            if start.is_null() {
-                return None;
-            }
-            let mut len = 0;
-            while *start.add(len) != 0 {
-                len += 1;
-            }
-            let text = String::from_utf16_lossy(std::slice::from_raw_parts(start, len));
-            let _ = GlobalUnlock(memory);
-            Some(text)
-        });
-        let _ = CloseClipboard();
-        text.map(|t| t.lines().next().unwrap_or("").to_owned())
-    }
-}
-
 unsafe extern "system" fn spotlight_proc(
     hwnd: HWND,
     message: u32,
@@ -903,14 +804,7 @@ unsafe extern "system" fn spotlight_proc(
             match wparam.0 as u16 {
                 // Ctrl+1 switches to Apps, as Cmd+1 does on macOS, taking what's typed along.
                 0x31 if unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0 => {
-                    let carried = with(|s| {
-                        let query = if s.all_selected {
-                            String::new()
-                        } else {
-                            s.query.clone()
-                        };
-                        (query, s.previous)
-                    });
+                    let carried = with(|s| (s.field.kept().to_owned(), s.previous));
                     hide();
                     if let Some((query, previous)) = carried {
                         crate::apps_view::open_with(&query, previous);
@@ -921,7 +815,7 @@ unsafe extern "system" fn spotlight_proc(
                     if crate::clipboard::on() {
                         with(|s| {
                             s.clipboard = !s.clipboard;
-                            s.all_selected = false;
+                            s.field.all_selected = false;
                             s.search();
                         });
                     }
@@ -936,13 +830,11 @@ unsafe extern "system" fn spotlight_proc(
                 k if k == VK_ESCAPE.0 => {
                     // Esc clears the search first, then puts Spotlight away.
                     let cleared = with(|s| {
-                        if s.query.is_empty() {
-                            return false;
+                        let cleared = s.field.clear();
+                        if cleared {
+                            s.search();
                         }
-                        s.query.clear();
-                        s.all_selected = false;
-                        s.search();
-                        true
+                        cleared
                     });
                     if cleared == Some(false) {
                         dismiss();
@@ -954,45 +846,15 @@ unsafe extern "system" fn spotlight_proc(
         }
         WM_CHAR => {
             let unit = wparam.0 as u16;
-            match unit {
-                // Backspace, and Ctrl+Backspace for a word.
-                0x08 => {
-                    with(|s| s.backspace(false));
-                }
-                0x7F => {
-                    with(|s| s.backspace(true));
-                }
-                // Ctrl+A
-                0x01 => {
-                    with(|s| {
-                        s.all_selected = !s.query.is_empty();
-                        s.draw();
-                    });
-                }
-                // Ctrl+V
-                0x16 => {
-                    if let Some(text) = clipboard_text(hwnd) {
-                        with(|s| s.type_text(&text));
-                    }
-                }
-                // Return, Esc and Tab are keys, above; other control characters do nothing.
-                0..0x20 => {}
-                0xD800..0xDC00 => {
-                    with(|s| s.high_surrogate = Some(unit));
-                }
-                _ => {
-                    let typed = with(|s| {
-                        let units = match s.high_surrogate.take() {
-                            Some(high) => vec![high, unit],
-                            None => vec![unit],
-                        };
-                        String::from_utf16_lossy(&units)
-                    });
-                    if let Some(typed) = typed {
-                        with(|s| s.type_text(&typed));
-                    }
-                }
-            }
+            // Read before borrowing: the clipboard is Windows' to hand over.
+            let pasted = (unit == crate::field::PASTE)
+                .then(|| crate::field::clipboard_text(hwnd))
+                .flatten();
+            with(|s| match s.field.char(unit, pasted) {
+                Change::Text => s.search(),
+                Change::Look => s.draw(),
+                Change::None => {}
+            });
             LRESULT(0)
         }
         WM_MOUSEMOVE | WM_LBUTTONUP => {
@@ -1059,7 +921,7 @@ unsafe extern "system" fn spotlight_proc(
         }
         WM_TIMER if wparam.0 == CARET_TIMER => {
             with(|s| {
-                s.caret_on = !s.caret_on;
+                s.field.caret_on = !s.field.caret_on;
                 s.draw();
             });
             LRESULT(0)
@@ -1083,6 +945,43 @@ fn register_class() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "writes spotlight-*.png"]
+    fn preview_field() {
+        for (file, query, all_selected, caret_on) in [
+            ("spotlight-empty.png", "", false, true),
+            ("spotlight-typed.png", "visual studio", false, true),
+            ("spotlight-selected.png", "visual studio", true, true),
+            (
+                "spotlight-long.png",
+                &"a much longer search ".repeat(4),
+                false,
+                false,
+            ),
+        ] {
+            let mut spot = Spot {
+                hwnd: HWND::default(),
+                host: Host { settings: || {} },
+                scale: 1.0,
+                surface: None,
+                field: Field::with(query),
+                lines: Vec::new(),
+                selected: None,
+                visible: true,
+                focus_tries: 0,
+                previous: None,
+                origin: POINT::default(),
+                last_mouse: (-1, -1),
+                icons: HashMap::new(),
+                texts: HashMap::new(),
+                clipboard: false,
+            };
+            spot.field.all_selected = all_selected;
+            spot.field.caret_on = caret_on;
+            spot.paint().unwrap().save_png(file).unwrap();
+        }
+    }
 
     #[test]
     fn web_searches_are_encoded() {

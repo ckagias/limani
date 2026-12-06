@@ -14,6 +14,7 @@ mod dialog;
 mod dock_list;
 mod drag;
 mod drop;
+mod field;
 mod forcequit;
 mod genie;
 mod hotkeys;

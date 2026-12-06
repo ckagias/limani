@@ -36,6 +36,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{HSTRING, w};
 
+use crate::field::{Change, Field, Place};
 use crate::render::Canvas;
 use crate::render::rounded_rect;
 use crate::surface::Surface;
@@ -743,8 +744,7 @@ struct Pad {
     surface: Option<Surface>,
     apps: Vec<Listed>,
     uses: HashMap<String, u32>,
-    query: String,
-    high_surrogate: Option<u16>,
+    field: Field,
     category: Option<Category>,
     view: View,
     /// The categories that have apps, for their tags.
@@ -761,7 +761,6 @@ struct Pad {
     opened: Instant,
     /// Going away: when it started and the opacity it started from.
     closing: Option<(Instant, f32)>,
-    caret_on: bool,
     /// The ⋯ menu is open: losing the front to it doesn't put Apps away.
     menu_open: bool,
     /// Tries left at taking the front.
@@ -804,7 +803,7 @@ pub fn open_with(query: &str, previous: Option<HWND>) {
         if previous.is_some() {
             p.previous = previous;
         }
-        p.query = query.to_owned();
+        p.field = Field::with(query);
         p.refilter();
     });
 }
@@ -894,8 +893,7 @@ fn open() {
         surface: Surface::new(size.0, size.1),
         apps,
         uses,
-        query: String::new(),
-        high_surrogate: None,
+        field: Field::default(),
         category: None,
         view: saved_view(),
         categories: Vec::new(),
@@ -909,7 +907,6 @@ fn open() {
         last_mouse: (-1, -1),
         opened: Instant::now(),
         closing: None,
-        caret_on: true,
         menu_open: false,
         focus_tries: 0,
         labels: HashMap::new(),
@@ -1060,14 +1057,14 @@ impl Pad {
         }
         self.relayout();
         self.scroll = 0.0;
-        self.selected = (!self.query.is_empty() && !self.cells.is_empty()).then_some(0);
+        self.selected = (!self.field.is_empty() && !self.cells.is_empty()).then_some(0);
         self.draw();
     }
 
     fn relayout(&mut self) {
-        let shown = filter(&self.apps, &self.query, self.category);
+        let shown = filter(&self.apps, &self.field.query, self.category);
         // The ones used most only head the whole list, as it opens.
-        let suggested = if self.query.is_empty() && self.category.is_none() {
+        let suggested = if self.field.is_empty() && self.category.is_none() {
             most_used(&self.apps, &self.uses)
         } else {
             Vec::new()
@@ -1290,7 +1287,6 @@ impl Pad {
     fn draw_field(&mut self, canvas: &mut Pixmap) {
         let s = self.scale;
         let m = self.margin();
-        let id = Transform::identity();
         let mut paint = Paint::default();
         let mid = m + self.px(FIELD_H) / 2.0;
         let glass_x = m + self.px(24.0);
@@ -1310,47 +1306,23 @@ impl Pad {
         let (pw, _) = self.panel();
         let text_x = m + self.px(56.0);
         let room = (pw - self.px(56.0) - self.px(80.0)).max(10.0) as u32;
-        let empty = self.query.is_empty();
-        let shown = if empty {
+        let shown = if self.field.is_empty() {
             "Search Apps".to_owned()
         } else {
-            self.query.clone()
+            self.field.query.clone()
         };
-        if let Some((glyphs, used)) = self.text(&shown, 20.0 * s, room) {
-            let top = (mid - glyphs.height() as f32 / 2.0).round();
-            if let Some(part) = IntRect::from_xywh(0, 0, used.max(1), glyphs.height())
-                .and_then(|r| glyphs.clone_rect(r))
-            {
-                canvas.draw_pixmap(
-                    text_x as i32,
-                    top as i32,
-                    part.as_ref(),
-                    &PixmapPaint {
-                        opacity: if empty { 0.4 } else { 1.0 },
-                        ..PixmapPaint::default()
-                    },
-                    id,
-                    None,
-                );
-            }
-            // Before the placeholder while empty, after the text once there is some.
-            let caret_x = if empty {
-                text_x - 4.0 * s
-            } else {
-                text_x + used as f32
-            };
-            if self.caret_on {
-                if let Some(caret) = tiny_skia::Rect::from_xywh(
-                    caret_x + 1.0 * s,
-                    mid - 11.0 * s,
-                    (1.5 * s).max(1.0),
-                    22.0 * s,
-                ) {
-                    paint.set_color(Color::from_rgba8(10, 132, 255, 255));
-                    canvas.fill_rect(caret, &paint, id, None);
-                }
-            }
-        }
+        let glyphs = self.text(&shown, 20.0 * s, room);
+        // The caret goes before the placeholder while empty.
+        let place = Place {
+            x: text_x,
+            mid,
+            room: room as f32,
+            caret_height: 22.0 * s,
+            empty_caret: -4.0 * s,
+            faint: 0.4,
+            scale: s,
+        };
+        self.field.draw(canvas, glyphs.as_ref(), &place);
         // ⋯ in a faint circle.
         let (bx, by) = self.more_button();
         let mut circle = PathBuilder::new();
@@ -1617,31 +1589,11 @@ impl Pad {
         );
     }
 
-    fn type_text(&mut self, typed: &str) {
-        self.query.push_str(typed);
-        self.caret_on = true;
-        self.refilter();
-    }
-
-    fn backspace(&mut self, word: bool) {
-        if word {
-            let kept = self.query.trim_end().len();
-            let start = self.query[..kept]
-                .rfind(char::is_whitespace)
-                .map_or(0, |i| i + 1);
-            self.query.truncate(start);
-        } else {
-            self.query.pop();
-        }
-        self.caret_on = true;
-        self.refilter();
-    }
-
     /// The app to start for Return: the marked one, or the best match while searching.
     fn chosen(&self) -> Option<String> {
         let i = self
             .selected
-            .or_else(|| (!self.query.is_empty()).then_some(0))?;
+            .or_else(|| (!self.field.is_empty()).then_some(0))?;
         Some(self.apps[self.cells.get(i)?.app].target.clone())
     }
 
@@ -1788,7 +1740,7 @@ fn more_menu(hwnd: HWND) {
             save_view(chosen);
             p.relayout();
             p.scroll = 0.0;
-            p.selected = (!p.query.is_empty() && !p.cells.is_empty()).then_some(0);
+            p.selected = (!p.field.is_empty() && !p.cells.is_empty()).then_some(0);
         }
         p.draw();
     });
@@ -1848,7 +1800,7 @@ unsafe extern "system" fn apps_proc(
         }
         WM_TIMER if wparam.0 == CARET_TIMER => {
             with(|p| {
-                p.caret_on = !p.caret_on;
+                p.field.caret_on = !p.field.caret_on;
                 if p.closing.is_none() {
                     p.draw();
                 }
@@ -1869,12 +1821,11 @@ unsafe extern "system" fn apps_proc(
                 k if k == VK_ESCAPE.0 => {
                     // Esc clears the search first, then puts Apps away.
                     let cleared = with(|p| {
-                        if p.query.is_empty() {
-                            return false;
+                        let cleared = p.field.clear();
+                        if cleared {
+                            p.refilter();
                         }
-                        p.query.clear();
-                        p.refilter();
-                        true
+                        cleared
                     });
                     if cleared == Some(false) {
                         close(None);
@@ -1898,28 +1849,15 @@ unsafe extern "system" fn apps_proc(
         }
         WM_CHAR => {
             let unit = wparam.0 as u16;
-            match unit {
-                0x08 => {
-                    with(|p| p.backspace(false));
-                }
-                0x7F => {
-                    with(|p| p.backspace(true));
-                }
-                // Return, Esc and Tab are keys, above; other control characters do nothing.
-                0..0x20 => {}
-                0xD800..0xDC00 => {
-                    with(|p| p.high_surrogate = Some(unit));
-                }
-                _ => {
-                    with(|p| {
-                        let units = match p.high_surrogate.take() {
-                            Some(high) => vec![high, unit],
-                            None => vec![unit],
-                        };
-                        p.type_text(&String::from_utf16_lossy(&units));
-                    });
-                }
-            }
+            // Read before borrowing: the clipboard is Windows' to hand over.
+            let pasted = (unit == crate::field::PASTE)
+                .then(|| crate::field::clipboard_text(hwnd))
+                .flatten();
+            with(|p| match p.field.char(unit, pasted) {
+                Change::Text => p.refilter(),
+                Change::Look => p.draw(),
+                Change::None => {}
+            });
             LRESULT(0)
         }
         WM_MOUSEMOVE => {
@@ -2190,8 +2128,7 @@ mod tests {
                 surface: None,
                 apps: apps.clone(),
                 uses: uses.clone(),
-                query: query.to_owned(),
-                high_surrogate: None,
+                field: Field::with(query),
                 category,
                 view,
                 categories: Vec::new(),
@@ -2205,7 +2142,6 @@ mod tests {
                 last_mouse: (0, 0),
                 opened: Instant::now(),
                 closing: None,
-                caret_on: true,
                 menu_open: false,
                 focus_tries: 0,
                 labels: HashMap::new(),
