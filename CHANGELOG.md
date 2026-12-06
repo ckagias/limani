@@ -11,6 +11,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - A folder stack tall enough to reach the top of the screen could slide under the menu bar or the Dock. Stacks now stay inside the space the menu bar and the Dock leave free.
 - Spotlight could crash Limani if its state was read again while already in use. It now skips that read, as the other panels do.
 - A search too long for Spotlight's or Apps' field ended in “…”, hiding what was just typed. The field now shows the end of the search, cut off at the left, as a text field does.
+- The menu bar slid down in uneven steps, jumping about a third of the way at the start. It now slides one step per screen refresh, as the Dock does.
+- Limani woke many times a second while nothing happened: a hidden menu bar checked the pointer about 20 times a second, and the tray icons about 10 times. A hidden menu bar now waits for the pointer to touch the top of the screen, and the tray icons are checked once a second and whenever Explorer shows a window.
 
 ## [0.9.1] - 2026-12-06
 

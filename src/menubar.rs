@@ -194,6 +194,25 @@ impl MenuBar {
         !self.off && (self.keeps_away() || self.sliding())
     }
 
+    /// Hidden and at rest, only waiting for the pointer to reach the top of the screen: an
+    /// edge strip can watch for that, so no steps are needed until it does.
+    pub fn waiting(&self) -> bool {
+        self.needs_steps()
+            && self.shown == 0.0
+            && !self.pointer_near
+            && self.open.is_none()
+            && !self.sliding()
+    }
+
+    /// Whether the bar can show at all: it isn't off, nor hidden for a full-screen app.
+    pub fn can_show(&self) -> bool {
+        !self.off && !self.hidden
+    }
+
+    pub fn monitor(&self) -> RECT {
+        self.monitor
+    }
+
     pub fn sliding(&self) -> bool {
         self.shown != if self.wants_shown() { 1.0 } else { 0.0 }
     }
@@ -209,9 +228,16 @@ impl MenuBar {
             self.pointer_near = true;
         }
         let now = std::time::Instant::now();
-        let dt = now.duration_since(self.last_step).as_secs_f32().min(0.05);
-        self.last_step = now;
         let target = if self.wants_shown() { 1.0 } else { 0.0 };
+        // A slide starting from rest moves one frame's worth, not the time since the last
+        // slide, which would make it jump.
+        let at_rest = self.shown == 0.0 || self.shown == 1.0;
+        let dt = if at_rest {
+            1.0 / 60.0
+        } else {
+            now.duration_since(self.last_step).as_secs_f32().min(0.05)
+        };
+        self.last_step = now;
         if self.shown != target {
             // A full slide takes about 0.15 s.
             let change = dt / 0.15;

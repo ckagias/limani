@@ -232,6 +232,10 @@ struct Dock {
     hwnd: HWND,
     /// The invisible strip along the bottom edge of the screen that reveals a hidden dock.
     edge: HWND,
+    /// The invisible strip along the top of the menu bar's screen that brings a hidden menu
+    /// bar down, and where it was last placed (None while hidden).
+    bar_edge: HWND,
+    bar_edge_at: Option<RECT>,
     /// A point on the screen the dock is on (the primary screen at first).
     home: POINT,
     /// Invisible strips along the bottom of the other screens: pushing the pointer against
@@ -496,7 +500,13 @@ enum Click {
 
 impl Dock {
     /// Nothing is moving and nothing is waiting to be drawn.
+    /// Nothing moves: neither the dock nor the menu bar.
     fn settled(&self) -> bool {
+        self.dock_settled() && !self.menubar.sliding()
+    }
+
+    /// Nothing of the dock itself moves, so it needs no new frame.
+    fn dock_settled(&self) -> bool {
         self.magnify.settled()
             && self.reveal.settled()
             && self.active.iter().all(Animated::settled)
@@ -907,11 +917,30 @@ impl Dock {
         self.start_timer(ANIMATIONS_TIMER, ANIMATIONS_OFF_MS);
     }
 
-    /// Keeps the menu bar's timer going while it watches the pointer or slides.
-    fn keep_bar_stepping(&self) {
-        if self.menubar.needs_steps() {
-            let ms = if self.menubar.sliding() { 15 } else { 50 };
-            crate::win::start_timer(self.menubar.hwnd, BAR_TIMER, ms);
+    /// Keeps the menu bar's timer going while it slides or the pointer is on it. A hidden
+    /// bar at rest needs no timer: the strip along the top of its screen waits for the
+    /// pointer instead.
+    fn keep_bar_stepping(&mut self) {
+        let waiting = self.menubar.waiting();
+        let strip = (waiting && self.menubar.can_show()).then(|| self.menubar.monitor());
+        if strip != self.bar_edge_at {
+            self.bar_edge_at = strip;
+            place_strip(
+                self.bar_edge,
+                &strip.unwrap_or_default(),
+                strip.is_some(),
+                true,
+            );
+        }
+        if self.menubar.sliding() {
+            // Slides one step per screen refresh, in step with the dock's own animations.
+            crate::win::stop_timer(self.menubar.hwnd, BAR_TIMER);
+            self.start_animating();
+        } else if self.menubar.needs_steps() && !waiting {
+            // Shown for the pointer: watches for it leaving.
+            crate::win::start_timer(self.menubar.hwnd, BAR_TIMER, 50);
+        } else {
+            crate::win::stop_timer(self.menubar.hwnd, BAR_TIMER);
         }
     }
 
@@ -1157,12 +1186,20 @@ impl Dock {
         let now = Instant::now();
         let elapsed = now.duration_since(self.last_tick).as_secs_f32();
         self.last_tick = now;
+        // Only the menu bar may be moving: then the dock needs no new frame.
+        let dock_moving = !self.dock_settled();
+        if self.menubar.sliding() {
+            self.menubar.step(crate::win::cursor());
+            self.keep_bar_stepping();
+        }
         self.magnify.step(elapsed);
         self.reveal.step(elapsed);
         for active in &mut self.active {
             active.step(elapsed);
         }
-        self.redraw();
+        if dock_moving {
+            self.redraw();
+        }
         self.floating.step(now);
         self.zoom.step(now);
         self.genie.step(now);
@@ -1954,6 +1991,7 @@ fn main() -> windows::core::Result<()> {
         for (name, procedure) in [
             (w!("LimaniDock"), window_proc as WindowProc),
             (w!("LimaniEdge"), edge_proc as WindowProc),
+            (w!("LimaniBarEdge"), bar_edge_proc as WindowProc),
             (w!("LimaniFollow"), follow_proc as WindowProc),
             (w!("LimaniPreview"), preview_proc as WindowProc),
         ] {
@@ -2019,6 +2057,7 @@ fn main() -> windows::core::Result<()> {
             None,
         );
         let edge = create(w!("LimaniEdge"))?;
+        let bar_edge = create(w!("LimaniBarEdge"))?;
         let preview_window = create(w!("LimaniPreview"))?;
         let hwnd = create(w!("LimaniDock"))?;
 
@@ -2035,6 +2074,8 @@ fn main() -> windows::core::Result<()> {
             *dock = Some(Dock {
                 hwnd,
                 edge,
+                bar_edge,
+                bar_edge_at: None,
                 preview,
                 hovered_icon: None,
                 label: label::Label::new(label_window, scale),
@@ -2375,6 +2416,8 @@ fn fit_to_screen(hwnd: HWND) {
 
     let Some((edge, edge_shown)) = with_dock(|d| {
         d.menubar.place(&primary.monitor);
+        d.bar_edge_at = None;
+        d.keep_bar_stepping();
         d.autohide = autohide;
         d.reserving = !autohide;
         d.position = POINT {
@@ -2440,6 +2483,11 @@ fn move_dock_to(hwnd: HWND, point: POINT) {
 /// Lays the edge strip along the whole bottom row of the screen. It's drawn with the faintest
 /// possible alpha: invisible, but solid enough for the pointer to land on.
 fn place_edge(edge: HWND, monitor: &RECT, visible: bool) {
+    place_strip(edge, monitor, visible, false);
+}
+
+/// Lays an invisible strip along the whole bottom row of `monitor`, or with `top` its top row.
+fn place_strip(edge: HWND, monitor: &RECT, visible: bool, top: bool) {
     unsafe {
         if !visible {
             let _ = ShowWindow(edge, SW_HIDE);
@@ -2450,7 +2498,7 @@ fn place_edge(edge: HWND, monitor: &RECT, visible: bool) {
             strip.fill(Color::from_rgba8(0, 0, 0, 1));
             let position = POINT {
                 x: monitor.left,
-                y: monitor.bottom - 1,
+                y: if top { monitor.top } else { monitor.bottom - 1 },
             };
             surface.present(edge, &strip, position);
         }
@@ -3616,6 +3664,7 @@ unsafe extern "system" fn window_proc(
                         d.fullscreen = fullscreen;
                         d.hide_preview();
                         d.menubar.set_hidden(fullscreen);
+                        d.keep_bar_stepping();
                     });
                     unsafe {
                         let _ = ShowWindow(
@@ -3720,6 +3769,31 @@ unsafe extern "system" fn edge_proc(
         }
         WM_MOUSELEAVE => {
             if with_dock(|d| d.pointer_left_edge()).is_none() {
+                retry_later(hwnd, message);
+            }
+            LRESULT(0)
+        }
+        _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
+    }
+}
+
+/// The strip along the top of the screen while the menu bar hides: the pointer touching it
+/// brings the bar down, and the bar's timer takes over until it has gone again.
+unsafe extern "system" fn bar_edge_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    match message {
+        WM_MOUSEMOVE => {
+            let cursor = crate::win::cursor();
+            if with_dock(|d| {
+                d.menubar.step(cursor);
+                d.keep_bar_stepping();
+            })
+            .is_none()
+            {
                 retry_later(hwnd, message);
             }
             LRESULT(0)
@@ -3875,14 +3949,12 @@ unsafe extern "system" fn menubar_proc(
         }
         WM_TIMER if wparam.0 == BAR_TIMER => {
             let cursor = crate::win::cursor();
-            let more = with_dock(|d| {
-                let more = d.menubar.step(cursor);
-                if more {
-                    d.keep_bar_stepping();
-                }
-                more
-            });
-            if more == Some(false) {
+            if with_dock(|d| {
+                d.menubar.step(cursor);
+                d.keep_bar_stepping();
+            })
+            .is_none()
+            {
                 crate::win::stop_timer(hwnd, BAR_TIMER);
             }
             LRESULT(0)

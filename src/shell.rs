@@ -96,11 +96,17 @@ unsafe extern "system" fn on_show(
     _thread: u32,
     _time: u32,
 ) {
-    if object == OBJID_WINDOW.0 && TRAY.get() == Some(hwnd) {
+    if object != OBJID_WINDOW.0 {
+        return;
+    }
+    if TRAY.get() == Some(hwnd) {
         unsafe {
             let _ = ShowWindow(hwnd, SW_HIDE);
         }
     }
+    // Explorer showing a window is when its tray window may have come in front of the
+    // dock's: check now rather than wait for the next timed check.
+    crate::tray::check_front();
 }
 
 /// Stops keeping the taskbar hidden and shows it again.

@@ -75,8 +75,9 @@ pub enum Press {
     Up,
 }
 
-/// How often the dock checks that apps still find its tray window first.
-const FRONT_CHECK_MS: u32 = 100;
+/// How often the dock checks that apps still find its tray window first. It also checks
+/// whenever Explorer shows a window (see `check_front`), the moment it might come forward.
+const FRONT_CHECK_MS: u32 = 1000;
 const FRONT_CHECK_TIMER: usize = 1;
 /// After the dock had to take the front back, apps are asked for their icons again once it
 /// has kept it this long, in case some went to Explorer meanwhile.
@@ -198,6 +199,10 @@ pub fn take_front() -> bool {
 
 /// Called every few milliseconds: takes the front back if Explorer got it, and then, at most
 /// every few seconds, asks apps for their icons again in case changes went to Explorer.
+pub fn check_front() {
+    keep_front();
+}
+
 fn keep_front() {
     share_taskband();
     if take_front() {
