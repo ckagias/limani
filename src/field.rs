@@ -2,6 +2,8 @@
 //! for a word), Ctrl+A to select it all so typing replaces it, Ctrl+V to paste, characters
 //! that arrive in two halves, the blinking caret, and drawing it all.
 
+use std::cell::RefCell;
+
 use tiny_skia::{Color, IntRect, Pixmap, PixmapPaint, Rect, Transform};
 use windows::Win32::Foundation::{HGLOBAL, HWND};
 use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
@@ -18,7 +20,14 @@ pub struct Field {
     pub caret_on: bool,
     /// Half of a character typed as two UTF-16 units, waiting for the other half.
     high_surrogate: Option<u16>,
+    /// The query's picture, kept for drawing again while nothing changes, with what it shows.
+    glyphs: RefCell<Option<(Shown, Glyphs)>>,
 }
+
+/// What a picture of the query shows: the text, its size and the room it had.
+type Shown = (String, u32, u32);
+/// Rendered text and the width it takes.
+type Glyphs = Option<(Pixmap, u32)>;
 
 /// What a key did to the field.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -36,8 +45,10 @@ pub struct Place {
     pub x: f32,
     /// The field's middle, top to bottom.
     pub mid: f32,
-    /// The widest the text shows; a longer query scrolls so its end stays in view.
+    /// The widest the text shows; a longer query shows its end, cut off at the left.
     pub room: f32,
+    /// The text's size.
+    pub size: f32,
     pub caret_height: f32,
     /// The caret's place while empty, from `x`.
     pub empty_caret: f32,
@@ -53,6 +64,7 @@ impl Default for Field {
             all_selected: false,
             caret_on: true,
             high_surrogate: None,
+            glyphs: RefCell::new(None),
         }
     }
 }
@@ -141,16 +153,33 @@ impl Field {
         Change::Text
     }
 
-    /// Draws `glyphs`, the query or the placeholder while it's empty, then the caret; the
-    /// query marked in blue while it's all selected.
-    pub fn draw(&self, canvas: &mut Pixmap, glyphs: Option<&(Pixmap, u32)>, at: &Place) {
+    /// The query's picture at `at`, its end in view when it's too long to show whole.
+    fn query_glyphs(&self, at: &Place) -> Glyphs {
+        let key = (self.query.clone(), at.size.to_bits(), at.room as u32);
+        let mut kept = self.glyphs.borrow_mut();
+        if let Some((shown, glyphs)) = kept.as_ref()
+            && *shown == key
+        {
+            return glyphs.clone();
+        }
+        let style = crate::text::Style {
+            size: at.size,
+            bold: false,
+        };
+        let glyphs = crate::text::render_end(&self.query, &style, at.room as u32);
+        *kept = Some((key, glyphs.clone()));
+        glyphs
+    }
+
+    /// Draws the query, or `placeholder` while it's empty, then the caret; the query marked in
+    /// blue while it's all selected.
+    pub fn draw(&self, canvas: &mut Pixmap, placeholder: Option<&(Pixmap, u32)>, at: &Place) {
         let (id, s) = (Transform::identity(), at.scale);
         let empty = self.query.is_empty();
+        let query = if empty { None } else { self.query_glyphs(at) };
         let mut end = at.x + if empty { at.empty_caret } else { 0.0 };
-        if let Some((glyphs, used)) = glyphs {
-            let used = *used as f32;
-            let skip = (used - at.room).max(0.0);
-            let visible = used.min(at.room);
+        if let Some((glyphs, used)) = if empty { placeholder } else { query.as_ref() } {
+            let visible = (*used as f32).min(at.room);
             let top = (at.mid - glyphs.height() as f32 / 2.0).round();
             if self.all_selected
                 && let Some(mark) = Rect::from_xywh(
@@ -163,7 +192,7 @@ impl Field {
                 let paint = crate::render::paint(Color::from_rgba8(10, 98, 230, 150));
                 canvas.fill_rect(mark, &paint, id, None);
             }
-            let crop = IntRect::from_xywh(skip as i32, 0, visible.max(1.0) as u32, glyphs.height());
+            let crop = IntRect::from_xywh(0, 0, visible.max(1.0) as u32, glyphs.height());
             if let Some(part) = crop.and_then(|r| glyphs.clone_rect(r)) {
                 let paint = PixmapPaint {
                     opacity: if empty { at.faint } else { 1.0 },

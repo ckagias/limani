@@ -1304,17 +1304,13 @@ impl Pad {
         let (pw, _) = self.panel();
         let text_x = m + self.px(56.0);
         let room = (pw - self.px(56.0) - self.px(80.0)).max(10.0) as u32;
-        let shown = if self.field.is_empty() {
-            "Search Apps".to_owned()
-        } else {
-            self.field.query.clone()
-        };
-        let glyphs = self.text(&shown, 20.0 * s, room);
+        let glyphs = self.text("Search Apps", 20.0 * s, room);
         // The caret goes before the placeholder while empty.
         let place = Place {
             x: text_x,
             mid,
             room: room as f32,
+            size: 20.0 * s,
             caret_height: 22.0 * s,
             empty_caret: -4.0 * s,
             faint: 0.4,

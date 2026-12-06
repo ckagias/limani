@@ -399,16 +399,17 @@ impl Spot {
         let text_x = m + 46.0 * s;
         let room = width - 46.0 * s - 20.0 * s;
         let field_size = 22.0 * s;
-        let shown = match (self.field.is_empty(), self.clipboard) {
-            (false, _) => self.field.query.clone(),
-            (true, true) => "Search Clipboard".to_owned(),
-            (true, false) => "Spotlight Search".to_owned(),
+        let placeholder = if self.clipboard {
+            "Search Clipboard"
+        } else {
+            "Spotlight Search"
         };
-        let glyphs = self.text(&shown, field_size, false).cloned();
+        let glyphs = self.text(placeholder, field_size, false).cloned();
         let place = Place {
             x: text_x,
             mid: field_mid,
             room,
+            size: field_size,
             caret_height: 24.0 * s,
             empty_caret: 0.0,
             faint: 0.38,
