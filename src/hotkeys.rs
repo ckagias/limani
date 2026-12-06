@@ -93,9 +93,16 @@ impl Shortcut {
     }
 }
 
-/// Which of the shortcuts are on.
+/// Which of the shortcuts are on, and what a tap of the Windows key opens.
 #[derive(Clone, Copy, Default)]
 pub struct Shortcuts {
+    /// Win+1...9 and Win+0 open the dock's apps.
+    pub numbers: bool,
+    /// Win+S opens Spotlight (or, off, Windows Search).
+    pub win_s: bool,
+    /// Alt+Tab opens Limani's app switcher (or, off, Windows' own).
+    pub app_switcher: bool,
+    pub win_tap: WinTap,
     pub cycle_windows: bool,
     pub force_quit: bool,
     pub hide: bool,
@@ -109,7 +116,6 @@ pub const OPEN_SWITCHER: usize = 100;
 thread_local! {
     static TARGET: Cell<Option<Target>> = const { Cell::new(None) };
     /// A tap of the Windows key opens Spotlight rather than Start.
-    static WIN_TAP: Cell<WinTap> = const { Cell::new(WinTap::Apps) };
     /// Another key was pressed while Win was held, so letting go of it isn't a tap.
     static WIN_USED: Cell<bool> = const { Cell::new(false) };
     /// The hook let go of the Windows key itself, after a tap: that release passes.
@@ -123,12 +129,13 @@ thread_local! {
     /// The number key being held as part of a shortcut, so its repeats and release are
     /// swallowed too.
     static HELD: Cell<Option<u32>> = const { Cell::new(None) };
-    static NUMBERS: Cell<bool> = const { Cell::new(true) };
-    static WIN_S: Cell<bool> = const { Cell::new(true) };
-    static SWITCHER_ON: Cell<bool> = const { Cell::new(false) };
     static QUICK_LOOK_OPEN: Cell<bool> = const { Cell::new(false) };
     static SHORTCUTS: Cell<Shortcuts> = const {
         Cell::new(Shortcuts {
+            numbers: true,
+            win_s: true,
+            app_switcher: false,
+            win_tap: WinTap::Apps,
             cycle_windows: false,
             force_quit: false,
             hide: false,
@@ -163,21 +170,6 @@ pub fn install(target: Target) -> bool {
     }
 }
 
-/// Whether Win+1...9 and Win+0 open the dock's apps.
-pub fn set_numbers(on: bool) {
-    NUMBERS.set(on);
-}
-
-/// Whether Win+S opens Spotlight (or, off, Windows Search).
-pub fn set_win_s(on: bool) {
-    WIN_S.set(on);
-}
-
-/// Whether Alt+Tab opens Limani's app switcher (or, off, Windows' own).
-pub fn set_app_switcher(on: bool) {
-    SWITCHER_ON.set(on);
-}
-
 /// Which of the macOS shortcuts are on.
 pub fn set_shortcuts(on: Shortcuts) {
     SHORTCUTS.set(on);
@@ -191,11 +183,6 @@ pub fn set_quick_look_open(open: bool) {
 /// Whether a full-screen app is in front, where Alt+Tab is always Windows' own.
 pub fn set_fullscreen_front(on: bool) {
     FULLSCREEN_FRONT.set(on);
-}
-
-/// Whether a tap of the Windows key opens Spotlight (or, off, the Start menu).
-pub fn set_win_tap(tap: WinTap) {
-    WIN_TAP.set(tap);
 }
 
 /// The dock place a number key stands for: 1 is the first app, 0 the tenth.
@@ -301,7 +288,7 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
         // A tap of Win alone, or the end of Win+S: this release would open Start (or, after
         // Win+S, take the front back from Spotlight). Hold it back, and let Win go after the
         // mask key instead, so Windows sees a finished shortcut, then open Spotlight.
-        let tap = !WIN_USED.get() && WIN_TAP.get() != WinTap::Start;
+        let tap = !WIN_USED.get() && SHORTCUTS.get().win_tap != WinTap::Start;
         let win_s = SPOTLIGHT_PENDING.replace(false);
         // Over a full-screen game a tap is Windows' own, as every other key is.
         if win_s || (tap && !fullscreen_front()) {
@@ -309,7 +296,7 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
             // and keep the keyboard: Esc closes it first, and they wait for it to go.
             let flyout = crate::running::is_start_or_search(unsafe { GetForegroundWindow() });
             mask_win_then(Some(vk), flyout);
-            if win_s || WIN_TAP.get() == WinTap::Spotlight {
+            if win_s || SHORTCUTS.get().win_tap == WinTap::Spotlight {
                 post(|t| t.spotlight, flyout as usize, 0);
             } else {
                 post(|t| t.apps, flyout as usize, 0);
@@ -338,8 +325,8 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
         post(|t| t.shortcut, shortcut.code(), held(VK_CONTROL) as isize);
         return LRESULT(1);
     }
-    let spotlight = vk == VK_S.0 as u32 && WIN_S.get();
-    let place = place(vk).filter(|_| NUMBERS.get());
+    let spotlight = vk == VK_S.0 as u32 && SHORTCUTS.get().win_s;
+    let place = place(vk).filter(|_| SHORTCUTS.get().numbers);
     if !spotlight && place.is_none() {
         return next();
     }
@@ -465,7 +452,8 @@ fn switcher_key(vk: u32, down: bool) -> Option<bool> {
         if PASSING.get() && (!held(VK_MENU) || (is_alt(vk) && !down)) {
             PASSING.set(false);
         }
-        let alt_tab = down && vk == VK_TAB.0 as u32 && SWITCHER_ON.get() && held(VK_MENU);
+        let alt_tab =
+            down && vk == VK_TAB.0 as u32 && SHORTCUTS.get().app_switcher && held(VK_MENU);
         if !alt_tab || PASSING.get() || held(VK_CONTROL) || held(VK_LWIN) || held(VK_RWIN) {
             return None;
         }

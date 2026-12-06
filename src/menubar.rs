@@ -61,16 +61,8 @@ pub struct MenuBar {
     hidden: bool,
     /// Turned off in the settings.
     off: bool,
-    /// Which parts show: the status icons, the apps' tray icons, and the date by the clock.
-    show_status: bool,
-    show_tray: bool,
-    show_date: bool,
-    /// How the clock reads, besides the date.
-    clock_format: ClockFormat,
-    show_now_playing: bool,
-    show_privacy: bool,
-    show_control_center: bool,
-    show_language: bool,
+    /// Which parts show, and how the clock reads.
+    parts: Parts,
     /// The keyboard language's two-letter code, like "EN".
     language: String,
     now_playing: Option<crate::media::NowPlaying>,
@@ -105,14 +97,7 @@ impl MenuBar {
             hovered: None,
             hidden: false,
             off: false,
-            show_status: true,
-            show_tray: true,
-            show_date: true,
-            clock_format: ClockFormat::default(),
-            show_now_playing: true,
-            show_privacy: true,
-            show_control_center: true,
-            show_language: true,
+            parts: Parts::default(),
             language: String::new(),
             now_playing: None,
             privacy: crate::privacy::InUse::default(),
@@ -158,23 +143,10 @@ impl MenuBar {
     }
 
     /// Which parts of the bar show, and how the clock reads.
-    pub fn set_parts(&mut self, status: bool, tray: bool, date: bool, clock: ClockFormat) {
-        let parts = (status, tray, date, clock);
-        if parts
-            != (
-                self.show_status,
-                self.show_tray,
-                self.show_date,
-                self.clock_format,
-            )
-        {
-            (
-                self.show_status,
-                self.show_tray,
-                self.show_date,
-                self.clock_format,
-            ) = parts;
-            self.clock = clock_text(date, clock);
+    pub fn set_parts(&mut self, parts: Parts) {
+        if parts != self.parts {
+            self.parts = parts;
+            self.clock = clock_text(parts.date, parts.clock);
             self.draw();
         }
     }
@@ -183,7 +155,7 @@ impl MenuBar {
     /// otherwise the next minute.
     pub fn ms_to_next_tick(&self) -> u32 {
         let now: SYSTEMTIME = unsafe { GetLocalTime() };
-        if self.clock_format.seconds {
+        if self.parts.clock.seconds {
             1000 - (now.wMilliseconds as u32).min(999)
         } else {
             let into_minute = now.wSecond as u32 * 1000 + now.wMilliseconds as u32;
@@ -272,31 +244,6 @@ impl MenuBar {
         }
     }
 
-    /// Whether the Now Playing item and the privacy dots show.
-    pub fn set_extras(&mut self, now_playing: bool, privacy: bool) {
-        if (now_playing, privacy) != (self.show_now_playing, self.show_privacy) {
-            (self.show_now_playing, self.show_privacy) = (now_playing, privacy);
-            self.draw();
-        }
-    }
-
-    /// Whether the Control Center item shows; with it, the status icons open Control Center
-    /// too.
-    pub fn set_control_center(&mut self, on: bool) {
-        if on != self.show_control_center {
-            self.show_control_center = on;
-            self.draw();
-        }
-    }
-
-    /// Whether the keyboard language shows.
-    pub fn set_show_language(&mut self, on: bool) {
-        if on != self.show_language {
-            self.show_language = on;
-            self.draw();
-        }
-    }
-
     /// The keyboard language's two-letter code, like "EN".
     pub fn set_language(&mut self, code: &str) {
         if code != self.language {
@@ -306,7 +253,7 @@ impl MenuBar {
     }
 
     pub fn control_center(&self) -> bool {
-        self.show_control_center
+        self.parts.control_center
     }
 
     pub fn set_now_playing(&mut self, now: Option<crate::media::NowPlaying>) {
@@ -351,20 +298,13 @@ impl MenuBar {
     /// Where an app should open things for tray icon `index`: centred under it, at the
     /// bottom of the bar.
     pub fn tray_anchor(&self, index: usize) -> POINT {
-        let centre = self
-            .items
-            .iter()
-            .find(|(item, _, _)| *item == Item::Tray(index))
-            .map_or(0.0, |(_, left, right)| (left + right) / 2.0);
-        POINT {
-            x: self.monitor.left + centre.round() as i32,
-            y: self.monitor.top + self.height(),
-        }
+        let (left, right) = self.span(Item::Tray(index));
+        self.below((left + right) / 2.0)
     }
 
     /// Reads the clock again; redraws only when the text changed.
     pub fn tick_clock(&mut self) {
-        let clock = clock_text(self.show_date, self.clock_format);
+        let clock = clock_text(self.parts.date, self.parts.clock);
         if clock != self.clock {
             self.clock = clock;
             self.draw();
@@ -408,26 +348,26 @@ impl MenuBar {
 
     /// The bottom-left corner of `item` on screen, where its menu opens.
     pub fn menu_point(&self, item: Item) -> POINT {
-        let left = self
-            .items
-            .iter()
-            .find(|(i, _, _)| *i == item)
-            .map_or(0.0, |(_, left, _)| *left);
-        POINT {
-            x: self.monitor.left + left.round() as i32,
-            y: self.monitor.top + self.height(),
-        }
+        self.below(self.span(item).0)
     }
 
     /// The bottom-right corner of `item` on screen, where Control Center hangs from.
     pub fn menu_point_right(&self, item: Item) -> POINT {
-        let right = self
-            .items
+        self.below(self.span(item).1)
+    }
+
+    /// `item`'s left and right edge in the bar, as last drawn; (0, 0) if it isn't showing.
+    fn span(&self, item: Item) -> (f32, f32) {
+        self.items
             .iter()
             .find(|(i, _, _)| *i == item)
-            .map_or(0.0, |(_, _, right)| *right);
+            .map_or((0.0, 0.0), |&(_, left, right)| (left, right))
+    }
+
+    /// The screen point at bar position `x`, along the bar's bottom edge.
+    fn below(&self, x: f32) -> POINT {
         POINT {
-            x: self.monitor.left + right.round() as i32,
+            x: self.monitor.left + x.round() as i32,
             y: self.monitor.top + self.height(),
         }
     }
@@ -498,7 +438,7 @@ impl MenuBar {
             right = left;
         }
         // Control Center, just left of the clock as on macOS.
-        if self.show_control_center {
+        if self.parts.control_center {
             let icon = 16.0 * s;
             let left = right - icon - 2.0 * pad;
             self.add_item(canvas, Item::ControlCenter, left, right);
@@ -510,7 +450,7 @@ impl MenuBar {
             !self.privacy.microphone.is_empty(),
             !self.privacy.camera.is_empty(),
         );
-        if self.show_privacy && (mic || camera) {
+        if self.parts.privacy && (mic || camera) {
             let r = 3.5 * s;
             let dots: Vec<(u8, u8, u8)> = [(camera, (48, 209, 88)), (mic, (255, 159, 10))]
                 .into_iter()
@@ -532,7 +472,7 @@ impl MenuBar {
             right = left;
         }
         // The keyboard language, as plain text on the same line as the clock.
-        if self.show_language
+        if self.parts.language
             && let Some((text, used)) = self.text(&self.language.clone(), false)
         {
             let left = right - used - 2.0 * pad;
@@ -540,7 +480,7 @@ impl MenuBar {
             draw_text(canvas, &text, left + pad, height);
             right = left;
         }
-        if let Some(status) = self.status.filter(|_| self.show_status) {
+        if let Some(status) = self.status.filter(|_| self.parts.status) {
             let gap = 12.0 * s;
             let icon = 18.0 * s;
             let battery_text = status
@@ -575,7 +515,7 @@ impl MenuBar {
         }
 
         // What's playing: a play or pause mark, then the title, cut short if it's long.
-        if let Some(now) = self.now_playing.clone().filter(|_| self.show_now_playing) {
+        if let Some(now) = self.now_playing.clone().filter(|_| self.parts.now_playing) {
             let title = shorten(&now.title, 32);
             if let Some((text, used)) = self.text(&title, false) {
                 let mark = 9.0 * s;
@@ -593,7 +533,7 @@ impl MenuBar {
         let size = self.tray_icon_size() as f32;
         let slot = size + 10.0 * s;
         let tray = std::mem::take(&mut self.tray);
-        let shown = if self.show_tray { tray.len() } else { 0 };
+        let shown = if self.parts.tray { tray.len() } else { 0 };
         for (i, picture) in tray.iter().take(shown).enumerate() {
             let left = right - slot;
             if left < width / 2.0 {
@@ -862,6 +802,40 @@ fn draw_battery(canvas: &mut Pixmap, x: f32, mid: f32, s: f32, battery: Battery)
         1.5 * s,
     ) {
         canvas.fill_shape(&fill, &paint);
+    }
+}
+
+/// Which parts of the bar show, and how the clock reads.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Parts {
+    /// The battery, network and volume icons.
+    pub status: bool,
+    /// The apps' tray icons.
+    pub tray: bool,
+    /// The date by the clock.
+    pub date: bool,
+    pub clock: ClockFormat,
+    pub now_playing: bool,
+    /// The dots for a microphone or camera in use.
+    pub privacy: bool,
+    /// The Control Center item; with it, the status icons open Control Center too.
+    pub control_center: bool,
+    /// The keyboard language.
+    pub language: bool,
+}
+
+impl Default for Parts {
+    fn default() -> Self {
+        Self {
+            status: true,
+            tray: true,
+            date: true,
+            clock: ClockFormat::default(),
+            now_playing: true,
+            privacy: true,
+            control_center: true,
+            language: true,
+        }
     }
 }
 

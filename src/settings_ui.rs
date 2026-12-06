@@ -28,25 +28,15 @@ use windows::core::w;
 use crate::corners::Action;
 use crate::render::Canvas;
 use crate::render::rounded_rect;
-use crate::settings::{DELAY_RANGE, Feature, Features, MAGNIFY_RANGE, SIZE_RANGE, SLIDE_RANGE};
+use crate::settings::{DELAY_RANGE, Feature, MAGNIFY_RANGE, SIZE_RANGE, SLIDE_RANGE, Settings};
 use crate::text;
 
 /// What the window shows and changes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Values {
-    pub icon_size: f32,
-    pub reveal_delay: f32,
-    pub reveal_seconds: f32,
-    pub magnify: bool,
-    pub magnification: f32,
+    pub settings: Settings,
+    /// Windows' taskbar setting "Automatically hide the taskbar", which hides the Dock too.
     pub dock_hides: bool,
-    pub hide_menu_bar: bool,
-    pub hide_over_maximized: bool,
-    pub start_at_login: bool,
-    pub win_key: crate::settings::WinTap,
-    pub features: Features,
-    pub corners: [Action; 4],
-    pub downloads_view: crate::stack::View,
 }
 
 /// How the window reaches the dock.
@@ -86,6 +76,14 @@ impl Control {
             Control::Size | Control::Amount | Control::RevealDelay | Control::RevealSpeed
         )
     }
+
+    /// A drop-down menu of choices.
+    fn is_choice(self) -> bool {
+        matches!(
+            self,
+            Control::Corner(_) | Control::DownloadsView | Control::WinKey
+        )
+    }
 }
 
 struct Row {
@@ -96,425 +94,215 @@ struct Row {
     ends: Option<(&'static str, &'static str)>,
 }
 
+impl Row {
+    /// A row for `control`, named `label`.
+    const fn new(control: Control, label: &'static str) -> Row {
+        Row {
+            control,
+            label,
+            caption: None,
+            ends: None,
+        }
+    }
+
+    /// The same row with a line of explanation under its name.
+    const fn note(self, caption: &'static str) -> Row {
+        Row {
+            caption: Some(caption),
+            ..self
+        }
+    }
+
+    /// The same slider with words at either end.
+    const fn ends(self, low: &'static str, high: &'static str) -> Row {
+        Row {
+            ends: Some((low, high)),
+            ..self
+        }
+    }
+}
+
+/// A row with a switch for `feature`.
+const fn switch(feature: Feature, label: &'static str) -> Row {
+    Row::new(Control::Feature(feature), label)
+}
+
 const GROUPS: [(&str, &[Row]); 7] = [
     (
         "Dock",
         &[
-            Row {
-                control: Control::Size,
-                label: "Size",
-                caption: None,
-                ends: Some(("Small", "Large")),
-            },
-            Row {
-                control: Control::Magnify,
-                label: "Magnification",
-                caption: None,
-                ends: None,
-            },
-            Row {
-                control: Control::Amount,
-                label: "Amount",
-                caption: None,
-                ends: Some(("Small", "Large")),
-            },
-            Row {
-                control: Control::DockHides,
-                label: "Automatically hide and show the Dock",
-                caption: None,
-                ends: None,
-            },
-            Row {
-                control: Control::MaximizedHides,
-                label: "Hide the Dock and menu bar over maximized apps",
-                caption: Some("The app fills the screen; they come back at the screen's edge."),
-                ends: None,
-            },
-            Row {
-                control: Control::RevealDelay,
-                label: "Delay",
-                caption: None,
-                ends: Some(("None", "1 second")),
-            },
-            Row {
-                control: Control::RevealSpeed,
-                label: "Slide",
-                caption: None,
-                ends: Some(("Fast", "Slow")),
-            },
-            Row {
-                control: Control::Feature(Feature::ShowIndicators),
-                label: "Show indicators for open apps",
-                caption: None,
-                ends: None,
-            },
-            Row {
-                control: Control::Feature(Feature::FadeMinimized),
-                label: "Fade the icons of minimized apps",
-                caption: Some("When all of an app's windows are minimized."),
-                ends: None,
-            },
-            Row {
-                control: Control::Feature(Feature::ShowNames),
-                label: "Show app names on hover",
-                caption: None,
-                ends: None,
-            },
-            Row {
-                control: Control::Feature(Feature::ShowPreviews),
-                label: "Show window previews on hover",
-                caption: None,
-                ends: None,
-            },
-            Row {
-                control: Control::Feature(Feature::MinimizedTiles),
-                label: "Minimized windows get their own tiles",
-                caption: Some("Past the divider, showing the window. Off: into the app's icon."),
-                ends: None,
-            },
-            Row {
-                control: Control::Feature(Feature::ScrollPreviews),
-                label: "Scroll on an icon to see its windows",
-                caption: Some("Up shows them at once; down puts them away."),
-                ends: None,
-            },
-            Row {
-                control: Control::Feature(Feature::LaunchBounce),
-                label: "Animate opening apps",
-                caption: None,
-                ends: None,
-            },
-            Row {
-                control: Control::Feature(Feature::AttentionBounce),
-                label: "Bounce apps that need your attention",
-                caption: Some("Until you switch to them, where the taskbar would flash them."),
-                ends: None,
-            },
-            Row {
-                control: Control::Feature(Feature::MinimizeAnimation),
-                label: "Animate minimizing into the Dock",
-                caption: None,
-                ends: None,
-            },
-            Row {
-                control: Control::Feature(Feature::Genie),
-                label: "Use the genie effect",
-                caption: Some("The window pours into its icon. Off, it shrinks instead."),
-                ends: None,
-            },
-            Row {
-                control: Control::Feature(Feature::TitleBarGenie),
-                label: "Genie from the title bar too",
-                caption: Some("However a window is minimized. Turns Windows' own animation off."),
-                ends: None,
-            },
-            Row {
-                control: Control::Feature(Feature::Rearrange),
-                label: "Rearrange icons by dragging",
-                caption: Some("Drag one off the Dock to remove it."),
-                ends: None,
-            },
-            Row {
-                control: Control::Feature(Feature::DividerResize),
-                label: "Resize by dragging the divider",
-                caption: Some("Drag a divider in the Dock up or down."),
-                ends: None,
-            },
-            Row {
-                control: Control::Feature(Feature::DockSpacers),
-                label: "Show spacers",
-                caption: Some("Add one from an app's menu: Options, Add Spacer After."),
-                ends: None,
-            },
-            Row {
-                control: Control::Feature(Feature::ModifierClicks),
-                label: "Ctrl and Alt clicks on icons",
-                caption: Some("Ctrl shows in Explorer; Alt hides the app you were in."),
-                ends: None,
-            },
-            Row {
-                control: Control::Feature(Feature::AllApps),
-                label: "Show Apps",
-                caption: Some("Every installed app, by category, A to Z. Type to search."),
-                ends: None,
-            },
-            Row {
-                control: Control::Feature(Feature::ShowDownloads),
-                label: "Show the Downloads stack",
-                caption: None,
-                ends: None,
-            },
-            Row {
-                control: Control::Feature(Feature::FolderStacks),
-                label: "Show added folders",
-                caption: Some("Add one from the Downloads menu: Add Folder to Dock."),
-                ends: None,
-            },
-            Row {
-                control: Control::DownloadsView,
-                label: "Open stacks as",
-                caption: Some("Fan rises from the icon; Grid shows previews."),
-                ends: None,
-            },
-            Row {
-                control: Control::Feature(Feature::ShowRecycleBin),
-                label: "Show the Recycle Bin",
-                caption: None,
-                ends: None,
-            },
-            Row {
-                control: Control::Feature(Feature::RecentApps),
-                label: "Show recent apps in the Dock",
-                caption: Some("Up to three apps you closed stay past the divider."),
-                ends: None,
-            },
-            Row {
-                control: Control::Feature(Feature::FollowPointer),
-                label: "Move the Dock to the screen with the pointer",
-                caption: Some("With more than one screen, at the bottom edge of another."),
-                ends: None,
-            },
-            Row {
-                control: Control::Feature(Feature::NumberHotkeys),
-                label: "Open Dock apps with Win+1 to 9 and Win+0",
-                caption: None,
-                ends: None,
-            },
+            Row::new(Control::Size, "Size").ends("Small", "Large"),
+            Row::new(Control::Magnify, "Magnification"),
+            Row::new(Control::Amount, "Amount").ends("Small", "Large"),
+            Row::new(Control::DockHides, "Automatically hide and show the Dock"),
+            Row::new(
+                Control::MaximizedHides,
+                "Hide the Dock and menu bar over maximized apps",
+            )
+            .note("The app fills the screen; they come back at the screen's edge."),
+            Row::new(Control::RevealDelay, "Delay").ends("None", "1 second"),
+            Row::new(Control::RevealSpeed, "Slide").ends("Fast", "Slow"),
+            switch(Feature::ShowIndicators, "Show indicators for open apps"),
+            switch(Feature::FadeMinimized, "Fade the icons of minimized apps")
+                .note("When all of an app's windows are minimized."),
+            switch(Feature::ShowNames, "Show app names on hover"),
+            switch(Feature::ShowPreviews, "Show window previews on hover"),
+            switch(
+                Feature::MinimizedTiles,
+                "Minimized windows get their own tiles",
+            )
+            .note("Past the divider, showing the window. Off: into the app's icon."),
+            switch(
+                Feature::ScrollPreviews,
+                "Scroll on an icon to see its windows",
+            )
+            .note("Up shows them at once; down puts them away."),
+            switch(Feature::LaunchBounce, "Animate opening apps"),
+            switch(
+                Feature::AttentionBounce,
+                "Bounce apps that need your attention",
+            )
+            .note("Until you switch to them, where the taskbar would flash them."),
+            switch(
+                Feature::MinimizeAnimation,
+                "Animate minimizing into the Dock",
+            ),
+            switch(Feature::Genie, "Use the genie effect")
+                .note("The window pours into its icon. Off, it shrinks instead."),
+            switch(Feature::TitleBarGenie, "Genie from the title bar too")
+                .note("However a window is minimized. Turns Windows' own animation off."),
+            switch(Feature::Rearrange, "Rearrange icons by dragging")
+                .note("Drag one off the Dock to remove it."),
+            switch(Feature::DividerResize, "Resize by dragging the divider")
+                .note("Drag a divider in the Dock up or down."),
+            switch(Feature::DockSpacers, "Show spacers")
+                .note("Add one from an app's menu: Options, Add Spacer After."),
+            switch(Feature::ModifierClicks, "Ctrl and Alt clicks on icons")
+                .note("Ctrl shows in Explorer; Alt hides the app you were in."),
+            switch(Feature::AllApps, "Show Apps")
+                .note("Every installed app, by category, A to Z. Type to search."),
+            switch(Feature::ShowDownloads, "Show the Downloads stack"),
+            switch(Feature::FolderStacks, "Show added folders")
+                .note("Add one from the Downloads menu: Add Folder to Dock."),
+            Row::new(Control::DownloadsView, "Open stacks as")
+                .note("Fan rises from the icon; Grid shows previews."),
+            switch(Feature::ShowRecycleBin, "Show the Recycle Bin"),
+            switch(Feature::RecentApps, "Show recent apps in the Dock")
+                .note("Up to three apps you closed stay past the divider."),
+            switch(
+                Feature::FollowPointer,
+                "Move the Dock to the screen with the pointer",
+            )
+            .note("With more than one screen, at the bottom edge of another."),
+            switch(
+                Feature::NumberHotkeys,
+                "Open Dock apps with Win+1 to 9 and Win+0",
+            ),
         ],
     ),
     (
         "Menu Bar",
         &[
-            Row {
-                control: Control::Feature(Feature::ShowMenuBar),
-                label: "Show the menu bar",
-                caption: None,
-                ends: None,
-            },
-            Row {
-                control: Control::BarHides,
-                label: "Automatically hide and show the menu bar",
-                caption: Some(
-                    "Always on the desktop; over apps, when the pointer reaches the top.",
-                ),
-                ends: None,
-            },
-            Row {
-                control: Control::Feature(Feature::MenuBarStatus),
-                label: "Show network, volume and battery",
-                caption: None,
-                ends: None,
-            },
-            Row {
-                control: Control::Feature(Feature::MenuBarTray),
-                label: "Show apps' tray icons",
-                caption: None,
-                ends: None,
-            },
-            Row {
-                control: Control::Feature(Feature::MenuBarDate),
-                label: "Show the date",
-                caption: None,
-                ends: None,
-            },
-            Row {
-                control: Control::Feature(Feature::ClockWeekday),
-                label: "Show the day of the week",
-                caption: None,
-                ends: None,
-            },
-            Row {
-                control: Control::Feature(Feature::ClockSeconds),
-                label: "Show seconds",
-                caption: None,
-                ends: None,
-            },
-            Row {
-                control: Control::Feature(Feature::Clock24Hour),
-                label: "Use a 24-hour clock",
-                caption: Some("Off follows Windows' own time format."),
-                ends: None,
-            },
-            Row {
-                control: Control::Feature(Feature::NowPlaying),
-                label: "Show Now Playing",
-                caption: Some("What's playing, with play, pause and skip."),
-                ends: None,
-            },
-            Row {
-                control: Control::Feature(Feature::PrivacyDots),
-                label: "Show microphone and camera dots",
-                caption: Some("Orange while an app uses the mic, green for the camera."),
-                ends: None,
-            },
-            Row {
-                control: Control::Feature(Feature::MenuBarLanguage),
-                label: "Show the keyboard language",
-                caption: Some("Click it to switch languages, as the input menu on macOS."),
-                ends: None,
-            },
-            Row {
-                control: Control::Feature(Feature::NotificationCenter),
-                label: "Clicking the clock opens Notification Center",
-                caption: Some("Notifications and a calendar, as on macOS. Off: Windows' own."),
-                ends: None,
-            },
-            Row {
-                control: Control::Feature(Feature::ControlCenter),
-                label: "Show Control Center",
-                caption: Some("Wi-Fi, Bluetooth, brightness, sound and what's playing."),
-                ends: None,
-            },
-            Row {
-                control: Control::Feature(Feature::MenuIcons),
-                label: "Show icons in the system menu",
-                caption: Some("A small icon beside each item, as on macOS."),
-                ends: None,
-            },
-            Row {
-                control: Control::Feature(Feature::AboutWindow),
-                label: "About This PC opens Limani's own window",
-                caption: Some("As About This Mac. Off, it opens Windows' About page."),
-                ends: None,
-            },
-            Row {
-                control: Control::Feature(Feature::RecentItems),
-                label: "Show Recent Items in the system menu",
-                caption: Some("The apps and documents you opened lately."),
-                ends: None,
-            },
-            Row {
-                control: Control::Feature(Feature::PowerCountdown),
-                label: "Shut down automatically if left unanswered",
-                caption: Some("Restart, Shut Down and Log Out go ahead after 60 seconds."),
-                ends: None,
-            },
+            switch(Feature::ShowMenuBar, "Show the menu bar"),
+            Row::new(
+                Control::BarHides,
+                "Automatically hide and show the menu bar",
+            )
+            .note("Always on the desktop; over apps, when the pointer reaches the top."),
+            switch(Feature::MenuBarStatus, "Show network, volume and battery"),
+            switch(Feature::MenuBarTray, "Show apps' tray icons"),
+            switch(Feature::MenuBarDate, "Show the date"),
+            switch(Feature::ClockWeekday, "Show the day of the week"),
+            switch(Feature::ClockSeconds, "Show seconds"),
+            switch(Feature::Clock24Hour, "Use a 24-hour clock")
+                .note("Off follows Windows' own time format."),
+            switch(Feature::NowPlaying, "Show Now Playing")
+                .note("What's playing, with play, pause and skip."),
+            switch(Feature::PrivacyDots, "Show microphone and camera dots")
+                .note("Orange while an app uses the mic, green for the camera."),
+            switch(Feature::MenuBarLanguage, "Show the keyboard language")
+                .note("Click it to switch languages, as the input menu on macOS."),
+            switch(
+                Feature::NotificationCenter,
+                "Clicking the clock opens Notification Center",
+            )
+            .note("Notifications and a calendar, as on macOS. Off: Windows' own."),
+            switch(Feature::ControlCenter, "Show Control Center")
+                .note("Wi-Fi, Bluetooth, brightness, sound and what's playing."),
+            switch(Feature::MenuIcons, "Show icons in the system menu")
+                .note("A small icon beside each item, as on macOS."),
+            switch(
+                Feature::AboutWindow,
+                "About This PC opens Limani's own window",
+            )
+            .note("As About This Mac. Off, it opens Windows' About page."),
+            switch(Feature::RecentItems, "Show Recent Items in the system menu")
+                .note("The apps and documents you opened lately."),
+            switch(
+                Feature::PowerCountdown,
+                "Shut down automatically if left unanswered",
+            )
+            .note("Restart, Shut Down and Log Out go ahead after 60 seconds."),
         ],
     ),
     (
         "Spotlight",
         &[
-            Row {
-                control: Control::Feature(Feature::SpotlightWinS),
-                label: "Open Spotlight with Win+S",
-                caption: None,
-                ends: None,
-            },
-            Row {
-                control: Control::Feature(Feature::SpotlightRunAsAdmin),
-                label: "Run as administrator with Ctrl+Shift",
-                caption: Some("Ctrl+Shift+Enter, Ctrl+Shift+click, or right-click a result."),
-                ends: None,
-            },
-            Row {
-                control: Control::Feature(Feature::ClipboardHistory),
-                label: "Clipboard history with Ctrl+4",
-                caption: Some("Text you copy, in memory only. Passwords are never kept."),
-                ends: None,
-            },
-            Row {
-                control: Control::WinKey,
-                label: "The Windows key opens",
-                caption: Some("A tap of the key alone. Ctrl+Esc still opens Start."),
-                ends: None,
-            },
+            switch(Feature::SpotlightWinS, "Open Spotlight with Win+S"),
+            switch(
+                Feature::SpotlightRunAsAdmin,
+                "Run as administrator with Ctrl+Shift",
+            )
+            .note("Ctrl+Shift+Enter, Ctrl+Shift+click, or right-click a result."),
+            switch(Feature::ClipboardHistory, "Clipboard history with Ctrl+4")
+                .note("Text you copy, in memory only. Passwords are never kept."),
+            Row::new(Control::WinKey, "The Windows key opens")
+                .note("A tap of the key alone. Ctrl+Esc still opens Start."),
         ],
     ),
     (
         "App Switcher",
-        &[Row {
-            control: Control::Feature(Feature::AppSwitcher),
-            label: "Switch apps with Alt+Tab, as Cmd-Tab",
-            caption: Some(
-                "One icon per app. Q quits, H hides. Full-screen games keep Windows' own.",
-            ),
-            ends: None,
-        }],
+        &[
+            switch(Feature::AppSwitcher, "Switch apps with Alt+Tab, as Cmd-Tab")
+                .note("One icon per app. Q quits, H hides. Full-screen games keep Windows' own."),
+        ],
     ),
     (
         "Shortcuts",
         &[
-            Row {
-                control: Control::Feature(Feature::CycleWindows),
-                label: "Cycle an app's windows with Alt+`",
-                caption: Some(
-                    "As Cmd+` on macOS. Shift goes back. Full-screen games keep the keys.",
-                ),
-                ends: None,
-            },
-            Row {
-                control: Control::Feature(Feature::ForceQuitWindow),
-                label: "Force Quit window with Ctrl+Alt+Esc",
-                caption: Some("As Cmd+Option+Esc. Also in the system menu."),
-                ends: None,
-            },
-            Row {
-                control: Control::Feature(Feature::HideShortcuts),
-                label: "Hide apps with Win+H",
-                caption: Some(
-                    "Win+Alt+H hides the others, as Cmd+Option+H. Replaces voice typing's Win+H.",
-                ),
-                ends: None,
-            },
-            Row {
-                control: Control::Feature(Feature::QuickLook),
-                label: "Quick Look (Space in File Explorer)",
-                caption: Some("Previews the selected file. Never while typing a name."),
-                ends: None,
-            },
-            Row {
-                control: Control::Feature(Feature::Screenshots),
-                label: "Screenshots with Win+Shift+3, 4 and 5",
-                caption: Some(
-                    "Screen, part (Space: window) and toolbar. Add Ctrl to copy instead of saving.",
-                ),
-                ends: None,
-            },
+            switch(Feature::CycleWindows, "Cycle an app's windows with Alt+`")
+                .note("As Cmd+` on macOS. Shift goes back. Full-screen games keep the keys."),
+            switch(
+                Feature::ForceQuitWindow,
+                "Force Quit window with Ctrl+Alt+Esc",
+            )
+            .note("As Cmd+Option+Esc. Also in the system menu."),
+            switch(Feature::HideShortcuts, "Hide apps with Win+H").note(
+                "Win+Alt+H hides the others, as Cmd+Option+H. Replaces voice typing's Win+H.",
+            ),
+            switch(Feature::QuickLook, "Quick Look (Space in File Explorer)")
+                .note("Previews the selected file. Never while typing a name."),
+            switch(
+                Feature::Screenshots,
+                "Screenshots with Win+Shift+3, 4 and 5",
+            )
+            .note("Screen, part (Space: window) and toolbar. Add Ctrl to copy instead of saving."),
         ],
     ),
     (
         "Hot Corners",
         &[
-            Row {
-                control: Control::Feature(Feature::HotCorners),
-                label: "Hot corners",
-                caption: Some("Push the pointer into a corner of the main screen."),
-                ends: None,
-            },
-            Row {
-                control: Control::Corner(0),
-                label: "Top left",
-                caption: None,
-                ends: None,
-            },
-            Row {
-                control: Control::Corner(1),
-                label: "Top right",
-                caption: None,
-                ends: None,
-            },
-            Row {
-                control: Control::Corner(2),
-                label: "Bottom left",
-                caption: None,
-                ends: None,
-            },
-            Row {
-                control: Control::Corner(3),
-                label: "Bottom right",
-                caption: None,
-                ends: None,
-            },
+            switch(Feature::HotCorners, "Hot corners")
+                .note("Push the pointer into a corner of the main screen."),
+            Row::new(Control::Corner(0), "Top left"),
+            Row::new(Control::Corner(1), "Top right"),
+            Row::new(Control::Corner(2), "Bottom left"),
+            Row::new(Control::Corner(3), "Bottom right"),
         ],
     ),
     (
         "General",
-        &[Row {
-            control: Control::Login,
-            label: "Open Limani at login",
-            caption: None,
-            ends: None,
-        }],
+        &[Row::new(Control::Login, "Open Limani at login")],
     ),
 ];
 
@@ -685,10 +473,7 @@ fn layout(scale: f32) -> (Vec<Placed>, f32) {
             let right = rect.right() - 16.0 * s;
             let target = if row.control.is_slider() {
                 Rect::from_ltrb(margin + 190.0 * s, y + 12.0 * s, right, y + 32.0 * s)
-            } else if matches!(
-                row.control,
-                Control::Corner(_) | Control::DownloadsView | Control::WinKey
-            ) {
+            } else if row.control.is_choice() {
                 Rect::from_xywh(
                     right - 190.0 * s,
                     y + h / 2.0 - 12.0 * s,
@@ -713,15 +498,20 @@ fn layout(scale: f32) -> (Vec<Placed>, f32) {
 
 impl Window {
     fn enabled(&self, control: Control) -> bool {
-        let bar = self.values.features.has(Feature::ShowMenuBar);
+        let bar = self.values.settings.features.has(Feature::ShowMenuBar);
         match control {
-            Control::Amount => self.values.magnify,
-            Control::Feature(Feature::Genie) => {
-                self.values.features.has(Feature::MinimizeAnimation)
-            }
+            Control::Amount => self.values.settings.magnify,
+            Control::Feature(Feature::Genie) => self
+                .values
+                .settings
+                .features
+                .has(Feature::MinimizeAnimation),
             Control::Feature(Feature::TitleBarGenie) => {
-                self.values.features.has(Feature::MinimizeAnimation)
-                    && self.values.features.has(Feature::Genie)
+                self.values
+                    .settings
+                    .features
+                    .has(Feature::MinimizeAnimation)
+                    && self.values.settings.features.has(Feature::Genie)
             }
             Control::BarHides
             | Control::Feature(
@@ -740,64 +530,41 @@ impl Window {
                 | Feature::NotificationCenter,
             ) => bar,
             Control::Feature(Feature::ClockWeekday) => {
-                bar && self.values.features.has(Feature::MenuBarDate)
+                bar && self.values.settings.features.has(Feature::MenuBarDate)
             }
             Control::RevealDelay | Control::RevealSpeed => {
-                self.values.dock_hides || self.values.hide_over_maximized
+                self.values.dock_hides || self.values.settings.hide_over_maximized
             }
             Control::DownloadsView => {
-                let f = &self.values.features;
+                let f = &self.values.settings.features;
                 f.has(Feature::ShowDownloads) || f.has(Feature::FolderStacks)
             }
-            Control::Corner(_) => self.values.features.has(Feature::HotCorners),
+            Control::Corner(_) => self.values.settings.features.has(Feature::HotCorners),
             _ => true,
         }
     }
 
     /// A slider's value as a fraction of its range, and back.
     fn fraction(&self, control: Control) -> f32 {
-        let (value, (low, high)) = match control {
-            Control::Size => (self.values.icon_size, SIZE_RANGE),
-            Control::RevealDelay => (self.values.reveal_delay, DELAY_RANGE),
-            Control::RevealSpeed => (self.values.reveal_seconds, SLIDE_RANGE),
-            _ => (self.values.magnification, MAGNIFY_RANGE),
-        };
-        ((value - low) / (high - low)).clamp(0.0, 1.0)
+        let mut settings = self.values.settings;
+        let (value, (low, high), _) = slider(&mut settings, control);
+        ((*value - low) / (high - low)).clamp(0.0, 1.0)
     }
 
     fn set_fraction(&mut self, control: Control, fraction: f32) {
-        let fraction = fraction.clamp(0.0, 1.0);
-        match control {
-            Control::Size => {
-                let (low, high) = SIZE_RANGE;
-                self.values.icon_size = (low + (high - low) * fraction).round();
-            }
-            // To the nearest twentieth of a second.
-            Control::RevealDelay => {
-                let (low, high) = DELAY_RANGE;
-                self.values.reveal_delay = ((low + (high - low) * fraction) * 20.0).round() / 20.0;
-            }
-            Control::RevealSpeed => {
-                let (low, high) = SLIDE_RANGE;
-                self.values.reveal_seconds =
-                    ((low + (high - low) * fraction) * 20.0).round() / 20.0;
-            }
-            _ => {
-                let (low, high) = MAGNIFY_RANGE;
-                self.values.magnification =
-                    ((low + (high - low) * fraction) * 100.0).round() / 100.0;
-            }
-        }
+        let (value, (low, high), steps) = slider(&mut self.values.settings, control);
+        let exact = low + (high - low) * fraction.clamp(0.0, 1.0);
+        *value = (exact * steps).round() / steps;
     }
 
     fn switched_on(&self, control: Control) -> bool {
         match control {
-            Control::Magnify => self.values.magnify,
+            Control::Magnify => self.values.settings.magnify,
             Control::DockHides => self.values.dock_hides,
-            Control::BarHides => self.values.hide_menu_bar,
-            Control::MaximizedHides => self.values.hide_over_maximized,
-            Control::Login => self.values.start_at_login,
-            Control::Feature(feature) => self.values.features.has(feature),
+            Control::BarHides => self.values.settings.hide_menu_bar,
+            Control::MaximizedHides => self.values.settings.hide_over_maximized,
+            Control::Login => self.values.settings.start_at_login,
+            Control::Feature(feature) => self.values.settings.features.has(feature),
             _ => false,
         }
     }
@@ -805,12 +572,17 @@ impl Window {
     fn flip(&mut self, control: Control) {
         let v = &mut self.values;
         match control {
-            Control::Magnify => v.magnify = !v.magnify,
+            Control::Magnify => v.settings.magnify = !v.settings.magnify,
             Control::DockHides => v.dock_hides = !v.dock_hides,
-            Control::BarHides => v.hide_menu_bar = !v.hide_menu_bar,
-            Control::MaximizedHides => v.hide_over_maximized = !v.hide_over_maximized,
-            Control::Login => v.start_at_login = !v.start_at_login,
-            Control::Feature(feature) => v.features.set(feature, !v.features.has(feature)),
+            Control::BarHides => v.settings.hide_menu_bar = !v.settings.hide_menu_bar,
+            Control::MaximizedHides => {
+                v.settings.hide_over_maximized = !v.settings.hide_over_maximized
+            }
+            Control::Login => v.settings.start_at_login = !v.settings.start_at_login,
+            Control::Feature(feature) => v
+                .settings
+                .features
+                .set(feature, !v.settings.features.has(feature)),
             _ => {}
         }
     }
@@ -829,10 +601,7 @@ impl Window {
         if !self.enabled(hit.control) {
             return None;
         }
-        if matches!(
-            hit.control,
-            Control::Corner(_) | Control::DownloadsView | Control::WinKey
-        ) {
+        if hit.control.is_choice() {
             let mut below = POINT {
                 x: hit.target.left().round() as i32,
                 y: (hit.target.bottom() - self.scroll).round() as i32 + 4,
@@ -1001,13 +770,13 @@ impl Window {
                         }
                     }
                 } else if let Control::Corner(corner) = row.control {
-                    let label = self.values.corners[corner].label();
+                    let label = self.values.settings.corners[corner].label();
                     self.draw_choice(&mut canvas, p.target, label, dim);
                 } else if row.control == Control::DownloadsView {
-                    let label = self.values.downloads_view.label();
+                    let label = self.values.settings.downloads_view.label();
                     self.draw_choice(&mut canvas, p.target, label, dim);
                 } else if row.control == Control::WinKey {
-                    let label = self.values.win_key.label();
+                    let label = self.values.settings.win_key.label();
                     self.draw_choice(&mut canvas, p.target, label, dim);
                 } else {
                     self.draw_switch(&mut canvas, p.target, self.switched_on(row.control), dim);
@@ -1257,9 +1026,30 @@ unsafe extern "system" fn settings_proc(
             // A hot corner's menu runs its own message loop, so it opens with nothing borrowed.
             let pending = WINDOW.with_borrow_mut(|w| w.as_mut().and_then(|w| w.choice_menu.take()));
             let change = match pending {
-                Some((Control::Corner(corner), below)) => choose_corner(hwnd, corner, below),
-                Some((Control::DownloadsView, below)) => choose_downloads_view(hwnd, below),
-                Some((Control::WinKey, below)) => choose_win_key(hwnd, below),
+                Some((Control::Corner(corner), below)) => choose(
+                    hwnd,
+                    below,
+                    &Action::ALL,
+                    Action::label,
+                    |s| &mut s.corners[corner],
+                    Some(Action::Nothing),
+                ),
+                Some((Control::DownloadsView, below)) => choose(
+                    hwnd,
+                    below,
+                    &crate::stack::View::ALL,
+                    crate::stack::View::label,
+                    |s| &mut s.downloads_view,
+                    None,
+                ),
+                Some((Control::WinKey, below)) => choose(
+                    hwnd,
+                    below,
+                    &crate::settings::WinTap::ALL,
+                    crate::settings::WinTap::label,
+                    |s| &mut s.win_key,
+                    None,
+                ),
                 _ => None,
             };
             if change.is_some() {
@@ -1302,14 +1092,33 @@ unsafe extern "system" fn settings_proc(
     }
 }
 
-/// Shows the actions for hot corner `corner` in a menu below `below`; returns the values to
-/// apply if one was chosen.
-fn choose_corner(hwnd: HWND, corner: usize, below: POINT) -> Option<(Values, bool)> {
-    let current = WINDOW.with_borrow(|w| w.as_ref().map(|w| w.values.corners[corner]))?;
+/// The setting slider `control` moves, its range, and how many steps a unit it snaps to:
+/// whole pixels, twentieths of a second, hundredths of magnification.
+fn slider(settings: &mut Settings, control: Control) -> (&mut f32, (f32, f32), f32) {
+    match control {
+        Control::Size => (&mut settings.icon_size, SIZE_RANGE, 1.0),
+        Control::RevealDelay => (&mut settings.reveal_delay, DELAY_RANGE, 20.0),
+        Control::RevealSpeed => (&mut settings.reveal_seconds, SLIDE_RANGE, 20.0),
+        _ => (&mut settings.magnification, MAGNIFY_RANGE, 100.0),
+    }
+}
+
+/// Shows the choices `all` in a menu below `below`, the one in `field` of the settings
+/// ticked, with a line after `line_after`; returns the values to apply if one was chosen.
+fn choose<T: Copy + PartialEq>(
+    hwnd: HWND,
+    below: POINT,
+    all: &[T],
+    label: fn(T) -> &'static str,
+    field: impl Fn(&mut Settings) -> &mut T,
+    line_after: Option<T>,
+) -> Option<(Values, bool)> {
+    let mut settings = WINDOW.with_borrow(|w| w.as_ref().map(|w| w.values.settings))?;
+    let current = *field(&mut settings);
     let mut menu = crate::menu::Menu::new();
-    for (i, action) in Action::ALL.iter().enumerate() {
-        menu.add(i + 1, action.label()).checked(*action == current);
-        if *action == Action::Nothing {
+    for (i, &choice) in all.iter().enumerate() {
+        menu.add(i + 1, label(choice)).checked(choice == current);
+        if Some(choice) == line_after {
             menu.separator();
         }
     }
@@ -1322,60 +1131,10 @@ fn choose_corner(hwnd: HWND, corner: usize, below: POINT) -> Option<(Values, boo
             edge: crate::menu::Edge::Top,
         },
     );
-    let action = *Action::ALL.get(chosen.checked_sub(1)?)?;
+    let choice = *all.get(chosen.checked_sub(1)?)?;
     WINDOW.with_borrow_mut(|w| {
         let w = w.as_mut()?;
-        w.values.corners[corner] = action;
-        w.redraw();
-        Some((w.values, true))
-    })
-}
-
-fn choose_downloads_view(hwnd: HWND, below: POINT) -> Option<(Values, bool)> {
-    use crate::stack::View;
-    let current = WINDOW.with_borrow(|w| w.as_ref().map(|w| w.values.downloads_view))?;
-    let mut menu = crate::menu::Menu::new();
-    for (i, view) in View::ALL.iter().enumerate() {
-        menu.add(i + 1, view.label()).checked(*view == current);
-    }
-    let chosen = crate::menu::show(
-        hwnd,
-        &menu,
-        crate::menu::Anchor {
-            point: below,
-            align: crate::menu::Align::Left,
-            edge: crate::menu::Edge::Top,
-        },
-    );
-    let view = *View::ALL.get(chosen.checked_sub(1)?)?;
-    WINDOW.with_borrow_mut(|w| {
-        let w = w.as_mut()?;
-        w.values.downloads_view = view;
-        w.redraw();
-        Some((w.values, true))
-    })
-}
-
-fn choose_win_key(hwnd: HWND, below: POINT) -> Option<(Values, bool)> {
-    use crate::settings::WinTap;
-    let current = WINDOW.with_borrow(|w| w.as_ref().map(|w| w.values.win_key))?;
-    let mut menu = crate::menu::Menu::new();
-    for (i, tap) in WinTap::ALL.iter().enumerate() {
-        menu.add(i + 1, tap.label()).checked(*tap == current);
-    }
-    let chosen = crate::menu::show(
-        hwnd,
-        &menu,
-        crate::menu::Anchor {
-            point: below,
-            align: crate::menu::Align::Left,
-            edge: crate::menu::Edge::Top,
-        },
-    );
-    let tap = *WinTap::ALL.get(chosen.checked_sub(1)?)?;
-    WINDOW.with_borrow_mut(|w| {
-        let w = w.as_mut()?;
-        w.values.win_key = tap;
+        *field(&mut w.values.settings) = choice;
         w.redraw();
         Some((w.values, true))
     })
@@ -1429,19 +1188,8 @@ mod tests {
                 apply: |_, _| {},
             },
             values: Values {
-                icon_size: 40.0,
-                reveal_delay: 0.0,
-                reveal_seconds: 0.2,
-                magnify: true,
-                magnification: 1.75,
+                settings: Settings::default(),
                 dock_hides: false,
-                hide_menu_bar: true,
-                hide_over_maximized: true,
-                start_at_login: true,
-                win_key: crate::settings::WinTap::Apps,
-                features: Features::default(),
-                corners: crate::corners::DEFAULT,
-                downloads_view: crate::stack::View::Fan,
             },
             dragging: None,
             last_live: Instant::now(),
@@ -1454,9 +1202,9 @@ mod tests {
     fn sliders_cover_their_whole_range() {
         let mut w = window();
         w.set_fraction(Control::Size, 0.0);
-        assert_eq!(w.values.icon_size, SIZE_RANGE.0);
+        assert_eq!(w.values.settings.icon_size, SIZE_RANGE.0);
         w.set_fraction(Control::Size, 2.0);
-        assert_eq!(w.values.icon_size, SIZE_RANGE.1);
+        assert_eq!(w.values.settings.icon_size, SIZE_RANGE.1);
         w.set_fraction(Control::Amount, 0.5);
         assert!((w.fraction(Control::Amount) - 0.5).abs() < 0.01);
     }
@@ -1465,12 +1213,12 @@ mod tests {
     fn switches_flip_and_magnification_off_greys_its_slider() {
         let mut w = window();
         w.flip(Control::Magnify);
-        assert!(!w.values.magnify);
+        assert!(!w.values.settings.magnify);
         assert!(!w.enabled(Control::Amount));
         w.flip(Control::Login);
-        assert!(!w.values.start_at_login);
+        assert!(!w.values.settings.start_at_login);
         w.flip(Control::Feature(Feature::ShowMenuBar));
-        assert!(!w.values.features.has(Feature::ShowMenuBar));
+        assert!(!w.values.settings.features.has(Feature::ShowMenuBar));
         assert!(!w.enabled(Control::Feature(Feature::MenuBarTray)));
     }
 

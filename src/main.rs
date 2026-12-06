@@ -1409,49 +1409,37 @@ impl Dock {
     /// Passes the on/off settings to the parts that keep their own copy.
     fn apply_features(&mut self) {
         let s = &self.settings;
-        hotkeys::set_win_tap(s.win_key);
-        hotkeys::set_numbers(s.has(Feature::NumberHotkeys));
-        hotkeys::set_win_s(s.has(Feature::SpotlightWinS));
-        hotkeys::set_app_switcher(s.has(Feature::AppSwitcher));
         hotkeys::set_shortcuts(hotkeys::Shortcuts {
+            numbers: s.has(Feature::NumberHotkeys),
+            win_s: s.has(Feature::SpotlightWinS),
+            app_switcher: s.has(Feature::AppSwitcher),
+            win_tap: s.win_key,
             cycle_windows: s.has(Feature::CycleWindows),
             force_quit: s.has(Feature::ForceQuitWindow),
             hide: s.has(Feature::HideShortcuts),
             screenshots: s.has(Feature::Screenshots),
             quick_look: s.has(Feature::QuickLook),
         });
-        if !self.menubar.hwnd.is_invalid() {
-            clipboard::set_on(self.menubar.hwnd, s.has(Feature::ClipboardHistory));
-        }
+        clipboard::set_on(self.menubar.hwnd, s.has(Feature::ClipboardHistory));
         spotlight::set_run_as_admin(s.has(Feature::SpotlightRunAsAdmin));
-        self.menubar.set_parts(
-            s.has(Feature::MenuBarStatus),
-            s.has(Feature::MenuBarTray),
-            s.has(Feature::MenuBarDate),
-            menubar::ClockFormat {
+        self.menubar.set_parts(menubar::Parts {
+            status: s.has(Feature::MenuBarStatus),
+            tray: s.has(Feature::MenuBarTray),
+            date: s.has(Feature::MenuBarDate),
+            clock: menubar::ClockFormat {
                 weekday: s.has(Feature::ClockWeekday),
                 seconds: s.has(Feature::ClockSeconds),
                 hour24: s.has(Feature::Clock24Hour),
             },
-        );
+            now_playing: s.has(Feature::NowPlaying),
+            privacy: s.has(Feature::PrivacyDots),
+            control_center: s.has(Feature::ControlCenter),
+            language: s.has(Feature::MenuBarLanguage),
+        });
         // The clock may now change every second, or every minute.
-        if !self.menubar.hwnd.is_invalid() {
-            unsafe {
-                SetTimer(
-                    Some(self.menubar.hwnd),
-                    CLOCK_TIMER,
-                    self.menubar.ms_to_next_tick(),
-                    None,
-                );
-            }
-        }
+        let next_tick = self.menubar.ms_to_next_tick();
+        unsafe { SetTimer(Some(self.menubar.hwnd), CLOCK_TIMER, next_tick, None) };
         self.menubar.set_off(!s.has(Feature::ShowMenuBar));
-        self.menubar
-            .set_extras(s.has(Feature::NowPlaying), s.has(Feature::PrivacyDots));
-        self.menubar
-            .set_control_center(s.has(Feature::ControlCenter));
-        self.menubar
-            .set_show_language(s.has(Feature::MenuBarLanguage));
         if !s.has(Feature::AttentionBounce) {
             self.attention.clear();
         }
@@ -2140,12 +2128,6 @@ fn main() -> windows::core::Result<()> {
             d.menubar.set_status(status);
         });
         let _ = ShowWindow(menubar_window, SW_SHOWNOACTIVATE);
-        SetTimer(
-            Some(menubar_window),
-            CLOCK_TIMER,
-            with_dock(|d| d.menubar.ms_to_next_tick()).unwrap_or(1000),
-            None,
-        );
         SetTimer(Some(menubar_window), STATUS_TIMER, STATUS_MS, None);
         media::start(menubar_window, WM_NOW_PLAYING);
         with_dock(|d| d.menubar.set_privacy(privacy::in_use()));
@@ -2155,8 +2137,7 @@ fn main() -> windows::core::Result<()> {
 
         // Win+number opens the dock's apps, as it does the taskbar's.
         // Win+S opens Spotlight, and a tap of the Windows key Apps (or Spotlight).
-        if let Some((bar, settings)) = with_dock(|d| (d.menubar.hwnd, d.settings)) {
-            hotkeys::set_win_tap(settings.win_key);
+        if let Some(bar) = with_dock(|d| d.menubar.hwnd) {
             hotkeys::install(hotkeys::Target {
                 hwnd: bar,
                 dock: WM_DOCK_SHORTCUT,
@@ -2166,7 +2147,6 @@ fn main() -> windows::core::Result<()> {
                 language: WM_LANGUAGE,
                 shortcut: WM_SHORTCUT,
             });
-            clipboard::set_on(bar, settings.has(Feature::ClipboardHistory));
             screenshot::set_clipboard_owner(bar);
         }
         let _ = RegisterDragDrop(
@@ -2619,41 +2599,18 @@ fn open_settings() {
 }
 
 fn settings_values() -> settings_ui::Values {
-    let s = with_dock(|d| d.settings).unwrap_or_default();
     settings_ui::Values {
-        icon_size: s.icon_size,
-        reveal_delay: s.reveal_delay,
-        reveal_seconds: s.reveal_seconds,
-        magnify: s.magnify,
-        magnification: s.magnification,
+        settings: with_dock(|d| d.settings).unwrap_or_default(),
         dock_hides: shell::taskbar_autohides(),
-        hide_menu_bar: s.hide_menu_bar,
-        hide_over_maximized: s.hide_over_maximized,
-        start_at_login: s.start_at_login,
-        win_key: s.win_key,
-        features: s.features,
-        corners: s.corners,
-        downloads_view: s.downloads_view,
     }
 }
 
 /// Takes on what the settings window changed; saved once a slider is let go.
 fn apply_settings_values(values: &settings_ui::Values, done: bool) {
-    let Some((hwnd, mut settings)) = with_dock(|d| (d.hwnd, d.settings)) else {
+    let Some(hwnd) = with_dock(|d| d.hwnd) else {
         return;
     };
-    settings.icon_size = values.icon_size;
-    settings.reveal_delay = values.reveal_delay;
-    settings.reveal_seconds = values.reveal_seconds;
-    settings.magnify = values.magnify;
-    settings.magnification = values.magnification;
-    settings.hide_menu_bar = values.hide_menu_bar;
-    settings.hide_over_maximized = values.hide_over_maximized;
-    settings.start_at_login = values.start_at_login;
-    settings.win_key = values.win_key;
-    settings.features = values.features;
-    settings.corners = values.corners;
-    settings.downloads_view = values.downloads_view;
+    let settings = values.settings;
     if done {
         settings.save();
         if values.dock_hides != shell::taskbar_autohides() {
