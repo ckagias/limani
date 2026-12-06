@@ -4,8 +4,7 @@
 //! it shows or what's hovered changes.
 
 use tiny_skia::{
-    Color, FillRule, FilterQuality, LineCap, Paint, PathBuilder, Pixmap, PixmapPaint, Rect, Stroke,
-    Transform,
+    Color, FilterQuality, LineCap, Paint, PathBuilder, Pixmap, PixmapPaint, Rect, Stroke, Transform,
 };
 use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Dwm::{
@@ -17,6 +16,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowTextW, IsIconic, SW_HIDE, SW_SHOWNOACTIVATE, ShowWindow,
 };
 
+use crate::render::Canvas;
 use crate::render::rounded_rect;
 use crate::surface::Surface;
 use crate::text;
@@ -286,19 +286,13 @@ impl Preview {
             rounded_rect(0.5, 0.5, width as f32 - 1.0, height as f32 - 1.0, m.radius)
         {
             paint.set_color(Color::from_rgba8(30, 30, 34, 232));
-            canvas.fill_path(
-                &panel,
-                &paint,
-                FillRule::Winding,
-                Transform::identity(),
-                None,
-            );
+            canvas.fill_shape(&panel, &paint);
             paint.set_color(Color::from_rgba8(255, 255, 255, 40));
             let stroke = Stroke {
                 width: 1.0,
                 ..Stroke::default()
             };
-            canvas.stroke_path(&panel, &paint, &stroke, Transform::identity(), None);
+            canvas.stroke_shape(&panel, &paint, &stroke);
         }
 
         for (i, card) in self.cards.iter().enumerate() {
@@ -313,13 +307,7 @@ impl Preview {
                     m.radius * 0.7,
                 ) {
                     paint.set_color(Color::from_rgba8(255, 255, 255, 28));
-                    canvas.fill_path(
-                        &highlight,
-                        &paint,
-                        FillRule::Winding,
-                        Transform::identity(),
-                        None,
-                    );
+                    canvas.fill_shape(&highlight, &paint);
                 }
             }
 
@@ -332,13 +320,7 @@ impl Preview {
                 4.0 * self.scale,
             ) {
                 paint.set_color(Color::from_rgba8(255, 255, 255, 10));
-                canvas.fill_path(
-                    &backing,
-                    &paint,
-                    FillRule::Winding,
-                    Transform::identity(),
-                    None,
-                );
+                canvas.fill_shape(&backing, &paint);
             }
 
             if card.thumbnail.is_none()
@@ -365,16 +347,12 @@ impl Preview {
 
             if let Some(title) = &card.title {
                 let y = m.pad + (m.title - title.height() as f32) / 2.0;
-                canvas.draw_pixmap(
-                    card.image.left().round() as i32,
-                    y.round() as i32,
-                    title.as_ref(),
-                    &PixmapPaint {
-                        opacity: if hovered { 1.0 } else { 0.85 },
-                        ..PixmapPaint::default()
-                    },
-                    Transform::identity(),
-                    None,
+                crate::render::blit(
+                    &mut canvas,
+                    &title,
+                    card.image.left(),
+                    y,
+                    if hovered { 1.0 } else { 0.85 },
                 );
             }
 
@@ -382,13 +360,7 @@ impl Preview {
                 let (cx, cy) = card.close;
                 if let Some(circle) = PathBuilder::from_circle(cx, cy, m.close) {
                     paint.set_color(Color::from_rgba8(255, 255, 255, 46));
-                    canvas.fill_path(
-                        &circle,
-                        &paint,
-                        FillRule::Winding,
-                        Transform::identity(),
-                        None,
-                    );
+                    canvas.fill_shape(&circle, &paint);
                 }
                 let arm = m.close * 0.42;
                 let mut cross = PathBuilder::new();
@@ -403,7 +375,7 @@ impl Preview {
                         line_cap: LineCap::Round,
                         ..Stroke::default()
                     };
-                    canvas.stroke_path(&cross, &paint, &stroke, Transform::identity(), None);
+                    canvas.stroke_shape(&cross, &paint, &stroke);
                 }
             }
         }

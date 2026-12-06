@@ -11,7 +11,7 @@
 
 use std::cell::RefCell;
 
-use tiny_skia::{Color, FillRule, Paint, Pixmap, PixmapPaint, Stroke, Transform};
+use tiny_skia::{Color, Pixmap};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -21,6 +21,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::w;
 
+use crate::render::fill_rounded;
 use crate::render::rounded_rect;
 use crate::surface::Surface;
 use crate::text;
@@ -412,19 +413,21 @@ impl State {
         let m = self.px(MARGIN);
         let (w, h) = (self.size.0 as f32 - 2.0 * m, self.size.1 as f32 - 2.0 * m);
         let radius = 18.0 * s;
-        for i in 0..10 {
-            let grow = (10 - i) as f32 * 1.8 * s;
-            fill(
-                &mut canvas,
-                m - grow,
-                m - grow + 6.0 * s,
-                w + 2.0 * grow,
-                h + 2.0 * grow,
-                radius + grow,
-                Color::from_rgba8(0, 0, 0, 9),
-            );
-        }
-        fill(
+        crate::render::shadow(
+            &mut canvas,
+            m,
+            m,
+            w,
+            h,
+            radius,
+            crate::render::Shadow {
+                steps: 10,
+                spread: 1.8 * s,
+                drop: 6.0 * s,
+                alpha: 9,
+            },
+        );
+        fill_rounded(
             &mut canvas,
             m,
             m,
@@ -434,24 +437,13 @@ impl State {
             Color::from_rgba8(34, 34, 38, 232),
         );
         if let Some(edge) = rounded_rect(m + 0.5, m + 0.5, w - 1.0, h - 1.0, radius) {
-            let mut paint = Paint::default();
-            paint.set_color(Color::from_rgba8(255, 255, 255, 40));
-            canvas.stroke_path(
-                &edge,
-                &paint,
-                &Stroke {
-                    width: 1.0,
-                    ..Stroke::default()
-                },
-                Transform::identity(),
-                None,
-            );
+            crate::render::edge(&mut canvas, &edge, 40);
         }
         for (i, entry) in self.entries.iter().enumerate() {
             let r = self.icon_rect(i);
             if i == self.selected {
                 let grow = 7.0 * s;
-                fill(
+                fill_rounded(
                     &mut canvas,
                     r.left as f32 - grow,
                     r.top as f32 - grow,
@@ -462,19 +454,8 @@ impl State {
                 );
             }
             if let Some(icon) = &entry.icon {
-                let k = self.icon / icon.width().max(icon.height()) as f32;
-                let transform = Transform::from_row(k, 0.0, 0.0, k, r.left as f32, r.top as f32);
-                canvas.draw_pixmap(
-                    0,
-                    0,
-                    icon.as_ref(),
-                    &PixmapPaint {
-                        quality: tiny_skia::FilterQuality::Bicubic,
-                        ..PixmapPaint::default()
-                    },
-                    transform,
-                    None,
-                );
+                let (x, y) = (r.left as f32, r.top as f32);
+                crate::render::draw_scaled(&mut canvas, icon, x, y, self.icon, 1.0);
             }
         }
         // The chosen app's name, under its icon, kept inside the panel.
@@ -488,14 +469,7 @@ impl State {
                 let centre = (r.left + r.right) as f32 / 2.0;
                 let x = (centre - used as f32 / 2.0)
                     .clamp(m + 10.0 * s, m + w - 10.0 * s - used as f32);
-                canvas.draw_pixmap(
-                    x.round() as i32,
-                    (r.bottom as f32 + 8.0 * s).round() as i32,
-                    name.as_ref(),
-                    &PixmapPaint::default(),
-                    Transform::identity(),
-                    None,
-                );
+                crate::render::blit(&mut canvas, &name, x, r.bottom as f32 + 8.0 * s, 1.0);
             }
         }
         if let Some(list) = &self.list {
@@ -509,7 +483,7 @@ impl State {
                 let (x, y) = (r.left as f32, r.top as f32);
                 let (rw, rh) = ((r.right - r.left) as f32, (r.bottom - r.top) as f32);
                 if i == list.chosen {
-                    fill(
+                    fill_rounded(
                         &mut canvas,
                         x,
                         y + 1.0 * s,
@@ -523,35 +497,17 @@ impl State {
                 if let Some((title, _)) = text::render(&list.titles[i], &style, room) {
                     // Minimized windows are dimmed, as on macOS.
                     let opacity = if list.minimized[i] { 0.55 } else { 1.0 };
-                    canvas.draw_pixmap(
-                        (x + 12.0 * s).round() as i32,
-                        (y + (rh - title.height() as f32) / 2.0).round() as i32,
-                        title.as_ref(),
-                        &PixmapPaint {
-                            opacity,
-                            ..PixmapPaint::default()
-                        },
-                        Transform::identity(),
-                        None,
+                    crate::render::blit(
+                        &mut canvas,
+                        &title,
+                        x + 12.0 * s,
+                        y + (rh - title.height() as f32) / 2.0,
+                        opacity,
                     );
                 }
             }
         }
         Some(canvas)
-    }
-}
-
-fn fill(canvas: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, r: f32, colour: Color) {
-    if let Some(shape) = rounded_rect(x, y, w, h, r) {
-        let mut paint = Paint::default();
-        paint.set_color(colour);
-        canvas.fill_path(
-            &shape,
-            &paint,
-            FillRule::Winding,
-            Transform::identity(),
-            None,
-        );
     }
 }
 

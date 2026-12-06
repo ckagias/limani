@@ -6,9 +6,7 @@
 
 use std::cell::RefCell;
 
-use tiny_skia::{
-    Color, FillRule, LineCap, Paint, PathBuilder, Pixmap, PixmapPaint, Stroke, Transform,
-};
+use tiny_skia::{Color, LineCap, Paint, PathBuilder, Pixmap, Stroke};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -21,6 +19,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::w;
 
+use crate::render::Canvas;
 use crate::render::rounded_rect;
 use crate::surface::Surface;
 use crate::text;
@@ -221,58 +220,36 @@ impl State {
         let m = self.px(MARGIN) as f32;
         let (width, height) = self.size();
         let (width, height) = (width as f32, height as f32);
-        let id = Transform::identity();
         let mut paint = Paint::default();
 
         // A soft shadow, a little below the panel.
-        for i in 0..10 {
-            let grow = (10 - i) as f32 * 2.0 * s;
-            if let Some(shape) = rounded_rect(
-                m - grow,
-                m - grow + 6.0 * s,
-                width + 2.0 * grow,
-                height + 2.0 * grow,
-                12.0 * s + grow,
-            ) {
-                paint.set_color(Color::from_rgba8(0, 0, 0, 10));
-                canvas.fill_path(&shape, &paint, FillRule::Winding, id, None);
-            }
-        }
+        crate::render::shadow(
+            &mut canvas,
+            m,
+            m,
+            width,
+            height,
+            12.0 * s,
+            crate::render::Shadow {
+                steps: 10,
+                spread: 2.0 * s,
+                drop: 6.0 * s,
+                alpha: 10,
+            },
+        );
         let Some(panel) = rounded_rect(m + 0.5, m + 0.5, width - 1.0, height - 1.0, 12.0 * s)
         else {
             return;
         };
         paint.set_color(Color::from_rgba8(40, 40, 44, 245));
-        canvas.fill_path(&panel, &paint, FillRule::Winding, id, None);
-        paint.set_color(Color::from_rgba8(255, 255, 255, 40));
-        canvas.stroke_path(
-            &panel,
-            &paint,
-            &Stroke {
-                width: 1.0,
-                ..Stroke::default()
-            },
-            id,
-            None,
-        );
+        canvas.fill_shape(&panel, &paint);
+        crate::render::edge(&mut canvas, &panel, 40);
 
         match &self.alert.icon {
             Some(icon) => {
                 let size = ICON * s;
-                let scale = size / icon.width().max(icon.height()).max(1) as f32;
-                let paint = PixmapPaint {
-                    quality: tiny_skia::FilterQuality::Bicubic,
-                    ..PixmapPaint::default()
-                };
-                canvas.draw_pixmap(
-                    0,
-                    0,
-                    icon.as_ref(),
-                    &paint,
-                    Transform::from_scale(scale, scale)
-                        .post_translate(m + (width - size) / 2.0, m + 20.0 * s),
-                    None,
-                );
+                let x = m + (width - size) / 2.0;
+                crate::render::draw_scaled(&mut canvas, icon, x, m + 20.0 * s, size, 1.0);
             }
             None => draw_power(
                 &mut canvas,
@@ -291,14 +268,7 @@ impl State {
             for line in lines {
                 if let Some((text, used)) = text::render(&line, &style, self.text_width()) {
                     let x = m + (width - used as f32) / 2.0;
-                    canvas.draw_pixmap(
-                        x.round() as i32,
-                        y.round() as i32,
-                        text.as_ref(),
-                        &PixmapPaint::default(),
-                        id,
-                        None,
-                    );
+                    crate::render::blit(&mut canvas, &text, x, y, 1.0);
                 }
                 y += Self::line_height(&style) as f32;
             }
@@ -324,7 +294,7 @@ impl State {
             let x = m + left as f32;
             if let Some(shape) = rounded_rect(x, top, w as f32, BUTTON_HEIGHT * s, 7.0 * s) {
                 paint.set_color(Color::from_rgba8(r, g, b, a));
-                canvas.fill_path(&shape, &paint, FillRule::Winding, id, None);
+                canvas.fill_shape(&shape, &paint);
             }
             let label = match button {
                 Button::Cancel => "Cancel",
@@ -333,14 +303,7 @@ impl State {
             if let Some((text, used)) = text::render(label, &label_style, w as u32) {
                 let tx = x + (w as f32 - used as f32) / 2.0;
                 let ty = top + (BUTTON_HEIGHT * s - text.height() as f32) / 2.0;
-                canvas.draw_pixmap(
-                    tx.round() as i32,
-                    ty.round() as i32,
-                    text.as_ref(),
-                    &PixmapPaint::default(),
-                    id,
-                    None,
-                );
+                crate::render::blit(&mut canvas, &text, tx, ty, 1.0);
             }
         }
         surface.present(self.hwnd, &canvas, self.position);
@@ -372,7 +335,7 @@ fn draw_power(canvas: &mut Pixmap, cx: f32, cy: f32, size: f32) {
     ring.move_to(cx, cy - r * 1.18);
     ring.line_to(cx, cy - r * 0.2);
     if let Some(path) = ring.finish() {
-        canvas.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
+        canvas.stroke_shape(&path, &paint, &stroke);
     }
 }
 

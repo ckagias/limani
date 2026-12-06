@@ -11,7 +11,7 @@
 use std::cell::RefCell;
 use std::sync::Mutex;
 
-use tiny_skia::{Color, FillRule, Paint, Pixmap, PixmapPaint, Stroke, Transform};
+use tiny_skia::{Color, Paint, Pixmap, PixmapPaint, Stroke, Transform};
 use windows::UI::Notifications::KnownNotificationBindings;
 use windows::UI::Notifications::Management::{
     UserNotificationListener, UserNotificationListenerAccessStatus,
@@ -30,6 +30,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::w;
 
+use crate::render::Canvas;
 use crate::render::rounded_rect;
 use crate::surface::Surface;
 use crate::text;
@@ -402,48 +403,26 @@ impl State {
         self.targets.clear();
         let card = |canvas: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, lit: bool| {
             let mut paint = Paint::default();
-            for i in 0..6 {
-                let grow = (6 - i) as f32 * 1.5 * s;
-                if let Some(shape) = rounded_rect(
-                    x - grow,
-                    y - grow + 3.0 * s,
-                    w + 2.0 * grow,
-                    h + 2.0 * grow,
-                    18.0 * s + grow,
-                ) {
-                    paint.set_color(Color::from_rgba8(0, 0, 0, 9));
-                    canvas.fill_path(&shape, &paint, FillRule::Winding, id, None);
-                }
-            }
+            crate::render::shadow(
+                canvas,
+                x,
+                y,
+                w,
+                h,
+                18.0 * s,
+                crate::render::Shadow {
+                    steps: 6,
+                    spread: 1.5 * s,
+                    drop: 3.0 * s,
+                    alpha: 9,
+                },
+            );
             if let Some(shape) = rounded_rect(x, y, w, h, 18.0 * s) {
                 let shade = if lit { 62 } else { 46 };
                 paint.set_color(Color::from_rgba8(shade, shade, shade + 4, 242));
-                canvas.fill_path(&shape, &paint, FillRule::Winding, id, None);
-                paint.set_color(Color::from_rgba8(255, 255, 255, 36));
-                canvas.stroke_path(
-                    &shape,
-                    &paint,
-                    &Stroke {
-                        width: 1.0,
-                        ..Stroke::default()
-                    },
-                    id,
-                    None,
-                );
+                canvas.fill_shape(&shape, &paint);
+                crate::render::edge(canvas, &shape, 36);
             }
-        };
-        let put = |canvas: &mut Pixmap, text: &Pixmap, x: f32, y: f32, opacity: f32| {
-            canvas.draw_pixmap(
-                x.round() as i32,
-                y.round() as i32,
-                text.as_ref(),
-                &PixmapPaint {
-                    opacity,
-                    ..PixmapPaint::default()
-                },
-                id,
-                None,
-            );
         };
 
         // The heading, with Clear All at the right while there's something to clear.
@@ -469,7 +448,7 @@ impl State {
                 (1.0, 0.0),
                 (-1.0, 0.0),
             ] {
-                put(
+                crate::render::blit(
                     &mut canvas,
                     &shadow,
                     x + dx * self.scale,
@@ -477,7 +456,7 @@ impl State {
                     0.22,
                 );
             }
-            put(&mut canvas, &glyphs, x, ty, 1.0);
+            crate::render::blit(&mut canvas, &glyphs, x, ty, 1.0);
         }
         if self.access == Access::Allowed && !self.notes.is_empty() {
             let lit = self.hovered == Some(Target::ClearAll);
@@ -489,9 +468,9 @@ impl State {
                 let mut paint = Paint::default();
                 paint.set_color(Color::from_rgba8(58, 58, 62, if lit { 245 } else { 215 }));
                 if let Some(shape) = rounded_rect(bx, by, bw, bh, bh / 2.0) {
-                    canvas.fill_path(&shape, &paint, FillRule::Winding, id, None);
+                    canvas.fill_shape(&shape, &paint);
                 }
-                put(
+                crate::render::blit(
                     &mut canvas,
                     &glyphs,
                     bx + self.px(10.0),
@@ -528,7 +507,7 @@ impl State {
                     let when = ago(note.time, now_s, days_ago);
                     let small = self.style(11.0, false);
                     if let Some((glyphs, used)) = text::render(&when, &small, inner) {
-                        put(
+                        crate::render::blit(
                             &mut canvas,
                             &glyphs,
                             m + width - self.px(CARD_PAD) - used as f32,
@@ -544,13 +523,13 @@ impl State {
                     if let Some((glyphs, _)) =
                         text::render(&app, &small, inner - self.px(70.0) as u32)
                     {
-                        put(&mut canvas, &glyphs, x, ty, 0.55);
+                        crate::render::blit(&mut canvas, &glyphs, x, ty, 0.55);
                     }
                     ty += self.px(18.0);
                     if let Some((glyphs, _)) =
                         text::render(&note.title, &self.style(13.0, true), inner)
                     {
-                        put(&mut canvas, &glyphs, x, ty, 1.0);
+                        crate::render::blit(&mut canvas, &glyphs, x, ty, 1.0);
                     }
                     ty += self.px(18.0);
                     let lines = crate::alert::wrap(&note.body, &self.style(12.5, false), inner);
@@ -563,7 +542,7 @@ impl State {
                         if let Some((glyphs, _)) =
                             text::render(&line, &self.style(12.5, false), inner)
                         {
-                            put(&mut canvas, &glyphs, x, ty, 0.85);
+                            crate::render::blit(&mut canvas, &glyphs, x, ty, 0.85);
                         }
                         ty += self.px(16.0);
                     }
@@ -578,7 +557,7 @@ impl State {
                         if let Some(dot) =
                             tiny_skia::PathBuilder::from_circle(cx + r / 2.0, cy + r / 2.0, r)
                         {
-                            canvas.fill_path(&dot, &paint, FillRule::Winding, id, None);
+                            canvas.fill_shape(&dot, &paint);
                         }
                         let mut cross = tiny_skia::PathBuilder::new();
                         let (ox, oy, k) = (cx + r / 2.0, cy + r / 2.0, r * 0.4);
@@ -588,7 +567,7 @@ impl State {
                         cross.line_to(ox - k, oy + k);
                         if let Some(cross) = cross.finish() {
                             paint.set_color(Color::WHITE);
-                            canvas.stroke_path(
+                            canvas.stroke_shape(
                                 &cross,
                                 &paint,
                                 &Stroke {
@@ -596,8 +575,6 @@ impl State {
                                     line_cap: tiny_skia::LineCap::Round,
                                     ..Stroke::default()
                                 },
-                                id,
-                                None,
                             );
                         }
                         self.targets.insert(
@@ -619,7 +596,7 @@ impl State {
                     if let Some((glyphs, used)) =
                         text::render(&more, &self.style(11.0, false), width as u32)
                     {
-                        put(
+                        crate::render::blit(
                             &mut canvas,
                             &glyphs,
                             m + (width - used as f32) / 2.0,
@@ -655,7 +632,7 @@ impl State {
                 let x = m + self.px(CARD_PAD);
                 let mut ty = y + self.px(CARD_PAD + 8.0);
                 if let Some((glyphs, _)) = text::render(title, &self.style(13.0, true), inner) {
-                    put(&mut canvas, &glyphs, x, ty, 1.0);
+                    crate::render::blit(&mut canvas, &glyphs, x, ty, 1.0);
                 }
                 ty += self.px(20.0);
                 for line in crate::alert::wrap(body, &self.style(12.5, false), inner)
@@ -663,7 +640,7 @@ impl State {
                     .take(2)
                 {
                     if let Some((glyphs, _)) = text::render(line, &self.style(12.5, false), inner) {
-                        put(&mut canvas, &glyphs, x, ty, 0.7);
+                        crate::render::blit(&mut canvas, &glyphs, x, ty, 0.7);
                     }
                     ty += self.px(16.0);
                 }
@@ -729,14 +706,14 @@ impl State {
                 id,
                 None,
             );
-            put(&mut canvas, &red, x0, ty, 1.0);
+            crate::render::blit(&mut canvas, &red, x0, ty, 1.0);
         }
         ty += self.px(24.0);
         let cell_w = (width - self.px(CARD_PAD * 2.0)) / 7.0;
         let cell_h = self.px(22.0);
         for (i, letter) in ["S", "M", "T", "W", "T", "F", "S"].iter().enumerate() {
             if let Some((glyphs, used)) = text::render(letter, &self.style(10.5, true), 40) {
-                put(
+                crate::render::blit(
                     &mut canvas,
                     &glyphs,
                     x0 + cell_w * i as f32 + (cell_w - used as f32) / 2.0,
@@ -756,12 +733,12 @@ impl State {
                 let mut paint = Paint::default();
                 paint.set_color(Color::from_rgba8(RED.0, RED.1, RED.2, 255));
                 if let Some(dot) = tiny_skia::PathBuilder::from_circle(cx, cy, self.px(10.5)) {
-                    canvas.fill_path(&dot, &paint, FillRule::Winding, id, None);
+                    canvas.fill_shape(&dot, &paint);
                 }
             }
             let label = d.to_string();
             if let Some((glyphs, used)) = text::render(&label, &self.style(11.5, d == day), 40) {
-                put(
+                crate::render::blit(
                     &mut canvas,
                     &glyphs,
                     cx - used as f32 / 2.0,

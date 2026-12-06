@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use tiny_skia::{
-    Color, FillRule, IntRect, LineCap, Paint, PathBuilder, Pixmap, PixmapPaint, Stroke, Transform,
+    Color, IntRect, LineCap, Paint, PathBuilder, Pixmap, PixmapPaint, Stroke, Transform,
 };
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::Com::CoTaskMemFree;
@@ -34,6 +34,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
+use crate::render::Canvas;
 use crate::render::rounded_rect;
 use crate::search::{self, Hit, Kind, LIMANI_SETTINGS, Line};
 use crate::surface::Surface;
@@ -382,30 +383,26 @@ impl Spot {
         let radius = 14.0 * s;
 
         // A soft shadow, then the panel: dark and slightly see-through, with a fine edge.
-        for i in 0..10 {
-            let grow = (10 - i) as f32 * 2.0 * s;
-            if let Some(shape) = rounded_rect(
-                m - grow,
-                m - grow + 6.0 * s,
-                width + 2.0 * grow,
-                height + 2.0 * grow,
-                radius + grow,
-            ) {
-                paint.set_color(Color::from_rgba8(0, 0, 0, 8));
-                canvas.fill_path(&shape, &paint, FillRule::Winding, id, None);
-            }
-        }
+        crate::render::shadow(
+            &mut canvas,
+            m,
+            m,
+            width,
+            height,
+            radius,
+            crate::render::Shadow {
+                steps: 10,
+                spread: 2.0 * s,
+                drop: 6.0 * s,
+                alpha: 8,
+            },
+        );
         let Some(panel) = rounded_rect(m + 0.5, m + 0.5, width - 1.0, height - 1.0, radius) else {
             return;
         };
         paint.set_color(Color::from_rgba8(32, 32, 36, 253));
-        canvas.fill_path(&panel, &paint, FillRule::Winding, id, None);
-        paint.set_color(Color::from_rgba8(255, 255, 255, 46));
-        let hairline = Stroke {
-            width: 1.0,
-            ..Stroke::default()
-        };
-        canvas.stroke_path(&panel, &paint, &hairline, id, None);
+        canvas.fill_shape(&panel, &paint);
+        crate::render::edge(&mut canvas, &panel, 46);
 
         // The magnifying glass.
         let field_mid = m + self.px(FIELD) / 2.0;
@@ -421,7 +418,7 @@ impl Spot {
                 line_cap: LineCap::Round,
                 ..Stroke::default()
             };
-            canvas.stroke_path(&glass, &paint, &stroke, id, None);
+            canvas.stroke_shape(&glass, &paint, &stroke);
         }
 
         // The query, or the field's name while it's empty.
@@ -525,25 +522,14 @@ impl Spot {
                             rounded_rect(m + 8.0 * s, top, width - 16.0 * s, h, 7.0 * s)
                         {
                             paint.set_color(Color::from_rgba8(10, 98, 230, 255));
-                            canvas.fill_path(&shape, &paint, FillRule::Winding, id, None);
+                            canvas.fill_shape(&shape, &paint);
                         }
                     }
                     let icon_x = m + 18.0 * s;
                     let icon_side = self.px(ICON);
                     if let Some(icon) = self.icon(hit).cloned() {
-                        let scale = icon_side / icon.width().max(1) as f32;
-                        canvas.draw_pixmap(
-                            0,
-                            0,
-                            icon.as_ref(),
-                            &PixmapPaint {
-                                quality: tiny_skia::FilterQuality::Bicubic,
-                                ..PixmapPaint::default()
-                            },
-                            Transform::from_scale(scale, scale)
-                                .post_translate(icon_x, (mid - icon_side / 2.0).round()),
-                            None,
-                        );
+                        let y = (mid - icon_side / 2.0).round();
+                        crate::render::draw_scaled(&mut canvas, &icon, icon_x, y, icon_side, 1.0);
                     }
                     let (name, detail) = describe(hit);
                     let name_x = icon_x + icon_side + 10.0 * s;

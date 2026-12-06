@@ -355,19 +355,13 @@ pub fn draw(canvas: &mut Pixmap, layout: &Layout, frame: &Frame, scene: &Scene) 
         pad * 1.6,
     ) {
         paint.set_color(Color::from_rgba8(28, 28, 32, 170));
-        canvas.fill_path(
-            &shape,
-            &paint,
-            FillRule::Winding,
-            Transform::identity(),
-            None,
-        );
+        canvas.fill_shape(&shape, &paint);
         paint.set_color(Color::from_rgba8(255, 255, 255, 40));
         let stroke = Stroke {
             width: 1.0,
             ..Stroke::default()
         };
-        canvas.stroke_path(&shape, &paint, &stroke, Transform::identity(), None);
+        canvas.stroke_shape(&shape, &paint, &stroke);
     }
 
     // A thin line between the dock's sections.
@@ -408,13 +402,7 @@ pub fn draw(canvas: &mut Pixmap, layout: &Layout, frame: &Frame, scene: &Scene) 
             2.0 * dot_radius,
             dot_radius,
         ) {
-            canvas.fill_path(
-                &mark,
-                &paint,
-                FillRule::Winding,
-                Transform::identity(),
-                None,
-            );
+            canvas.fill_shape(&mark, &paint);
         }
     }
 
@@ -472,6 +460,129 @@ pub fn draw(canvas: &mut Pixmap, layout: &Layout, frame: &Frame, scene: &Scene) 
             );
         }
     }
+}
+
+/// Filling and stroking without the arguments every picture here passes the same way: the
+/// winding rule, no transform and no mask.
+pub trait Canvas {
+    fn fill_shape(&mut self, path: &Path, paint: &Paint);
+    fn stroke_shape(&mut self, path: &Path, paint: &Paint, stroke: &Stroke);
+}
+
+impl Canvas for Pixmap {
+    fn fill_shape(&mut self, path: &Path, paint: &Paint) {
+        self.fill_path(path, paint, FillRule::Winding, Transform::identity(), None);
+    }
+
+    fn stroke_shape(&mut self, path: &Path, paint: &Paint, stroke: &Stroke) {
+        self.stroke_path(path, paint, stroke, Transform::identity(), None);
+    }
+}
+
+/// A plain paint of one colour.
+pub fn paint(colour: Color) -> Paint<'static> {
+    let mut paint = Paint::default();
+    paint.set_color(colour);
+    paint
+}
+
+/// Fills a rounded rectangle with one colour.
+pub fn fill_rounded(canvas: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, r: f32, colour: Color) {
+    if let Some(shape) = rounded_rect(x, y, w, h, r) {
+        canvas.fill_shape(&shape, &paint(colour));
+    }
+}
+
+/// Fills a circle with one colour.
+pub fn circle(canvas: &mut Pixmap, cx: f32, cy: f32, r: f32, colour: Color) {
+    if let Some(shape) = PathBuilder::from_circle(cx, cy, r) {
+        canvas.fill_shape(&shape, &paint(colour));
+    }
+}
+
+/// Draws `image` with its top left at `(x, y)`, rounded to whole pixels.
+pub fn blit(canvas: &mut Pixmap, image: &Pixmap, x: f32, y: f32, opacity: f32) {
+    canvas.draw_pixmap(
+        x.round() as i32,
+        y.round() as i32,
+        image.as_ref(),
+        &PixmapPaint {
+            opacity,
+            ..PixmapPaint::default()
+        },
+        Transform::identity(),
+        None,
+    );
+}
+
+/// Draws `image` scaled smoothly to fit a square `side` pixels wide, top left at `(x, y)`.
+pub fn draw_scaled(canvas: &mut Pixmap, image: &Pixmap, x: f32, y: f32, side: f32, opacity: f32) {
+    let k = side / image.width().max(image.height()).max(1) as f32;
+    canvas.draw_pixmap(
+        0,
+        0,
+        image.as_ref(),
+        &PixmapPaint {
+            opacity,
+            quality: FilterQuality::Bicubic,
+            ..PixmapPaint::default()
+        },
+        Transform::from_scale(k, k).post_translate(x, y),
+        None,
+    );
+}
+
+/// Adds an arc around `(cx, cy)` from angle `from` to `to` (degrees, anticlockwise from 3
+/// o'clock) to `path`, as `steps` straight pieces.
+pub fn arc(path: &mut PathBuilder, cx: f32, cy: f32, radius: f32, from: f32, to: f32, steps: u32) {
+    for i in 0..=steps {
+        let angle = (from + (to - from) * i as f32 / steps as f32).to_radians();
+        let (x, y) = (cx + radius * angle.cos(), cy - radius * angle.sin());
+        if i == 0 {
+            path.move_to(x, y);
+        } else {
+            path.line_to(x, y);
+        }
+    }
+}
+
+/// How a panel's soft shadow looks: `steps` rounded rectangles, each `spread` pixels bigger
+/// all round than the one inside it, all moved `drop` pixels down, each this see-through.
+pub struct Shadow {
+    pub steps: u32,
+    pub spread: f32,
+    pub drop: f32,
+    pub alpha: u8,
+}
+
+/// The soft shadow under a rounded rectangle at `(x, y)`, `w` by `h`, with corners `radius`.
+pub fn shadow(canvas: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, radius: f32, look: Shadow) {
+    let colour = paint(Color::from_rgba8(0, 0, 0, look.alpha));
+    for i in 0..look.steps {
+        let grow = (look.steps - i) as f32 * look.spread;
+        if let Some(shape) = rounded_rect(
+            x - grow,
+            y - grow + look.drop,
+            w + 2.0 * grow,
+            h + 2.0 * grow,
+            radius + grow,
+        ) {
+            canvas.fill_shape(&shape, &colour);
+        }
+    }
+}
+
+/// A panel's fine light edge along `shape`, white at `alpha`.
+pub fn edge(canvas: &mut Pixmap, shape: &Path, alpha: u8) {
+    let stroke = Stroke {
+        width: 1.0,
+        ..Stroke::default()
+    };
+    canvas.stroke_shape(
+        shape,
+        &paint(Color::from_rgba8(255, 255, 255, alpha)),
+        &stroke,
+    );
 }
 
 pub fn rounded_rect(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<Path> {

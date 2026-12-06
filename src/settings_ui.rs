@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 use std::time::Instant;
 
-use tiny_skia::{Color, FillRule, Paint, Pixmap, PixmapPaint, Rect, Stroke, Transform};
+use tiny_skia::{Color, Paint, Pixmap, Rect, Stroke, Transform};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DWMWA_CAPTION_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute,
@@ -26,6 +26,7 @@ use windows::Win32::UI::WindowsAndMessaging::{SM_CXICON, SM_CXSMICON};
 use windows::core::w;
 
 use crate::corners::Action;
+use crate::render::Canvas;
 use crate::render::rounded_rect;
 use crate::settings::{DELAY_RANGE, Feature, Features, MAGNIFY_RANGE, SIZE_RANGE, SLIDE_RANGE};
 use crate::text;
@@ -904,16 +905,12 @@ impl Window {
                      mid: f32,
                      opacity: f32| {
             if let Some((glyphs, _)) = text::render(text, style, (420.0 * s) as u32) {
-                canvas.draw_pixmap(
-                    x.round() as i32,
-                    (mid - glyphs.height() as f32 / 2.0).round() as i32,
-                    glyphs.as_ref(),
-                    &PixmapPaint {
-                        opacity,
-                        ..PixmapPaint::default()
-                    },
-                    Transform::identity(),
-                    None,
+                crate::render::blit(
+                    canvas,
+                    &glyphs,
+                    x,
+                    mid - glyphs.height() as f32 / 2.0,
+                    opacity,
                 );
             }
         };
@@ -948,9 +945,9 @@ impl Window {
                 10.0 * s,
             ) {
                 paint.set_color(rgb(PANEL));
-                canvas.fill_path(&panel, &paint, FillRule::Winding, id, None);
+                canvas.fill_shape(&panel, &paint);
                 paint.set_color(Color::from_rgba8(255, 255, 255, 18));
-                canvas.stroke_path(&panel, &paint, &Stroke::default(), id, None);
+                canvas.stroke_shape(&panel, &paint, &Stroke::default());
             }
             for (i, row) in rows.iter().enumerate() {
                 let p = &placed[index + i];
@@ -1025,7 +1022,6 @@ impl Window {
         let s = self.scale;
         let mid = (area.top() + area.bottom()) / 2.0;
         let mut paint = Paint::default();
-        let id = Transform::identity();
         let alpha = (opacity * 255.0) as u8;
         let x = area.left() + area.width() * fraction;
         let bar = |canvas: &mut Pixmap, left: f32, right: f32, color: (u8, u8, u8)| {
@@ -1038,13 +1034,7 @@ impl Window {
             ) {
                 let mut paint = Paint::default();
                 paint.set_color(Color::from_rgba8(color.0, color.1, color.2, alpha));
-                canvas.fill_path(
-                    &track,
-                    &paint,
-                    FillRule::Winding,
-                    Transform::identity(),
-                    None,
-                );
+                canvas.fill_shape(&track, &paint);
             }
         };
         bar(canvas, area.left(), area.right(), TRACK);
@@ -1062,7 +1052,7 @@ impl Window {
                 } else {
                     Color::from_rgba8(0, 0, 0, (a as f32 * opacity) as u8)
                 });
-                canvas.fill_path(&knob, &paint, FillRule::Winding, id, None);
+                canvas.fill_shape(&knob, &paint);
             }
         }
     }
@@ -1070,7 +1060,6 @@ impl Window {
     fn draw_switch(&self, canvas: &mut Pixmap, area: Rect, on: bool, opacity: f32) {
         let s = self.scale;
         let mut paint = Paint::default();
-        let id = Transform::identity();
         if let Some(pill) = rounded_rect(
             area.left(),
             area.top(),
@@ -1080,7 +1069,7 @@ impl Window {
         ) {
             let (r, g, b) = if on { BLUE } else { TRACK };
             paint.set_color(Color::from_rgba8(r, g, b, (opacity * 255.0) as u8));
-            canvas.fill_path(&pill, &paint, FillRule::Winding, id, None);
+            canvas.fill_shape(&pill, &paint);
         }
         let r = area.height() / 2.0 - 2.0 * s;
         let cx = if on {
@@ -1092,7 +1081,7 @@ impl Window {
             tiny_skia::PathBuilder::from_circle(cx, (area.top() + area.bottom()) / 2.0, r)
         {
             paint.set_color(Color::from_rgba8(255, 255, 255, (opacity * 255.0) as u8));
-            canvas.fill_path(&knob, &paint, FillRule::Winding, id, None);
+            canvas.fill_shape(&knob, &paint);
         }
     }
 
@@ -1109,13 +1098,7 @@ impl Window {
             6.0 * s,
         ) {
             paint.set_color(Color::from_rgba8(TRACK.0, TRACK.1, TRACK.2, alpha));
-            canvas.fill_path(
-                &button,
-                &paint,
-                FillRule::Winding,
-                Transform::identity(),
-                None,
-            );
+            canvas.fill_shape(&button, &paint);
         }
         let style = text::Style {
             size: 13.0 * s,
@@ -1123,16 +1106,12 @@ impl Window {
         };
         if let Some((glyphs, _)) = text::render(text, &style, (area.width() - 34.0 * s) as u32) {
             let mid = (area.top() + area.bottom()) / 2.0;
-            canvas.draw_pixmap(
-                (area.left() + 10.0 * s).round() as i32,
-                (mid - glyphs.height() as f32 / 2.0).round() as i32,
-                glyphs.as_ref(),
-                &PixmapPaint {
-                    opacity,
-                    ..PixmapPaint::default()
-                },
-                Transform::identity(),
-                None,
+            crate::render::blit(
+                canvas,
+                &glyphs,
+                area.left() + 10.0 * s,
+                mid - glyphs.height() as f32 / 2.0,
+                opacity,
             );
         }
         // A small chevron pointing down.
@@ -1149,7 +1128,7 @@ impl Window {
                 line_join: tiny_skia::LineJoin::Round,
                 ..Stroke::default()
             };
-            canvas.stroke_path(&chevron, &paint, &stroke, Transform::identity(), None);
+            canvas.stroke_shape(&chevron, &paint, &stroke);
         }
     }
 
@@ -1195,7 +1174,7 @@ impl Window {
                 ) {
                     let mut paint = Paint::default();
                     paint.set_color(Color::from_rgba8(255, 255, 255, 70));
-                    canvas.fill_path(&bar, &paint, FillRule::Winding, Transform::identity(), None);
+                    canvas.fill_shape(&bar, &paint);
                 }
             }
             let row = canvas.width() as usize * 4;

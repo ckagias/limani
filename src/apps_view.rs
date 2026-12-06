@@ -16,8 +16,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use tiny_skia::{
-    Color, FillRule, GradientStop, IntRect, LineCap, LinearGradient, Paint, PathBuilder, Pixmap,
-    PixmapPaint, Point, SpreadMode, Stroke, Transform,
+    Color, GradientStop, IntRect, LineCap, LinearGradient, Paint, PathBuilder, Pixmap, PixmapPaint,
+    Point, SpreadMode, Stroke, Transform,
 };
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
@@ -35,6 +35,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{HSTRING, w};
 
+use crate::render::Canvas;
 use crate::render::rounded_rect;
 use crate::surface::Surface;
 use crate::text;
@@ -1203,19 +1204,20 @@ impl Pad {
         let radius = self.px(RADIUS);
 
         // A soft shadow, then the panel: dark glass with a fine light edge.
-        for i in 0..12 {
-            let grow = (12 - i) as f32 * 2.0 * s;
-            if let Some(shape) = rounded_rect(
-                m - grow,
-                m - grow + 8.0 * s,
-                pw + 2.0 * grow,
-                ph + 2.0 * grow,
-                radius + grow,
-            ) {
-                paint.set_color(Color::from_rgba8(0, 0, 0, 7));
-                canvas.fill_path(&shape, &paint, FillRule::Winding, id, None);
-            }
-        }
+        crate::render::shadow(
+            &mut canvas,
+            m,
+            m,
+            pw,
+            ph,
+            radius,
+            crate::render::Shadow {
+                steps: 12,
+                spread: 2.0 * s,
+                drop: 8.0 * s,
+                alpha: 7,
+            },
+        );
         let panel = rounded_rect(m + 0.5, m + 0.5, pw - 1.0, ph - 1.0, radius)?;
         let glass = LinearGradient::new(
             Point::from_xy(0.0, m),
@@ -1228,28 +1230,15 @@ impl Pad {
             id,
         );
         if let Some(shader) = glass {
-            canvas.fill_path(
+            canvas.fill_shape(
                 &panel,
                 &Paint {
                     shader,
                     ..Paint::default()
                 },
-                FillRule::Winding,
-                id,
-                None,
             );
         }
-        paint.set_color(Color::from_rgba8(255, 255, 255, 46));
-        canvas.stroke_path(
-            &panel,
-            &paint,
-            &Stroke {
-                width: 1.0,
-                ..Stroke::default()
-            },
-            id,
-            None,
-        );
+        crate::render::edge(&mut canvas, &panel, 46);
 
         self.draw_field(&mut canvas);
         self.draw_tags(&mut canvas);
@@ -1282,7 +1271,7 @@ impl Pad {
                 line_cap: LineCap::Round,
                 ..Stroke::default()
             };
-            canvas.stroke_path(&glass, &paint, &stroke, id, None);
+            canvas.stroke_shape(&glass, &paint, &stroke);
         }
         let (pw, _) = self.panel();
         let text_x = m + self.px(56.0);
@@ -1335,14 +1324,14 @@ impl Pad {
         if let Some(circle) = circle.finish() {
             let lit = self.press == Some(Press::More) || self.menu_open;
             paint.set_color(Color::from_rgba8(255, 255, 255, if lit { 50 } else { 24 }));
-            canvas.fill_path(&circle, &paint, FillRule::Winding, id, None);
+            canvas.fill_shape(&circle, &paint);
         }
         for dx in [-6.0, 0.0, 6.0] {
             let mut dot = PathBuilder::new();
             dot.push_circle(bx + dx * s, by, 1.7 * s);
             if let Some(dot) = dot.finish() {
                 paint.set_color(Color::from_rgba8(255, 255, 255, 210));
-                canvas.fill_path(&dot, &paint, FillRule::Winding, id, None);
+                canvas.fill_shape(&dot, &paint);
             }
         }
     }
@@ -1379,7 +1368,7 @@ impl Pad {
                     Color::from_rgba8(255, 255, 255, 22)
                 };
                 paint.set_color(colour);
-                strip.fill_path(&pill, &paint, FillRule::Winding, id, None);
+                strip.fill_shape(&pill, &paint);
             }
             let used = (w - self.px(28.0)).max(1.0) as u32;
             if let Some(part) =
@@ -1485,7 +1474,7 @@ impl Pad {
                             14.0 * s,
                         ) {
                             paint.set_color(Color::from_rgba8(255, 255, 255, 30));
-                            view.fill_path(&mark, &paint, FillRule::Winding, id, None);
+                            view.fill_shape(&mark, &paint);
                         }
                     }
                     let icon = self.px(GRID_ICON);
@@ -1518,7 +1507,7 @@ impl Pad {
                     if marked {
                         if let Some(mark) = rounded_rect(cell.x, y, cell.w, cell.h, 10.0 * s) {
                             paint.set_color(Color::from_rgba8(10, 98, 230, 255));
-                            view.fill_path(&mark, &paint, FillRule::Winding, id, None);
+                            view.fill_shape(&mark, &paint);
                         }
                     }
                     let icon = self.px(LIST_ICON);
@@ -1580,7 +1569,7 @@ impl Pad {
             let thumb_y = (ch - thumb_h) * (scroll / max);
             if let Some(thumb) = rounded_rect(cw - 5.0 * s, thumb_y, 4.0 * s, thumb_h, 2.0 * s) {
                 paint.set_color(Color::from_rgba8(255, 255, 255, 60));
-                view.fill_path(&thumb, &paint, FillRule::Winding, id, None);
+                view.fill_shape(&thumb, &paint);
             }
         }
 
@@ -1651,19 +1640,8 @@ fn draw_icon(
 ) {
     match icon {
         Some(icon) => {
-            let k = side / icon.width().max(1) as f32;
-            canvas.draw_pixmap(
-                0,
-                0,
-                icon.as_ref(),
-                &PixmapPaint {
-                    opacity: if pressed { 0.55 } else { 1.0 },
-                    quality: tiny_skia::FilterQuality::Bicubic,
-                    ..PixmapPaint::default()
-                },
-                Transform::from_scale(k, k).post_translate(x, y),
-                None,
-            );
+            let opacity = if pressed { 0.55 } else { 1.0 };
+            crate::render::draw_scaled(canvas, icon, x, y, side, opacity);
         }
         None => {
             if let Some(tile) = rounded_rect(
@@ -1675,13 +1653,7 @@ fn draw_icon(
             ) {
                 let mut paint = Paint::default();
                 paint.set_color(Color::from_rgba8(255, 255, 255, 24));
-                canvas.fill_path(
-                    &tile,
-                    &paint,
-                    FillRule::Winding,
-                    Transform::identity(),
-                    None,
-                );
+                canvas.fill_shape(&tile, &paint);
             }
         }
     }
@@ -1706,15 +1678,12 @@ pub fn dock_icon(size: u32) -> Option<Pixmap> {
         SpreadMode::Pad,
         id,
     )?;
-    canvas.fill_path(
+    canvas.fill_shape(
         &tile,
         &Paint {
             shader,
             ..Paint::default()
         },
-        FillRule::Winding,
-        id,
-        None,
     );
     const COLOURS: [(u8, u8, u8); 9] = [
         (255, 95, 87),
@@ -1737,7 +1706,7 @@ pub fn dock_icon(size: u32) -> Option<Pixmap> {
         let y = inset + margin + row * (square + gap);
         if let Some(shape) = rounded_rect(x, y, square, square, square * 0.28) {
             paint.set_color(Color::from_rgba8(r, g, b, 255));
-            canvas.fill_path(&shape, &paint, FillRule::Winding, id, None);
+            canvas.fill_shape(&shape, &paint);
         }
     }
     Some(canvas)

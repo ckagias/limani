@@ -49,6 +49,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{BOOL, w};
 
+use crate::render::Canvas;
 use crate::render::rounded_rect;
 use crate::surface::Surface;
 use crate::text;
@@ -789,13 +790,7 @@ impl Overlay {
         let mut paint = Paint::default();
         paint.set_color(Color::from_rgba8(0, 0, 0, 170));
         if let Some(shape) = rounded_rect(0.0, 0.0, w, h, self.px(4.0)) {
-            canvas.fill_path(
-                &shape,
-                &paint,
-                FillRule::Winding,
-                Transform::identity(),
-                None,
-            );
+            canvas.fill_shape(&shape, &paint);
         }
         canvas.draw_pixmap(
             pad as i32,
@@ -817,18 +812,8 @@ impl Overlay {
         let mut paint = Paint::default();
         if let Some(shape) = rounded_rect(0.5, 0.5, w - 1.0, h - 1.0, 12.0 * s) {
             paint.set_color(Color::from_rgba8(36, 36, 40, 240));
-            canvas.fill_path(&shape, &paint, FillRule::Winding, id, None);
-            paint.set_color(Color::from_rgba8(255, 255, 255, 40));
-            canvas.stroke_path(
-                &shape,
-                &paint,
-                &Stroke {
-                    width: 1.0,
-                    ..Stroke::default()
-                },
-                id,
-                None,
-            );
+            canvas.fill_shape(&shape, &paint);
+            crate::render::edge(&mut canvas, &shape, 40);
         }
         let white = |alpha: u8| {
             let mut p = Paint::default();
@@ -857,7 +842,7 @@ impl Overlay {
                 };
                 paint.set_color(color);
                 if let Some(shape) = rounded_rect(x, y + 4.0 * s, bw, bh - 8.0 * s, 7.0 * s) {
-                    canvas.fill_path(&shape, &paint, FillRule::Winding, id, None);
+                    canvas.fill_shape(&shape, &paint);
                 }
                 let style = text::Style {
                     size: 13.0 * s,
@@ -878,13 +863,7 @@ impl Overlay {
             if (chosen || lit)
                 && let Some(shape) = rounded_rect(x, y, bw, bh, 8.0 * s)
             {
-                canvas.fill_path(
-                    &shape,
-                    &white(if chosen { 50 } else { 25 }),
-                    FillRule::Winding,
-                    id,
-                    None,
-                );
+                canvas.fill_shape(&shape, &white(if chosen { 50 } else { 25 }));
             }
             let (cx, cy) = (x + bw / 2.0, y + bh / 2.0);
             let mut path = PathBuilder::new();
@@ -934,7 +913,7 @@ impl Overlay {
                 Button::Capture => {}
             }
             if let Some(path) = path.finish() {
-                canvas.stroke_path(&path, &white(230), &pen, id, None);
+                canvas.stroke_shape(&path, &white(230), &pen);
             }
         }
         Some(canvas)
@@ -1066,20 +1045,20 @@ fn thumbnail_show(picture: Pixmap, path: PathBuf, taken: RECT) {
         return;
     };
     let id = Transform::identity();
-    let mut paint = Paint::default();
-    for i in 0..8 {
-        let grow = (8 - i) as f32 * 1.5 * scale;
-        if let Some(shape) = rounded_rect(
-            margin - grow,
-            margin - grow + 3.0 * scale,
-            iw + 2.0 * grow,
-            ih + 2.0 * grow,
-            6.0 * scale + grow,
-        ) {
-            paint.set_color(Color::from_rgba8(0, 0, 0, 12));
-            canvas.fill_path(&shape, &paint, FillRule::Winding, id, None);
-        }
-    }
+    crate::render::shadow(
+        &mut canvas,
+        margin,
+        margin,
+        iw,
+        ih,
+        6.0 * scale,
+        crate::render::Shadow {
+            steps: 8,
+            spread: 1.5 * scale,
+            drop: 3.0 * scale,
+            alpha: 12,
+        },
+    );
     // The picture with rounded corners: drawn through a rounded mask.
     if let Some(shape) = rounded_rect(margin, margin, iw, ih, 6.0 * scale)
         && let Some(mut mask) = tiny_skia::Mask::new(canvas.width(), canvas.height())
@@ -1096,17 +1075,7 @@ fn thumbnail_show(picture: Pixmap, path: PathBuf, taken: RECT) {
             Transform::from_scale(fit, fit).post_translate(margin, margin),
             Some(&mask),
         );
-        paint.set_color(Color::from_rgba8(255, 255, 255, 120));
-        canvas.stroke_path(
-            &shape,
-            &paint,
-            &Stroke {
-                width: 1.0,
-                ..Stroke::default()
-            },
-            id,
-            None,
-        );
+        crate::render::edge(&mut canvas, &shape, 120);
     }
     let work = crate::shell::screen_at(crate::shell::centre(&taken)).work;
     let position = POINT {

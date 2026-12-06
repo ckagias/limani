@@ -1,15 +1,14 @@
 //! The bar along the top of the screen, as on macOS: a system menu and the name of the app in
 //! front on the left; status icons and the clock on the right.
 
-use tiny_skia::{
-    Color, FillRule, LineCap, Paint, PathBuilder, Pixmap, PixmapPaint, Rect, Stroke, Transform,
-};
+use tiny_skia::{Color, LineCap, Paint, PathBuilder, Pixmap, PixmapPaint, Rect, Stroke, Transform};
 use windows::Win32::Foundation::{HWND, POINT, RECT, SYSTEMTIME};
 use windows::Win32::Globalization::{GetDateFormatEx, GetTimeFormatEx, TIME_NOSECONDS};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNOACTIVATE, ShowWindow};
 use windows::core::{PCWSTR, w};
 
+use crate::render::Canvas;
 use crate::render::rounded_rect;
 use crate::status::{Battery, Network, Status, Volume};
 use crate::surface::Surface;
@@ -526,7 +525,7 @@ impl MenuBar {
                 if let Some(dot) = PathBuilder::from_circle(x, height / 2.0, r) {
                     let mut paint = white(255);
                     paint.set_color(Color::from_rgba8(red, green, blue, 255));
-                    canvas.fill_path(&dot, &paint, FillRule::Winding, Transform::identity(), None);
+                    canvas.fill_shape(&dot, &paint);
                 }
                 x += 2.0 * r + 4.0 * s;
             }
@@ -601,13 +600,12 @@ impl MenuBar {
                 break;
             }
             self.add_item(canvas, Item::Tray(i), left, right);
-            canvas.draw_pixmap(
-                (left + (slot - size) / 2.0).round() as i32,
-                ((height - size) / 2.0).round() as i32,
-                picture.as_ref(),
-                &PixmapPaint::default(),
-                Transform::identity(),
-                None,
+            crate::render::blit(
+                canvas,
+                &picture,
+                left + (slot - size) / 2.0,
+                (height - size) / 2.0,
+                1.0,
             );
             right = left;
         }
@@ -635,13 +633,7 @@ impl MenuBar {
         ) {
             let mut paint = Paint::default();
             paint.set_color(Color::from_rgba8(255, 255, 255, alpha));
-            canvas.fill_path(
-                &shape,
-                &paint,
-                FillRule::Winding,
-                Transform::identity(),
-                None,
-            );
+            canvas.fill_shape(&shape, &paint);
         }
     }
 
@@ -686,13 +678,7 @@ fn draw_play_mark(canvas: &mut Pixmap, x: f32, mid: f32, size: f32, playing: boo
         path.close();
     }
     if let Some(path) = path.finish() {
-        canvas.fill_path(
-            &path,
-            &paint,
-            FillRule::Winding,
-            Transform::identity(),
-            None,
-        );
+        canvas.fill_shape(&path, &paint);
     }
 }
 
@@ -730,13 +716,7 @@ fn draw_mark(canvas: &mut Pixmap, x: f32, y: f32, size: f32) {
             cell,
             cell * 0.3,
         ) {
-            canvas.fill_path(
-                &square,
-                &paint,
-                FillRule::Winding,
-                Transform::identity(),
-                None,
-            );
+            canvas.fill_shape(&square, &paint);
         }
     }
 }
@@ -745,16 +725,7 @@ fn draw_mark(canvas: &mut Pixmap, x: f32, y: f32, size: f32) {
 /// right, with y pointing down on screen.
 fn arc(cx: f32, cy: f32, radius: f32, from: f32, to: f32) -> Option<tiny_skia::Path> {
     let mut path = PathBuilder::new();
-    let steps = 16;
-    for i in 0..=steps {
-        let angle = (from + (to - from) * i as f32 / steps as f32).to_radians();
-        let (x, y) = (cx + radius * angle.cos(), cy - radius * angle.sin());
-        if i == 0 {
-            path.move_to(x, y);
-        } else {
-            path.line_to(x, y);
-        }
-    }
+    crate::render::arc(&mut path, cx, cy, radius, from, to, 16);
     path.finish()
 }
 
@@ -774,13 +745,13 @@ fn draw_network(canvas: &mut Pixmap, cx: f32, mid: f32, s: f32, network: Network
     if network == Network::Wired {
         if let Some(screen) = rounded_rect(cx - 7.0 * s, mid - 6.0 * s, 14.0 * s, 9.5 * s, 1.5 * s)
         {
-            canvas.stroke_path(&screen, &lit, &stroke(1.5 * s), Transform::identity(), None);
+            canvas.stroke_shape(&screen, &lit, &stroke(1.5 * s));
         }
         let mut stand = PathBuilder::new();
         stand.move_to(cx - 3.5 * s, mid + 6.0 * s);
         stand.line_to(cx + 3.5 * s, mid + 6.0 * s);
         if let Some(stand) = stand.finish() {
-            canvas.stroke_path(&stand, &lit, &stroke(1.5 * s), Transform::identity(), None);
+            canvas.stroke_shape(&stand, &lit, &stroke(1.5 * s));
         }
         return;
     }
@@ -793,18 +764,12 @@ fn draw_network(canvas: &mut Pixmap, cx: f32, mid: f32, s: f32, network: Network
     let base = mid + 6.0 * s;
     let dot_paint = if bars > 0 { &lit } else { &dim };
     if let Some(dot) = PathBuilder::from_circle(cx, base - 1.0 * s, 1.6 * s) {
-        canvas.fill_path(
-            &dot,
-            dot_paint,
-            FillRule::Winding,
-            Transform::identity(),
-            None,
-        );
+        canvas.fill_shape(&dot, dot_paint);
     }
     for (i, radius) in [5.0, 8.5, 12.0].into_iter().enumerate() {
         let paint = if i < bars { &lit } else { &dim };
         if let Some(path) = arc(cx, base - 1.0 * s, radius * s, 45.0, 135.0) {
-            canvas.stroke_path(&path, paint, &stroke(1.8 * s), Transform::identity(), None);
+            canvas.stroke_shape(&path, paint, &stroke(1.8 * s));
         }
     }
 }
@@ -815,13 +780,7 @@ fn draw_switches(canvas: &mut Pixmap, cx: f32, mid: f32, s: f32) {
     for (dy, knob_right) in [(-4.0 * s, true), (4.0 * s, false)] {
         let top = mid + dy - h / 2.0;
         if let Some(pill) = rounded_rect(cx - w / 2.0, top, w, h, h / 2.0) {
-            canvas.stroke_path(
-                &pill,
-                &white(235),
-                &stroke(1.3 * s),
-                Transform::identity(),
-                None,
-            );
+            canvas.stroke_shape(&pill, &white(235), &stroke(1.3 * s));
         }
         let r = h / 2.0 - 1.3 * s;
         let x = if knob_right {
@@ -830,13 +789,7 @@ fn draw_switches(canvas: &mut Pixmap, cx: f32, mid: f32, s: f32) {
             cx - w / 2.0 + h / 2.0
         };
         if let Some(knob) = PathBuilder::from_circle(x, mid + dy, r) {
-            canvas.fill_path(
-                &knob,
-                &white(235),
-                FillRule::Winding,
-                Transform::identity(),
-                None,
-            );
+            canvas.fill_shape(&knob, &white(235));
         }
     }
 }
@@ -854,7 +807,7 @@ fn draw_volume(canvas: &mut Pixmap, cx: f32, mid: f32, s: f32, volume: Volume) {
     body.line_to(left, mid + 2.5 * s);
     body.close();
     if let Some(body) = body.finish() {
-        canvas.fill_path(&body, &lit, FillRule::Winding, Transform::identity(), None);
+        canvas.fill_shape(&body, &lit);
     }
     let wave_x = left + 7.5 * s;
     if volume.muted || volume.level <= 0.001 {
@@ -865,14 +818,14 @@ fn draw_volume(canvas: &mut Pixmap, cx: f32, mid: f32, s: f32, volume: Volume) {
         cross.move_to(x + r, mid - r);
         cross.line_to(x - r, mid + r);
         if let Some(cross) = cross.finish() {
-            canvas.stroke_path(&cross, &lit, &stroke(1.5 * s), Transform::identity(), None);
+            canvas.stroke_shape(&cross, &lit, &stroke(1.5 * s));
         }
         return;
     }
     let waves = if volume.level > 0.5 { 2 } else { 1 };
     for radius in [3.5, 7.0].into_iter().take(waves) {
         if let Some(path) = arc(wave_x, mid, radius * s, -50.0, 50.0) {
-            canvas.stroke_path(&path, &lit, &stroke(1.5 * s), Transform::identity(), None);
+            canvas.stroke_shape(&path, &lit, &stroke(1.5 * s));
         }
     }
 }
@@ -882,13 +835,7 @@ fn draw_battery(canvas: &mut Pixmap, x: f32, mid: f32, s: f32, battery: Battery)
     let (width, height) = (21.0 * s, 11.0 * s);
     let top = mid - height / 2.0;
     if let Some(body) = rounded_rect(x, top, width, height, 3.0 * s) {
-        canvas.stroke_path(
-            &body,
-            &white(150),
-            &stroke(1.2 * s),
-            Transform::identity(),
-            None,
-        );
+        canvas.stroke_shape(&body, &white(150), &stroke(1.2 * s));
     }
     if let Some(nub) = rounded_rect(
         x + width + 1.0 * s,
@@ -897,13 +844,7 @@ fn draw_battery(canvas: &mut Pixmap, x: f32, mid: f32, s: f32, battery: Battery)
         4.0 * s,
         0.8 * s,
     ) {
-        canvas.fill_path(
-            &nub,
-            &white(150),
-            FillRule::Winding,
-            Transform::identity(),
-            None,
-        );
+        canvas.fill_shape(&nub, &white(150));
     }
     let inset = 2.0 * s;
     let level = (battery.percent as f32 / 100.0).clamp(0.05, 1.0);
@@ -920,13 +861,7 @@ fn draw_battery(canvas: &mut Pixmap, x: f32, mid: f32, s: f32, battery: Battery)
         height - 2.0 * inset,
         1.5 * s,
     ) {
-        canvas.fill_path(
-            &fill,
-            &paint,
-            FillRule::Winding,
-            Transform::identity(),
-            None,
-        );
+        canvas.fill_shape(&fill, &paint);
     }
 }
 

@@ -9,9 +9,7 @@ use std::cell::RefCell;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use tiny_skia::{
-    Color, FillRule, LineCap, Paint, PathBuilder, Pixmap, PixmapPaint, Stroke, Transform,
-};
+use tiny_skia::{Color, LineCap, PathBuilder, Pixmap, Stroke};
 use windows::Devices::Radios::{Radio, RadioKind, RadioState};
 use windows::Win32::Devices::Display::{
     DestroyPhysicalMonitors, GetMonitorBrightness, GetNumberOfPhysicalMonitorsFromHMONITOR,
@@ -32,7 +30,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{PCWSTR, w};
 
 use crate::media::{self, NowPlaying};
+use crate::render::Canvas;
 use crate::render::rounded_rect;
+use crate::render::{blit, circle, fill_rounded, paint};
 use crate::status::{self, Network, Volume};
 use crate::surface::Surface;
 use crate::text;
@@ -488,19 +488,21 @@ impl State {
         let canvas_ref = &mut canvas;
 
         // A soft shadow, the panel, and a thin light edge.
-        for i in 0..8 {
-            let grow = (8 - i) as f32 * 1.5 * s;
-            fill(
-                canvas_ref,
-                m - grow,
-                m - grow + 4.0 * s,
-                w + 2.0 * grow,
-                h + 2.0 * grow,
-                16.0 * s + grow,
-                Color::from_rgba8(0, 0, 0, 9),
-            );
-        }
-        fill(
+        crate::render::shadow(
+            canvas_ref,
+            m,
+            m,
+            w,
+            h,
+            16.0 * s,
+            crate::render::Shadow {
+                steps: 8,
+                spread: 1.5 * s,
+                drop: 4.0 * s,
+                alpha: 9,
+            },
+        );
+        fill_rounded(
             canvas_ref,
             m,
             m,
@@ -510,16 +512,7 @@ impl State {
             Color::from_rgba8(34, 34, 38, 242),
         );
         if let Some(edge) = rounded_rect(m + 0.5, m + 0.5, w - 1.0, h - 1.0, 16.0 * s) {
-            canvas_ref.stroke_path(
-                &edge,
-                &paint(Color::from_rgba8(255, 255, 255, 40)),
-                &Stroke {
-                    width: 1.0,
-                    ..Stroke::default()
-                },
-                Transform::identity(),
-                None,
-            );
+            crate::render::edge(canvas_ref, &edge, 40);
         }
 
         let pad = self.px(PAD);
@@ -530,7 +523,7 @@ impl State {
 
         // The network and Bluetooth tile.
         let (x, y) = (m + pad, m + pad);
-        fill(canvas_ref, x, y, half, self.px(TOP_H), 12.0 * s, tile);
+        fill_rounded(canvas_ref, x, y, half, self.px(TOP_H), 12.0 * s, tile);
         let radios = self.radios;
         let wifi_radio = radios.and_then(|r| r.wifi);
         let (net_title, net_on, net_sub) = match (radios, wifi_radio) {
@@ -584,7 +577,7 @@ impl State {
             };
             let row_area = self.area(row).unwrap_or(area);
             if self.hovered == Some(row) {
-                fill(
+                fill_rounded(
                     canvas_ref,
                     row_area.left as f32 + 4.0 * s,
                     row_area.top as f32 + 4.0 * s,
@@ -620,7 +613,7 @@ impl State {
                 (area.bottom - area.top) as f32,
             );
             let lit = self.hovered == Some(target);
-            fill(
+            fill_rounded(
                 canvas_ref,
                 left,
                 top,
@@ -662,7 +655,7 @@ impl State {
                 continue;
             };
             let tile_top = area.top as f32 - 30.0 * s;
-            fill(
+            fill_rounded(
                 canvas_ref,
                 m + pad,
                 tile_top,
@@ -689,7 +682,7 @@ impl State {
         {
             let tile_h = self.px(PLAYING_H);
             let tile_top = button.top as f32 - (tile_h - (button.bottom - button.top) as f32) / 2.0;
-            fill(canvas_ref, m + pad, tile_top, full, tile_h, 12.0 * s, tile);
+            fill_rounded(canvas_ref, m + pad, tile_top, full, tile_h, 12.0 * s, tile);
             let text_x = m + pad + 14.0 * s;
             let room = button.left as f32 - text_x - 8.0 * s;
             let mid = tile_top + tile_h / 2.0;
@@ -785,7 +778,7 @@ impl State {
             (area.bottom - area.top) as f32,
         );
         let r = h / 2.0;
-        fill(
+        fill_rounded(
             canvas,
             left,
             top,
@@ -795,7 +788,7 @@ impl State {
             Color::from_rgba8(255, 255, 255, 38),
         );
         let knob_x = left + r + value * (w - h);
-        fill(
+        fill_rounded(
             canvas,
             left,
             top,
@@ -812,15 +805,13 @@ impl State {
             Color::from_rgba8(255, 255, 255, 255),
         );
         if let Some(ring) = PathBuilder::from_circle(knob_x, top + r, r - 0.5) {
-            canvas.stroke_path(
+            canvas.stroke_shape(
                 &ring,
                 &paint(Color::from_rgba8(0, 0, 0, 40)),
                 &Stroke {
                     width: 1.0,
                     ..Stroke::default()
                 },
-                Transform::identity(),
-                None,
             );
         }
         let ink = Color::from_rgba8(90, 90, 96, 255);
@@ -839,12 +830,6 @@ fn centre(r: &RECT) -> (f32, f32) {
     )
 }
 
-fn paint(colour: Color) -> Paint<'static> {
-    let mut paint = Paint::default();
-    paint.set_color(colour);
-    paint
-}
-
 fn line(width: f32) -> Stroke {
     Stroke {
         width,
@@ -854,80 +839,15 @@ fn line(width: f32) -> Stroke {
     }
 }
 
-fn fill(canvas: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, r: f32, colour: Color) {
-    if let Some(shape) = rounded_rect(x, y, w, h, r.min(w / 2.0).min(h / 2.0)) {
-        canvas.fill_path(
-            &shape,
-            &paint(colour),
-            FillRule::Winding,
-            Transform::identity(),
-            None,
-        );
-    }
-}
-
-fn circle(canvas: &mut Pixmap, cx: f32, cy: f32, r: f32, colour: Color) {
-    if let Some(shape) = PathBuilder::from_circle(cx, cy, r) {
-        canvas.fill_path(
-            &shape,
-            &paint(colour),
-            FillRule::Winding,
-            Transform::identity(),
-            None,
-        );
-    }
-}
-
-fn blit(canvas: &mut Pixmap, image: &Pixmap, x: f32, y: f32, opacity: f32) {
-    canvas.draw_pixmap(
-        x.round() as i32,
-        y.round() as i32,
-        image.as_ref(),
-        &PixmapPaint {
-            opacity,
-            ..PixmapPaint::default()
-        },
-        Transform::identity(),
-        None,
-    );
-}
-
 fn stroke_with(canvas: &mut Pixmap, path: PathBuilder, colour: Color, width: f32) {
     if let Some(path) = path.finish() {
-        canvas.stroke_path(
-            &path,
-            &paint(colour),
-            &line(width),
-            Transform::identity(),
-            None,
-        );
+        canvas.stroke_shape(&path, &paint(colour), &line(width));
     }
 }
 
 fn fill_with(canvas: &mut Pixmap, path: PathBuilder, colour: Color) {
     if let Some(path) = path.finish() {
-        canvas.fill_path(
-            &path,
-            &paint(colour),
-            FillRule::Winding,
-            Transform::identity(),
-            None,
-        );
-    }
-}
-
-/// An arc around `(cx, cy)` from angle `from` to `to`, in degrees counter-clockwise from the
-/// right, with y pointing down on screen.
-fn arc(path: &mut PathBuilder, cx: f32, cy: f32, radius: f32, from: f32, to: f32) {
-    let steps = 16;
-    for i in 0..=steps {
-        let angle = (from + (to - from) * i as f32 / steps as f32).to_radians();
-        let (x, y) = (cx + radius * angle.cos(), cy - radius * angle.sin());
-        if i == 0 {
-            path.move_to(x, y);
-        } else {
-            path.line_to(x, y);
-        }
+        canvas.fill_shape(&path, &paint(colour));
     }
 }
 
@@ -936,7 +856,7 @@ fn draw_wifi(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32) {
     circle(canvas, cx, base - 1.0 * s, 1.6 * s, Color::WHITE);
     let mut path = PathBuilder::new();
     for radius in [4.5, 8.0, 11.5] {
-        arc(&mut path, cx, base - 1.0 * s, radius * s, 45.0, 135.0);
+        crate::render::arc(&mut path, cx, base - 1.0 * s, radius * s, 45.0, 135.0, 16);
     }
     stroke_with(canvas, path, Color::WHITE, 1.8 * s);
 }
@@ -944,13 +864,7 @@ fn draw_wifi(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32) {
 /// A small screen on a stand, for a cable.
 fn draw_wired(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32) {
     if let Some(screen) = rounded_rect(cx - 6.5 * s, cy - 6.0 * s, 13.0 * s, 9.0 * s, 1.5 * s) {
-        canvas.stroke_path(
-            &screen,
-            &paint(Color::WHITE),
-            &line(1.5 * s),
-            Transform::identity(),
-            None,
-        );
+        canvas.stroke_shape(&screen, &paint(Color::WHITE), &line(1.5 * s));
     }
     let mut stand = PathBuilder::new();
     stand.move_to(cx - 3.5 * s, cy + 6.0 * s);
@@ -1020,7 +934,7 @@ fn draw_speaker(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, ink: Color) {
     body.close();
     fill_with(canvas, body, ink);
     let mut wave = PathBuilder::new();
-    arc(&mut wave, left + 6.5 * s, cy, 3.5 * s, -50.0, 50.0);
+    crate::render::arc(&mut wave, left + 6.5 * s, cy, 3.5 * s, -50.0, 50.0, 16);
     stroke_with(canvas, wave, ink, 1.4 * s);
 }
 

@@ -6,7 +6,7 @@
 use std::cell::RefCell;
 use std::path::PathBuf;
 
-use tiny_skia::{Color, FillRule, Paint, Pixmap, PixmapPaint, Stroke, Transform};
+use tiny_skia::{Color, Paint, Pixmap, Stroke};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, VK_ESCAPE};
@@ -18,7 +18,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{HSTRING, w};
 
+use crate::render::Canvas;
 use crate::render::rounded_rect;
+use crate::render::{blit, fill_rounded};
 use crate::surface::Surface;
 use crate::text;
 
@@ -360,7 +362,7 @@ impl State {
                 } else {
                     Color::from_rgba8(30, 30, 34, 225)
                 };
-                fill(
+                fill_rounded(
                     canvas,
                     pill_left,
                     mid - pill_h / 2.0,
@@ -399,7 +401,7 @@ impl State {
                     } else {
                         Color::from_rgba8(30, 30, 34, 225)
                     };
-                    fill(canvas, cx - r, mid - r, 2.0 * r, 2.0 * r, r, colour);
+                    fill_rounded(canvas, cx - r, mid - r, 2.0 * r, 2.0 * r, r, colour);
                     arrow(canvas, cx, mid, 7.0 * s);
                 }
             }
@@ -411,19 +413,21 @@ impl State {
         let m = self.px(MARGIN);
         let (w, h) = (self.size.0 as f32 - 2.0 * m, self.size.1 as f32 - 2.0 * m);
         // A soft shadow, then the panel.
-        for i in 0..8 {
-            let grow = (8 - i) as f32 * 1.5 * s;
-            fill(
-                canvas,
-                m - grow,
-                m - grow + 4.0 * s,
-                w + 2.0 * grow,
-                h + 2.0 * grow,
-                14.0 * s + grow,
-                Color::from_rgba8(0, 0, 0, 9),
-            );
-        }
-        fill(
+        crate::render::shadow(
+            canvas,
+            m,
+            m,
+            w,
+            h,
+            14.0 * s,
+            crate::render::Shadow {
+                steps: 8,
+                spread: 1.5 * s,
+                drop: 4.0 * s,
+                alpha: 9,
+            },
+        );
+        fill_rounded(
             canvas,
             m,
             m,
@@ -433,18 +437,7 @@ impl State {
             Color::from_rgba8(36, 36, 40, 240),
         );
         if let Some(panel) = rounded_rect(m + 0.5, m + 0.5, w - 1.0, h - 1.0, 14.0 * s) {
-            let mut paint = Paint::default();
-            paint.set_color(Color::from_rgba8(255, 255, 255, 40));
-            canvas.stroke_path(
-                &panel,
-                &paint,
-                &Stroke {
-                    width: 1.0,
-                    ..Stroke::default()
-                },
-                Transform::identity(),
-                None,
-            );
+            crate::render::edge(canvas, &panel, 40);
         }
         let title = text::Style {
             size: 14.0 * s,
@@ -468,7 +461,7 @@ impl State {
             match target {
                 Target::File(i) => {
                     if lit {
-                        fill(
+                        fill_rounded(
                             canvas,
                             left + 4.0 * s,
                             top,
@@ -507,7 +500,7 @@ impl State {
                         Color::from_rgba8(255, 255, 255, 22)
                     };
                     let height = (area.bottom - area.top) as f32;
-                    fill(canvas, left, top, cell_w, height, 7.0 * s, colour);
+                    fill_rounded(canvas, left, top, cell_w, height, 7.0 * s, colour);
                     if let Some((text, used)) =
                         text::render("Open in File Explorer", &style, cell_w as u32)
                     {
@@ -525,34 +518,6 @@ impl State {
     }
 }
 
-fn fill(canvas: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, r: f32, colour: Color) {
-    if let Some(shape) = rounded_rect(x, y, w, h, r) {
-        let mut paint = Paint::default();
-        paint.set_color(colour);
-        canvas.fill_path(
-            &shape,
-            &paint,
-            FillRule::Winding,
-            Transform::identity(),
-            None,
-        );
-    }
-}
-
-fn blit(canvas: &mut Pixmap, image: &Pixmap, x: f32, y: f32, opacity: f32) {
-    canvas.draw_pixmap(
-        x.round() as i32,
-        y.round() as i32,
-        image.as_ref(),
-        &PixmapPaint {
-            opacity,
-            ..PixmapPaint::default()
-        },
-        Transform::identity(),
-        None,
-    );
-}
-
 /// An arrow pointing up and right, for opening the folder.
 fn arrow(canvas: &mut Pixmap, cx: f32, cy: f32, size: f32) {
     let mut path = tiny_skia::PathBuilder::new();
@@ -564,7 +529,7 @@ fn arrow(canvas: &mut Pixmap, cx: f32, cy: f32, size: f32) {
     let Some(path) = path.finish() else { return };
     let mut paint = Paint::default();
     paint.set_color(Color::WHITE);
-    canvas.stroke_path(
+    canvas.stroke_shape(
         &path,
         &paint,
         &Stroke {
@@ -573,8 +538,6 @@ fn arrow(canvas: &mut Pixmap, cx: f32, cy: f32, size: f32) {
             line_join: tiny_skia::LineJoin::Round,
             ..Stroke::default()
         },
-        Transform::identity(),
-        None,
     );
 }
 

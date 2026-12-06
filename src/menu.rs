@@ -4,7 +4,7 @@
 //! the menu is dismissed, keeping the rest of the app running meanwhile.
 
 use tiny_skia::{
-    Color, FillRule, LineCap, LineJoin, Paint, PathBuilder, Pixmap, PixmapPaint, Stroke, Transform,
+    Color, LineCap, LineJoin, Paint, PathBuilder, Pixmap, PixmapPaint, Stroke, Transform,
 };
 use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
@@ -22,6 +22,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::w;
 
+use crate::render::Canvas;
 use crate::render::rounded_rect;
 use crate::surface::Surface;
 use crate::text;
@@ -571,36 +572,27 @@ impl<'a> Level<'a> {
         let id = Transform::identity();
 
         // A soft shadow, a little below the panel.
-        for i in 0..8 {
-            let grow = (8 - i) as f32 * 1.5 * s;
-            if let Some(shape) = rounded_rect(
-                m - grow,
-                m - grow + 4.0 * s,
-                width + 2.0 * grow,
-                height + 2.0 * grow,
-                10.0 * s + grow,
-            ) {
-                paint.set_color(Color::from_rgba8(0, 0, 0, 9));
-                canvas.fill_path(&shape, &paint, FillRule::Winding, id, None);
-            }
-        }
+        crate::render::shadow(
+            &mut canvas,
+            m,
+            m,
+            width,
+            height,
+            10.0 * s,
+            crate::render::Shadow {
+                steps: 8,
+                spread: 1.5 * s,
+                drop: 4.0 * s,
+                alpha: 9,
+            },
+        );
         let Some(panel) = rounded_rect(m + 0.5, m + 0.5, width - 1.0, height - 1.0, 10.0 * s)
         else {
             return;
         };
         paint.set_color(Color::from_rgba8(34, 34, 38, 236));
-        canvas.fill_path(&panel, &paint, FillRule::Winding, id, None);
-        paint.set_color(Color::from_rgba8(255, 255, 255, 44));
-        canvas.stroke_path(
-            &panel,
-            &paint,
-            &Stroke {
-                width: 1.0,
-                ..Stroke::default()
-            },
-            id,
-            None,
-        );
+        canvas.fill_shape(&panel, &paint);
+        crate::render::edge(&mut canvas, &panel, 44);
 
         let pad = self.pad() as f32;
         let line = |canvas: &mut Pixmap, points: &[(f32, f32)], width: f32| {
@@ -618,7 +610,7 @@ impl<'a> Level<'a> {
                 line_join: LineJoin::Round,
                 ..Stroke::default()
             };
-            canvas.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
+            canvas.stroke_shape(&path, &paint, &stroke);
         };
         for (row, entry) in self.menu.entries.iter().enumerate() {
             let (top, h) = self.rows[row];
@@ -644,7 +636,7 @@ impl<'a> Level<'a> {
                             rounded_rect(m + pad, top, width - 2.0 * pad, h, 5.0 * s)
                         {
                             paint.set_color(Color::from_rgba8(10, 98, 230, 255));
-                            canvas.fill_path(&shape, &paint, FillRule::Winding, id, None);
+                            canvas.fill_shape(&shape, &paint);
                         }
                     }
                     let opacity = if item.enabled { 1.0 } else { 0.32 };
@@ -664,16 +656,12 @@ impl<'a> Level<'a> {
                         && let Some(picture) = icon_picture(icon, s)
                     {
                         let half = picture.width() as f32 / 2.0;
-                        canvas.draw_pixmap(
-                            (x + 12.0 * s - half).round() as i32,
-                            (mid - half).round() as i32,
-                            picture.as_ref(),
-                            &PixmapPaint {
-                                opacity: opacity * 0.92,
-                                ..PixmapPaint::default()
-                            },
-                            id,
-                            None,
+                        crate::render::blit(
+                            &mut canvas,
+                            &picture,
+                            x + 12.0 * s - half,
+                            mid - half,
+                            opacity * 0.92,
                         );
                     }
                     if let Some(glyphs) = &self.texts[row] {
@@ -734,7 +722,6 @@ fn icon_picture(icon: Icon, s: f32) -> Option<Pixmap> {
         paint.set_color(Color::WHITE);
         paint
     };
-    let id = Transform::identity();
     let pen = |width: f32| Stroke {
         width: width * s,
         line_cap: LineCap::Round,
@@ -742,18 +729,6 @@ fn icon_picture(icon: Icon, s: f32) -> Option<Pixmap> {
         ..Stroke::default()
     };
     // An arc around the centre, `from` and `to` in degrees counter-clockwise from the right.
-    let arc = |path: &mut PathBuilder, x: f32, y: f32, r: f32, from: f32, to: f32| {
-        let steps = 24;
-        for i in 0..=steps {
-            let a = (from + (to - from) * i as f32 / steps as f32).to_radians();
-            let (px, py) = (x + r * a.cos(), y - r * a.sin());
-            if i == 0 {
-                path.move_to(px, py);
-            } else {
-                path.line_to(px, py);
-            }
-        }
-    };
     let mut stroke = PathBuilder::new();
     let mut fill = PathBuilder::new();
     let mut width = 1.4;
@@ -780,7 +755,7 @@ fn icon_picture(icon: Icon, s: f32) -> Option<Pixmap> {
                 fill.line_to(cx + dx * inner - nx * half, cy + dy * inner - ny * half);
                 fill.close();
             }
-            arc(&mut stroke, cx, cy, 3.6 * s, 0.0, 360.0);
+            crate::render::arc(&mut stroke, cx, cy, 3.6 * s, 0.0, 360.0, 24);
             width = 2.6;
         }
         Icon::Limani => {
@@ -814,7 +789,7 @@ fn icon_picture(icon: Icon, s: f32) -> Option<Pixmap> {
         }
         Icon::Moon => {
             if let Some(disc) = PathBuilder::from_circle(cx - 0.5 * s, cy + 0.5 * s, 6.0 * s) {
-                canvas.fill_path(&disc, &white, FillRule::Winding, id, None);
+                canvas.fill_shape(&disc, &white);
             }
             // Bite a smaller disc out of it.
             if let Some(bite) = PathBuilder::from_circle(cx + 3.0 * s, cy - 2.5 * s, 5.0 * s) {
@@ -822,13 +797,13 @@ fn icon_picture(icon: Icon, s: f32) -> Option<Pixmap> {
                     blend_mode: tiny_skia::BlendMode::Clear,
                     ..Paint::default()
                 };
-                canvas.fill_path(&bite, &clear, FillRule::Winding, id, None);
+                canvas.fill_shape(&bite, &clear);
             }
         }
         Icon::Restart => {
             // Round the long way from the top, ending in an arrowhead pointing on.
             let (r, from, to) = (5.2 * s, 95.0f32, 395.0f32);
-            arc(&mut stroke, cx, cy + 0.5 * s, r, from, to);
+            crate::render::arc(&mut stroke, cx, cy + 0.5 * s, r, from, to, 24);
             let a = to.to_radians();
             let (ex, ey) = (cx + r * a.cos(), cy + 0.5 * s - r * a.sin());
             // Which way the arc runs at its end, and across it.
@@ -846,7 +821,7 @@ fn icon_picture(icon: Icon, s: f32) -> Option<Pixmap> {
             fill.close();
         }
         Icon::Power => {
-            arc(&mut stroke, cx, cy + 0.5 * s, 5.5 * s, 125.0, 415.0);
+            crate::render::arc(&mut stroke, cx, cy + 0.5 * s, 5.5 * s, 125.0, 415.0, 24);
             stroke.move_to(cx, cy - 6.5 * s);
             stroke.line_to(cx, cy - 0.5 * s);
             width = 1.5;
@@ -858,26 +833,26 @@ fn icon_picture(icon: Icon, s: f32) -> Option<Pixmap> {
             }
             stroke.move_to(cx - 3.2 * s, cy - 1.0 * s);
             stroke.line_to(cx - 3.2 * s, cy - 3.0 * s);
-            arc(&mut stroke, cx, cy - 3.0 * s, 3.2 * s, 180.0, 0.0);
+            crate::render::arc(&mut stroke, cx, cy - 3.0 * s, 3.2 * s, 180.0, 0.0, 24);
             stroke.line_to(cx + 3.2 * s, cy - 1.0 * s);
         }
         Icon::Person => {
-            arc(&mut stroke, cx, cy, 6.5 * s, 0.0, 360.0);
+            crate::render::arc(&mut stroke, cx, cy, 6.5 * s, 0.0, 360.0, 24);
             if let Some(head) = PathBuilder::from_circle(cx, cy - 1.8 * s, 2.3 * s) {
                 fill.push_path(&head);
             }
-            arc(&mut stroke, cx, cy + 6.2 * s, 4.0 * s, 35.0, 145.0);
+            crate::render::arc(&mut stroke, cx, cy + 6.2 * s, 4.0 * s, 35.0, 145.0, 24);
             width = 1.2;
         }
         Icon::Clock => {
-            arc(&mut stroke, cx, cy, 6.3 * s, 0.0, 360.0);
+            crate::render::arc(&mut stroke, cx, cy, 6.3 * s, 0.0, 360.0, 24);
             stroke.move_to(cx, cy - 3.8 * s);
             stroke.line_to(cx, cy);
             stroke.line_to(cx + 2.8 * s, cy + 1.6 * s);
             width = 1.3;
         }
         Icon::ForceQuit => {
-            arc(&mut stroke, cx, cy, 6.3 * s, 0.0, 360.0);
+            crate::render::arc(&mut stroke, cx, cy, 6.3 * s, 0.0, 360.0, 24);
             let r = 2.6 * s;
             stroke.move_to(cx - r, cy - r);
             stroke.line_to(cx + r, cy + r);
@@ -887,10 +862,10 @@ fn icon_picture(icon: Icon, s: f32) -> Option<Pixmap> {
         }
     }
     if let Some(path) = fill.finish() {
-        canvas.fill_path(&path, &white, FillRule::Winding, id, None);
+        canvas.fill_shape(&path, &white);
     }
     if let Some(path) = stroke.finish() {
-        canvas.stroke_path(&path, &white, &pen(width), id, None);
+        canvas.stroke_shape(&path, &white, &pen(width));
     }
     Some(canvas)
 }

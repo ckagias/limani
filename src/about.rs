@@ -5,10 +5,7 @@
 
 use std::cell::RefCell;
 
-use tiny_skia::{
-    Color, FillRule, GradientStop, LinearGradient, Paint, Pixmap, PixmapPaint, Point, SpreadMode,
-    Stroke, Transform,
-};
+use tiny_skia::{Color, GradientStop, LinearGradient, Paint, Pixmap, Point, SpreadMode, Transform};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::{DISPLAY_DEVICEW, EnumDisplayDevicesW};
 use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
@@ -29,6 +26,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
+use crate::render::Canvas;
 use crate::render::rounded_rect;
 use crate::surface::Surface;
 use crate::text;
@@ -425,56 +423,38 @@ impl State {
         let m = self.px(MARGIN) as f32;
         let (width, height) = self.size();
         let (width, height) = (width as f32, height as f32);
-        let id = Transform::identity();
         let mut paint = Paint::default();
-        for i in 0..10 {
-            let grow = (10 - i) as f32 * 2.0 * s;
-            if let Some(shape) = rounded_rect(
-                m - grow,
-                m - grow + 6.0 * s,
-                width + 2.0 * grow,
-                height + 2.0 * grow,
-                14.0 * s + grow,
-            ) {
-                paint.set_color(Color::from_rgba8(0, 0, 0, 10));
-                canvas.fill_path(&shape, &paint, FillRule::Winding, id, None);
-            }
-        }
+        crate::render::shadow(
+            &mut canvas,
+            m,
+            m,
+            width,
+            height,
+            14.0 * s,
+            crate::render::Shadow {
+                steps: 10,
+                spread: 2.0 * s,
+                drop: 6.0 * s,
+                alpha: 10,
+            },
+        );
         let panel = rounded_rect(m + 0.5, m + 0.5, width - 1.0, height - 1.0, 14.0 * s)?;
         paint.set_color(Color::from_rgba8(40, 40, 44, 245));
-        canvas.fill_path(&panel, &paint, FillRule::Winding, id, None);
-        paint.set_color(Color::from_rgba8(255, 255, 255, 40));
-        let hairline = Stroke {
-            width: 1.0,
-            ..Stroke::default()
-        };
-        canvas.stroke_path(&panel, &paint, &hairline, id, None);
+        canvas.fill_shape(&panel, &paint);
+        crate::render::edge(&mut canvas, &panel, 40);
 
         draw_computer(&mut canvas, m + width / 2.0, m + 28.0 * s, PICTURE * s);
 
-        let put = |canvas: &mut Pixmap, text: &Pixmap, x: f32, y: f32, opacity: f32| {
-            canvas.draw_pixmap(
-                x.round() as i32,
-                y.round() as i32,
-                text.as_ref(),
-                &PixmapPaint {
-                    opacity,
-                    ..PixmapPaint::default()
-                },
-                id,
-                None,
-            );
-        };
         let inner = self.px(WIDTH - 40.0) as u32;
         let mut y = m + (28.0 + PICTURE + 18.0) * s;
         if let Some((text, used)) = text::render(&self.facts.name, &self.name_style(), inner) {
-            put(&mut canvas, &text, m + (width - used as f32) / 2.0, y, 1.0);
+            crate::render::blit(&mut canvas, &text, m + (width - used as f32) / 2.0, y, 1.0);
         }
         y += Self::line(&self.name_style()) as f32;
         if let Some(model) = &self.facts.model
             && let Some((text, used)) = text::render(model, &self.small_style(), inner)
         {
-            put(&mut canvas, &text, m + (width - used as f32) / 2.0, y, 0.6);
+            crate::render::blit(&mut canvas, &text, m + (width - used as f32) / 2.0, y, 0.6);
         }
 
         // Label on the left, right-aligned and dimmer; value on the right, wrapping.
@@ -485,7 +465,7 @@ impl State {
         let mut y = m + self.rows_top() as f32;
         for (label, value) in &self.facts.rows {
             if let Some((text, used)) = text::render(label, &self.small_style(), label_w as u32) {
-                put(
+                crate::render::blit(
                     &mut canvas,
                     &text,
                     left + (label_w - used as i32) as f32,
@@ -496,7 +476,7 @@ impl State {
             let lines = self.value_lines(value);
             for (i, part) in lines.iter().enumerate() {
                 if let Some((text, _)) = text::render(part, &self.small_style(), value_w as u32) {
-                    put(&mut canvas, &text, value_x, y + i as f32 * line, 1.0);
+                    crate::render::blit(&mut canvas, &text, value_x, y + i as f32 * line, 1.0);
                 }
             }
             y += lines.len().max(1) as f32 * line;
@@ -511,7 +491,7 @@ impl State {
         };
         if let Some(shape) = rounded_rect(bx, by, bw as f32, bh as f32, 7.0 * s) {
             paint.set_color(Color::from_rgba8(255, 255, 255, alpha));
-            canvas.fill_path(&shape, &paint, FillRule::Winding, id, None);
+            canvas.fill_shape(&shape, &paint);
         }
         let label = text::Style {
             size: 13.0 * s,
@@ -520,7 +500,7 @@ impl State {
         if let Some((text, used)) = text::render("More Info…", &label, bw as u32) {
             let tx = bx + (bw as f32 - used as f32) / 2.0;
             let ty = by + (bh as f32 - text.height() as f32) / 2.0;
-            put(&mut canvas, &text, tx, ty, 1.0);
+            crate::render::blit(&mut canvas, &text, tx, ty, 1.0);
         }
         Some(canvas)
     }
@@ -536,18 +516,8 @@ fn draw_computer(canvas: &mut Pixmap, cx: f32, top: f32, size: f32) {
     // The bezel, then the screen inside it.
     if let Some(bezel) = rounded_rect(left, top, w, h, size * 0.06) {
         paint.set_color(Color::from_rgba8(20, 20, 22, 255));
-        canvas.fill_path(&bezel, &paint, FillRule::Winding, id, None);
-        paint.set_color(Color::from_rgba8(255, 255, 255, 60));
-        canvas.stroke_path(
-            &bezel,
-            &paint,
-            &Stroke {
-                width: 1.0,
-                ..Stroke::default()
-            },
-            id,
-            None,
-        );
+        canvas.fill_shape(&bezel, &paint);
+        crate::render::edge(canvas, &bezel, 60);
     }
     let inset = size * 0.04;
     if let Some(screen) = rounded_rect(
@@ -569,7 +539,7 @@ fn draw_computer(canvas: &mut Pixmap, cx: f32, top: f32, size: f32) {
             id,
         ) {
             paint.shader = shader;
-            canvas.fill_path(&screen, &paint, FillRule::Winding, id, None);
+            canvas.fill_shape(&screen, &paint);
             paint = Paint::default();
         }
     }
@@ -577,7 +547,7 @@ fn draw_computer(canvas: &mut Pixmap, cx: f32, top: f32, size: f32) {
     let neck_w = size * 0.22;
     if let Some(neck) = rounded_rect(cx - neck_w / 2.0, top + h, neck_w, size * 0.1, 0.0) {
         paint.set_color(Color::from_rgba8(150, 150, 156, 255));
-        canvas.fill_path(&neck, &paint, FillRule::Winding, id, None);
+        canvas.fill_shape(&neck, &paint);
     }
     let foot_w = size * 0.5;
     if let Some(foot) = rounded_rect(
@@ -588,7 +558,7 @@ fn draw_computer(canvas: &mut Pixmap, cx: f32, top: f32, size: f32) {
         size * 0.02,
     ) {
         paint.set_color(Color::from_rgba8(180, 180, 186, 255));
-        canvas.fill_path(&foot, &paint, FillRule::Winding, id, None);
+        canvas.fill_shape(&foot, &paint);
     }
 }
 

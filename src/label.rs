@@ -2,10 +2,11 @@
 //! the pointer passes straight through, so it can be wider than the dock and never takes the
 //! hover away from the icon below it.
 
-use tiny_skia::{Color, FillRule, Paint, Pixmap, PixmapPaint, Stroke, Transform};
+use tiny_skia::{Color, Paint, Pixmap, PixmapPaint, Stroke, Transform};
 use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNOACTIVATE, ShowWindow};
 
+use crate::render::Canvas;
 use crate::render::rounded_rect;
 use crate::surface::Surface;
 use crate::text;
@@ -115,19 +116,13 @@ impl Label {
         )?;
         // The same look as the bar, a little more solid so the text reads over anything.
         paint.set_color(Color::from_rgba8(28, 28, 32, 215));
-        pixmap.fill_path(
-            &shape,
-            &paint,
-            FillRule::Winding,
-            Transform::identity(),
-            None,
-        );
+        pixmap.fill_shape(&shape, &paint);
         paint.set_color(Color::from_rgba8(255, 255, 255, 40));
         let stroke = Stroke {
             width: 1.0,
             ..Stroke::default()
         };
-        pixmap.stroke_path(&shape, &paint, &stroke, Transform::identity(), None);
+        pixmap.stroke_shape(&shape, &paint, &stroke);
         pixmap.draw_pixmap(
             pad_x as i32,
             pad_y as i32,
