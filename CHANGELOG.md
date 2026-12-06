@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-06
+
 ### Changed
 
 - The exe in the release zip is about 30% smaller, 1.5 MB instead of 2.1 MB: release builds now optimize the whole program at once and stop at once on a crash instead of unwinding (Limani still gives the taskbar back first).
@@ -77,6 +79,7 @@ The first release, a pre-release: every main feature is in, and some are new. Pl
 
 - A settings window with a switch for every feature, kept in `%APPDATA%\Limani\settings.ini`
 
-[Unreleased]: https://github.com/ckagias/limani/compare/v0.9.1...HEAD
+[Unreleased]: https://github.com/ckagias/limani/compare/v0.9.2...HEAD
+[0.9.2]: https://github.com/ckagias/limani/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/ckagias/limani/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/ckagias/limani/releases/tag/v0.9.0
