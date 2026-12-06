@@ -194,7 +194,8 @@ Limani runs entirely on your PC and makes no network connections of its own; web
 Measured after an hour of use that included Spotlight, Quick Look, screenshots and Notification Center:
 
 - **Memory:** about 70 MB of its own (a 125 MB working set, which counts Windows libraries shared with other apps)
-- **CPU:** close to 0% while idle; it draws only when something moves
+- **CPU:** close to 0% while idle; it draws only when something moves, and wakes only a few times a second (for the clock and the tray icons)
+- **Size:** a single 1.5 MB exe
 
 ## Building
 
@@ -204,7 +205,7 @@ Limani is written in Rust and runs on Windows 11.
 cargo build --release
 ```
 
-Then run `target\release\limani.exe`. Quitting Limani brings the taskbar back. See [CONTRIBUTING.md](CONTRIBUTING.md) for tests and how to report bugs, and [CHANGELOG.md](CHANGELOG.md) for what changed in each release.
+Then run `target\release\limani.exe`. Quitting Limani brings the taskbar back. The smaller exe in the release zip comes from `cargo build --profile dist` (slower to build), in `target\dist\limani.exe`. See [CONTRIBUTING.md](CONTRIBUTING.md) for tests and how to report bugs, and [CHANGELOG.md](CHANGELOG.md) for what changed in each release.
 
 ## License
 

@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- The exe in the release zip is about 30% smaller, 1.5 MB instead of 2.1 MB: release builds now optimize the whole program at once and stop at once on a crash instead of unwinding (Limani still gives the taskbar back first).
+
 ### Fixed
 
 - A folder stack tall enough to reach the top of the screen could slide under the menu bar or the Dock. Stacks now stay inside the space the menu bar and the Dock leave free.
