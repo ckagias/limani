@@ -12,6 +12,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -447,9 +448,36 @@ fn catalog() -> &'static Arc<Mutex<Catalog>> {
     })
 }
 
+/// The Apps window open now, told as icons arrive; 0 while Apps is closed. Each opening makes
+/// a new window, so the gathering thread looks here each time rather than keeping the one
+/// that started it.
+static LISTENER: AtomicIsize = AtomicIsize::new(0);
+
+/// Makes `hwnd` the window told as icons arrive, or with `on` false stops telling it.
+fn listen(hwnd: HWND, on: bool) {
+    let raw = hwnd.0 as isize;
+    if on {
+        LISTENER.store(raw, Ordering::Relaxed);
+    } else {
+        let _ = LISTENER.compare_exchange(raw, 0, Ordering::Relaxed, Ordering::Relaxed);
+    }
+}
+
+/// The icon size Apps draws at on this screen.
+fn icon_size() -> u32 {
+    let scale = unsafe { GetDpiForSystem() } as f32 / 96.0;
+    (GRID_ICON * scale).round() as u32
+}
+
+/// Gathers the apps and their icons in the background before Apps first opens, so it shows
+/// them straight away.
+pub fn preload() {
+    gather(icon_size());
+}
+
 /// Lists the apps again on a background thread if it's been a while, then loads their icons
-/// `icon_size` big, posting `WM_GATHERED` to `hwnd` as they come.
-fn gather(hwnd: HWND, icon_size: u32) {
+/// `icon_size` big, posting `WM_GATHERED` to the open Apps window as they come.
+fn gather(icon_size: u32) {
     let shared = catalog().clone();
     {
         let mut c = shared.lock().unwrap_or_else(|e| e.into_inner());
@@ -461,9 +489,13 @@ fn gather(hwnd: HWND, icon_size: u32) {
         }
         c.gathering = true;
     }
-    let raw = hwnd.0 as isize;
-    let tell = move || unsafe {
-        let _ = PostMessageW(Some(HWND(raw as _)), WM_GATHERED, WPARAM(0), LPARAM(0));
+    let tell = || {
+        let raw = LISTENER.load(Ordering::Relaxed);
+        if raw != 0 {
+            unsafe {
+                let _ = PostMessageW(Some(HWND(raw as _)), WM_GATHERED, WPARAM(0), LPARAM(0));
+            }
+        }
     };
     std::thread::spawn(move || {
         // Some icons come from shell extensions that only work in a single-threaded apartment.
@@ -806,6 +838,7 @@ fn open() {
     // Still fading out from last time: start again from here.
     if let Some(hwnd) = PAD.with_borrow_mut(|p| p.take().map(|p| p.hwnd)) {
         unsafe {
+            listen(hwnd, false);
             let _ = DestroyWindow(hwnd);
         }
     }
@@ -883,9 +916,9 @@ fn open() {
         previous: (!front.is_invalid() && front != hwnd).then_some(front),
     };
     pad.refilter();
-    let icon_size = (GRID_ICON * scale).round() as u32;
     PAD.with_borrow_mut(|p| *p = Some(pad));
-    gather(hwnd, icon_size);
+    listen(hwnd, true);
+    gather(icon_size());
     unsafe {
         crate::win::raise(hwnd, SWP_SHOWWINDOW);
         SetTimer(Some(hwnd), FRAME_TIMER, FRAME_MS, None);
@@ -947,6 +980,7 @@ fn finish() {
     };
     unsafe {
         let _ = ShowWindow(pad.hwnd, SW_HIDE);
+        listen(pad.hwnd, false);
         let _ = DestroyWindow(pad.hwnd);
     }
 }

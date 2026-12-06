@@ -3497,6 +3497,13 @@ unsafe extern "system" fn window_proc(
             unsafe {
                 let _ = KillTimer(Some(hwnd), STARTUP_HIDE_TIMER);
             }
+            // Apps' icons load in the background now, not on its first opening.
+            let apps_in_use = with_dock(|d| {
+                d.settings.has(Feature::AllApps) || d.settings.win_key == settings::WinTap::Apps
+            });
+            if apps_in_use == Some(true) {
+                apps_view::preload();
+            }
             with_dock(|d| {
                 if d.hides() && !d.tracking {
                     d.reveal.target = 0.0;
