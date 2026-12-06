@@ -5,23 +5,16 @@
 
 use std::cell::RefCell;
 use std::path::PathBuf;
-use std::sync::Once;
 
 use tiny_skia::{Color, FillRule, Paint, Pixmap, PixmapPaint, Stroke, Transform};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
-};
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, VK_ESCAPE};
 use windows::Win32::UI::Shell::{IShellItem, SHCreateItemFromParsingName};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, HWND_TOPMOST,
-    IDC_ARROW, LoadCursorW, MSG, PostQuitMessage, RegisterClassExW, SWP_NOMOVE, SWP_NOSIZE,
-    SWP_SHOWWINDOW, SetForegroundWindow, SetWindowPos, TranslateMessage, WA_INACTIVE, WM_ACTIVATE,
+    DefWindowProcW, DestroyWindow, SWP_SHOWWINDOW, SetForegroundWindow, WA_INACTIVE, WM_ACTIVATE,
     WM_CAPTURECHANGED, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONDOWN,
-    WNDCLASSEXW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 use windows::core::{HSTRING, w};
 
@@ -150,22 +143,11 @@ pub fn show(files: &[PathBuf], title: &str, view: View, anchor: POINT) -> Option
             picture: picture(path, picture_size.round() as u32),
         })
         .collect();
-    let hwnd = unsafe {
-        CreateWindowExW(
-            WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
-            w!("LimaniStack"),
-            w!("Limani"),
-            WS_POPUP,
-            0,
-            0,
-            0,
-            0,
-            None,
-            None,
-            GetModuleHandleW(None).ok().map(Into::into),
-            None,
-        )
-    }
+    let hwnd = crate::win::popup(
+        WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+        w!("LimaniStack"),
+        w!("Limani"),
+    )
     .ok()?;
     let mut state = State {
         hwnd,
@@ -185,15 +167,7 @@ pub fn show(files: &[PathBuf], title: &str, view: View, anchor: POINT) -> Option
     state.draw();
     STATE.with_borrow_mut(|s| *s = Some(state));
     unsafe {
-        let _ = SetWindowPos(
-            hwnd,
-            Some(HWND_TOPMOST),
-            0,
-            0,
-            0,
-            0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
-        );
+        crate::win::raise(hwnd, SWP_SHOWWINDOW);
         let _ = SetForegroundWindow(hwnd);
         // Every click comes here, so one outside the stack puts it away.
         SetCapture(hwnd);
@@ -202,16 +176,8 @@ pub fn show(files: &[PathBuf], title: &str, view: View, anchor: POINT) -> Option
         if let Some(answer) = STATE.with_borrow(|s| s.as_ref().and_then(|s| s.answer)) {
             break answer;
         }
-        let mut msg = MSG::default();
-        let got = unsafe { GetMessageW(&mut msg, None, 0, 0) };
-        if got.0 <= 0 {
-            // Leave the quit for the app's own loop.
-            unsafe { PostQuitMessage(msg.wParam.0 as i32) };
+        if !crate::win::pump() {
             break None;
-        }
-        unsafe {
-            let _ = TranslateMessage(&msg);
-            DispatchMessageW(&msg);
         }
     };
     // Take the state away first: destroying the window sends it messages.
@@ -228,19 +194,6 @@ fn picture(path: &std::path::Path, size: u32) -> Option<Pixmap> {
     let item: IShellItem =
         unsafe { SHCreateItemFromParsingName(&HSTRING::from(path), None) }.ok()?;
     crate::icons::thumbnail(&item, size)
-}
-
-/// The work area of the screen around `point`.
-fn work_area(point: POINT) -> RECT {
-    unsafe {
-        let monitor = MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST);
-        let mut info = MONITORINFO {
-            cbSize: size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
-        let _ = GetMonitorInfoW(monitor, &mut info);
-        info.rcMonitor
-    }
 }
 
 fn rect(left: f32, top: f32, width: f32, height: f32) -> RECT {
@@ -267,7 +220,7 @@ impl State {
     /// Works out where everything goes and where the window sits, for a stack rising from
     /// `anchor`.
     fn lay_out(&mut self, anchor: POINT) {
-        let screen = work_area(anchor);
+        let screen = crate::shell::screen_at(anchor).monitor;
         let m = self.px(MARGIN);
         self.targets.clear();
         match self.view {
@@ -480,10 +433,7 @@ impl State {
             Color::from_rgba8(36, 36, 40, 240),
         );
         if let Some(panel) = rounded_rect(m + 0.5, m + 0.5, w - 1.0, h - 1.0, 14.0 * s) {
-            let mut paint = Paint {
-                anti_alias: true,
-                ..Paint::default()
-            };
+            let mut paint = Paint::default();
             paint.set_color(Color::from_rgba8(255, 255, 255, 40));
             canvas.stroke_path(
                 &panel,
@@ -577,10 +527,7 @@ impl State {
 
 fn fill(canvas: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, r: f32, colour: Color) {
     if let Some(shape) = rounded_rect(x, y, w, h, r) {
-        let mut paint = Paint {
-            anti_alias: true,
-            ..Paint::default()
-        };
+        let mut paint = Paint::default();
         paint.set_color(colour);
         canvas.fill_path(
             &shape,
@@ -615,10 +562,7 @@ fn arrow(canvas: &mut Pixmap, cx: f32, cy: f32, size: f32) {
     path.line_to(cx + size * 0.6, cy - size * 0.6);
     path.line_to(cx + size * 0.6, cy + size * 0.2);
     let Some(path) = path.finish() else { return };
-    let mut paint = Paint {
-        anti_alias: true,
-        ..Paint::default()
-    };
+    let mut paint = Paint::default();
     paint.set_color(Color::WHITE);
     canvas.stroke_path(
         &path,
@@ -645,12 +589,7 @@ unsafe extern "system" fn stack_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    let point = || {
-        (
-            (lparam.0 & 0xFFFF) as i16 as i32,
-            ((lparam.0 >> 16) & 0xFFFF) as i16 as i32,
-        )
-    };
+    let point = || crate::win::point(lparam);
     match message {
         WM_MOUSEMOVE => {
             let (x, y) = point();
@@ -703,20 +642,7 @@ unsafe extern "system" fn stack_proc(
 }
 
 fn register_class() {
-    static REGISTER: Once = Once::new();
-    REGISTER.call_once(|| unsafe {
-        let Ok(instance) = GetModuleHandleW(None) else {
-            return;
-        };
-        RegisterClassExW(&WNDCLASSEXW {
-            cbSize: size_of::<WNDCLASSEXW>() as u32,
-            lpfnWndProc: Some(stack_proc),
-            hInstance: instance.into(),
-            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
-            lpszClassName: w!("LimaniStack"),
-            ..Default::default()
-        });
-    });
+    crate::win::register(crate::win::class(w!("LimaniStack"), stack_proc));
 }
 
 #[cfg(test)]

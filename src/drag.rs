@@ -66,10 +66,10 @@ impl Floating {
         }
     }
 
-    /// Makes the icon go up in a puff where it is. Returns false if there's nothing showing.
-    pub fn poof(&mut self) -> bool {
+    /// Makes the icon go up in a puff where it is, if it's showing.
+    pub fn poof(&mut self) {
         let (Some(picture), Some(at)) = (&self.picture, self.at) else {
-            return false;
+            return;
         };
         // Room for the icon to grow around its centre.
         let grown = |v: u32| (v as f32 * (1.0 + POOF_GROWTH)).ceil() as u32;
@@ -81,7 +81,6 @@ impl Floating {
         });
         self.poof = Some(Instant::now());
         self.step(Instant::now());
-        true
     }
 
     pub fn poofing(&self) -> bool {

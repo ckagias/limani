@@ -129,9 +129,6 @@ impl Kept {
     }
 }
 
-/// The apps the dock keeps: the taskbar's pins without the ones taken out, then the kept
-/// apps that aren't pinned, all in the dock's order. Apps the order doesn't mention follow in
-/// the order they came, so a new pin lands at the end as it does on the taskbar.
 /// The start of a spacer's key in the dock's order: a blank gap between icons.
 pub const SPACER: &str = "::spacer-";
 /// The start of a small spacer's key: a gap half as wide.

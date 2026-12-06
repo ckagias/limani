@@ -4,25 +4,18 @@
 //! closed with Esc or by clicking elsewhere. The list is read again every second.
 
 use std::cell::RefCell;
-use std::sync::Once;
 
 use tiny_skia::{Color, FillRule, Paint, Pixmap, PixmapPaint, Stroke, Transform};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
-use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint,
-};
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     ReleaseCapture, SetCapture, SetFocus, VK_DOWN, VK_ESCAPE, VK_RETURN, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CS_DBLCLKS, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
-    GetForegroundWindow, GetMessageW, HWND_TOPMOST, IDC_ARROW, IsHungAppWindow, KillTimer,
-    LoadCursorW, MSG, PostQuitMessage, RegisterClassExW, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
-    SetTimer, SetWindowPos, TranslateMessage, WA_INACTIVE, WM_ACTIVATE, WM_KEYDOWN,
-    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_TIMER,
-    WNDCLASSEXW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    CS_DBLCLKS, DefWindowProcW, DestroyWindow, GetForegroundWindow, IsHungAppWindow,
+    SWP_SHOWWINDOW, SetTimer, WA_INACTIVE, WM_ACTIVATE, WM_KEYDOWN, WM_LBUTTONDBLCLK,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_TIMER, WNDCLASSEXW,
+    WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 use windows::core::w;
 
@@ -84,22 +77,11 @@ pub fn show(gather: fn() -> Vec<Entry>) {
     }
     register_class();
     let scale = unsafe { GetDpiForSystem() } as f32 / 96.0;
-    let Ok(hwnd) = (unsafe {
-        CreateWindowExW(
-            WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
-            w!("LimaniForceQuit"),
-            w!("Force Quit Applications"),
-            WS_POPUP,
-            0,
-            0,
-            0,
-            0,
-            None,
-            None,
-            GetModuleHandleW(None).ok().map(Into::into),
-            None,
-        )
-    }) else {
+    let Ok(hwnd) = crate::win::popup(
+        WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+        w!("LimaniForceQuit"),
+        w!("Force Quit Applications"),
+    ) else {
         return;
     };
     let mut state = State {
@@ -122,15 +104,7 @@ pub fn show(gather: fn() -> Vec<Entry>) {
     let (width, height) = state.size();
     let margin = state.px(MARGIN);
     state.surface = Surface::new((width + 2 * margin) as u32, (height + 2 * margin) as u32);
-    let screen = unsafe {
-        let monitor = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
-        let mut info = MONITORINFO {
-            cbSize: size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
-        let _ = GetMonitorInfoW(monitor, &mut info);
-        info.rcWork
-    };
+    let screen = crate::shell::primary_screen().work;
     state.position = POINT {
         x: (screen.left + screen.right) / 2 - width / 2 - margin,
         y: screen.top + (screen.bottom - screen.top) / 5 - margin,
@@ -138,15 +112,7 @@ pub fn show(gather: fn() -> Vec<Entry>) {
     state.draw();
     STATE.with_borrow_mut(|s| *s = Some(state));
     unsafe {
-        let _ = SetWindowPos(
-            hwnd,
-            Some(HWND_TOPMOST),
-            0,
-            0,
-            0,
-            0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
-        );
+        crate::win::raise(hwnd, SWP_SHOWWINDOW);
         crate::running::activate(hwnd);
         let _ = SetFocus(Some(hwnd));
         SetTimer(Some(hwnd), REFRESH_TIMER, REFRESH_MS, None);
@@ -159,22 +125,13 @@ pub fn show(gather: fn() -> Vec<Entry>) {
         if STATE.with_borrow(|s| s.as_ref().is_none_or(|s| s.done)) {
             break;
         }
-        let mut msg = MSG::default();
-        let got = unsafe { GetMessageW(&mut msg, None, 0, 0) };
-        if got.0 <= 0 {
-            // Leave the quit for the app's own loop.
-            unsafe { PostQuitMessage(msg.wParam.0 as i32) };
+        if !crate::win::pump() {
             break;
-        }
-        unsafe {
-            let _ = TranslateMessage(&msg);
-            DispatchMessageW(&msg);
         }
     }
     // Take the state away first: destroying the window sends it messages.
     STATE.with_borrow_mut(|s| *s = None);
     unsafe {
-        let _ = KillTimer(Some(hwnd), REFRESH_TIMER);
         let _ = DestroyWindow(hwnd);
     }
 }
@@ -354,10 +311,7 @@ impl State {
         let (width, height) = self.size();
         let (width, height) = (width as f32, height as f32);
         let id = Transform::identity();
-        let mut paint = Paint {
-            anti_alias: true,
-            ..Paint::default()
-        };
+        let mut paint = Paint::default();
 
         for i in 0..10 {
             let grow = (10 - i) as f32 * 2.0 * s;
@@ -519,12 +473,7 @@ unsafe extern "system" fn force_quit_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    let point = || {
-        (
-            (lparam.0 & 0xFFFF) as i16 as i32,
-            ((lparam.0 >> 16) & 0xFFFF) as i16 as i32,
-        )
-    };
+    let point = || crate::win::point(lparam);
     match message {
         WM_KEYDOWN => {
             let key = wparam.0 as u16;
@@ -626,20 +575,9 @@ unsafe extern "system" fn force_quit_proc(
 }
 
 fn register_class() {
-    static REGISTER: Once = Once::new();
-    REGISTER.call_once(|| unsafe {
-        let Ok(instance) = GetModuleHandleW(None) else {
-            return;
-        };
-        RegisterClassExW(&WNDCLASSEXW {
-            cbSize: size_of::<WNDCLASSEXW>() as u32,
-            style: CS_DBLCLKS,
-            lpfnWndProc: Some(force_quit_proc),
-            hInstance: instance.into(),
-            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
-            lpszClassName: w!("LimaniForceQuit"),
-            ..Default::default()
-        });
+    crate::win::register(WNDCLASSEXW {
+        style: CS_DBLCLKS,
+        ..crate::win::class(w!("LimaniForceQuit"), force_quit_proc)
     });
 }
 

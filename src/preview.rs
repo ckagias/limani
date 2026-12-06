@@ -184,15 +184,14 @@ impl Preview {
         }
     }
 
-    /// Highlights the card under the pointer; returns true if that changed.
-    pub fn hover(&mut self, x: i32, y: i32, icon: Option<&Pixmap>) -> bool {
+    /// Highlights the card under the pointer.
+    pub fn hover(&mut self, x: i32, y: i32, icon: Option<&Pixmap>) {
         let hovered = self.card_at(x as f32, y as f32);
         if hovered == self.hovered {
-            return false;
+            return;
         }
         self.hovered = hovered;
         self.draw(icon);
-        true
     }
 
     pub fn unhover(&mut self, icon: Option<&Pixmap>) {
@@ -281,10 +280,7 @@ impl Preview {
             return;
         };
         let m = Metrics::new(self.scale);
-        let mut paint = Paint {
-            anti_alias: true,
-            ..Paint::default()
-        };
+        let mut paint = Paint::default();
 
         if let Some(panel) =
             rounded_rect(0.5, 0.5, width as f32 - 1.0, height as f32 - 1.0, m.radius)
@@ -446,27 +442,14 @@ mod tests {
     #[ignore]
     fn preview_demo() {
         unsafe {
-            let instance = GetModuleHandleW(None).unwrap();
-            RegisterClassExW(&WNDCLASSEXW {
-                cbSize: size_of::<WNDCLASSEXW>() as u32,
-                lpfnWndProc: Some(plain_window),
-                hInstance: instance.into(),
-                lpszClassName: w!("LimaniPreviewDemo"),
-                ..Default::default()
-            });
-            let hwnd = CreateWindowExW(
+            crate::win::register(crate::win::bare_class(
+                w!("LimaniPreviewDemo"),
+                plain_window,
+            ));
+            let hwnd = crate::win::popup(
                 WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
                 w!("LimaniPreviewDemo"),
                 w!("demo"),
-                WS_POPUP,
-                0,
-                0,
-                0,
-                0,
-                None,
-                None,
-                Some(instance.into()),
-                None,
             )
             .unwrap();
             let windows = crate::running::taskbar_windows();

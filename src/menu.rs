@@ -3,29 +3,22 @@
 //! submenus. `show` works like Windows' own TrackPopupMenu: it runs until an item is chosen or
 //! the menu is dismissed, keeping the rest of the app running meanwhile.
 
-use std::sync::Once;
-
 use tiny_skia::{
     Color, FillRule, LineCap, LineJoin, Paint, PathBuilder, Pixmap, PixmapPaint, Stroke, Transform,
 };
 use windows::Win32::Foundation::{HWND, POINT, RECT};
-use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
-};
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetCapture, ReleaseCapture, SetCapture, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT,
     VK_SPACE, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetForegroundWindow,
-    GetMessageW, HWND_TOPMOST, IDC_ARROW, KillTimer, LoadCursorW, MSG, PostQuitMessage,
-    RegisterClassExW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetForegroundWindow,
-    SetTimer, SetWindowPos, TranslateMessage, WM_CHAR, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN,
-    WM_RBUTTONUP, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    DefWindowProcW, DestroyWindow, DispatchMessageW, GetForegroundWindow, GetMessageW, KillTimer,
+    MSG, PostQuitMessage, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetForegroundWindow, SetTimer,
+    TranslateMessage, WM_CHAR, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
+    WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSCHAR,
+    WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST,
 };
 use windows::core::w;
 
@@ -399,10 +392,11 @@ impl Menus<'_> {
         // Beside the parent, its first item level with the one it opened from; on the other
         // side if there's no room.
         let row_top = parent.panel.top + parent.rows[row].0;
-        let screen = monitor(POINT {
+        let screen = crate::shell::screen_at(POINT {
             x: parent.panel.right,
             y: row_top,
-        });
+        })
+        .monitor;
         let width = sub.panel_width();
         let gap = (2.0 * self.scale).round() as i32;
         let mut left = parent.panel.right + gap;
@@ -475,22 +469,11 @@ impl<'a> Level<'a> {
             (px(5.0) * 2 + px(24.0) + widest + px(16.0) + if has_submenu { px(14.0) } else { 0 })
                 .max(px(150.0));
         let height = y + px(5.0);
-        let hwnd = unsafe {
-            CreateWindowExW(
-                WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
-                w!("LimaniMenu"),
-                w!("Limani"),
-                WS_POPUP,
-                0,
-                0,
-                0,
-                0,
-                None,
-                None,
-                GetModuleHandleW(None).ok().map(Into::into),
-                None,
-            )
-        }
+        let hwnd = crate::win::popup(
+            WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+            w!("LimaniMenu"),
+            w!("Limani"),
+        )
         .ok()?;
         let margin = px(16.0);
         let surface = Surface::new((width + 2 * margin) as u32, (height + 2 * margin) as u32);
@@ -534,7 +517,7 @@ impl<'a> Level<'a> {
             Edge::Top => anchor.point.y,
             Edge::Bottom => anchor.point.y - height,
         };
-        let screen = monitor(anchor.point);
+        let screen = crate::shell::screen_at(anchor.point).monitor;
         self.place(left, top, &screen);
     }
 
@@ -550,18 +533,8 @@ impl<'a> Level<'a> {
             bottom: top + height,
         };
         self.draw();
-        unsafe {
-            // Above every window, even ones that also stay on top (Task Manager).
-            let _ = SetWindowPos(
-                self.hwnd,
-                Some(HWND_TOPMOST),
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
-            );
-        }
+        // Above every window, even ones that also stay on top (Task Manager).
+        crate::win::raise(self.hwnd, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     }
 
     /// The row at screen point `pt`: Some(None) over the panel but not on an item.
@@ -594,10 +567,7 @@ impl<'a> Level<'a> {
         let s = self.scale;
         let m = self.margin() as f32;
         let (width, height) = (self.size.0 as f32, self.size.1 as f32);
-        let mut paint = Paint {
-            anti_alias: true,
-            ..Paint::default()
-        };
+        let mut paint = Paint::default();
         let id = Transform::identity();
 
         // A soft shadow, a little below the panel.
@@ -640,10 +610,7 @@ impl<'a> Level<'a> {
                 path.line_to(x, y);
             }
             let Some(path) = path.finish() else { return };
-            let mut paint = Paint {
-                anti_alias: true,
-                ..Paint::default()
-            };
+            let mut paint = Paint::default();
             paint.set_color(Color::WHITE);
             let stroke = Stroke {
                 width,
@@ -763,10 +730,7 @@ fn icon_picture(icon: Icon, s: f32) -> Option<Pixmap> {
     let mut canvas = Pixmap::new(size, size)?;
     let (cx, cy) = (size as f32 / 2.0, size as f32 / 2.0);
     let white = {
-        let mut paint = Paint {
-            anti_alias: true,
-            ..Paint::default()
-        };
+        let mut paint = Paint::default();
         paint.set_color(Color::WHITE);
         paint
     };
@@ -855,7 +819,6 @@ fn icon_picture(icon: Icon, s: f32) -> Option<Pixmap> {
             // Bite a smaller disc out of it.
             if let Some(bite) = PathBuilder::from_circle(cx + 3.0 * s, cy - 2.5 * s, 5.0 * s) {
                 let clear = Paint {
-                    anti_alias: true,
                     blend_mode: tiny_skia::BlendMode::Clear,
                     ..Paint::default()
                 };
@@ -932,19 +895,6 @@ fn icon_picture(icon: Icon, s: f32) -> Option<Pixmap> {
     Some(canvas)
 }
 
-/// The screen holding `point`.
-fn monitor(point: POINT) -> RECT {
-    let mut info = MONITORINFO {
-        cbSize: size_of::<MONITORINFO>() as u32,
-        ..Default::default()
-    };
-    unsafe {
-        let monitor = MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST);
-        let _ = GetMonitorInfoW(monitor, &mut info);
-    }
-    info.rcMonitor
-}
-
 /// The menus handle their input in `show`'s loop; their windows do nothing themselves.
 unsafe extern "system" fn menu_proc(
     hwnd: HWND,
@@ -956,20 +906,7 @@ unsafe extern "system" fn menu_proc(
 }
 
 fn register_class() {
-    static REGISTER: Once = Once::new();
-    REGISTER.call_once(|| unsafe {
-        let Ok(instance) = GetModuleHandleW(None) else {
-            return;
-        };
-        RegisterClassExW(&WNDCLASSEXW {
-            cbSize: size_of::<WNDCLASSEXW>() as u32,
-            lpfnWndProc: Some(menu_proc),
-            hInstance: instance.into(),
-            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
-            lpszClassName: w!("LimaniMenu"),
-            ..Default::default()
-        });
-    });
+    crate::win::register(crate::win::class(w!("LimaniMenu"), menu_proc));
 }
 
 #[cfg(test)]

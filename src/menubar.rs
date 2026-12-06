@@ -469,10 +469,7 @@ impl MenuBar {
         let s = self.scale;
         let (width, height) = (canvas.width() as f32, canvas.height() as f32);
         canvas.fill(Color::TRANSPARENT);
-        let mut paint = Paint {
-            anti_alias: true,
-            ..Paint::default()
-        };
+        let mut paint = Paint::default();
         paint.set_color(Color::from_rgba8(22, 22, 26, 200));
         if let Some(bar) = Rect::from_xywh(0.0, 0.0, width, height) {
             canvas.fill_rect(bar, &paint, Transform::identity(), None);
@@ -636,10 +633,7 @@ impl MenuBar {
             height - 2.0 * inset,
             5.0 * self.scale,
         ) {
-            let mut paint = Paint {
-                anti_alias: true,
-                ..Paint::default()
-            };
+            let mut paint = Paint::default();
             paint.set_color(Color::from_rgba8(255, 255, 255, alpha));
             canvas.fill_path(
                 &shape,
@@ -718,10 +712,7 @@ fn draw_text(canvas: &mut Pixmap, text: &Pixmap, x: f32, bar_height: f32) {
 }
 
 fn white(alpha: u8) -> Paint<'static> {
-    let mut paint = Paint {
-        anti_alias: true,
-        ..Paint::default()
-    };
+    let mut paint = Paint::default();
     paint.set_color(Color::from_rgba8(255, 255, 255, alpha));
     paint
 }

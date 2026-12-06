@@ -16,7 +16,7 @@ use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, DI_NORMAL, DefWindowProcW, DrawIconEx, EnumWindows, FindWindowW,
     GWL_STYLE, GetPropW, GetWindowLongW, GetWindowThreadProcessId, HICON, HWND_BOTTOM,
-    HWND_BROADCAST, HWND_TOPMOST, IsWindow, PostMessageW, RegisterWindowMessageW, SMTO_ABORTIFHUNG,
+    HWND_BROADCAST, IsWindow, PostMessageW, RegisterWindowMessageW, SMTO_ABORTIFHUNG,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SendMessageTimeoutW,
     SendNotifyMessageW, SetPropW, SetTimer, SetWindowLongW, SetWindowPos, WINDOWPOS,
     WM_ACTIVATEAPP, WM_COMMAND, WM_CONTEXTMENU, WM_COPYDATA, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
@@ -191,15 +191,7 @@ pub fn take_front() -> bool {
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
             );
         }
-        let _ = SetWindowPos(
-            hwnd,
-            Some(HWND_TOPMOST),
-            0,
-            0,
-            0,
-            0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-        );
+        crate::win::raise(hwnd, SWP_NOACTIVATE);
     }
     true
 }

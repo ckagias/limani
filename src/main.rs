@@ -44,6 +44,7 @@ mod switcher;
 mod text;
 mod tiles;
 mod tray;
+mod win;
 mod zoom;
 
 use std::cell::{Cell, RefCell};
@@ -68,19 +69,18 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, Tr
 use windows::Win32::UI::Shell::{ABN_FULLSCREENAPP, ABN_STATECHANGE};
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_DBLCLKS, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GA_ROOTOWNER,
-    GetAncestor, GetCursorPos, GetWindowRect, HTCLIENT, HWND_TOPMOST, IDC_ARROW, IDC_HAND,
-    IDC_SIZENS, KillTimer, LoadCursorW, MA_NOACTIVATE, MSG, MsgWaitForMultipleObjects, PM_REMOVE,
-    PeekMessageW, PostMessageW, PostQuitMessage, QS_ALLINPUT, RegisterClassExW,
-    RegisterShellHookWindow, RegisterWindowMessageW, SC_MONITORPOWER, SW_HIDE, SW_SHOWNOACTIVATE,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetCursor, SetTimer, SetWindowPos, ShowWindow,
-    TranslateMessage, WM_APP, WM_CAPTURECHANGED, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE,
-    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR,
-    WM_SETTINGCHANGE, WM_SYSCOMMAND, WM_TIMER, WNDCLASSEXW, WS_CHILD, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_EX_TRANSPARENT, WS_POPUP, WindowFromPoint,
+    GetAncestor, GetWindowRect, HTCLIENT, IDC_ARROW, IDC_HAND, IDC_SIZENS, KillTimer, LoadCursorW,
+    MA_NOACTIVATE, MSG, MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, PostMessageW,
+    PostQuitMessage, QS_ALLINPUT, RegisterShellHookWindow, RegisterWindowMessageW, SC_MONITORPOWER,
+    SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetCursor, SetTimer,
+    SetWindowPos, ShowWindow, TranslateMessage, WM_APP, WM_CAPTURECHANGED, WM_DESTROY,
+    WM_DISPLAYCHANGE, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP,
+    WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN,
+    WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE, WM_SYSCOMMAND, WM_TIMER, WNDCLASSEXW, WS_CHILD,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT, WindowFromPoint,
 };
-use windows::core::{HSTRING, PCWSTR, w};
+use windows::core::{PCWSTR, w};
 
 const MENU_QUIT: usize = 1;
 /// Set in a mouse message's wParam while Shift is held.
@@ -833,8 +833,8 @@ impl Dock {
         self.start_animating();
     }
 
-    /// The icon was let go at window point `(x, y)`.
-    fn drop_icon(&mut self, x: i32, y: i32) -> DropAction {
+    /// The icon was let go at window point `x` across.
+    fn drop_icon(&mut self, x: i32) -> DropAction {
         let Some(drag) = self.drag.take() else {
             return DropAction::Cancel;
         };
@@ -862,7 +862,6 @@ impl Dock {
             }
             None => DropAction::Cancel,
         };
-        let _ = y;
         if matches!(action, DropAction::Remove(_)) {
             self.floating.poof();
             self.start_animating();
@@ -1593,10 +1592,7 @@ impl Dock {
     fn reveal_due(&mut self) {
         self.stop_timer(REVEAL_TIMER);
         self.reveal_pending = false;
-        let mut cursor = POINT::default();
-        unsafe {
-            let _ = GetCursorPos(&mut cursor);
-        }
+        let cursor = crate::win::cursor();
         let screen = self.screen().monitor;
         let at_edge =
             cursor.y >= screen.bottom - 2 && cursor.x >= screen.left && cursor.x < screen.right;
@@ -1724,7 +1720,6 @@ impl Dock {
         self.update_label();
     }
 
-    /// The windows of icon `index`, front to back.
     /// The running apps for the app switcher, most recently used first, each with its
     /// windows front to back and its large Dock icon.
     fn switcher_entries(&self) -> Vec<switcher::Entry> {
@@ -1765,6 +1760,7 @@ impl Dock {
         entries
     }
 
+    /// The windows of icon `index`, front to back.
     fn app_windows(&self, index: usize) -> Vec<HWND> {
         let Some(app) = self.apps.get(index) else {
             return Vec::new();
@@ -1831,10 +1827,7 @@ impl Dock {
     /// under the pointer can name the dock for its transparent parts too.
     fn hide_unless_pointer_near(&mut self) {
         if self.hides() && !self.preview.visible() {
-            let mut cursor = POINT::default();
-            unsafe {
-                let _ = GetCursorPos(&mut cursor);
-            }
+            let cursor = crate::win::cursor();
             let (x, y) = (
                 (cursor.x - self.position.x) as f32,
                 (cursor.y - self.position.y) as f32,
@@ -1969,179 +1962,60 @@ fn main() -> windows::core::Result<()> {
         // OLE rather than plain COM, so files can be dragged onto the dock.
         OleInitialize(None)?;
 
-        let instance = GetModuleHandleW(None)?;
-        let cursor = LoadCursorW(None, IDC_ARROW)?;
+        use crate::win::{bare_class, class, popup, register};
         for (name, procedure) in [
             (w!("LimaniDock"), window_proc as WindowProc),
             (w!("LimaniEdge"), edge_proc as WindowProc),
             (w!("LimaniFollow"), follow_proc as WindowProc),
             (w!("LimaniPreview"), preview_proc as WindowProc),
         ] {
-            RegisterClassExW(&WNDCLASSEXW {
-                cbSize: size_of::<WNDCLASSEXW>() as u32,
-                lpfnWndProc: Some(procedure),
-                hInstance: instance.into(),
-                hCursor: cursor,
-                lpszClassName: name,
-                ..Default::default()
-            });
+            register(class(name, procedure));
         }
         TASKBAR_CREATED.set(RegisterWindowMessageW(w!("TaskbarCreated")));
 
         let style = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE;
-        let create = |class: PCWSTR| {
-            CreateWindowExW(
-                style,
-                class,
-                w!("Limani"),
-                WS_POPUP,
-                0,
-                0,
-                0,
-                0,
-                None,
-                None,
-                Some(instance.into()),
-                None,
-            )
-        };
+        let create = |class: PCWSTR| popup(style, class, w!("Limani"));
         // An ordinary window, not a layered one: the window picture fills it completely.
-        RegisterClassExW(&WNDCLASSEXW {
-            cbSize: size_of::<WNDCLASSEXW>() as u32,
-            lpfnWndProc: Some(plain_proc),
-            hInstance: instance.into(),
+        register(WNDCLASSEXW {
             hbrBackground: HBRUSH(GetStockObject(BLACK_BRUSH).0),
-            lpszClassName: w!("LimaniZoom"),
-            ..Default::default()
+            ..bare_class(w!("LimaniZoom"), plain_proc)
         });
-        let zoom_window = CreateWindowExW(
+        let zoom_window = popup(
             WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
             w!("LimaniZoom"),
             w!("Limani"),
-            WS_POPUP,
-            0,
-            0,
-            0,
-            0,
-            None,
-            None,
-            Some(instance.into()),
-            None,
         )?;
         // The genie's strips are drawn by the compositor onto a window with no surface of its
         // own, so all around them stays see-through.
-        RegisterClassExW(&WNDCLASSEXW {
-            cbSize: size_of::<WNDCLASSEXW>() as u32,
-            lpfnWndProc: Some(plain_proc),
-            hInstance: instance.into(),
-            lpszClassName: w!("LimaniGenie"),
-            ..Default::default()
-        });
-        let genie_window = CreateWindowExW(
-            WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP,
-            w!("LimaniGenie"),
-            w!("Limani"),
-            WS_POPUP,
-            0,
-            0,
-            0,
-            0,
-            None,
-            None,
-            Some(instance.into()),
-            None,
-        )?;
+        let surfaceless =
+            WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP;
+        register(bare_class(w!("LimaniGenie"), plain_proc));
+        let genie_window = popup(surfaceless, w!("LimaniGenie"), w!("Limani"))?;
         // The minimized windows' tiles are compositor thumbnails over the Dock, on a window
         // with no surface that lets the pointer through to the Dock below.
-        RegisterClassExW(&WNDCLASSEXW {
-            cbSize: size_of::<WNDCLASSEXW>() as u32,
-            lpfnWndProc: Some(see_through_proc),
-            hInstance: instance.into(),
-            lpszClassName: w!("LimaniTiles"),
-            ..Default::default()
-        });
-        let tiles_window = CreateWindowExW(
-            WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP,
-            w!("LimaniTiles"),
-            w!("Limani"),
-            WS_POPUP,
-            0,
-            0,
-            0,
-            0,
-            None,
-            None,
-            Some(instance.into()),
-            None,
-        )?;
+        register(bare_class(w!("LimaniTiles"), see_through_proc));
+        let tiles_window = popup(surfaceless, w!("LimaniTiles"), w!("Limani"))?;
         // The pointer passes straight through the label to whatever is below.
-        RegisterClassExW(&WNDCLASSEXW {
-            cbSize: size_of::<WNDCLASSEXW>() as u32,
-            lpfnWndProc: Some(plain_proc),
-            hInstance: instance.into(),
-            lpszClassName: w!("LimaniLabel"),
-            ..Default::default()
-        });
-        let label_window = || {
-            CreateWindowExW(
-                style | WS_EX_TRANSPARENT,
-                w!("LimaniLabel"),
-                w!("Limani"),
-                WS_POPUP,
-                0,
-                0,
-                0,
-                0,
-                None,
-                None,
-                Some(instance.into()),
-                None,
-            )
-        };
+        register(bare_class(w!("LimaniLabel"), plain_proc));
+        let label_window = || popup(style | WS_EX_TRANSPARENT, w!("LimaniLabel"), w!("Limani"));
         let tooltip_window = label_window()?;
         let floating_window = label_window()?;
         let label_window = label_window()?;
-        RegisterClassExW(&WNDCLASSEXW {
-            cbSize: size_of::<WNDCLASSEXW>() as u32,
+        register(WNDCLASSEXW {
             style: CS_DBLCLKS,
-            lpfnWndProc: Some(menubar_proc),
-            hInstance: instance.into(),
-            hCursor: cursor,
-            lpszClassName: w!("LimaniMenuBar"),
-            ..Default::default()
+            ..class(w!("LimaniMenuBar"), menubar_proc)
         });
         let menubar_window = create(w!("LimaniMenuBar"))?;
         // Named like the taskbar, so apps hand the dock their tray icons. Never shown.
-        RegisterClassExW(&WNDCLASSEXW {
-            cbSize: size_of::<WNDCLASSEXW>() as u32,
-            lpfnWndProc: Some(tray::tray_proc),
-            hInstance: instance.into(),
-            lpszClassName: w!("Shell_TrayWnd"),
-            ..Default::default()
-        });
-        let tray_window = CreateWindowExW(
+        register(bare_class(w!("Shell_TrayWnd"), tray::tray_proc));
+        let tray_window = popup(
             WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
             w!("Shell_TrayWnd"),
             w!(""),
-            WS_POPUP,
-            0,
-            0,
-            0,
-            0,
-            None,
-            None,
-            Some(instance.into()),
-            None,
         )?;
         // Explorer's taskbar holds its tray in a child window of this class; some apps look
         // for it.
-        RegisterClassExW(&WNDCLASSEXW {
-            cbSize: size_of::<WNDCLASSEXW>() as u32,
-            lpfnWndProc: Some(tray::tray_proc),
-            hInstance: instance.into(),
-            lpszClassName: w!("TrayNotifyWnd"),
-            ..Default::default()
-        });
+        register(bare_class(w!("TrayNotifyWnd"), tray::tray_proc));
         let _ = CreateWindowExW(
             Default::default(),
             w!("TrayNotifyWnd"),
@@ -2153,7 +2027,7 @@ fn main() -> windows::core::Result<()> {
             0,
             Some(tray_window),
             None,
-            Some(instance.into()),
+            GetModuleHandleW(None).ok().map(Into::into),
             None,
         );
         let edge = create(w!("LimaniEdge"))?;
@@ -2309,7 +2183,7 @@ fn main() -> windows::core::Result<()> {
     Ok(())
 }
 
-type WindowProc = unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT;
+use win::WindowProc;
 
 /// The usual message loop, but also woken by the pin-list watcher so the dock follows pins
 /// and unpins as they happen. Both wait without using any CPU.
@@ -2535,17 +2409,7 @@ fn fit_to_screen(hwnd: HWND) {
     };
     place_edge(edge, &screen.monitor, edge_shown);
     // Keep the dock above the edge strip where they overlap.
-    unsafe {
-        let _ = SetWindowPos(
-            hwnd,
-            Some(HWND_TOPMOST),
-            0,
-            0,
-            0,
-            0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-        );
-    }
+    crate::win::raise(hwnd, SWP_NOACTIVATE);
     // The minimized windows' pictures stay above their tiles.
     with_dock(|d| d.tiles.raise());
 }
@@ -2562,22 +2426,11 @@ fn place_follow_strips(screens: &[shell::Screen], dock: &RECT) {
         return;
     };
     while strips.len() < others.len() {
-        let strip = unsafe {
-            CreateWindowExW(
-                WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
-                w!("LimaniFollow"),
-                w!("Limani"),
-                WS_POPUP,
-                0,
-                0,
-                0,
-                0,
-                None,
-                None,
-                GetModuleHandleW(None).ok().map(Into::into),
-                None,
-            )
-        };
+        let strip = crate::win::popup(
+            WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+            w!("LimaniFollow"),
+            w!("Limani"),
+        );
         match strip {
             Ok(strip) => strips.push(strip),
             Err(_) => break,
@@ -2711,7 +2564,6 @@ fn change_settings(hwnd: HWND, change: impl FnOnce(&mut settings::Settings)) {
     }
 }
 
-/// A submenu of presets, the one matching `current` ticked.
 /// The dock's own menu, as macOS's: hiding and magnification, and the settings window.
 fn show_menu(hwnd: HWND) {
     let current = with_dock(|d| d.settings).unwrap_or_default();
@@ -2737,10 +2589,7 @@ fn show_menu(hwnd: HWND) {
     menu.add(MENU_DOCK_SETTINGS, "Dock Settings…");
     menu.separator();
     menu.add(MENU_QUIT, "Quit Limani");
-    let mut cursor = POINT::default();
-    unsafe {
-        let _ = GetCursorPos(&mut cursor);
-    }
+    let cursor = crate::win::cursor();
     let choice = menu::show(
         hwnd,
         &menu,
@@ -2816,12 +2665,6 @@ fn apply_settings_values(values: &settings_ui::Values, done: bool) {
     }
 }
 
-fn cursor_from(lparam: LPARAM) -> (i32, i32) {
-    let x = (lparam.0 & 0xFFFF) as u16 as i16 as i32;
-    let y = ((lparam.0 >> 16) & 0xFFFF) as u16 as i16 as i32;
-    (x, y)
-}
-
 /// A leave that arrives while the dock is busy further up the stack (loading an icon can let
 /// messages through) is queued again rather than lost, so the dock never stays magnified or
 /// shown waiting for a leave that already happened.
@@ -2844,7 +2687,7 @@ fn track_leave(hwnd: HWND) {
 }
 
 fn click_icon(lparam: LPARAM, new_window: bool) {
-    let (x, y) = cursor_from(lparam);
+    let (x, y) = win::point(lparam);
     let index = with_dock(|d| d.shown().then(|| d.layout.hit(&d.frame, x, y)).flatten()).flatten();
     match index {
         Some(index) => open_icon(index, new_window),
@@ -2867,7 +2710,7 @@ fn modifier_click(lparam: LPARAM, ctrl: bool, alt: bool) -> bool {
         /// Alt+click on the app in front: it hides.
         Hide(Vec<HWND>),
     }
-    let (x, y) = cursor_from(lparam);
+    let (x, y) = win::point(lparam);
     let plan = with_dock(|d| {
         if !d.settings.has(Feature::ModifierClicks) {
             return None;
@@ -3128,13 +2971,11 @@ fn open_stack(hwnd: HWND, index: usize) {
     match stack::show(&files, &title, view, anchor) {
         Some(stack::Choice::File(i)) => {
             if let Some(file) = files.get(i) {
-                let file = HSTRING::from(file.as_path());
-                shell::open(PCWSTR(file.as_ptr()));
+                shell::open_path(&file);
             }
         }
         Some(stack::Choice::Folder) => {
-            let folder = HSTRING::from(folder.as_str());
-            shell::open(PCWSTR(folder.as_ptr()));
+            shell::open_path(&folder);
         }
         None => {}
     }
@@ -3288,9 +3129,7 @@ fn icon_menu(hwnd: HWND, index: usize) {
         }
         ICON_QUIT if app.kind == apps::Kind::Window => {
             if let Some(window) = app.tile_window() {
-                unsafe {
-                    let _ = PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0));
-                }
+                running::close(window);
             }
         }
         ICON_OPEN if app.kind == apps::Kind::AllApps => apps_view::toggle(),
@@ -3322,9 +3161,7 @@ fn icon_menu(hwnd: HWND, index: usize) {
         }
         ICON_HIDE => hide_windows(windows),
         ICON_QUIT if force_quit => running::force_quit(&windows),
-        ICON_QUIT => windows.iter().for_each(|&window| unsafe {
-            let _ = PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0));
-        }),
+        ICON_QUIT => windows.iter().for_each(|&window| running::close(window)),
         ICON_OPEN_FOLDER => app.launch(),
         ICON_EMPTY_BIN => shell::empty_recycle_bin(hwnd),
         id if (ICON_WINDOW..ICON_WINDOW + MENU_ITEMS).contains(&id) => {
@@ -3334,8 +3171,7 @@ fn icon_menu(hwnd: HWND, index: usize) {
         }
         id if (ICON_FILE..ICON_FILE + MENU_ITEMS).contains(&id) => {
             if let Some(file) = files.get(id - ICON_FILE) {
-                let file = HSTRING::from(file.as_path());
-                shell::open(PCWSTR(file.as_ptr()));
+                shell::open_path(&file);
             }
         }
         _ => {}
@@ -3477,8 +3313,6 @@ fn finish_drop(hwnd: HWND, action: DropAction) {
     }
 }
 
-/// Keeps `app` in the dock, or takes it out: a taskbar pin is only hidden from the dock, an
-/// app kept by the dock is forgotten. A running app stays until it closes, as on macOS.
 /// Adds `folder` to the dock as a stack, or takes it away.
 fn set_stack(hwnd: HWND, folder: &str, add: bool) {
     let resized = with_dock(|d| {
@@ -3522,6 +3356,8 @@ fn remove_all_apps(hwnd: HWND) {
     change_settings(hwnd, |s| s.features.set(Feature::AllApps, false));
 }
 
+/// Keeps `app` in the dock, or takes it out: a taskbar pin is only hidden from the dock, an
+/// app kept by the dock is forgotten. A running app stays until it closes, as on macOS.
 fn keep_in_dock(hwnd: HWND, app: &apps::App, keep: bool) {
     let resized = with_dock(|d| {
         let key = app.key();
@@ -3574,9 +3410,8 @@ unsafe extern "system" fn window_proc(
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         // An up-and-down arrow over a divider, which resizes the dock.
         WM_SETCURSOR if (lparam.0 & 0xFFFF) as u32 == HTCLIENT as u32 => {
-            let mut point = POINT::default();
+            let mut point = crate::win::cursor();
             unsafe {
-                let _ = GetCursorPos(&mut point);
                 let _ = ScreenToClient(hwnd, &mut point);
             }
             let resize = with_dock(|d| d.resizing.is_some() || d.on_divider(point.x, point.y))
@@ -3594,15 +3429,12 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_LBUTTONDOWN => {
-            let (x, y) = cursor_from(lparam);
+            let (x, y) = win::point(lparam);
             let resizing = with_dock(|d| {
                 if !d.on_divider(x, y) {
                     return false;
                 }
-                let mut screen = POINT::default();
-                unsafe {
-                    let _ = GetCursorPos(&mut screen);
-                }
+                let screen = crate::win::cursor();
                 d.resizing = Some((screen.y, d.settings.icon_size));
                 d.magnify.target = 0.0;
                 d.start_animating();
@@ -3628,10 +3460,10 @@ unsafe extern "system" fn window_proc(
                 settings.save();
                 return LRESULT(0);
             }
-            let (x, y) = cursor_from(lparam);
+            let (x, _) = win::point(lparam);
             let dropped = with_dock(|d| {
                 d.press = None;
-                d.drag.is_some().then(|| d.drop_icon(x, y))
+                d.drag.is_some().then(|| d.drop_icon(x))
             })
             .flatten();
             unsafe {
@@ -3676,11 +3508,8 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_MOUSEMOVE => {
-            let (x, y) = cursor_from(lparam);
-            let mut screen = POINT::default();
-            unsafe {
-                let _ = GetCursorPos(&mut screen);
-            }
+            let (x, y) = win::point(lparam);
+            let screen = crate::win::cursor();
             if let Some(resize) = with_dock(|d| d.resizing.map(|_| d.resize_to(screen.y))).flatten()
             {
                 if let Some(settings) = resize
@@ -3723,10 +3552,7 @@ unsafe extern "system" fn window_proc(
             unsafe {
                 let _ = KillTimer(Some(hwnd), FOLLOW_TIMER);
             }
-            let mut pointer = POINT::default();
-            unsafe {
-                let _ = GetCursorPos(&mut pointer);
-            }
+            let pointer = crate::win::cursor();
             let there = shell::screen_at(pointer).monitor;
             let here = with_dock(|d| d.screen().monitor);
             // Still pressed against the bottom of another screen.
@@ -3820,7 +3646,7 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_RBUTTONUP => {
-            let (x, y) = cursor_from(lparam);
+            let (x, y) = win::point(lparam);
             let index = with_dock(|d| {
                 d.hide_preview();
                 d.shown().then(|| d.layout.hit(&d.frame, x, y)).flatten()
@@ -3869,7 +3695,6 @@ unsafe extern "system" fn window_proc(
             check_soon(hwnd);
             LRESULT(0)
         }
-        // The dock's own announcement, asking apps for their tray icons: nothing to redo.
         message if message != 0 && message == SHELL_HOOK.get() => {
             if wparam.0 == HSHELL_FLASH {
                 let window = HWND(lparam.0 as *mut _);
@@ -3894,6 +3719,7 @@ unsafe extern "system" fn window_proc(
             with_dock(|d| d.next_attention_round());
             LRESULT(0)
         }
+        // The dock's own announcement, asking apps for their tray icons: nothing to redo.
         message if message == TASKBAR_CREATED.get() && tray::announcing() => LRESULT(0),
         message if message == TASKBAR_CREATED.get() => {
             // Explorer restarted: it has a new taskbar to hide and has forgotten the app bar.
@@ -3913,7 +3739,6 @@ unsafe extern "system" fn window_proc(
     }
 }
 
-/// The edge strip only reveals the dock; the dock itself handles everything else.
 /// The strips along the other screens' bottoms: the pointer pushing against one moves the
 /// dock to that screen once it's stayed a moment.
 unsafe extern "system" fn follow_proc(
@@ -3931,6 +3756,7 @@ unsafe extern "system" fn follow_proc(
     unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
 }
 
+/// The edge strip only reveals the dock; the dock itself handles everything else.
 unsafe extern "system" fn edge_proc(
     hwnd: HWND,
     message: u32,
@@ -3964,7 +3790,7 @@ unsafe extern "system" fn preview_proc(
 ) -> LRESULT {
     match message {
         WM_MOUSEMOVE => {
-            let (x, y) = cursor_from(lparam);
+            let (x, y) = win::point(lparam);
             let start_tracking = with_dock(|d| {
                 d.stop_timer(PREVIEW_HIDE_TIMER);
                 let icon = d.preview_icon();
@@ -3980,11 +3806,7 @@ unsafe extern "system" fn preview_proc(
         WM_MOUSELEAVE => {
             // Windows also reports a leave when the windows around the pointer change; if the
             // pointer is in fact still on the previews, keep going as if nothing happened.
-            let still_here = unsafe {
-                let mut cursor = POINT::default();
-                let _ = GetCursorPos(&mut cursor);
-                WindowFromPoint(cursor) == hwnd
-            };
+            let still_here = unsafe { WindowFromPoint(crate::win::cursor()) } == hwnd;
             if still_here {
                 track_leave(hwnd);
                 return LRESULT(0);
@@ -4003,16 +3825,14 @@ unsafe extern "system" fn preview_proc(
             LRESULT(0)
         }
         WM_LBUTTONUP => {
-            let (x, y) = cursor_from(lparam);
+            let (x, y) = win::point(lparam);
             let hit = with_dock(|d| d.preview.hit(x, y)).flatten();
             match hit {
                 Some(preview::Hit::Window(window)) => {
                     with_dock(|d| d.hide_preview());
                     running::activate(window);
                 }
-                Some(preview::Hit::Close(window)) => unsafe {
-                    let _ = PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0));
-                },
+                Some(preview::Hit::Close(window)) => running::close(window),
                 None => {}
             }
             LRESULT(0)
@@ -4030,7 +3850,7 @@ unsafe extern "system" fn menubar_proc(
     match message {
         WM_LBUTTONDOWN | WM_LBUTTONUP | WM_LBUTTONDBLCLK | WM_RBUTTONDOWN | WM_RBUTTONUP
         | WM_RBUTTONDBLCLK => {
-            let (x, _) = cursor_from(lparam);
+            let (x, _) = win::point(lparam);
             let hit = with_dock(|d| {
                 d.tooltip.hide();
                 let item = d.menubar.hit(x)?;
@@ -4061,7 +3881,7 @@ unsafe extern "system" fn menubar_proc(
             LRESULT(0)
         }
         WM_MOUSEMOVE => {
-            let (x, _) = cursor_from(lparam);
+            let (x, _) = win::point(lparam);
             let entered = with_dock(|d| {
                 let entered = d.menubar.hovered().is_none();
                 let item = d.menubar.hit(x);
@@ -4081,9 +3901,8 @@ unsafe extern "system" fn menubar_proc(
         }
         // A hand over anything that can be clicked, the arrow elsewhere.
         WM_SETCURSOR => {
-            let mut point = POINT::default();
+            let mut point = crate::win::cursor();
             let over_item = unsafe {
-                let _ = GetCursorPos(&mut point);
                 let _ = ScreenToClient(hwnd, &mut point);
                 with_dock(|d| d.menubar.hit(point.x).is_some()).unwrap_or(false)
             };
@@ -4109,10 +3928,7 @@ unsafe extern "system" fn menubar_proc(
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == BAR_TIMER => {
-            let mut cursor = POINT::default();
-            unsafe {
-                let _ = GetCursorPos(&mut cursor);
-            }
+            let cursor = crate::win::cursor();
             let more = with_dock(|d| {
                 let more = d.menubar.step(cursor);
                 if more {
@@ -4490,7 +4306,7 @@ fn system_menu(hwnd: HWND) {
         .checked_sub(MENU_RECENT_DOCUMENT)
         .and_then(|i| recent_documents.get(i).filter(|_| i < recent::MAX))
     {
-        shell::open(PCWSTR(HSTRING::from(file.as_os_str()).as_ptr()));
+        shell::open_path(&file);
         return;
     }
     match choice {
@@ -4761,9 +4577,7 @@ fn app_menu(hwnd: HWND) {
         MENU_SHOW_ALL => show_all(),
         MENU_QUIT_APP => {
             for window in windows {
-                unsafe {
-                    let _ = PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0));
-                }
+                running::close(window);
             }
         }
         _ => {}
@@ -4777,10 +4591,9 @@ unsafe extern "system" fn see_through_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    const WM_NCHITTEST: u32 = 0x0084;
-    const HTTRANSPARENT: isize = -1;
+    use windows::Win32::UI::WindowsAndMessaging::{HTTRANSPARENT, WM_NCHITTEST};
     if message == WM_NCHITTEST {
-        return LRESULT(HTTRANSPARENT);
+        return LRESULT(HTTRANSPARENT as isize);
     }
     unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
 }

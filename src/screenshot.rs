@@ -11,7 +11,6 @@
 
 use std::cell::RefCell;
 use std::path::PathBuf;
-use std::sync::Once;
 
 use tiny_skia::{
     Color, FillRule, IntSize, LineCap, Paint, PathBuilder, Pixmap, PixmapPaint, Stroke, Transform,
@@ -40,17 +39,15 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Shell::{FOLDERID_Screenshots, KF_FLAG_CREATE, SHGetKnownFolderPath};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EnumWindows, GWL_EXSTYLE,
-    GetClassNameW, GetCursorPos, GetMessageW, GetSystemMetrics, GetWindowLongW,
-    GetWindowThreadProcessId, HWND_TOPMOST, IDC_ARROW, IDC_CROSS, IsIconic, IsWindowVisible,
-    KillTimer, LoadCursorW, MSG, PostQuitMessage, RegisterClassExW, SM_CXVIRTUALSCREEN,
-    SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_HIDE, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, SWP_SHOWWINDOW, SetCursor, SetTimer, SetWindowPos, ShowWindow, TranslateMessage,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, EnumWindows, GWL_EXSTYLE, GetClassNameW,
+    GetSystemMetrics, GetWindowLongW, GetWindowThreadProcessId, IDC_ARROW, IDC_CROSS, IsIconic,
+    IsWindowVisible, LoadCursorW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+    SM_YVIRTUALSCREEN, SW_HIDE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetCursor, SetTimer, ShowWindow,
     WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT,
-    WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_POPUP,
 };
-use windows::core::{BOOL, HSTRING, PCWSTR, w};
+use windows::core::{BOOL, w};
 
 use crate::render::rounded_rect;
 use crate::surface::Surface;
@@ -96,13 +93,7 @@ pub fn take(kind: Kind, clipboard: bool) {
     }
 }
 
-fn cursor() -> POINT {
-    let mut point = POINT::default();
-    unsafe {
-        let _ = GetCursorPos(&mut point);
-    }
-    point
-}
+use crate::win::cursor;
 
 /// A GDI memory DC holding a top-down 32-bit DIB.
 struct Dib {
@@ -452,15 +443,7 @@ fn choose(frozen: &Frozen, toolbar: bool) -> Option<RECT> {
         result: None,
     }));
     unsafe {
-        let _ = SetWindowPos(
-            hwnd,
-            Some(HWND_TOPMOST),
-            0,
-            0,
-            0,
-            0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
-        );
+        crate::win::raise(hwnd, SWP_SHOWWINDOW);
         crate::running::activate(hwnd);
         let _ = SetFocus(Some(hwnd));
     }
@@ -468,15 +451,8 @@ fn choose(frozen: &Frozen, toolbar: bool) -> Option<RECT> {
         if let Some(result) = OVERLAY.with_borrow(|o| o.as_ref().and_then(|o| o.result)) {
             break result;
         }
-        let mut msg = MSG::default();
-        let got = unsafe { GetMessageW(&mut msg, None, 0, 0) };
-        if got.0 <= 0 {
-            unsafe { PostQuitMessage(msg.wParam.0 as i32) };
+        if !crate::win::pump() {
             break None;
-        }
-        unsafe {
-            let _ = TranslateMessage(&msg);
-            DispatchMessageW(&msg);
         }
     };
     OVERLAY.set(None);
@@ -810,10 +786,7 @@ impl Overlay {
         let pad = self.px(5.0);
         let (w, h) = (used as f32 + 2.0 * pad, glyphs.height() as f32 + pad);
         let mut canvas = Pixmap::new(w.ceil() as u32, h.ceil() as u32)?;
-        let mut paint = Paint {
-            anti_alias: true,
-            ..Paint::default()
-        };
+        let mut paint = Paint::default();
         paint.set_color(Color::from_rgba8(0, 0, 0, 170));
         if let Some(shape) = rounded_rect(0.0, 0.0, w, h, self.px(4.0)) {
             canvas.fill_path(
@@ -841,10 +814,7 @@ impl Overlay {
         let (w, h) = ((bar.right - bar.left) as f32, (bar.bottom - bar.top) as f32);
         let mut canvas = Pixmap::new(w as u32, h as u32)?;
         let id = Transform::identity();
-        let mut paint = Paint {
-            anti_alias: true,
-            ..Paint::default()
-        };
+        let mut paint = Paint::default();
         if let Some(shape) = rounded_rect(0.5, 0.5, w - 1.0, h - 1.0, 12.0 * s) {
             paint.set_color(Color::from_rgba8(36, 36, 40, 240));
             canvas.fill_path(&shape, &paint, FillRule::Winding, id, None);
@@ -861,10 +831,7 @@ impl Overlay {
             );
         }
         let white = |alpha: u8| {
-            let mut p = Paint {
-                anti_alias: true,
-                ..Paint::default()
-            };
+            let mut p = Paint::default();
             p.set_color(Color::from_rgba8(255, 255, 255, alpha));
             p
         };
@@ -1099,10 +1066,7 @@ fn thumbnail_show(picture: Pixmap, path: PathBuf, taken: RECT) {
         return;
     };
     let id = Transform::identity();
-    let mut paint = Paint {
-        anti_alias: true,
-        ..Paint::default()
-    };
+    let mut paint = Paint::default();
     for i in 0..8 {
         let grow = (8 - i) as f32 * 1.5 * scale;
         if let Some(shape) = rounded_rect(
@@ -1149,22 +1113,11 @@ fn thumbnail_show(picture: Pixmap, path: PathBuf, taken: RECT) {
         x: work.right - cw as i32 - (8.0 * scale) as i32,
         y: work.bottom - ch as i32 - (8.0 * scale) as i32,
     };
-    let Ok(hwnd) = (unsafe {
-        CreateWindowExW(
-            WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
-            w!("LimaniScreenshotThumbnail"),
-            w!("Screenshot"),
-            WS_POPUP,
-            0,
-            0,
-            0,
-            0,
-            None,
-            None,
-            GetModuleHandleW(None).ok().map(Into::into),
-            None,
-        )
-    }) else {
+    let Ok(hwnd) = crate::win::popup(
+        WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+        w!("LimaniScreenshotThumbnail"),
+        w!("Screenshot"),
+    ) else {
         return;
     };
     let surface = Surface::new(canvas.width(), canvas.height());
@@ -1172,15 +1125,7 @@ fn thumbnail_show(picture: Pixmap, path: PathBuf, taken: RECT) {
         surface.present(hwnd, &canvas, position);
     }
     unsafe {
-        let _ = SetWindowPos(
-            hwnd,
-            Some(HWND_TOPMOST),
-            0,
-            0,
-            0,
-            0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
-        );
+        crate::win::raise(hwnd, SWP_NOACTIVATE | SWP_SHOWWINDOW);
         SetTimer(Some(hwnd), THUMBNAIL_TIMER, THUMBNAIL_MS, None);
     }
     THUMBNAIL.set(Some(Thumbnail {
@@ -1195,7 +1140,6 @@ fn thumbnail_show(picture: Pixmap, path: PathBuf, taken: RECT) {
 fn thumbnail_hide() {
     if let Some(thumbnail) = THUMBNAIL.take() {
         unsafe {
-            let _ = KillTimer(Some(thumbnail.hwnd), THUMBNAIL_TIMER);
             let _ = ShowWindow(thumbnail.hwnd, SW_HIDE);
             let _ = DestroyWindow(thumbnail.hwnd);
         }
@@ -1252,7 +1196,7 @@ unsafe extern "system" fn thumbnail_proc(
         WM_LBUTTONUP => {
             if let Some(path) = path() {
                 thumbnail_hide();
-                crate::shell::open(PCWSTR(HSTRING::from(path.as_os_str()).as_ptr()));
+                crate::shell::open_path(&path);
             }
             LRESULT(0)
         }
@@ -1284,7 +1228,7 @@ unsafe extern "system" fn thumbnail_proc(
             );
             thumbnail_hide();
             match choice {
-                MENU_OPEN => crate::shell::open(PCWSTR(HSTRING::from(path.as_os_str()).as_ptr())),
+                MENU_OPEN => crate::shell::open_path(&path),
                 MENU_SHOW => crate::shell::show_in_explorer(&path.to_string_lossy()),
                 MENU_DELETE => {
                     let _ = std::fs::remove_file(&path);
@@ -1298,27 +1242,11 @@ unsafe extern "system" fn thumbnail_proc(
 }
 
 fn register_classes() {
-    static REGISTER: Once = Once::new();
-    REGISTER.call_once(|| unsafe {
-        let Ok(instance) = GetModuleHandleW(None) else {
-            return;
-        };
-        RegisterClassExW(&WNDCLASSEXW {
-            cbSize: size_of::<WNDCLASSEXW>() as u32,
-            lpfnWndProc: Some(capture_proc),
-            hInstance: instance.into(),
-            lpszClassName: w!("LimaniCapture"),
-            ..Default::default()
-        });
-        RegisterClassExW(&WNDCLASSEXW {
-            cbSize: size_of::<WNDCLASSEXW>() as u32,
-            lpfnWndProc: Some(thumbnail_proc),
-            hInstance: instance.into(),
-            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
-            lpszClassName: w!("LimaniScreenshotThumbnail"),
-            ..Default::default()
-        });
-    });
+    crate::win::register(crate::win::bare_class(w!("LimaniCapture"), capture_proc));
+    crate::win::register(crate::win::class(
+        w!("LimaniScreenshotThumbnail"),
+        thumbnail_proc,
+    ));
 }
 
 /// The top of the Dock's icons on the main screen, if the Dock is showing there.

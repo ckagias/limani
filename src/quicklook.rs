@@ -8,15 +8,13 @@
 //! thumbnail of them, or their icon.
 
 use std::cell::RefCell;
-use std::sync::Once;
 
 use tiny_skia::{Color, Pixmap, PixmapPaint, Transform};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, DIB_RGB_COLORS, EndPaint, GetMonitorInfoW,
-    InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow, PAINTSTRUCT,
-    SetDIBitsToDevice,
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, DIB_RGB_COLORS, EndPaint, InvalidateRect,
+    PAINTSTRUCT, SetDIBitsToDevice,
 };
 use windows::Win32::System::Com::{
     CLSCTX_ALL, CLSCTX_LOCAL_SERVER, CLSIDFromString, CoCreateInstance, IServiceProvider,
@@ -33,11 +31,10 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GA_ROOT, GUI_INMENUMODE, GUITHREADINFO,
     GetAncestor, GetClassNameW, GetClientRect, GetForegroundWindow, GetGUIThreadInfo, GetParent,
-    GetWindowThreadProcessId, HWND_TOPMOST, IDC_ARROW, IsWindow, KillTimer, LoadCursorW,
-    RegisterClassExW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SetTimer, SetWindowPos, SetWindowTextW,
-    ShowWindow, WM_CLOSE, WM_ERASEBKGND, WM_MOUSEWHEEL, WM_PAINT, WM_SIZE, WM_TIMER, WNDCLASSEXW,
-    WS_CAPTION, WS_CLIPCHILDREN, WS_EX_NOACTIVATE, WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_SYSMENU,
-    WS_THICKFRAME,
+    GetWindowThreadProcessId, HWND_TOPMOST, IsWindow, KillTimer, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
+    SetTimer, SetWindowPos, SetWindowTextW, ShowWindow, WM_CLOSE, WM_ERASEBKGND, WM_MOUSEWHEEL,
+    WM_PAINT, WM_SIZE, WM_TIMER, WS_CAPTION, WS_CLIPCHILDREN, WS_EX_NOACTIVATE, WS_EX_TOPMOST,
+    WS_MAXIMIZEBOX, WS_SYSMENU, WS_THICKFRAME,
 };
 use windows::core::{GUID, HSTRING, Interface, PCWSTR, w};
 
@@ -372,17 +369,7 @@ fn name(item: &IShellItem, kind: windows::Win32::UI::Shell::SIGDN) -> Option<Str
 fn create(explorer: HWND) -> Option<HWND> {
     register_class();
     // Half the screen's width and most of its height, centred on File Explorer's screen.
-    let work = unsafe {
-        let mut info = MONITORINFO {
-            cbSize: size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
-        let _ = GetMonitorInfoW(
-            MonitorFromWindow(explorer, MONITOR_DEFAULTTONEAREST),
-            &mut info,
-        );
-        info.rcWork
-    };
+    let work = crate::shell::screen_of(explorer).work;
     let (ww, wh) = (work.right - work.left, work.bottom - work.top);
     let (w, h) = ((ww as f32 * 0.5) as i32, (wh as f32 * 0.72) as i32);
     let hwnd = unsafe {
@@ -727,20 +714,7 @@ unsafe extern "system" fn quick_look_proc(
 }
 
 fn register_class() {
-    static REGISTER: Once = Once::new();
-    REGISTER.call_once(|| unsafe {
-        let Ok(instance) = GetModuleHandleW(None) else {
-            return;
-        };
-        RegisterClassExW(&WNDCLASSEXW {
-            cbSize: size_of::<WNDCLASSEXW>() as u32,
-            lpfnWndProc: Some(quick_look_proc),
-            hInstance: instance.into(),
-            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
-            lpszClassName: w!("LimaniQuickLook"),
-            ..Default::default()
-        });
-    });
+    crate::win::register(crate::win::class(w!("LimaniQuickLook"), quick_look_proc));
 }
 
 #[cfg(test)]

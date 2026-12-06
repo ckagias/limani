@@ -229,12 +229,20 @@ pub fn primary_screen() -> Screen {
 
 /// The screen holding `point`, or the primary screen if none does (it was unplugged).
 pub fn screen_at(point: POINT) -> Screen {
+    screen(unsafe { MonitorFromPoint(point, MONITOR_DEFAULTTOPRIMARY) })
+}
+
+/// The screen showing most of window `hwnd`, or the primary screen if none does.
+pub fn screen_of(hwnd: HWND) -> Screen {
+    screen(unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY) })
+}
+
+fn screen(monitor: HMONITOR) -> Screen {
     let mut info = MONITORINFO {
         cbSize: size_of::<MONITORINFO>() as u32,
         ..Default::default()
     };
     unsafe {
-        let monitor = MonitorFromPoint(point, MONITOR_DEFAULTTOPRIMARY);
         let _ = GetMonitorInfoW(monitor, &mut info);
     }
     Screen {
@@ -252,16 +260,7 @@ pub fn screens() -> Vec<Screen> {
         list: LPARAM,
     ) -> BOOL {
         let list = unsafe { &mut *(list.0 as *mut Vec<Screen>) };
-        let mut info = MONITORINFO {
-            cbSize: size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
-        if unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool() {
-            list.push(Screen {
-                monitor: info.rcMonitor,
-                work: info.rcWork,
-            });
-        }
+        list.push(screen(monitor));
         true.into()
     }
     let mut list: Vec<Screen> = Vec::new();
@@ -466,6 +465,11 @@ pub fn press_win_key(key: u8) {
 /// Opens a file, program or link the way double-clicking it would.
 pub fn open(target: PCWSTR) {
     unsafe { ShellExecuteW(None, w!("open"), target, None, None, SW_SHOWNORMAL) };
+}
+
+/// Opens file or folder `path` with its default app.
+pub fn open_path(path: impl AsRef<std::ffi::OsStr>) {
+    open(PCWSTR(windows::core::HSTRING::from(path.as_ref()).as_ptr()));
 }
 
 /// Opens a File Explorer window with `file` selected.

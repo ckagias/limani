@@ -1,0 +1,129 @@
+//! Window plumbing every Limani window shares: registering a class, creating a popup, raising
+//! it above other windows, and the message loop a panel runs while it's open.
+
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DispatchMessageW, GetCursorPos, GetMessageW, HWND_TOPMOST, IDC_ARROW,
+    LoadCursorW, MSG, PostQuitMessage, RegisterClassExW, SET_WINDOW_POS_FLAGS, SWP_NOMOVE,
+    SWP_NOSIZE, SetWindowPos, TranslateMessage, WINDOW_EX_STYLE, WNDCLASSEXW, WS_POPUP,
+};
+use windows::core::{PCWSTR, Result};
+
+pub type WindowProc = unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT;
+
+/// A window class `name` run by `proc`, showing the arrow pointer. Change other fields with
+/// struct update syntax before passing it to `register`.
+pub fn class(name: PCWSTR, proc: WindowProc) -> WNDCLASSEXW {
+    WNDCLASSEXW {
+        hCursor: unsafe { LoadCursorW(None, IDC_ARROW) }.unwrap_or_default(),
+        ..bare_class(name, proc)
+    }
+}
+
+/// A window class with no pointer of its own, for windows the pointer passes through or never
+/// rests on.
+pub fn bare_class(name: PCWSTR, proc: WindowProc) -> WNDCLASSEXW {
+    WNDCLASSEXW {
+        cbSize: size_of::<WNDCLASSEXW>() as u32,
+        lpfnWndProc: Some(proc),
+        lpszClassName: name,
+        ..Default::default()
+    }
+}
+
+/// Registers `class` for this program. Registering a class that already exists fails without
+/// harm, so panels call this each time they open.
+pub fn register(class: WNDCLASSEXW) {
+    unsafe {
+        let Ok(instance) = GetModuleHandleW(None) else {
+            return;
+        };
+        RegisterClassExW(&WNDCLASSEXW {
+            hInstance: instance.into(),
+            ..class
+        });
+    }
+}
+
+/// A popup window of `class`, hidden and empty until it's placed and drawn.
+pub fn popup(style: WINDOW_EX_STYLE, class: PCWSTR, title: PCWSTR) -> Result<HWND> {
+    popup_at(style, class, title, 0, 0, 0, 0)
+}
+
+/// A popup window of `class` at `x`, `y`, `width` by `height`, hidden until shown.
+pub fn popup_at(
+    style: WINDOW_EX_STYLE,
+    class: PCWSTR,
+    title: PCWSTR,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+) -> Result<HWND> {
+    unsafe {
+        CreateWindowExW(
+            style,
+            class,
+            title,
+            WS_POPUP,
+            x,
+            y,
+            width,
+            height,
+            None,
+            None,
+            GetModuleHandleW(None).ok().map(Into::into),
+            None,
+        )
+    }
+}
+
+/// Puts `hwnd` above every window that isn't always on top, where it stays, without moving
+/// or resizing it. `flags` adds to that, e.g. `SWP_SHOWWINDOW` or `SWP_NOACTIVATE`.
+pub fn raise(hwnd: HWND, flags: SET_WINDOW_POS_FLAGS) {
+    unsafe {
+        let _ = SetWindowPos(
+            hwnd,
+            Some(HWND_TOPMOST),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | flags,
+        );
+    }
+}
+
+/// Waits for this thread's next message and handles it, for a panel that runs its own loop
+/// while open. False when the app is quitting: the quit is posted again for the app's own loop,
+/// and the panel should close.
+pub fn pump() -> bool {
+    let mut msg = MSG::default();
+    unsafe {
+        if GetMessageW(&mut msg, None, 0, 0).0 <= 0 {
+            PostQuitMessage(msg.wParam.0 as i32);
+            return false;
+        }
+        let _ = TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    true
+}
+
+/// The point a mouse message carries in `lparam`, in the window's own pixels.
+pub fn point(lparam: LPARAM) -> (i32, i32) {
+    (
+        (lparam.0 & 0xFFFF) as i16 as i32,
+        ((lparam.0 >> 16) & 0xFFFF) as i16 as i32,
+    )
+}
+
+/// Where the pointer is on the screen.
+pub fn cursor() -> POINT {
+    let mut point = POINT::default();
+    unsafe {
+        let _ = GetCursorPos(&mut point);
+    }
+    point
+}

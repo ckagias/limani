@@ -616,6 +616,13 @@ pub fn minimize(hwnd: HWND) {
     }
 }
 
+/// Asks `window` to close, as its close button does.
+pub fn close(window: HWND) {
+    unsafe {
+        let _ = PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0));
+    }
+}
+
 /// Ends the processes behind `windows` straight away, as macOS's Force Quit does. File
 /// Explorer's windows are only closed, since its process also runs the desktop and taskbar;
 /// Limani never ends itself.
@@ -631,9 +638,7 @@ pub fn force_quit(windows: &[HWND]) {
         let exe = exe_path(pid);
         let shell = exe.as_deref().and_then(file_name).as_deref() == Some("explorer.exe");
         if shell || pid == std::process::id() {
-            unsafe {
-                let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
-            }
+            close(hwnd);
             continue;
         }
         unsafe {

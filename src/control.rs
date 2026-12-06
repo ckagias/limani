@@ -7,7 +7,6 @@
 
 use std::cell::RefCell;
 use std::sync::Mutex;
-use std::sync::Once;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use tiny_skia::{
@@ -20,20 +19,15 @@ use windows::Win32::Devices::Display::{
 };
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO,
-    MonitorFromPoint,
+    EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO,
 };
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, VK_ESCAPE};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, HWND_TOPMOST,
-    IDC_ARROW, KillTimer, LoadCursorW, MSG, PostMessageW, PostQuitMessage, RegisterClassExW,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetForegroundWindow, SetTimer, SetWindowPos,
-    TranslateMessage, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_KEYDOWN,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONDOWN, WM_TIMER, WNDCLASSEXW,
-    WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    DefWindowProcW, DestroyWindow, PostMessageW, SWP_SHOWWINDOW, SetForegroundWindow, SetTimer,
+    WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEMOVE, WM_RBUTTONDOWN, WM_TIMER, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 use windows::core::{PCWSTR, w};
 
@@ -157,22 +151,11 @@ pub fn show(anchor: POINT, info: Info) {
     }
     register_class();
     let scale = unsafe { GetDpiForSystem() } as f32 / 96.0;
-    let Ok(hwnd) = (unsafe {
-        CreateWindowExW(
-            WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
-            w!("LimaniControlCenter"),
-            w!("Control Center"),
-            WS_POPUP,
-            0,
-            0,
-            0,
-            0,
-            None,
-            None,
-            GetModuleHandleW(None).ok().map(Into::into),
-            None,
-        )
-    }) else {
+    let Ok(hwnd) = crate::win::popup(
+        WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+        w!("LimaniControlCenter"),
+        w!("Control Center"),
+    ) else {
         return;
     };
     if let Ok(mut readings) = READINGS.lock() {
@@ -202,15 +185,7 @@ pub fn show(anchor: POINT, info: Info) {
     read_radios(hwnd);
     read_brightness(hwnd);
     unsafe {
-        let _ = SetWindowPos(
-            hwnd,
-            Some(HWND_TOPMOST),
-            0,
-            0,
-            0,
-            0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
-        );
+        crate::win::raise(hwnd, SWP_SHOWWINDOW);
         let _ = SetForegroundWindow(hwnd);
         // Every click comes here, so one outside the panel puts it away.
         SetCapture(hwnd);
@@ -220,22 +195,13 @@ pub fn show(anchor: POINT, info: Info) {
         if STATE.with_borrow(|s| s.as_ref().is_none_or(|s| s.done)) {
             break;
         }
-        let mut msg = MSG::default();
-        let got = unsafe { GetMessageW(&mut msg, None, 0, 0) };
-        if got.0 <= 0 {
-            // Leave the quit for the app's own loop.
-            unsafe { PostQuitMessage(msg.wParam.0 as i32) };
+        if !crate::win::pump() {
             break;
-        }
-        unsafe {
-            let _ = TranslateMessage(&msg);
-            DispatchMessageW(&msg);
         }
     }
     // Take the state away first: destroying the window sends it messages.
     let after = STATE.with_borrow_mut(|s| s.take().and_then(|s| s.after));
     unsafe {
-        let _ = KillTimer(Some(hwnd), REFRESH_TIMER);
         let _ = ReleaseCapture();
         let _ = DestroyWindow(hwnd);
     }
@@ -243,19 +209,6 @@ pub fn show(anchor: POINT, info: Info) {
         Some(After::Open(target)) => crate::shell::open(target),
         Some(After::WinKey(key)) => crate::shell::press_win_key(key),
         None => {}
-    }
-}
-
-/// The screen around `point`.
-fn monitor_at(point: POINT) -> RECT {
-    unsafe {
-        let monitor = MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST);
-        let mut info = MONITORINFO {
-            cbSize: size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
-        let _ = GetMonitorInfoW(monitor, &mut info);
-        info.rcMonitor
     }
 }
 
@@ -353,10 +306,10 @@ impl State {
             }
             top += tile_h + pad;
         }
-        let height = top - pad + pad + m;
+        let height = top + m;
         self.size = ((width + 2.0 * m).round() as i32, height.round() as i32);
 
-        let screen = monitor_at(self.anchor);
+        let screen = crate::shell::screen_at(self.anchor).monitor;
         let left = self.anchor.x - self.size.0 + m.round() as i32;
         self.position = POINT {
             x: left.clamp(
@@ -887,10 +840,7 @@ fn centre(r: &RECT) -> (f32, f32) {
 }
 
 fn paint(colour: Color) -> Paint<'static> {
-    let mut paint = Paint {
-        anti_alias: true,
-        ..Paint::default()
-    };
+    let mut paint = Paint::default();
     paint.set_color(colour);
     paint
 }
@@ -1373,12 +1323,7 @@ unsafe extern "system" fn control_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    let point = || {
-        (
-            (lparam.0 & 0xFFFF) as i16 as i32,
-            ((lparam.0 >> 16) & 0xFFFF) as i16 as i32,
-        )
-    };
+    let point = || crate::win::point(lparam);
     match message {
         WM_MOUSEMOVE => {
             let (x, y) = point();
@@ -1451,20 +1396,7 @@ unsafe extern "system" fn control_proc(
 }
 
 fn register_class() {
-    static REGISTER: Once = Once::new();
-    REGISTER.call_once(|| unsafe {
-        let Ok(instance) = GetModuleHandleW(None) else {
-            return;
-        };
-        RegisterClassExW(&WNDCLASSEXW {
-            cbSize: size_of::<WNDCLASSEXW>() as u32,
-            lpfnWndProc: Some(control_proc),
-            hInstance: instance.into(),
-            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
-            lpszClassName: w!("LimaniControlCenter"),
-            ..Default::default()
-        });
-    });
+    crate::win::register(crate::win::class(w!("LimaniControlCenter"), control_proc));
 }
 
 #[cfg(test)]

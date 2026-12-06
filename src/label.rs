@@ -104,10 +104,7 @@ impl Label {
         let height = glyphs.height() as f32 + 2.0 * pad_y;
         let mut pixmap = Pixmap::new(width.ceil() as u32, height.ceil() as u32)?;
 
-        let mut paint = Paint {
-            anti_alias: true,
-            ..Paint::default()
-        };
+        let mut paint = Paint::default();
         let inset = 0.5;
         let shape = rounded_rect(
             inset,

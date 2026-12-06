@@ -10,21 +10,14 @@
 //! before the panel has had time to show, so it never flashes.
 
 use std::cell::RefCell;
-use std::sync::Once;
 
 use tiny_skia::{Color, FillRule, Paint, Pixmap, PixmapPaint, Stroke, Transform};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromWindow,
-};
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, GetForegroundWindow, HWND_TOPMOST, IDC_ARROW, IsIconic,
-    KillTimer, LoadCursorW, MA_NOACTIVATE, PostMessageW, RegisterClassExW, SW_HIDE, SW_MINIMIZE,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetTimer, SetWindowPos, ShowWindow,
-    WM_CLOSE, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    DefWindowProcW, GetForegroundWindow, IsIconic, KillTimer, MA_NOACTIVATE, SW_HIDE, SW_MINIMIZE,
+    SWP_NOACTIVATE, SWP_SHOWWINDOW, SetTimer, ShowWindow, WM_LBUTTONUP, WM_MOUSEACTIVATE,
+    WM_MOUSEMOVE, WM_TIMER, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 use windows::core::w;
 
@@ -153,15 +146,7 @@ pub fn start(entries: Vec<Entry>, backwards: bool) {
         1.min(entries.len() - 1)
     };
     let scale = unsafe { GetDpiForSystem() } as f32 / 96.0;
-    let screen = unsafe {
-        let monitor = MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTOPRIMARY);
-        let mut info = MONITORINFO {
-            cbSize: size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
-        let _ = GetMonitorInfoW(monitor, &mut info);
-        info.rcMonitor
-    };
+    let screen = crate::shell::screen_of(unsafe { GetForegroundWindow() }).monitor;
     let mut state = State {
         hwnd,
         entries,
@@ -212,7 +197,7 @@ pub fn command(command: Command) {
             for window in windows {
                 unsafe {
                     if command == Command::Quit {
-                        let _ = PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0));
+                        crate::running::close(window);
                     } else {
                         let _ = ShowWindow(window, SW_MINIMIZE);
                     }
@@ -408,17 +393,7 @@ impl State {
         }
         self.shown = true;
         self.draw();
-        unsafe {
-            let _ = SetWindowPos(
-                self.hwnd,
-                Some(HWND_TOPMOST),
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
-            );
-        }
+        crate::win::raise(self.hwnd, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     }
 
     fn draw(&self) {
@@ -459,10 +434,7 @@ impl State {
             Color::from_rgba8(34, 34, 38, 232),
         );
         if let Some(edge) = rounded_rect(m + 0.5, m + 0.5, w - 1.0, h - 1.0, radius) {
-            let mut paint = Paint {
-                anti_alias: true,
-                ..Paint::default()
-            };
+            let mut paint = Paint::default();
             paint.set_color(Color::from_rgba8(255, 255, 255, 40));
             canvas.stroke_path(
                 &edge,
@@ -571,10 +543,7 @@ impl State {
 
 fn fill(canvas: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, r: f32, colour: Color) {
     if let Some(shape) = rounded_rect(x, y, w, h, r) {
-        let mut paint = Paint {
-            anti_alias: true,
-            ..Paint::default()
-        };
+        let mut paint = Paint::default();
         paint.set_color(colour);
         canvas.fill_path(
             &shape,
@@ -591,34 +560,12 @@ fn window() -> Option<HWND> {
     if let Some(hwnd) = WINDOW.with_borrow(|w| *w) {
         return Some(hwnd);
     }
-    static REGISTER: Once = Once::new();
-    let instance = unsafe { GetModuleHandleW(None) }.ok()?;
-    REGISTER.call_once(|| unsafe {
-        RegisterClassExW(&WNDCLASSEXW {
-            cbSize: size_of::<WNDCLASSEXW>() as u32,
-            lpfnWndProc: Some(switcher_proc),
-            hInstance: instance.into(),
-            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
-            lpszClassName: w!("LimaniSwitcher"),
-            ..Default::default()
-        });
-    });
-    let hwnd = unsafe {
-        CreateWindowExW(
-            WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
-            w!("LimaniSwitcher"),
-            w!("Limani"),
-            WS_POPUP,
-            0,
-            0,
-            0,
-            0,
-            None,
-            None,
-            Some(instance.into()),
-            None,
-        )
-    }
+    crate::win::register(crate::win::class(w!("LimaniSwitcher"), switcher_proc));
+    let hwnd = crate::win::popup(
+        WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+        w!("LimaniSwitcher"),
+        w!("Limani"),
+    )
     .ok()?;
     WINDOW.with_borrow_mut(|w| *w = Some(hwnd));
     Some(hwnd)
@@ -630,12 +577,7 @@ unsafe extern "system" fn switcher_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    let point = || {
-        (
-            (lparam.0 & 0xFFFF) as i16 as i32,
-            ((lparam.0 >> 16) & 0xFFFF) as i16 as i32,
-        )
-    };
+    let point = || crate::win::point(lparam);
     match message {
         WM_TIMER if wparam.0 == SHOW_TIMER => {
             unsafe {

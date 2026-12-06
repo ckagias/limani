@@ -6,21 +6,16 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::Once;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use tiny_skia::{
     Color, FillRule, IntRect, LineCap, Paint, PathBuilder, Pixmap, PixmapPaint, Stroke, Transform,
 };
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
-};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
 };
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -32,11 +27,10 @@ use windows::Win32::UI::Shell::{
     SHGetIDListFromObject, ShellExecuteExW, ShellExecuteW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, GetCursorPos, GetForegroundWindow, HWND_TOPMOST, IDC_ARROW,
-    KillTimer, LoadCursorW, PostMessageW, RegisterClassExW, SW_HIDE, SW_SHOWNORMAL, SWP_NOMOVE,
-    SWP_NOSIZE, SWP_SHOWWINDOW, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow,
-    WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CHAR, WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-    WM_RBUTTONUP, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    DefWindowProcW, GetForegroundWindow, KillTimer, PostMessageW, SW_HIDE, SW_SHOWNORMAL,
+    SWP_SHOWWINDOW, SetForegroundWindow, SetTimer, ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_APP,
+    WM_CHAR, WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONUP, WM_TIMER, WS_EX_LAYERED,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
@@ -115,22 +109,11 @@ fn show(host: Host) {
     register_class();
     let created = SPOT.with_borrow(|s| s.is_some());
     if !created {
-        let hwnd = unsafe {
-            CreateWindowExW(
-                WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
-                w!("LimaniSpotlight"),
-                w!("Spotlight"),
-                WS_POPUP,
-                0,
-                0,
-                0,
-                0,
-                None,
-                None,
-                GetModuleHandleW(None).ok().map(Into::into),
-                None,
-            )
-        };
+        let hwnd = crate::win::popup(
+            WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+            w!("LimaniSpotlight"),
+            w!("Spotlight"),
+        );
         let Ok(hwnd) = hwnd else { return };
         SPOT.set(Some(Spot {
             hwnd,
@@ -172,15 +155,7 @@ fn show(host: Host) {
         let _ = PostMessageW(Some(HWND(raw as _)), WM_GATHERED, WPARAM(0), LPARAM(0));
     });
     unsafe {
-        let _ = SetWindowPos(
-            hwnd,
-            Some(HWND_TOPMOST),
-            0,
-            0,
-            0,
-            0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
-        );
+        crate::win::raise(hwnd, SWP_SHOWWINDOW);
         SetTimer(Some(hwnd), CARET_TIMER, 530, None);
     }
     // Spotlight is opened from the keyboard, while another app has it: bring it forward.
@@ -235,21 +210,7 @@ impl Spot {
 
     /// Centred on the screen with the pointer, a fifth of the way down.
     fn place(&mut self) {
-        let mut pointer = POINT::default();
-        unsafe {
-            let _ = GetCursorPos(&mut pointer);
-        }
-        let mut info = MONITORINFO {
-            cbSize: size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
-        unsafe {
-            let _ = GetMonitorInfoW(
-                MonitorFromPoint(pointer, MONITOR_DEFAULTTONEAREST),
-                &mut info,
-            );
-        }
-        let screen: RECT = info.rcMonitor;
+        let screen = crate::shell::screen_at(crate::win::cursor()).monitor;
         let width = self.px(WIDTH) as i32;
         self.origin = POINT {
             x: (screen.left + screen.right - width) / 2,
@@ -417,10 +378,7 @@ impl Spot {
             return;
         };
         let id = Transform::identity();
-        let mut paint = Paint {
-            anti_alias: true,
-            ..Paint::default()
-        };
+        let mut paint = Paint::default();
         let radius = 14.0 * s;
 
         // A soft shadow, then the panel: dark and slightly see-through, with a fine edge.
@@ -595,7 +553,7 @@ impl Spot {
                             - if detail.is_empty() {
                                 0.0
                             } else {
-                                detail_room.min(width * 0.42) + 12.0 * s
+                                detail_room + 12.0 * s
                             };
                         let room = room.max(40.0 * s);
                         let shown = (used as f32).min(room);
@@ -774,7 +732,6 @@ fn url_encode(text: &str) -> String {
         .collect()
 }
 
-/// Opens the marked line's hit; `reveal` shows a file or folder in File Explorer instead.
 /// How a result opens, by the keys held while choosing it.
 #[derive(Clone, Copy, PartialEq)]
 enum How {
@@ -836,10 +793,7 @@ fn result_menu(line: usize) {
         menu.add(MENU_REVEAL, "Show in File Explorer");
         menu.add(MENU_COPY_PATH, "Copy Path");
     }
-    let mut point = POINT::default();
-    unsafe {
-        let _ = GetCursorPos(&mut point);
-    }
+    let point = crate::win::cursor();
     // Spotlight isn't borrowed while the menu is open.
     let chosen = crate::menu::show(
         hwnd,
@@ -862,6 +816,7 @@ fn result_menu(line: usize) {
     }
 }
 
+/// Opens the marked line's hit, the way `how` says.
 fn open_selected(how: How) {
     let Some((hit, settings, hwnd)) = with(|s| {
         let hit = match s.selected.and_then(|i| s.lines.get(i)) {
@@ -1136,20 +1091,7 @@ unsafe extern "system" fn spotlight_proc(
 }
 
 fn register_class() {
-    static REGISTER: Once = Once::new();
-    REGISTER.call_once(|| unsafe {
-        let Ok(instance) = GetModuleHandleW(None) else {
-            return;
-        };
-        RegisterClassExW(&WNDCLASSEXW {
-            cbSize: size_of::<WNDCLASSEXW>() as u32,
-            lpfnWndProc: Some(spotlight_proc),
-            hInstance: instance.into(),
-            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
-            lpszClassName: w!("LimaniSpotlight"),
-            ..Default::default()
-        });
-    });
+    crate::win::register(crate::win::class(w!("LimaniSpotlight"), spotlight_proc));
 }
 
 #[cfg(test)]

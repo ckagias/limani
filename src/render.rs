@@ -285,10 +285,6 @@ pub struct Icon {
     pub large: Option<Pixmap>,
 }
 
-/// Draws the dock moved `drop` pixels down from its resting place, with a dot under each
-/// icon whose app is `running`. With `edge_strip`, an invisible strip along the bottom of the
-/// screen under the dock catches the pointer, so pushing the mouse against the screen edge
-/// reveals a hidden dock.
 /// What one frame of the dock shows, besides where the icons sit.
 pub struct Scene<'a> {
     pub icons: &'a [Rc<Icon>],
@@ -329,10 +325,7 @@ pub fn draw(canvas: &mut Pixmap, layout: &Layout, frame: &Frame, scene: &Scene) 
     let bar_right = frame.right() + pad;
     let bar_top = height - layout.base() - 2.0 * pad;
 
-    let mut paint = Paint {
-        anti_alias: true,
-        ..Paint::default()
-    };
+    let mut paint = Paint::default();
 
     if edge_strip {
         let bottom = canvas.height() as f32;

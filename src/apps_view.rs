@@ -28,11 +28,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Shell::{IShellItem, SHCreateItemFromParsingName};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetForegroundWindow, HWND_TOPMOST, IDC_ARROW,
-    KillTimer, LoadCursorW, PostMessageW, RegisterClassExW, SW_HIDE, SWP_NOMOVE, SWP_NOSIZE,
-    SWP_SHOWWINDOW, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, WA_INACTIVE,
-    WM_ACTIVATE, WM_APP, WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetForegroundWindow, KillTimer, PostMessageW,
+    SW_HIDE, SWP_SHOWWINDOW, SetForegroundWindow, SetTimer, ShowWindow, WA_INACTIVE, WM_ACTIVATE,
+    WM_APP, WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_TIMER, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::{HSTRING, w};
 
@@ -806,8 +805,6 @@ fn open() {
     // Still fading out from last time: start again from here.
     if let Some(hwnd) = PAD.with_borrow_mut(|p| p.take().map(|p| p.hwnd)) {
         unsafe {
-            let _ = KillTimer(Some(hwnd), FRAME_TIMER);
-            let _ = KillTimer(Some(hwnd), CARET_TIMER);
             let _ = DestroyWindow(hwnd);
         }
     }
@@ -889,15 +886,7 @@ fn open() {
     PAD.with_borrow_mut(|p| *p = Some(pad));
     gather(hwnd, icon_size);
     unsafe {
-        let _ = SetWindowPos(
-            hwnd,
-            Some(HWND_TOPMOST),
-            0,
-            0,
-            0,
-            0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
-        );
+        crate::win::raise(hwnd, SWP_SHOWWINDOW);
         SetTimer(Some(hwnd), FRAME_TIMER, FRAME_MS, None);
         SetTimer(Some(hwnd), CARET_TIMER, 530, None);
     }
@@ -956,9 +945,6 @@ fn finish() {
         return;
     };
     unsafe {
-        let _ = KillTimer(Some(pad.hwnd), FRAME_TIMER);
-        let _ = KillTimer(Some(pad.hwnd), CARET_TIMER);
-        let _ = KillTimer(Some(pad.hwnd), FOCUS_TIMER);
         let _ = ShowWindow(pad.hwnd, SW_HIDE);
         let _ = DestroyWindow(pad.hwnd);
     }
@@ -1213,10 +1199,7 @@ impl Pad {
         let m = self.margin();
         let (pw, ph) = self.panel();
         let id = Transform::identity();
-        let mut paint = Paint {
-            anti_alias: true,
-            ..Paint::default()
-        };
+        let mut paint = Paint::default();
         let radius = self.px(RADIUS);
 
         // A soft shadow, then the panel: dark glass with a fine light edge.
@@ -1249,7 +1232,6 @@ impl Pad {
                 &panel,
                 &Paint {
                     shader,
-                    anti_alias: true,
                     ..Paint::default()
                 },
                 FillRule::Winding,
@@ -1286,10 +1268,7 @@ impl Pad {
         let s = self.scale;
         let m = self.margin();
         let id = Transform::identity();
-        let mut paint = Paint {
-            anti_alias: true,
-            ..Paint::default()
-        };
+        let mut paint = Paint::default();
         let mid = m + self.px(FIELD_H) / 2.0;
         let glass_x = m + self.px(24.0);
         let mut glass = PathBuilder::new();
@@ -1378,10 +1357,7 @@ impl Pad {
             return;
         };
         let id = Transform::identity();
-        let mut paint = Paint {
-            anti_alias: true,
-            ..Paint::default()
-        };
+        let mut paint = Paint::default();
         let h = self.px(28.0);
         let top = ((strip_h - h) / 2.0 - self.px(2.0)).round();
         let chosen = self.category;
@@ -1476,10 +1452,7 @@ impl Pad {
             return;
         };
         let id = Transform::identity();
-        let mut paint = Paint {
-            anti_alias: true,
-            ..Paint::default()
-        };
+        let mut paint = Paint::default();
         let scroll = self.scroll;
         if let Some(y) = self.divider {
             if let Some(rule) = tiny_skia::Rect::from_xywh(
@@ -1737,7 +1710,6 @@ pub fn dock_icon(size: u32) -> Option<Pixmap> {
         &tile,
         &Paint {
             shader,
-            anti_alias: true,
             ..Paint::default()
         },
         FillRule::Winding,
@@ -1758,10 +1730,7 @@ pub fn dock_icon(size: u32) -> Option<Pixmap> {
     let gap = side * 0.07;
     let margin = side * 0.2;
     let square = (side - 2.0 * margin - 2.0 * gap) / 3.0;
-    let mut paint = Paint {
-        anti_alias: true,
-        ..Paint::default()
-    };
+    let mut paint = Paint::default();
     for (i, &(r, g, b)) in COLOURS.iter().enumerate() {
         let (col, row) = ((i % 3) as f32, (i / 3) as f32);
         let x = inset + margin + col * (square + gap);
@@ -1774,12 +1743,7 @@ pub fn dock_icon(size: u32) -> Option<Pixmap> {
     Some(canvas)
 }
 
-fn point(lparam: LPARAM) -> (i32, i32) {
-    (
-        (lparam.0 & 0xFFFF) as i16 as i32,
-        ((lparam.0 >> 16) & 0xFFFF) as i16 as i32,
-    )
-}
+use crate::win::point;
 
 /// Shows the ⋯ menu under its button and takes on the view chosen.
 fn more_menu(hwnd: HWND) {
@@ -2039,21 +2003,7 @@ unsafe extern "system" fn apps_proc(
 }
 
 fn register_class() {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| unsafe {
-        let Ok(instance) = GetModuleHandleW(None) else {
-            return;
-        };
-        let class = WNDCLASSEXW {
-            cbSize: size_of::<WNDCLASSEXW>() as u32,
-            lpfnWndProc: Some(apps_proc),
-            hInstance: instance.into(),
-            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
-            lpszClassName: w!("LimaniApps"),
-            ..Default::default()
-        };
-        RegisterClassExW(&class);
-    });
+    crate::win::register(crate::win::class(w!("LimaniApps"), apps_proc));
 }
 
 #[cfg(test)]

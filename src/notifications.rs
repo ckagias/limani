@@ -9,7 +9,7 @@
 //! bring its app forward.
 
 use std::cell::RefCell;
-use std::sync::{Mutex, Once};
+use std::sync::Mutex;
 
 use tiny_skia::{Color, FillRule, Paint, Pixmap, PixmapPaint, Stroke, Transform};
 use windows::UI::Notifications::KnownNotificationBindings;
@@ -18,21 +18,15 @@ use windows::UI::Notifications::Management::{
 };
 use windows::UI::Notifications::NotificationKinds;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
-};
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, VK_ESCAPE};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, HWND_TOPMOST,
-    IDC_ARROW, KillTimer, LoadCursorW, MSG, PostMessageW, PostQuitMessage, RegisterClassExW,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetForegroundWindow, SetTimer, SetWindowPos,
-    TranslateMessage, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_KEYDOWN,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_TIMER,
-    WNDCLASSEXW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    DefWindowProcW, DestroyWindow, PostMessageW, SWP_SHOWWINDOW, SetForegroundWindow, SetTimer,
+    WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_TIMER, WS_EX_LAYERED, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST,
 };
 use windows::core::w;
 
@@ -244,35 +238,14 @@ pub fn show(anchor: POINT) {
     }
     register_class();
     let scale = unsafe { GetDpiForSystem() } as f32 / 96.0;
-    let Ok(hwnd) = (unsafe {
-        CreateWindowExW(
-            WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
-            w!("LimaniNotifications"),
-            w!("Notification Center"),
-            WS_POPUP,
-            0,
-            0,
-            0,
-            0,
-            None,
-            None,
-            GetModuleHandleW(None).ok().map(Into::into),
-            None,
-        )
-    }) else {
+    let Ok(hwnd) = crate::win::popup(
+        WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+        w!("LimaniNotifications"),
+        w!("Notification Center"),
+    ) else {
         return;
     };
-    let monitor = unsafe {
-        let mut info = MONITORINFO {
-            cbSize: size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
-        let _ = GetMonitorInfoW(
-            MonitorFromPoint(anchor, MONITOR_DEFAULTTONEAREST),
-            &mut info,
-        );
-        info.rcWork
-    };
+    let monitor = crate::shell::screen_at(anchor).work;
     let (access, notes) = READ
         .lock()
         .map(|r| r.clone())
@@ -297,15 +270,7 @@ pub fn show(anchor: POINT) {
     STATE.with_borrow_mut(|s| *s = Some(state));
     run(Job::Read, hwnd);
     unsafe {
-        let _ = SetWindowPos(
-            hwnd,
-            Some(HWND_TOPMOST),
-            0,
-            0,
-            0,
-            0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
-        );
+        crate::win::raise(hwnd, SWP_SHOWWINDOW);
         let _ = SetForegroundWindow(hwnd);
         // Every click comes here, so one outside the panel puts it away.
         SetCapture(hwnd);
@@ -315,20 +280,12 @@ pub fn show(anchor: POINT) {
         if STATE.with_borrow(|s| s.as_ref().is_none_or(|s| s.done)) {
             break;
         }
-        let mut msg = MSG::default();
-        let got = unsafe { GetMessageW(&mut msg, None, 0, 0) };
-        if got.0 <= 0 {
-            unsafe { PostQuitMessage(msg.wParam.0 as i32) };
+        if !crate::win::pump() {
             break;
-        }
-        unsafe {
-            let _ = TranslateMessage(&msg);
-            DispatchMessageW(&msg);
         }
     }
     let after = STATE.with_borrow_mut(|s| s.take().and_then(|s| s.after));
     unsafe {
-        let _ = KillTimer(Some(hwnd), REFRESH_TIMER);
         let _ = ReleaseCapture();
         let _ = DestroyWindow(hwnd);
     }
@@ -352,8 +309,7 @@ fn open_app(aumid: &str) {
     match window {
         Some(window) => crate::running::activate(window.hwnd),
         None => {
-            let target = windows::core::HSTRING::from(format!(r"shell:AppsFolder\{aumid}"));
-            crate::shell::open(windows::core::PCWSTR(target.as_ptr()));
+            crate::shell::open_path(format!(r"shell:AppsFolder\{aumid}"));
         }
     }
 }
@@ -397,7 +353,7 @@ impl State {
         }
     }
 
-    /// How tall a card is for `note`.
+    /// How tall a notification's card is.
     fn card_height(&self) -> f32 {
         self.px(CARD_PAD * 2.0 + 16.0 + 18.0 + 32.0)
     }
@@ -445,10 +401,7 @@ impl State {
         let id = Transform::identity();
         self.targets.clear();
         let card = |canvas: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, lit: bool| {
-            let mut paint = Paint {
-                anti_alias: true,
-                ..Paint::default()
-            };
+            let mut paint = Paint::default();
             for i in 0..6 {
                 let grow = (6 - i) as f32 * 1.5 * s;
                 if let Some(shape) = rounded_rect(
@@ -533,10 +486,7 @@ impl State {
             {
                 let (bw, bh) = (used as f32 + self.px(20.0), self.px(24.0));
                 let (bx, by) = (m + width - bw, y + (self.px(HEADER) - bh) / 2.0);
-                let mut paint = Paint {
-                    anti_alias: true,
-                    ..Paint::default()
-                };
+                let mut paint = Paint::default();
                 paint.set_color(Color::from_rgba8(58, 58, 62, if lit { 245 } else { 215 }));
                 if let Some(shape) = rounded_rect(bx, by, bw, bh, bh / 2.0) {
                     canvas.fill_path(&shape, &paint, FillRule::Winding, id, None);
@@ -622,10 +572,7 @@ impl State {
                         let r = self.px(10.0);
                         let (cx, cy) = (m + self.px(2.0), y + self.px(2.0));
                         let close_lit = self.hovered == Some(Target::Close(i));
-                        let mut paint = Paint {
-                            anti_alias: true,
-                            ..Paint::default()
-                        };
+                        let mut paint = Paint::default();
                         let shade = if close_lit { 110 } else { 80 };
                         paint.set_color(Color::from_rgba8(shade, shade, shade, 255));
                         if let Some(dot) =
@@ -806,10 +753,7 @@ impl State {
             let cx = x0 + cell_w * col + cell_w / 2.0;
             let cy = ty + cell_h * row + cell_h / 2.0;
             if d == day {
-                let mut paint = Paint {
-                    anti_alias: true,
-                    ..Paint::default()
-                };
+                let mut paint = Paint::default();
                 paint.set_color(Color::from_rgba8(RED.0, RED.1, RED.2, 255));
                 if let Some(dot) = tiny_skia::PathBuilder::from_circle(cx, cy, self.px(10.5)) {
                     canvas.fill_path(&dot, &paint, FillRule::Winding, id, None);
@@ -854,12 +798,7 @@ unsafe extern "system" fn notifications_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    let point = || {
-        (
-            (lparam.0 & 0xFFFF) as i16 as i32,
-            ((lparam.0 >> 16) & 0xFFFF) as i16 as i32,
-        )
-    };
+    let point = || crate::win::point(lparam);
     match message {
         WM_READ => {
             if let Ok(read) = READ.lock() {
@@ -952,20 +891,10 @@ unsafe extern "system" fn notifications_proc(
 }
 
 fn register_class() {
-    static REGISTER: Once = Once::new();
-    REGISTER.call_once(|| unsafe {
-        let Ok(instance) = GetModuleHandleW(None) else {
-            return;
-        };
-        RegisterClassExW(&WNDCLASSEXW {
-            cbSize: size_of::<WNDCLASSEXW>() as u32,
-            lpfnWndProc: Some(notifications_proc),
-            hInstance: instance.into(),
-            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
-            lpszClassName: w!("LimaniNotifications"),
-            ..Default::default()
-        });
-    });
+    crate::win::register(crate::win::class(
+        w!("LimaniNotifications"),
+        notifications_proc,
+    ));
 }
 
 #[cfg(test)]

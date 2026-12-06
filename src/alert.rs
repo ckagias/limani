@@ -5,26 +5,19 @@
 //! once the time runs out.
 
 use std::cell::RefCell;
-use std::sync::Once;
 
 use tiny_skia::{
     Color, FillRule, LineCap, Paint, PathBuilder, Pixmap, PixmapPaint, Stroke, Transform,
 };
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
-use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint,
-};
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     ReleaseCapture, SetCapture, SetFocus, VK_ESCAPE, VK_RETURN,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, HWND_TOPMOST,
-    IDC_ARROW, KillTimer, LoadCursorW, MSG, PostQuitMessage, RegisterClassExW, SWP_NOMOVE,
-    SWP_NOSIZE, SWP_SHOWWINDOW, SetForegroundWindow, SetTimer, SetWindowPos, TranslateMessage,
-    WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    DefWindowProcW, DestroyWindow, SWP_SHOWWINDOW, SetForegroundWindow, SetTimer, WM_KEYDOWN,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_TIMER, WS_EX_LAYERED, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST,
 };
 use windows::core::w;
 
@@ -83,22 +76,11 @@ pub fn ask(alert: Alert) -> bool {
     }
     register_class();
     let scale = unsafe { GetDpiForSystem() } as f32 / 96.0;
-    let Ok(hwnd) = (unsafe {
-        CreateWindowExW(
-            WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
-            w!("LimaniAlert"),
-            w!("Limani"),
-            WS_POPUP,
-            0,
-            0,
-            0,
-            0,
-            None,
-            None,
-            GetModuleHandleW(None).ok().map(Into::into),
-            None,
-        )
-    }) else {
+    let Ok(hwnd) = crate::win::popup(
+        WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+        w!("LimaniAlert"),
+        w!("Limani"),
+    ) else {
         return false;
     };
     let seconds = alert.countdown;
@@ -117,15 +99,7 @@ pub fn ask(alert: Alert) -> bool {
     let margin = state.px(MARGIN);
     state.surface = Surface::new((width + 2 * margin) as u32, (height + 2 * margin) as u32);
     // Centred across the main screen, a third of the way down, as macOS places its alerts.
-    let screen = unsafe {
-        let monitor = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
-        let mut info = MONITORINFO {
-            cbSize: size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
-        let _ = GetMonitorInfoW(monitor, &mut info);
-        info.rcWork
-    };
+    let screen = crate::shell::primary_screen().work;
     state.position = POINT {
         x: (screen.left + screen.right) / 2 - width / 2 - margin,
         y: screen.top + (screen.bottom - screen.top) / 4 - margin,
@@ -133,15 +107,7 @@ pub fn ask(alert: Alert) -> bool {
     state.draw();
     STATE.with_borrow_mut(|s| *s = Some(state));
     unsafe {
-        let _ = SetWindowPos(
-            hwnd,
-            Some(HWND_TOPMOST),
-            0,
-            0,
-            0,
-            0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
-        );
+        crate::win::raise(hwnd, SWP_SHOWWINDOW);
         let _ = SetForegroundWindow(hwnd);
         let _ = SetFocus(Some(hwnd));
         if seconds.is_some() {
@@ -152,22 +118,13 @@ pub fn ask(alert: Alert) -> bool {
         if let Some(answer) = STATE.with_borrow(|s| s.as_ref().and_then(|s| s.answer)) {
             break answer;
         }
-        let mut msg = MSG::default();
-        let got = unsafe { GetMessageW(&mut msg, None, 0, 0) };
-        if got.0 <= 0 {
-            // Leave the quit for the app's own loop.
-            unsafe { PostQuitMessage(msg.wParam.0 as i32) };
+        if !crate::win::pump() {
             break false;
-        }
-        unsafe {
-            let _ = TranslateMessage(&msg);
-            DispatchMessageW(&msg);
         }
     };
     // Take the state away first: destroying the window sends it messages.
     STATE.with_borrow_mut(|s| *s = None);
     unsafe {
-        let _ = KillTimer(Some(hwnd), TIMER);
         let _ = DestroyWindow(hwnd);
     }
     answer
@@ -265,10 +222,7 @@ impl State {
         let (width, height) = self.size();
         let (width, height) = (width as f32, height as f32);
         let id = Transform::identity();
-        let mut paint = Paint {
-            anti_alias: true,
-            ..Paint::default()
-        };
+        let mut paint = Paint::default();
 
         // A soft shadow, a little below the panel.
         for i in 0..10 {
@@ -395,10 +349,7 @@ impl State {
 
 /// A power symbol: a ring open at the top, with a bar through the gap.
 fn draw_power(canvas: &mut Pixmap, cx: f32, cy: f32, size: f32) {
-    let mut paint = Paint {
-        anti_alias: true,
-        ..Paint::default()
-    };
+    let mut paint = Paint::default();
     paint.set_color(Color::from_rgba8(255, 255, 255, 230));
     let stroke = Stroke {
         width: size * 0.09,
@@ -460,12 +411,7 @@ unsafe extern "system" fn alert_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    let point = || {
-        (
-            (lparam.0 & 0xFFFF) as i16 as i32,
-            ((lparam.0 >> 16) & 0xFFFF) as i16 as i32,
-        )
-    };
+    let point = || crate::win::point(lparam);
     match message {
         WM_KEYDOWN => {
             let key = wparam.0 as u16;
@@ -528,20 +474,7 @@ unsafe extern "system" fn alert_proc(
 }
 
 fn register_class() {
-    static REGISTER: Once = Once::new();
-    REGISTER.call_once(|| unsafe {
-        let Ok(instance) = GetModuleHandleW(None) else {
-            return;
-        };
-        RegisterClassExW(&WNDCLASSEXW {
-            cbSize: size_of::<WNDCLASSEXW>() as u32,
-            lpfnWndProc: Some(alert_proc),
-            hInstance: instance.into(),
-            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
-            lpszClassName: w!("LimaniAlert"),
-            ..Default::default()
-        });
-    });
+    crate::win::register(crate::win::class(w!("LimaniAlert"), alert_proc));
 }
 
 #[cfg(test)]

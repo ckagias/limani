@@ -17,11 +17,10 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForSystem};
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, GetClientRect, IDC_ARROW, IsIconic, LoadCursorW,
-    RegisterClassExW, SW_RESTORE, SW_SHOWNORMAL, SetForegroundWindow, ShowWindow, WINDOW_EX_STYLE,
-    WM_ACTIVATE, WM_DESTROY, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_PAINT, WM_SHOWWINDOW, WM_SIZE, WNDCLASSEXW, WS_CAPTION, WS_MINIMIZEBOX,
-    WS_OVERLAPPED, WS_SYSMENU,
+    CreateWindowExW, DefWindowProcW, GetClientRect, IsIconic, SW_RESTORE, SW_SHOWNORMAL,
+    SetForegroundWindow, ShowWindow, WINDOW_EX_STYLE, WM_ACTIVATE, WM_DESTROY, WM_ERASEBKGND,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_SHOWWINDOW, WM_SIZE,
+    WNDCLASSEXW, WS_CAPTION, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
 };
 use windows::Win32::UI::WindowsAndMessaging::{SM_CXICON, SM_CXSMICON};
 use windows::core::w;
@@ -548,7 +547,6 @@ thread_local! {
     static WINDOW: RefCell<Option<Window>> = const { RefCell::new(None) };
 }
 
-/// Opens the settings window, or brings it forward if it's open.
 /// Shows `values` in the window if it's open, after the settings changed elsewhere (the file
 /// was edited, or the Dock was resized by its divider).
 pub fn show_values(values: Values) {
@@ -563,6 +561,7 @@ pub fn show_values(values: Values) {
     });
 }
 
+/// Opens the settings window, or brings it forward if it's open.
 pub fn open(host: Host) {
     let open = WINDOW.with_borrow(|w| w.as_ref().map(|w| w.hwnd));
     if let Some(hwnd) = open {
@@ -659,15 +658,11 @@ const TRACK: (u8, u8, u8) = (72, 72, 76);
 
 /// How tall the window's content is, in pixels.
 fn content_height(scale: f32) -> i32 {
-    let (rows, bottom) = layout(scale);
-    let _ = rows;
-    bottom.round() as i32
+    layout(scale).1.round() as i32
 }
 
 fn row_height(row: &Row) -> f32 {
-    if row.ends.is_some() {
-        58.0
-    } else if row.caption.is_some() {
+    if row.ends.is_some() || row.caption.is_some() {
         58.0
     } else {
         44.0
@@ -896,10 +891,7 @@ impl Window {
         let mut canvas = Pixmap::new((WIDTH * s).round() as u32, bottom.round() as u32)?;
         let rgb = |(r, g, b): (u8, u8, u8)| Color::from_rgba8(r, g, b, 255);
         canvas.fill(rgb(BACKGROUND));
-        let mut paint = Paint {
-            anti_alias: true,
-            ..Paint::default()
-        };
+        let mut paint = Paint::default();
         let id = Transform::identity();
         let label = |size: f32, bold: bool| text::Style {
             size: size * s,
@@ -1032,10 +1024,7 @@ impl Window {
     fn draw_slider(&self, canvas: &mut Pixmap, area: Rect, fraction: f32, opacity: f32) {
         let s = self.scale;
         let mid = (area.top() + area.bottom()) / 2.0;
-        let mut paint = Paint {
-            anti_alias: true,
-            ..Paint::default()
-        };
+        let mut paint = Paint::default();
         let id = Transform::identity();
         let alpha = (opacity * 255.0) as u8;
         let x = area.left() + area.width() * fraction;
@@ -1047,10 +1036,7 @@ impl Window {
                 4.0 * s,
                 2.0 * s,
             ) {
-                let mut paint = Paint {
-                    anti_alias: true,
-                    ..Paint::default()
-                };
+                let mut paint = Paint::default();
                 paint.set_color(Color::from_rgba8(color.0, color.1, color.2, alpha));
                 canvas.fill_path(
                     &track,
@@ -1083,10 +1069,7 @@ impl Window {
 
     fn draw_switch(&self, canvas: &mut Pixmap, area: Rect, on: bool, opacity: f32) {
         let s = self.scale;
-        let mut paint = Paint {
-            anti_alias: true,
-            ..Paint::default()
-        };
+        let mut paint = Paint::default();
         let id = Transform::identity();
         if let Some(pill) = rounded_rect(
             area.left(),
@@ -1117,10 +1100,7 @@ impl Window {
     fn draw_choice(&self, canvas: &mut Pixmap, area: Rect, text: &str, opacity: f32) {
         let s = self.scale;
         let alpha = (opacity * 255.0) as u8;
-        let mut paint = Paint {
-            anti_alias: true,
-            ..Paint::default()
-        };
+        let mut paint = Paint::default();
         if let Some(button) = rounded_rect(
             area.left(),
             area.top(),
@@ -1213,10 +1193,7 @@ impl Window {
                     length - 4.0 * s,
                     2.0 * s,
                 ) {
-                    let mut paint = Paint {
-                        anti_alias: true,
-                        ..Paint::default()
-                    };
+                    let mut paint = Paint::default();
                     paint.set_color(Color::from_rgba8(255, 255, 255, 70));
                     canvas.fill_path(&bar, &paint, FillRule::Winding, Transform::identity(), None);
                 }
@@ -1427,7 +1404,6 @@ fn choose_win_key(hwnd: HWND, below: POINT) -> Option<(Values, bool)> {
 
 /// Limani's own icon, built into the exe, at the size of system metric `size`.
 fn app_icon(
-    instance: windows::Win32::Foundation::HINSTANCE,
     size: windows::Win32::UI::WindowsAndMessaging::SYSTEM_METRICS_INDEX,
 ) -> windows::Win32::UI::WindowsAndMessaging::HICON {
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -1436,27 +1412,28 @@ fn app_icon(
     let side = unsafe { GetSystemMetrics(size) };
     // Id 1 in limani.rc.
     let id = windows::core::PCWSTR(1 as *const u16);
-    unsafe { LoadImageW(Some(instance), id, IMAGE_ICON, side, side, LR_DEFAULTCOLOR) }
-        .map(|handle| HICON(handle.0))
-        .unwrap_or_default()
+    let Ok(instance) = (unsafe { GetModuleHandleW(None) }) else {
+        return HICON::default();
+    };
+    unsafe {
+        LoadImageW(
+            Some(instance.into()),
+            id,
+            IMAGE_ICON,
+            side,
+            side,
+            LR_DEFAULTCOLOR,
+        )
+    }
+    .map(|handle| HICON(handle.0))
+    .unwrap_or_default()
 }
 
 fn register_class() {
-    static REGISTER: std::sync::Once = std::sync::Once::new();
-    REGISTER.call_once(|| unsafe {
-        let Ok(instance) = GetModuleHandleW(None) else {
-            return;
-        };
-        RegisterClassExW(&WNDCLASSEXW {
-            cbSize: size_of::<WNDCLASSEXW>() as u32,
-            lpfnWndProc: Some(settings_proc),
-            hInstance: instance.into(),
-            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
-            hIcon: app_icon(instance.into(), SM_CXICON),
-            hIconSm: app_icon(instance.into(), SM_CXSMICON),
-            lpszClassName: w!("LimaniSettings"),
-            ..Default::default()
-        });
+    crate::win::register(WNDCLASSEXW {
+        hIcon: app_icon(SM_CXICON),
+        hIconSm: app_icon(SM_CXSMICON),
+        ..crate::win::class(w!("LimaniSettings"), settings_proc)
     });
 }
 

@@ -7,15 +7,13 @@ use std::cell::{Cell, RefCell};
 
 use tiny_skia::{Color, Pixmap};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_LBUTTON, VK_MBUTTON,
     VK_RBUTTON,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, GetCursorPos, KillTimer, PostMessageW, RegisterClassExW,
-    SW_HIDE, SW_SHOWNOACTIVATE, SetTimer, ShowWindow, WM_MOUSEMOVE, WM_TIMER, WNDCLASSEXW,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    DefWindowProcW, KillTimer, PostMessageW, SW_HIDE, SW_SHOWNOACTIVATE, SetTimer, ShowWindow,
+    WM_MOUSEMOVE, WM_TIMER, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 use windows::core::w;
 
@@ -125,38 +123,16 @@ struct Corner {
 /// Sets up the corners, which post `message` to `target` when one is reached.
 pub fn create(target: HWND, message: u32) {
     TARGET.set(Some((target, message)));
-    unsafe {
-        let Ok(instance) = GetModuleHandleW(None) else {
-            return;
-        };
-        RegisterClassExW(&WNDCLASSEXW {
-            cbSize: size_of::<WNDCLASSEXW>() as u32,
-            lpfnWndProc: Some(corner_proc),
-            hInstance: instance.into(),
-            lpszClassName: w!("LimaniCorner"),
-            ..Default::default()
-        });
-    }
+    crate::win::register(crate::win::bare_class(w!("LimaniCorner"), corner_proc));
 }
 
 fn new_window() -> Option<HWND> {
-    unsafe {
-        CreateWindowExW(
-            WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
-            w!("LimaniCorner"),
-            w!("Limani"),
-            WS_POPUP,
-            0,
-            0,
-            0,
-            0,
-            None,
-            None,
-            GetModuleHandleW(None).ok().map(Into::into),
-            None,
-        )
-        .ok()
-    }
+    crate::win::popup(
+        WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+        w!("LimaniCorner"),
+        w!("Limani"),
+    )
+    .ok()
 }
 
 /// The pixel at corner `index` of `monitor`.
@@ -332,8 +308,7 @@ unsafe extern "system" fn corner_proc(
             unsafe {
                 let _ = KillTimer(Some(hwnd), 1);
             }
-            let mut cursor = POINT::default();
-            let _ = unsafe { GetCursorPos(&mut cursor) };
+            let cursor = crate::win::cursor();
             let mut place = RECT::default();
             let _ =
                 unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowRect(hwnd, &mut place) };

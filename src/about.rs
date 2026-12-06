@@ -4,19 +4,14 @@
 //! locally, from the registry and Windows itself. Esc or clicking elsewhere closes it.
 
 use std::cell::RefCell;
-use std::sync::Once;
 
 use tiny_skia::{
     Color, FillRule, GradientStop, LinearGradient, Paint, Pixmap, PixmapPaint, Point, SpreadMode,
     Stroke, Transform,
 };
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
-use windows::Win32::Graphics::Gdi::{
-    DISPLAY_DEVICEW, EnumDisplayDevicesW, GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO,
-    MonitorFromPoint,
-};
+use windows::Win32::Graphics::Gdi::{DISPLAY_DEVICEW, EnumDisplayDevicesW};
 use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Registry::{
     HKEY, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW,
 };
@@ -28,11 +23,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     ReleaseCapture, SetCapture, SetFocus, VK_ESCAPE, VK_RETURN,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetForegroundWindow,
-    GetMessageW, HWND_TOPMOST, IDC_ARROW, LoadCursorW, MSG, PostQuitMessage, RegisterClassExW,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos, TranslateMessage, WA_INACTIVE,
-    WM_ACTIVATE, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WNDCLASSEXW,
-    WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    DefWindowProcW, DestroyWindow, GetForegroundWindow, SWP_SHOWWINDOW, WA_INACTIVE, WM_ACTIVATE,
+    WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WS_EX_LAYERED, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
@@ -83,22 +76,11 @@ pub fn show() {
     }
     register_class();
     let scale = unsafe { GetDpiForSystem() } as f32 / 96.0;
-    let Ok(hwnd) = (unsafe {
-        CreateWindowExW(
-            WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
-            w!("LimaniAbout"),
-            w!("About This PC"),
-            WS_POPUP,
-            0,
-            0,
-            0,
-            0,
-            None,
-            None,
-            GetModuleHandleW(None).ok().map(Into::into),
-            None,
-        )
-    }) else {
+    let Ok(hwnd) = crate::win::popup(
+        WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+        w!("LimaniAbout"),
+        w!("About This PC"),
+    ) else {
         return;
     };
     let mut state = State {
@@ -115,15 +97,7 @@ pub fn show() {
     let (width, height) = state.size();
     let margin = state.px(MARGIN);
     state.surface = Surface::new((width + 2 * margin) as u32, (height + 2 * margin) as u32);
-    let screen = unsafe {
-        let monitor = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
-        let mut info = MONITORINFO {
-            cbSize: size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
-        let _ = GetMonitorInfoW(monitor, &mut info);
-        info.rcWork
-    };
+    let screen = crate::shell::primary_screen().work;
     state.position = POINT {
         x: (screen.left + screen.right) / 2 - width / 2 - margin,
         y: screen.top + (screen.bottom - screen.top) / 6 - margin,
@@ -131,15 +105,7 @@ pub fn show() {
     state.draw();
     STATE.with_borrow_mut(|s| *s = Some(state));
     unsafe {
-        let _ = SetWindowPos(
-            hwnd,
-            Some(HWND_TOPMOST),
-            0,
-            0,
-            0,
-            0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
-        );
+        crate::win::raise(hwnd, SWP_SHOWWINDOW);
         crate::running::activate(hwnd);
         let _ = SetFocus(Some(hwnd));
     }
@@ -147,15 +113,8 @@ pub fn show() {
         if STATE.with_borrow(|s| s.as_ref().is_none_or(|s| s.done)) {
             break;
         }
-        let mut msg = MSG::default();
-        let got = unsafe { GetMessageW(&mut msg, None, 0, 0) };
-        if got.0 <= 0 {
-            unsafe { PostQuitMessage(msg.wParam.0 as i32) };
+        if !crate::win::pump() {
             break;
-        }
-        unsafe {
-            let _ = TranslateMessage(&msg);
-            DispatchMessageW(&msg);
         }
     }
     let more_info = STATE.with_borrow_mut(|s| s.take().is_some_and(|s| s.more_info));
@@ -467,10 +426,7 @@ impl State {
         let (width, height) = self.size();
         let (width, height) = (width as f32, height as f32);
         let id = Transform::identity();
-        let mut paint = Paint {
-            anti_alias: true,
-            ..Paint::default()
-        };
+        let mut paint = Paint::default();
         for i in 0..10 {
             let grow = (10 - i) as f32 * 2.0 * s;
             if let Some(shape) = rounded_rect(
@@ -574,10 +530,7 @@ impl State {
 /// `(cx, top)`.
 fn draw_computer(canvas: &mut Pixmap, cx: f32, top: f32, size: f32) {
     let id = Transform::identity();
-    let mut paint = Paint {
-        anti_alias: true,
-        ..Paint::default()
-    };
+    let mut paint = Paint::default();
     let (w, h) = (size * 1.45, size * 0.86);
     let left = cx - w / 2.0;
     // The bezel, then the screen inside it.
@@ -617,10 +570,7 @@ fn draw_computer(canvas: &mut Pixmap, cx: f32, top: f32, size: f32) {
         ) {
             paint.shader = shader;
             canvas.fill_path(&screen, &paint, FillRule::Winding, id, None);
-            paint = Paint {
-                anti_alias: true,
-                ..Paint::default()
-            };
+            paint = Paint::default();
         }
     }
     // The neck and foot.
@@ -652,12 +602,7 @@ unsafe extern "system" fn about_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    let point = || {
-        (
-            (lparam.0 & 0xFFFF) as i16 as i32,
-            ((lparam.0 >> 16) & 0xFFFF) as i16 as i32,
-        )
-    };
+    let point = || crate::win::point(lparam);
     match message {
         WM_KEYDOWN => {
             let key = wparam.0 as u16;
@@ -718,20 +663,7 @@ unsafe extern "system" fn about_proc(
 }
 
 fn register_class() {
-    static REGISTER: Once = Once::new();
-    REGISTER.call_once(|| unsafe {
-        let Ok(instance) = GetModuleHandleW(None) else {
-            return;
-        };
-        RegisterClassExW(&WNDCLASSEXW {
-            cbSize: size_of::<WNDCLASSEXW>() as u32,
-            lpfnWndProc: Some(about_proc),
-            hInstance: instance.into(),
-            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
-            lpszClassName: w!("LimaniAbout"),
-            ..Default::default()
-        });
-    });
+    crate::win::register(crate::win::class(w!("LimaniAbout"), about_proc));
 }
 
 #[cfg(test)]
