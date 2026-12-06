@@ -13,12 +13,11 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_SPACE, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, DestroyWindow, DispatchMessageW, GetForegroundWindow, GetMessageW, KillTimer,
-    MSG, PostQuitMessage, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetForegroundWindow, SetTimer,
-    TranslateMessage, WM_CHAR, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
-    WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSCHAR,
-    WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST,
+    DefWindowProcW, DestroyWindow, DispatchMessageW, GetForegroundWindow, GetMessageW, MSG,
+    PostQuitMessage, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetForegroundWindow, TranslateMessage,
+    WM_CHAR, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEHWHEEL,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSCHAR, WM_SYSKEYDOWN,
+    WM_SYSKEYUP, WM_TIMER, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 use windows::core::w;
 
@@ -204,13 +203,13 @@ pub fn show(owner: HWND, menu: &Menu, anchor: Anchor) -> usize {
     unsafe {
         let _ = SetForegroundWindow(owner);
         SetCapture(watcher);
-        SetTimer(Some(watcher), 1, 100, None);
+        crate::win::start_timer(watcher, 1, 100);
     }
     // Switching to another app takes the front away from the owner: the menu closes.
     let front = unsafe { GetForegroundWindow() };
     let chosen = menus.run(watcher, front);
     unsafe {
-        let _ = KillTimer(Some(watcher), 1);
+        crate::win::stop_timer(watcher, 1);
         if GetCapture() == watcher {
             let _ = ReleaseCapture();
         }

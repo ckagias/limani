@@ -27,10 +27,10 @@ use windows::Win32::UI::Shell::{
     SHGetIDListFromObject, ShellExecuteExW, ShellExecuteW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, GetForegroundWindow, KillTimer, PostMessageW, SW_HIDE, SW_SHOWNORMAL,
-    SWP_SHOWWINDOW, SetForegroundWindow, SetTimer, ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_APP,
-    WM_CHAR, WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONUP, WM_TIMER, WS_EX_LAYERED,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    DefWindowProcW, GetForegroundWindow, PostMessageW, SW_HIDE, SW_SHOWNORMAL, SWP_SHOWWINDOW,
+    SetForegroundWindow, ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CHAR, WM_KEYDOWN,
+    WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONUP, WM_TIMER, WS_EX_LAYERED, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
@@ -148,15 +148,13 @@ fn show(host: Host) {
     search::refresh(move || unsafe {
         let _ = PostMessageW(Some(HWND(raw as _)), WM_GATHERED, WPARAM(0), LPARAM(0));
     });
-    unsafe {
-        crate::win::raise(hwnd, SWP_SHOWWINDOW);
-        SetTimer(Some(hwnd), CARET_TIMER, 530, None);
-    }
+    crate::win::raise(hwnd, SWP_SHOWWINDOW);
+    crate::win::start_timer(hwnd, CARET_TIMER, 530);
     // Spotlight is opened from the keyboard, while another app has it: bring it forward.
     crate::running::activate(hwnd);
     if unsafe { GetForegroundWindow() } != hwnd {
         with(|s| s.focus_tries = FOCUS_TRIES);
-        unsafe { SetTimer(Some(hwnd), FOCUS_TIMER, 40, None) };
+        crate::win::start_timer(hwnd, FOCUS_TIMER, 40);
     }
 }
 
@@ -175,8 +173,8 @@ fn hide() {
     });
     if let Some(hwnd) = hwnd {
         unsafe {
-            let _ = KillTimer(Some(hwnd), CARET_TIMER);
-            let _ = KillTimer(Some(hwnd), FOCUS_TIMER);
+            crate::win::stop_timer(hwnd, CARET_TIMER);
+            crate::win::stop_timer(hwnd, FOCUS_TIMER);
             let _ = ShowWindow(hwnd, SW_HIDE);
         }
     }
@@ -909,9 +907,7 @@ unsafe extern "system" fn spotlight_proc(
             })
             .unwrap_or(0);
             if got || tries == 0 {
-                unsafe {
-                    let _ = KillTimer(Some(hwnd), FOCUS_TIMER);
-                }
+                crate::win::stop_timer(hwnd, FOCUS_TIMER);
             }
             // Without the keyboard Spotlight is no use, and nothing would put it away.
             if !got && tries == 0 {

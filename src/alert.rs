@@ -10,7 +10,7 @@ use tiny_skia::{Color, LineCap, Paint, PathBuilder, Pixmap, Stroke};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, SetTimer, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_TIMER,
+    DefWindowProcW, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_TIMER,
 };
 use windows::core::w;
 
@@ -79,7 +79,7 @@ pub fn ask(alert: Alert) -> bool {
     STATE.with_borrow_mut(|s| *s = Some(state));
     crate::dialog::show(hwnd);
     if seconds.is_some() {
-        unsafe { SetTimer(Some(hwnd), TIMER, 1000, None) };
+        crate::win::start_timer(hwnd, TIMER, 1000);
     }
     let mut answer = None;
     crate::dialog::run(|| {

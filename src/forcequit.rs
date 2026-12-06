@@ -9,9 +9,9 @@ use tiny_skia::{Color, Pixmap};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_ESCAPE, VK_RETURN, VK_UP};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CS_DBLCLKS, DefWindowProcW, GetForegroundWindow, IsHungAppWindow, SetTimer, WA_INACTIVE,
-    WM_ACTIVATE, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_TIMER, WNDCLASSEXW,
+    CS_DBLCLKS, DefWindowProcW, GetForegroundWindow, IsHungAppWindow, WA_INACTIVE, WM_ACTIVATE,
+    WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_TIMER, WNDCLASSEXW,
 };
 use windows::core::w;
 
@@ -80,7 +80,7 @@ pub fn show(gather: fn() -> Vec<Entry>) {
     state.draw();
     STATE.with_borrow_mut(|s| *s = Some(state));
     crate::dialog::show(hwnd);
-    unsafe { SetTimer(Some(hwnd), REFRESH_TIMER, REFRESH_MS, None) };
+    crate::win::start_timer(hwnd, REFRESH_TIMER, REFRESH_MS);
     crate::dialog::run(|| {
         if let Some(index) = with(|s| s.quit.take()).flatten() {
             confirm_and_quit(index);

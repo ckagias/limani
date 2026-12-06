@@ -18,10 +18,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GWL_STYLE, GetPropW, GetWindowLongW, GetWindowThreadProcessId, HICON, HWND_BOTTOM,
     HWND_BROADCAST, IsWindow, PostMessageW, RegisterWindowMessageW, SMTO_ABORTIFHUNG,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SendMessageTimeoutW,
-    SendNotifyMessageW, SetPropW, SetTimer, SetWindowLongW, SetWindowPos, WINDOWPOS,
-    WM_ACTIVATEAPP, WM_COMMAND, WM_CONTEXTMENU, WM_COPYDATA, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_TIMER, WM_USER,
-    WM_WINDOWPOSCHANGED, WS_VISIBLE,
+    SendNotifyMessageW, SetPropW, SetWindowLongW, SetWindowPos, WINDOWPOS, WM_ACTIVATEAPP,
+    WM_COMMAND, WM_CONTEXTMENU, WM_COPYDATA, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_TIMER, WM_USER, WM_WINDOWPOSCHANGED,
+    WS_VISIBLE,
 };
 use windows::core::{BOOL, GUID, w};
 
@@ -161,7 +161,7 @@ pub fn start(hwnd: HWND, notify: HWND, message: u32, size: u32) {
         resend_at: None,
     }));
     take_front();
-    unsafe { SetTimer(Some(hwnd), FRONT_CHECK_TIMER, FRONT_CHECK_MS, None) };
+    crate::win::start_timer(hwnd, FRONT_CHECK_TIMER, FRONT_CHECK_MS);
     ask_everyone_for_icons();
     // Explorer takes the front for a moment when told; catch any icons that went to it.
     schedule_resend();

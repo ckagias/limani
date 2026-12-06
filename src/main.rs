@@ -71,15 +71,15 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, Tr
 use windows::Win32::UI::Shell::{ABN_FULLSCREENAPP, ABN_STATECHANGE};
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_DBLCLKS, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GA_ROOTOWNER,
-    GetAncestor, GetWindowRect, HTCLIENT, IDC_ARROW, IDC_HAND, IDC_SIZENS, KillTimer, LoadCursorW,
+    GetAncestor, GetWindowRect, HTCLIENT, IDC_ARROW, IDC_HAND, IDC_SIZENS, LoadCursorW,
     MA_NOACTIVATE, MSG, MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, PostMessageW,
     PostQuitMessage, QS_ALLINPUT, RegisterShellHookWindow, RegisterWindowMessageW, SC_MONITORPOWER,
-    SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetCursor, SetTimer,
-    SetWindowPos, ShowWindow, TranslateMessage, WM_APP, WM_CAPTURECHANGED, WM_DESTROY,
-    WM_DISPLAYCHANGE, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP,
-    WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN,
-    WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE, WM_SYSCOMMAND, WM_TIMER, WNDCLASSEXW, WS_CHILD,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetCursor, SetWindowPos,
+    ShowWindow, TranslateMessage, WM_APP, WM_CAPTURECHANGED, WM_DESTROY, WM_DISPLAYCHANGE,
+    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
+    WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR,
+    WM_SETTINGCHANGE, WM_SYSCOMMAND, WM_TIMER, WNDCLASSEXW, WS_CHILD, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
     WS_EX_TRANSPARENT, WindowFromPoint,
 };
 use windows::core::{PCWSTR, w};
@@ -911,7 +911,7 @@ impl Dock {
     fn keep_bar_stepping(&self) {
         if self.menubar.needs_steps() {
             let ms = if self.menubar.sliding() { 15 } else { 50 };
-            unsafe { SetTimer(Some(self.menubar.hwnd), BAR_TIMER, ms, None) };
+            crate::win::start_timer(self.menubar.hwnd, BAR_TIMER, ms);
         }
     }
 
@@ -1440,7 +1440,7 @@ impl Dock {
         });
         // The clock may now change every second, or every minute.
         let next_tick = self.menubar.ms_to_next_tick();
-        unsafe { SetTimer(Some(self.menubar.hwnd), CLOCK_TIMER, next_tick, None) };
+        crate::win::start_timer(self.menubar.hwnd, CLOCK_TIMER, next_tick);
         self.menubar.set_off(!s.has(Feature::ShowMenuBar));
         if !s.has(Feature::AttentionBounce) {
             self.attention.clear();
@@ -1624,13 +1624,11 @@ impl Dock {
     }
 
     fn start_timer(&self, id: usize, ms: u32) {
-        unsafe { SetTimer(Some(self.hwnd), id, ms, None) };
+        crate::win::start_timer(self.hwnd, id, ms);
     }
 
     fn stop_timer(&self, id: usize) {
-        unsafe {
-            let _ = KillTimer(Some(self.hwnd), id);
-        }
+        crate::win::stop_timer(self.hwnd, id);
     }
 
     /// The pointer moved onto icon `index` (or between icons). With previews already open
@@ -2130,12 +2128,12 @@ fn main() -> windows::core::Result<()> {
             d.menubar.set_status(status);
         });
         let _ = ShowWindow(menubar_window, SW_SHOWNOACTIVATE);
-        SetTimer(Some(menubar_window), STATUS_TIMER, STATUS_MS, None);
+        crate::win::start_timer(menubar_window, STATUS_TIMER, STATUS_MS);
         media::start(menubar_window, WM_NOW_PLAYING);
         with_dock(|d| d.menubar.set_privacy(privacy::in_use()));
         let icon_size = with_dock(|d| d.menubar.tray_icon_size()).unwrap_or(16);
         tray::start(tray_window, menubar_window, WM_TRAY_CHANGED, icon_size);
-        SetTimer(Some(hwnd), STARTUP_HIDE_TIMER, STARTUP_HIDE_MS, None);
+        crate::win::start_timer(hwnd, STARTUP_HIDE_TIMER, STARTUP_HIDE_MS);
 
         // Win+number opens the dock's apps, as it does the taskbar's.
         // Win+S opens Spotlight, and a tap of the Windows key Apps (or Spotlight).
@@ -2204,7 +2202,7 @@ fn run_message_loop(hwnd: HWND) {
                 with_dock(|d| d.menubar.set_privacy(privacy::in_use()));
             } else if let Some(watch) = &settings_watch {
                 watch.arm();
-                unsafe { SetTimer(Some(hwnd), SETTINGS_TIMER, SETTINGS_MS, None) };
+                crate::win::start_timer(hwnd, SETTINGS_TIMER, SETTINGS_MS);
             }
             continue;
         }
@@ -2246,7 +2244,7 @@ fn schedule_refresh(hwnd: HWND, pins_changed: bool) {
     if pins_changed {
         PINS_DIRTY.set(true);
     }
-    unsafe { SetTimer(Some(hwnd), APPS_TIMER, APPS_MS, None) };
+    crate::win::start_timer(hwnd, APPS_TIMER, APPS_MS);
 }
 
 fn refresh(hwnd: HWND) {
@@ -2463,7 +2461,7 @@ fn place_edge(edge: HWND, monitor: &RECT, visible: bool) {
 /// Looks at the screen once the current burst of notifications has gone quiet. Setting the
 /// timer again pushes the check back.
 fn check_soon(hwnd: HWND) {
-    unsafe { SetTimer(Some(hwnd), CHECK_TIMER, CHECK_MS, None) };
+    crate::win::start_timer(hwnd, CHECK_TIMER, CHECK_MS);
 }
 
 fn check(hwnd: HWND) {
@@ -2471,7 +2469,7 @@ fn check(hwnd: HWND) {
     if switched {
         // Let Explorer finish moving its taskbar for the new setting before hiding it again.
         shell::restore_taskbar();
-        unsafe { SetTimer(Some(hwnd), SETTLE_TIMER, SETTLE_MS, None) };
+        crate::win::start_timer(hwnd, SETTLE_TIMER, SETTLE_MS);
     } else {
         fit_to_screen(hwnd);
     }
@@ -3496,9 +3494,7 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == STARTUP_HIDE_TIMER => {
-            unsafe {
-                let _ = KillTimer(Some(hwnd), STARTUP_HIDE_TIMER);
-            }
+            crate::win::stop_timer(hwnd, STARTUP_HIDE_TIMER);
             // Apps' icons load in the background now, not on its first opening.
             let apps_in_use = with_dock(|d| {
                 d.settings.has(Feature::AllApps) || d.settings.win_key == settings::WinTap::Apps
@@ -3515,9 +3511,7 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == FOLLOW_TIMER => {
-            unsafe {
-                let _ = KillTimer(Some(hwnd), FOLLOW_TIMER);
-            }
+            crate::win::stop_timer(hwnd, FOLLOW_TIMER);
             let pointer = crate::win::cursor();
             let there = shell::screen_at(pointer).monitor;
             let here = with_dock(|d| d.screen().monitor);
@@ -3528,9 +3522,7 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == SETTLE_TIMER => {
-            unsafe {
-                let _ = KillTimer(Some(hwnd), SETTLE_TIMER);
-            }
+            crate::win::stop_timer(hwnd, SETTLE_TIMER);
             shell::hide_taskbar();
             with_dock(|d| d.work_area_retries = 0);
             fit_to_screen(hwnd);
@@ -3546,23 +3538,19 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_FOCUS_CHANGED => {
-            unsafe { SetTimer(Some(hwnd), FOCUS_TIMER, FOCUS_MS, None) };
+            crate::win::start_timer(hwnd, FOCUS_TIMER, FOCUS_MS);
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == ANIMATIONS_TIMER => {
-            unsafe {
-                let _ = KillTimer(Some(hwnd), ANIMATIONS_TIMER);
-            }
+            crate::win::stop_timer(hwnd, ANIMATIONS_TIMER);
             if with_dock(|d| d.restore_animations()).is_none() {
                 // Busy further up the stack: try again shortly.
-                unsafe { SetTimer(Some(hwnd), ANIMATIONS_TIMER, ANIMATIONS_OFF_MS, None) };
+                crate::win::start_timer(hwnd, ANIMATIONS_TIMER, ANIMATIONS_OFF_MS);
             }
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == FOCUS_TIMER => {
-            unsafe {
-                let _ = KillTimer(Some(hwnd), FOCUS_TIMER);
-            }
+            crate::win::stop_timer(hwnd, FOCUS_TIMER);
             with_dock(|d| d.update_active());
             LRESULT(0)
         }
@@ -3571,9 +3559,7 @@ unsafe extern "system" fn window_proc(
             // growing or sliding rather than stutter it; the timer keeps running until then.
             // A launch bounce doesn't wait, since this is what notices the app's window.
             if !with_dock(|d| d.moving()).unwrap_or(true) {
-                unsafe {
-                    let _ = KillTimer(Some(hwnd), APPS_TIMER);
-                }
+                crate::win::stop_timer(hwnd, APPS_TIMER);
                 refresh(hwnd);
             }
             LRESULT(0)
@@ -3598,16 +3584,12 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == SETTINGS_TIMER => {
-            unsafe {
-                let _ = KillTimer(Some(hwnd), SETTINGS_TIMER);
-            }
+            crate::win::stop_timer(hwnd, SETTINGS_TIMER);
             reload_settings(hwnd);
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == CHECK_TIMER => {
-            unsafe {
-                let _ = KillTimer(Some(hwnd), CHECK_TIMER);
-            }
+            crate::win::stop_timer(hwnd, CHECK_TIMER);
             check(hwnd);
             LRESULT(0)
         }
@@ -3715,7 +3697,7 @@ unsafe extern "system" fn follow_proc(
 ) -> LRESULT {
     if message == WM_MOUSEMOVE {
         if let Some(dock) = with_dock(|d| d.hwnd) {
-            unsafe { SetTimer(Some(dock), FOLLOW_TIMER, FOLLOW_MS, None) };
+            crate::win::start_timer(dock, FOLLOW_TIMER, FOLLOW_MS);
         }
         return LRESULT(0);
     }
@@ -3854,7 +3836,7 @@ unsafe extern "system" fn menubar_proc(
                 if d.menubar.set_hovered(item) {
                     d.tooltip.hide();
                     if matches!(item, Some(menubar::Item::Tray(_))) {
-                        unsafe { SetTimer(Some(hwnd), TOOLTIP_TIMER, TOOLTIP_MS, None) };
+                        crate::win::start_timer(hwnd, TOOLTIP_TIMER, TOOLTIP_MS);
                     }
                 }
                 entered
@@ -3888,9 +3870,7 @@ unsafe extern "system" fn menubar_proc(
             if handled.is_none() {
                 retry_later(hwnd, message);
             }
-            unsafe {
-                let _ = KillTimer(Some(hwnd), TOOLTIP_TIMER);
-            }
+            crate::win::stop_timer(hwnd, TOOLTIP_TIMER);
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == BAR_TIMER => {
@@ -3903,16 +3883,12 @@ unsafe extern "system" fn menubar_proc(
                 more
             });
             if more == Some(false) {
-                unsafe {
-                    let _ = KillTimer(Some(hwnd), BAR_TIMER);
-                }
+                crate::win::stop_timer(hwnd, BAR_TIMER);
             }
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == TOOLTIP_TIMER => {
-            unsafe {
-                let _ = KillTimer(Some(hwnd), TOOLTIP_TIMER);
-            }
+            crate::win::stop_timer(hwnd, TOOLTIP_TIMER);
             with_dock(|d| {
                 let Some(menubar::Item::Tray(index)) = d.menubar.hovered() else {
                     return;
@@ -3948,7 +3924,7 @@ unsafe extern "system" fn menubar_proc(
             LRESULT(0)
         }
         WM_APPS_VIEW if wparam.0 != 0 => {
-            unsafe { SetTimer(Some(hwnd), APPS_VIEW_TIMER, SPOTLIGHT_MS, None) };
+            crate::win::start_timer(hwnd, APPS_VIEW_TIMER, SPOTLIGHT_MS);
             LRESULT(0)
         }
         WM_APPS_VIEW => {
@@ -3956,14 +3932,12 @@ unsafe extern "system" fn menubar_proc(
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == APPS_VIEW_TIMER => {
-            unsafe {
-                let _ = KillTimer(Some(hwnd), APPS_VIEW_TIMER);
-            }
+            crate::win::stop_timer(hwnd, APPS_VIEW_TIMER);
             apps_view::toggle();
             LRESULT(0)
         }
         WM_SPOTLIGHT if wparam.0 != 0 => {
-            unsafe { SetTimer(Some(hwnd), SPOTLIGHT_TIMER, SPOTLIGHT_MS, None) };
+            crate::win::start_timer(hwnd, SPOTLIGHT_TIMER, SPOTLIGHT_MS);
             LRESULT(0)
         }
         WM_OPEN_SETTINGS => {
@@ -3977,9 +3951,7 @@ unsafe extern "system" fn menubar_proc(
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == SPOTLIGHT_TIMER => {
-            unsafe {
-                let _ = KillTimer(Some(hwnd), SPOTLIGHT_TIMER);
-            }
+            crate::win::stop_timer(hwnd, SPOTLIGHT_TIMER);
             spotlight::toggle(spotlight::Host {
                 settings: open_settings,
             });
@@ -3995,7 +3967,7 @@ unsafe extern "system" fn menubar_proc(
                 d.menubar.ms_to_next_tick()
             })
             .unwrap_or(60_000);
-            unsafe { SetTimer(Some(hwnd), CLOCK_TIMER, next, None) };
+            crate::win::start_timer(hwnd, CLOCK_TIMER, next);
             LRESULT(0)
         }
         WM_NOW_PLAYING => {
@@ -4003,7 +3975,7 @@ unsafe extern "system" fn menubar_proc(
             LRESULT(0)
         }
         WM_LANGUAGE => {
-            unsafe { SetTimer(Some(hwnd), LANGUAGE_TIMER, LANGUAGE_MS, None) };
+            crate::win::start_timer(hwnd, LANGUAGE_TIMER, LANGUAGE_MS);
             LRESULT(0)
         }
         WM_CLIPBOARDUPDATE => {
@@ -4011,9 +3983,7 @@ unsafe extern "system" fn menubar_proc(
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == LANGUAGE_TIMER => {
-            unsafe {
-                let _ = KillTimer(Some(hwnd), LANGUAGE_TIMER);
-            }
+            crate::win::stop_timer(hwnd, LANGUAGE_TIMER);
             with_dock(|d| d.update_language());
             LRESULT(0)
         }
@@ -4091,7 +4061,7 @@ fn language_menu(hwnd: HWND) {
         choice if choice >= MENU_LANGUAGE_FIRST => {
             if let Some(&layout) = layouts.get(choice - MENU_LANGUAGE_FIRST) {
                 language::switch(front, layout);
-                unsafe { SetTimer(Some(hwnd), LANGUAGE_TIMER, LANGUAGE_MS, None) };
+                crate::win::start_timer(hwnd, LANGUAGE_TIMER, LANGUAGE_MS);
             }
         }
         _ => {}

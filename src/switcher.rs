@@ -15,9 +15,9 @@ use tiny_skia::{Color, Pixmap};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, GetForegroundWindow, IsIconic, KillTimer, MA_NOACTIVATE, SW_HIDE, SW_MINIMIZE,
-    SWP_NOACTIVATE, SWP_SHOWWINDOW, SetTimer, ShowWindow, WM_LBUTTONUP, WM_MOUSEACTIVATE,
-    WM_MOUSEMOVE, WM_TIMER, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    DefWindowProcW, GetForegroundWindow, IsIconic, MA_NOACTIVATE, SW_HIDE, SW_MINIMIZE,
+    SWP_NOACTIVATE, SWP_SHOWWINDOW, ShowWindow, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
+    WM_TIMER, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 use windows::core::w;
 
@@ -164,7 +164,7 @@ pub fn start(entries: Vec<Entry>, backwards: bool) {
     };
     state.lay_out();
     STATE.with_borrow_mut(|s| *s = Some(state));
-    unsafe { SetTimer(Some(hwnd), SHOW_TIMER, SHOW_DELAY_MS, None) };
+    crate::win::start_timer(hwnd, SHOW_TIMER, SHOW_DELAY_MS);
 }
 
 /// Carries out a command from the keyboard.
@@ -250,7 +250,7 @@ fn close() {
         return;
     };
     unsafe {
-        let _ = KillTimer(Some(state.hwnd), SHOW_TIMER);
+        crate::win::stop_timer(state.hwnd, SHOW_TIMER);
         let _ = ShowWindow(state.hwnd, SW_HIDE);
     }
 }
@@ -536,9 +536,7 @@ unsafe extern "system" fn switcher_proc(
     let point = || crate::win::point(lparam);
     match message {
         WM_TIMER if wparam.0 == SHOW_TIMER => {
-            unsafe {
-                let _ = KillTimer(Some(hwnd), SHOW_TIMER);
-            }
+            crate::win::stop_timer(hwnd, SHOW_TIMER);
             with(|s| s.show());
             LRESULT(0)
         }

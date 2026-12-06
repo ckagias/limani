@@ -42,7 +42,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, EnumWindows, GWL_EXSTYLE, GetClassNameW,
     GetSystemMetrics, GetWindowLongW, GetWindowThreadProcessId, IDC_ARROW, IDC_CROSS, IsIconic,
     IsWindowVisible, LoadCursorW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
-    SM_YVIRTUALSCREEN, SW_HIDE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetCursor, SetTimer, ShowWindow,
+    SM_YVIRTUALSCREEN, SW_HIDE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetCursor, ShowWindow,
     WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT,
     WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
     WS_EX_TOPMOST, WS_POPUP,
@@ -1093,10 +1093,8 @@ fn thumbnail_show(picture: Pixmap, path: PathBuf, taken: RECT) {
     if let Some(surface) = &surface {
         surface.present(hwnd, &canvas, position);
     }
-    unsafe {
-        crate::win::raise(hwnd, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-        SetTimer(Some(hwnd), THUMBNAIL_TIMER, THUMBNAIL_MS, None);
-    }
+    crate::win::raise(hwnd, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    crate::win::start_timer(hwnd, THUMBNAIL_TIMER, THUMBNAIL_MS);
     THUMBNAIL.set(Some(Thumbnail {
         hwnd,
         surface,
@@ -1159,7 +1157,7 @@ unsafe extern "system" fn thumbnail_proc(
                 }
             });
             // A little longer, now the pointer has left.
-            unsafe { SetTimer(Some(hwnd), THUMBNAIL_TIMER, 2000, None) };
+            crate::win::start_timer(hwnd, THUMBNAIL_TIMER, 2000);
             LRESULT(0)
         }
         WM_LBUTTONUP => {

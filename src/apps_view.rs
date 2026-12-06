@@ -29,10 +29,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Shell::{IShellItem, SHCreateItemFromParsingName};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetForegroundWindow, KillTimer, PostMessageW,
-    SW_HIDE, SWP_SHOWWINDOW, SetForegroundWindow, SetTimer, ShowWindow, WA_INACTIVE, WM_ACTIVATE,
-    WM_APP, WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_TIMER, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetForegroundWindow, PostMessageW, SW_HIDE,
+    SWP_SHOWWINDOW, SetForegroundWindow, ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CHAR,
+    WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_TIMER, WS_EX_LAYERED,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::{HSTRING, w};
 
@@ -916,16 +916,14 @@ fn open() {
     PAD.with_borrow_mut(|p| *p = Some(pad));
     listen(hwnd, true);
     gather(icon_size());
-    unsafe {
-        crate::win::raise(hwnd, SWP_SHOWWINDOW);
-        SetTimer(Some(hwnd), FRAME_TIMER, FRAME_MS, None);
-        SetTimer(Some(hwnd), CARET_TIMER, 530, None);
-    }
+    crate::win::raise(hwnd, SWP_SHOWWINDOW);
+    crate::win::start_timer(hwnd, FRAME_TIMER, FRAME_MS);
+    crate::win::start_timer(hwnd, CARET_TIMER, 530);
     // Typing goes to the search field.
     crate::running::activate(hwnd);
     if unsafe { GetForegroundWindow() } != hwnd {
         with(|p| p.focus_tries = FOCUS_TRIES);
-        unsafe { SetTimer(Some(hwnd), FOCUS_TIMER, 40, None) };
+        crate::win::start_timer(hwnd, FOCUS_TIMER, 40);
     }
 }
 
@@ -937,7 +935,7 @@ fn close(target: Option<String>) {
         }
         p.closing = Some((Instant::now(), p.opacity()));
         p.press = None;
-        unsafe { SetTimer(Some(p.hwnd), FRAME_TIMER, FRAME_MS, None) };
+        crate::win::start_timer(p.hwnd, FRAME_TIMER, FRAME_MS);
         true
     });
     if started != Some(true) {
@@ -1772,9 +1770,7 @@ unsafe extern "system" fn apps_proc(
             if gone {
                 finish();
             } else if done {
-                unsafe {
-                    let _ = KillTimer(Some(hwnd), FRAME_TIMER);
-                }
+                crate::win::stop_timer(hwnd, FRAME_TIMER);
             }
             LRESULT(0)
         }
@@ -1787,9 +1783,7 @@ unsafe extern "system" fn apps_proc(
             })
             .unwrap_or(0);
             if got || tries == 0 {
-                unsafe {
-                    let _ = KillTimer(Some(hwnd), FOCUS_TIMER);
-                }
+                crate::win::stop_timer(hwnd, FOCUS_TIMER);
             }
             // Without the keyboard Apps can't be typed in, and no click elsewhere would put
             // it away.

@@ -1,5 +1,5 @@
 //! Window plumbing every Limani window shares: registering a class, creating a popup, raising
-//! it above other windows, and the message loop a panel runs while it's open.
+//! it above other windows, its timers, and the message loop a panel runs while it's open.
 
 use std::cell::Cell;
 
@@ -7,8 +7,9 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DispatchMessageW, GetCursorPos, GetMessageW, HWND_TOPMOST, IDC_ARROW,
-    LoadCursorW, MSG, PostQuitMessage, RegisterClassExW, SET_WINDOW_POS_FLAGS, SWP_NOMOVE,
-    SWP_NOSIZE, SetWindowPos, TranslateMessage, WINDOW_EX_STYLE, WNDCLASSEXW, WS_POPUP,
+    KillTimer, LoadCursorW, MSG, PostQuitMessage, RegisterClassExW, SET_WINDOW_POS_FLAGS,
+    SWP_NOMOVE, SWP_NOSIZE, SetTimer, SetWindowPos, TranslateMessage, WINDOW_EX_STYLE, WNDCLASSEXW,
+    WS_POPUP,
 };
 use windows::core::{PCWSTR, Result};
 
@@ -111,6 +112,19 @@ pub fn pump() -> bool {
         DispatchMessageW(&msg);
     }
     true
+}
+
+/// Sends `hwnd` WM_TIMER with `id` every `ms` milliseconds, until stopped. Starting it again
+/// restarts the wait.
+pub fn start_timer(hwnd: HWND, id: usize, ms: u32) {
+    unsafe { SetTimer(Some(hwnd), id, ms, None) };
+}
+
+/// Stops timer `id` of `hwnd`, if it's running.
+pub fn stop_timer(hwnd: HWND, id: usize) {
+    unsafe {
+        let _ = KillTimer(Some(hwnd), id);
+    }
 }
 
 /// The point a mouse message carries in `lparam`, in the window's own pixels.

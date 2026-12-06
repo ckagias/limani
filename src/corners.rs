@@ -12,8 +12,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_RBUTTON,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, KillTimer, PostMessageW, SW_HIDE, SW_SHOWNOACTIVATE, SetTimer, ShowWindow,
-    WM_MOUSEMOVE, WM_TIMER, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    DefWindowProcW, PostMessageW, SW_HIDE, SW_SHOWNOACTIVATE, ShowWindow, WM_MOUSEMOVE, WM_TIMER,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 use windows::core::w;
 
@@ -299,15 +299,13 @@ unsafe extern "system" fn corner_proc(
                 };
                 unsafe {
                     let _ = TrackMouseEvent(&mut track);
-                    SetTimer(Some(hwnd), 1, DWELL_MS, None);
+                    crate::win::start_timer(hwnd, 1, DWELL_MS);
                 }
             }
             LRESULT(0)
         }
         WM_TIMER => {
-            unsafe {
-                let _ = KillTimer(Some(hwnd), 1);
-            }
+            crate::win::stop_timer(hwnd, 1);
             let cursor = crate::win::cursor();
             let mut place = RECT::default();
             let _ =
@@ -329,9 +327,7 @@ unsafe extern "system" fn corner_proc(
         }
         WM_MOUSELEAVE => {
             set_fired(hwnd, false);
-            unsafe {
-                let _ = KillTimer(Some(hwnd), 1);
-            }
+            crate::win::stop_timer(hwnd, 1);
             LRESULT(0)
         }
         _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },

@@ -31,9 +31,9 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GA_ROOT, GUI_INMENUMODE, GUITHREADINFO,
     GetAncestor, GetClassNameW, GetClientRect, GetForegroundWindow, GetGUIThreadInfo, GetParent,
-    GetWindowThreadProcessId, HWND_TOPMOST, IsWindow, KillTimer, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
-    SetTimer, SetWindowPos, SetWindowTextW, ShowWindow, WM_CLOSE, WM_ERASEBKGND, WM_MOUSEWHEEL,
-    WM_PAINT, WM_SIZE, WM_TIMER, WS_CAPTION, WS_CLIPCHILDREN, WS_EX_NOACTIVATE, WS_EX_TOPMOST,
+    GetWindowThreadProcessId, HWND_TOPMOST, IsWindow, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
+    SetWindowPos, SetWindowTextW, ShowWindow, WM_CLOSE, WM_ERASEBKGND, WM_MOUSEWHEEL, WM_PAINT,
+    WM_SIZE, WM_TIMER, WS_CAPTION, WS_CLIPCHILDREN, WS_EX_NOACTIVATE, WS_EX_TOPMOST,
     WS_MAXIMIZEBOX, WS_SYSMENU, WS_THICKFRAME,
 };
 use windows::core::{GUID, HSTRING, Interface, PCWSTR, w};
@@ -273,7 +273,7 @@ pub fn toggle() {
     show(&item);
     unsafe {
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-        SetTimer(Some(hwnd), FOLLOW_TIMER, FOLLOW_MS, None);
+        crate::win::start_timer(hwnd, FOLLOW_TIMER, FOLLOW_MS);
     }
 }
 
@@ -283,7 +283,7 @@ fn close() {
         return;
     };
     unsafe {
-        let _ = KillTimer(Some(look.hwnd), FOLLOW_TIMER);
+        crate::win::stop_timer(look.hwnd, FOLLOW_TIMER);
         if let Some(handler) = &look.handler {
             let _ = handler.Unload();
         }
