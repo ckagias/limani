@@ -20,10 +20,8 @@ use windows::Win32::Graphics::Dwm::{
     DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute,
 };
 use windows::Win32::Graphics::Gdi::{
-    AC_SRC_ALPHA, AC_SRC_OVER, AlphaBlend, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION,
-    BeginPaint, BitBlt, CAPTUREBLT, CreateCompatibleDC, CreateDIBSection, CreateSolidBrush,
-    DIB_RGB_COLORS, DeleteDC, DeleteObject, EndPaint, FrameRect, GetDC, HBITMAP, HDC, HGDIOBJ,
-    InvalidateRect, PAINTSTRUCT, ReleaseDC, SRCCOPY, SelectObject,
+    BI_RGB, BITMAPINFOHEADER, BeginPaint, BitBlt, CAPTUREBLT, CreateSolidBrush, DeleteObject,
+    EndPaint, FrameRect, GetDC, HDC, HGDIOBJ, InvalidateRect, PAINTSTRUCT, ReleaseDC, SRCCOPY,
 };
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
@@ -96,118 +94,14 @@ pub fn take(kind: Kind, clipboard: bool) {
 
 use crate::win::cursor;
 
-/// A GDI memory DC holding a top-down 32-bit DIB.
-struct Dib {
-    dc: HDC,
-    bitmap: HBITMAP,
-    previous: HGDIOBJ,
-    bits: *mut u8,
-    width: i32,
-    height: i32,
-}
-
-impl Dib {
-    fn new(width: i32, height: i32) -> Option<Self> {
-        if width <= 0 || height <= 0 {
-            return None;
-        }
-        unsafe {
-            let screen = GetDC(None);
-            let dc = CreateCompatibleDC(Some(screen));
-            ReleaseDC(None, screen);
-            let info = BITMAPINFO {
-                bmiHeader: BITMAPINFOHEADER {
-                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                    biWidth: width,
-                    biHeight: -height,
-                    biPlanes: 1,
-                    biBitCount: 32,
-                    biCompression: BI_RGB.0,
-                    ..Default::default()
-                },
-                ..Default::default()
-            };
-            let mut bits = std::ptr::null_mut();
-            let Ok(bitmap) = CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0)
-            else {
-                let _ = DeleteDC(dc);
-                return None;
-            };
-            let previous = SelectObject(dc, HGDIOBJ(bitmap.0));
-            Some(Self {
-                dc,
-                bitmap,
-                previous,
-                bits: bits.cast(),
-                width,
-                height,
-            })
-        }
-    }
-
-    /// A copy of `pixmap`, its colours in GDI's order, for blending onto a DC.
-    fn from_pixmap(pixmap: &Pixmap) -> Option<Self> {
-        let dib = Self::new(pixmap.width() as i32, pixmap.height() as i32)?;
-        for (dst, src) in dib
-            .bytes_mut()
-            .chunks_exact_mut(4)
-            .zip(pixmap.data().chunks_exact(4))
-        {
-            dst.copy_from_slice(&[src[2], src[1], src[0], src[3]]);
-        }
-        Some(dib)
-    }
-
-    fn bytes(&self) -> &[u8] {
-        unsafe { std::slice::from_raw_parts(self.bits, (self.width * self.height * 4) as usize) }
-    }
-
-    #[allow(clippy::mut_from_ref)]
-    fn bytes_mut(&self) -> &mut [u8] {
-        unsafe {
-            std::slice::from_raw_parts_mut(self.bits, (self.width * self.height * 4) as usize)
-        }
-    }
-
-    /// Blends this (premultiplied) picture onto `target` at `(x, y)`, stretched to `w` by `h`.
-    fn blend_onto(&self, target: HDC, x: i32, y: i32, w: i32, h: i32) {
-        let blend = BLENDFUNCTION {
-            BlendOp: AC_SRC_OVER as u8,
-            BlendFlags: 0,
-            SourceConstantAlpha: 255,
-            AlphaFormat: AC_SRC_ALPHA as u8,
-        };
-        unsafe {
-            let _ = AlphaBlend(
-                target,
-                x,
-                y,
-                w,
-                h,
-                self.dc,
-                0,
-                0,
-                self.width,
-                self.height,
-                blend,
-            );
-        }
-    }
-}
-
-impl Drop for Dib {
-    fn drop(&mut self) {
-        unsafe {
-            SelectObject(self.dc, self.previous);
-            let _ = DeleteObject(HGDIOBJ(self.bitmap.0));
-            let _ = DeleteDC(self.dc);
-        }
-    }
+/// A bitmap `width` by `height`, if that's any size at all.
+fn dib(width: i32, height: i32) -> Option<Surface> {
+    Surface::new(u32::try_from(width).ok()?, u32::try_from(height).ok()?)
 }
 
 /// Every screen as it was when the shortcut was pressed.
 struct Frozen {
-    dib: Dib,
+    dib: Surface,
     /// The top-left of all the screens together, on screen.
     origin: POINT,
 }
@@ -222,10 +116,20 @@ impl Frozen {
                 GetSystemMetrics(SM_CYVIRTUALSCREEN),
             )
         };
-        let dib = Dib::new(w, h)?;
+        let dib = dib(w, h)?;
         unsafe {
             let screen = GetDC(None);
-            let copied = BitBlt(dib.dc, 0, 0, w, h, Some(screen), x, y, SRCCOPY | CAPTUREBLT);
+            let copied = BitBlt(
+                dib.dc(),
+                0,
+                0,
+                w,
+                h,
+                Some(screen),
+                x,
+                y,
+                SRCCOPY | CAPTUREBLT,
+            );
             ReleaseDC(None, screen);
             copied.ok()?;
         }
@@ -241,10 +145,10 @@ impl Frozen {
 
     /// The part of the picture inside screen rectangle `rect`, as RGBA.
     fn crop(&self, rect: RECT) -> Option<Pixmap> {
-        let left = (rect.left - self.origin.x).clamp(0, self.dib.width);
-        let top = (rect.top - self.origin.y).clamp(0, self.dib.height);
-        let right = (rect.right - self.origin.x).clamp(0, self.dib.width);
-        let bottom = (rect.bottom - self.origin.y).clamp(0, self.dib.height);
+        let left = (rect.left - self.origin.x).clamp(0, self.dib.width());
+        let top = (rect.top - self.origin.y).clamp(0, self.dib.height());
+        let right = (rect.right - self.origin.x).clamp(0, self.dib.width());
+        let bottom = (rect.bottom - self.origin.y).clamp(0, self.dib.height());
         let (w, h) = (right - left, bottom - top);
         if w <= 0 || h <= 0 {
             return None;
@@ -252,7 +156,7 @@ impl Frozen {
         let source = self.dib.bytes();
         let mut data = Vec::with_capacity((w * h * 4) as usize);
         for row in top..bottom {
-            let start = ((row * self.dib.width + left) * 4) as usize;
+            let start = ((row * self.dib.width() + left) * 4) as usize;
             for px in source[start..start + (w * 4) as usize].chunks_exact(4) {
                 data.extend_from_slice(&[px[2], px[1], px[0], 255]);
             }
@@ -378,7 +282,7 @@ enum Button {
 struct Overlay {
     origin: POINT,
     /// The frozen screens, then what's drawn over them each time.
-    buffer: Dib,
+    buffer: Surface,
     frozen_dc: HDC,
     scale: f32,
     mode: Mode,
@@ -398,8 +302,8 @@ struct Overlay {
 fn choose(frozen: &Frozen, toolbar: bool) -> Option<RECT> {
     register_classes();
     let windows = visible_windows();
-    let (w, h) = (frozen.dib.width, frozen.dib.height);
-    let buffer = Dib::new(w, h)?;
+    let (w, h) = (frozen.dib.width(), frozen.dib.height());
+    let buffer = dib(w, h)?;
     let Ok(hwnd) = (unsafe {
         CreateWindowExW(
             WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
@@ -432,7 +336,7 @@ fn choose(frozen: &Frozen, toolbar: bool) -> Option<RECT> {
     OVERLAY.set(Some(Overlay {
         origin: frozen.origin,
         buffer,
-        frozen_dc: frozen.dib.dc,
+        frozen_dc: frozen.dib.dc(),
         scale: unsafe { GetDpiForSystem() } as f32 / 96.0,
         mode: Mode::Selection,
         toolbar,
@@ -658,7 +562,7 @@ impl Overlay {
 
     /// Draws the frozen screens and what's chosen over them into the buffer, then onto `dc`.
     fn paint(&self, dc: HDC) {
-        let (w, h) = (self.buffer.width, self.buffer.height);
+        let (w, h) = (self.buffer.width(), self.buffer.height());
         let local = |r: RECT| RECT {
             left: r.left - self.origin.x,
             top: r.top - self.origin.y,
@@ -667,7 +571,7 @@ impl Overlay {
         };
         unsafe {
             let _ = BitBlt(
-                self.buffer.dc,
+                self.buffer.dc(),
                 0,
                 0,
                 w,
@@ -678,7 +582,7 @@ impl Overlay {
                 SRCCOPY,
             );
             let shade = |rect: RECT, color: (u8, u8, u8, u8)| {
-                if let Some(dib) = Dib::new(1, 1) {
+                if let Some(dib) = dib(1, 1) {
                     let a = color.3 as u32;
                     let pre = |c: u8| (c as u32 * a / 255) as u8;
                     dib.bytes_mut().copy_from_slice(&[
@@ -688,7 +592,7 @@ impl Overlay {
                         color.3,
                     ]);
                     dib.blend_onto(
-                        self.buffer.dc,
+                        self.buffer.dc(),
                         rect.left,
                         rect.top,
                         rect.right - rect.left,
@@ -698,7 +602,7 @@ impl Overlay {
             };
             let frame = |rect: RECT| {
                 let brush = CreateSolidBrush(windows::Win32::Foundation::COLORREF(0x00FFFFFF));
-                FrameRect(self.buffer.dc, &rect, brush);
+                FrameRect(self.buffer.dc(), &rect, brush);
                 let _ = DeleteObject(HGDIOBJ(brush.0));
             };
             match self.mode {
@@ -755,7 +659,7 @@ impl Overlay {
                     }
                 };
                 if let Some(pixmap) = self.label(&label)
-                    && let Some(dib) = Dib::from_pixmap(&pixmap)
+                    && let Some(dib) = Surface::from_pixmap(&pixmap)
                 {
                     let at = local(RECT {
                         left: corner.x,
@@ -763,17 +667,17 @@ impl Overlay {
                         right: 0,
                         bottom: 0,
                     });
-                    dib.blend_onto(self.buffer.dc, at.left, at.top, dib.width, dib.height);
+                    dib.blend_onto(self.buffer.dc(), at.left, at.top, dib.width(), dib.height());
                 }
             }
             if let Some(bar) = self.toolbar_rect()
                 && let Some(pixmap) = self.toolbar_picture(bar)
-                && let Some(dib) = Dib::from_pixmap(&pixmap)
+                && let Some(dib) = Surface::from_pixmap(&pixmap)
             {
                 let at = local(bar);
-                dib.blend_onto(self.buffer.dc, at.left, at.top, dib.width, dib.height);
+                dib.blend_onto(self.buffer.dc(), at.left, at.top, dib.width(), dib.height());
             }
-            let _ = BitBlt(dc, 0, 0, w, h, Some(self.buffer.dc), 0, 0, SRCCOPY);
+            let _ = BitBlt(dc, 0, 0, w, h, Some(self.buffer.dc()), 0, 0, SRCCOPY);
         }
     }
 
@@ -1235,7 +1139,7 @@ mod tests {
     fn preview_toolbar() {
         let overlay = Overlay {
             origin: POINT::default(),
-            buffer: Dib::new(1, 1).unwrap(),
+            buffer: dib(1, 1).unwrap(),
             frozen_dc: HDC::default(),
             scale: 1.0,
             mode: Mode::Selection,
