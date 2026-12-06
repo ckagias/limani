@@ -5,30 +5,23 @@
 
 use std::cell::RefCell;
 
-use tiny_skia::{Color, Paint, Pixmap};
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
-use windows::Win32::UI::HiDpi::GetDpiForSystem;
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    ReleaseCapture, SetCapture, SetFocus, VK_DOWN, VK_ESCAPE, VK_RETURN, VK_UP,
-};
+use tiny_skia::{Color, Pixmap};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_ESCAPE, VK_RETURN, VK_UP};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CS_DBLCLKS, DefWindowProcW, DestroyWindow, GetForegroundWindow, IsHungAppWindow,
-    SWP_SHOWWINDOW, SetTimer, WA_INACTIVE, WM_ACTIVATE, WM_KEYDOWN, WM_LBUTTONDBLCLK,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_TIMER, WNDCLASSEXW,
-    WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    CS_DBLCLKS, DefWindowProcW, GetForegroundWindow, IsHungAppWindow, SetTimer, WA_INACTIVE,
+    WM_ACTIVATE, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_MOUSEWHEEL, WM_TIMER, WNDCLASSEXW,
 };
 use windows::core::w;
 
-use crate::render::Canvas;
+use crate::dialog::{Buttons, Dialog, Look, MARGIN, Shown, line_height};
 use crate::render::rounded_rect;
-use crate::surface::Surface;
 use crate::switcher::Entry;
 use crate::text;
 
 /// Panel width, in points.
 const WIDTH: f32 = 360.0;
-/// Room around the panel for its shadow, in points.
-const MARGIN: f32 = 24.0;
 const ROW: f32 = 26.0;
 /// Rows the list shows at once; more scroll.
 const ROWS: usize = 10;
@@ -43,18 +36,15 @@ const MESSAGE: &str =
 const HINT: &str = "Ctrl+Alt+Esc opens this window.";
 
 struct State {
-    hwnd: HWND,
-    scale: f32,
-    surface: Option<Surface>,
-    position: POINT,
+    d: Dialog,
     apps: Vec<Entry>,
     /// Whether each app's front window has stopped answering.
     hung: Vec<bool>,
     selected: usize,
     /// The first row shown, when the list is longer than the box.
     top: usize,
-    button_hovered: bool,
-    button_pressed: bool,
+    /// The Force Quit button, the only one.
+    button: Buttons<()>,
     /// Asking before force quitting: losing the front to that question doesn't close it.
     asking: bool,
     /// Force Quit was chosen for this app.
@@ -72,69 +62,33 @@ thread_local! {
 /// `gather` gives the running apps; nothing may be borrowed while it runs. If the window is
 /// open already, it comes to the front instead.
 pub fn show(gather: fn() -> Vec<Entry>) {
-    if let Some(hwnd) = STATE.with_borrow(|s| s.as_ref().map(|s| s.hwnd)) {
+    if let Some(hwnd) = STATE.with_borrow(|s| s.as_ref().map(|s| s.d.hwnd)) {
         crate::running::activate(hwnd);
         return;
     }
-    register_class();
-    let scale = unsafe { GetDpiForSystem() } as f32 / 96.0;
-    let Ok(hwnd) = crate::win::popup(
-        WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
-        w!("LimaniForceQuit"),
-        w!("Force Quit Applications"),
-    ) else {
+    crate::win::register(WNDCLASSEXW {
+        style: CS_DBLCLKS,
+        ..crate::win::class(w!("LimaniForceQuit"), force_quit_proc)
+    });
+    let Some(d) = Dialog::new(w!("LimaniForceQuit"), w!("Force Quit Applications")) else {
         return;
     };
-    let mut state = State {
-        hwnd,
-        scale,
-        surface: None,
-        position: POINT::default(),
-        apps: Vec::new(),
-        hung: Vec::new(),
-        selected: 0,
-        top: 0,
-        button_hovered: false,
-        button_pressed: false,
-        asking: false,
-        quit: None,
-        done: false,
-        gather,
-    };
+    let hwnd = d.hwnd;
+    let mut state = State::new(d, gather);
     state.take(gather());
-    let (width, height) = state.size();
-    let margin = state.px(MARGIN);
-    state.surface = Surface::new((width + 2 * margin) as u32, (height + 2 * margin) as u32);
-    let screen = crate::shell::primary_screen().work;
-    state.position = POINT {
-        x: (screen.left + screen.right) / 2 - width / 2 - margin,
-        y: screen.top + (screen.bottom - screen.top) / 5 - margin,
-    };
+    state.d.place(state.size(), 5);
     state.draw();
     STATE.with_borrow_mut(|s| *s = Some(state));
-    unsafe {
-        crate::win::raise(hwnd, SWP_SHOWWINDOW);
-        crate::running::activate(hwnd);
-        let _ = SetFocus(Some(hwnd));
-        SetTimer(Some(hwnd), REFRESH_TIMER, REFRESH_MS, None);
-    }
-    loop {
+    crate::dialog::show(hwnd);
+    unsafe { SetTimer(Some(hwnd), REFRESH_TIMER, REFRESH_MS, None) };
+    crate::dialog::run(|| {
         if let Some(index) = with(|s| s.quit.take()).flatten() {
             confirm_and_quit(index);
-            continue;
         }
-        if STATE.with_borrow(|s| s.as_ref().is_none_or(|s| s.done)) {
-            break;
-        }
-        if !crate::win::pump() {
-            break;
-        }
-    }
-    // Take the state away first: destroying the window sends it messages.
+        STATE.with_borrow(|s| s.as_ref().is_none_or(|s| s.done))
+    });
     STATE.with_borrow_mut(|s| *s = None);
-    unsafe {
-        let _ = DestroyWindow(hwnd);
-    }
+    crate::dialog::close(hwnd);
 }
 
 /// Asks, as macOS does, before ending app `index`; then ends it and reads the list again.
@@ -146,7 +100,7 @@ fn confirm_and_quit(index: usize) {
             app.name.clone(),
             app.icon.clone(),
             app.windows.clone(),
-            s.hwnd,
+            s.d.hwnd,
         ))
     })
     .flatten() else {
@@ -177,8 +131,23 @@ fn confirm_and_quit(index: usize) {
 }
 
 impl State {
+    fn new(d: Dialog, gather: fn() -> Vec<Entry>) -> Self {
+        Self {
+            d,
+            apps: Vec::new(),
+            hung: Vec::new(),
+            selected: 0,
+            top: 0,
+            button: Buttons::default(),
+            asking: false,
+            quit: None,
+            done: false,
+            gather,
+        }
+    }
+
     fn px(&self, v: f32) -> i32 {
-        (v * self.scale).round() as i32
+        self.d.px(v)
     }
 
     /// Takes a fresh list of apps, keeping the same app selected if it's still there.
@@ -214,21 +183,21 @@ impl State {
 
     fn title_style(&self) -> text::Style {
         text::Style {
-            size: 13.0 * self.scale,
+            size: 13.0 * self.d.scale,
             bold: true,
         }
     }
 
     fn small_style(&self) -> text::Style {
         text::Style {
-            size: 11.5 * self.scale,
+            size: 11.5 * self.d.scale,
             bold: false,
         }
     }
 
     fn row_style(&self) -> text::Style {
         text::Style {
-            size: 12.5 * self.scale,
+            size: 12.5 * self.d.scale,
             bold: false,
         }
     }
@@ -237,20 +206,16 @@ impl State {
         self.px(WIDTH - 40.0) as u32
     }
 
-    fn line_height(style: &text::Style) -> i32 {
-        (style.size * 1.45).ceil() as i32
-    }
-
     fn message_lines(&self) -> Vec<String> {
-        crate::alert::wrap(MESSAGE, &self.small_style(), self.text_width())
+        crate::dialog::wrap(MESSAGE, &self.small_style(), self.text_width())
     }
 
     /// The list box, from the panel's top left: left, top, width, height.
     fn list_box(&self) -> (i32, i32, i32, i32) {
         let top = self.px(18.0)
-            + Self::line_height(&self.title_style())
+            + line_height(&self.title_style())
             + self.px(4.0)
-            + self.message_lines().len() as i32 * Self::line_height(&self.small_style())
+            + self.message_lines().len() as i32 * line_height(&self.small_style())
             + self.px(12.0);
         (
             self.px(20.0),
@@ -289,69 +254,47 @@ impl State {
         (row < self.apps.len()).then_some(row)
     }
 
-    fn on_button(&self, x: i32, y: i32) -> bool {
+    /// The Force Quit button, if it's at a point in the window and there's an app to quit.
+    fn button_at(&self, x: i32, y: i32) -> Option<()> {
         let margin = self.px(MARGIN);
         let (left, top, width, height) = self.button();
         let (x, y) = (x - margin, y - margin);
-        x >= left && x < left + width && y >= top && y < top + height && !self.apps.is_empty()
+        (x >= left && x < left + width && y >= top && y < top + height && !self.apps.is_empty())
+            .then_some(())
     }
 
     fn draw(&self) {
-        let Some(surface) = &self.surface else { return };
-        let (sw, sh) = surface.size();
-        if let Some(canvas) = self.paint(sw, sh) {
-            surface.present(self.hwnd, &canvas, self.position);
-        }
+        self.d.present(|sw, sh| self.paint(sw, sh));
     }
 
     /// The window's picture, `sw` by `sh` pixels with the shadow's margin around the panel.
     fn paint(&self, sw: u32, sh: u32) -> Option<Pixmap> {
-        let mut canvas = Pixmap::new(sw, sh)?;
-        let s = self.scale;
+        let size = self.size();
+        let mut canvas = self.d.panel((sw, sh), size, 12.0)?;
+        let s = self.d.scale;
         let m = self.px(MARGIN) as f32;
-        let (width, height) = self.size();
-        let (width, height) = (width as f32, height as f32);
-        let mut paint = Paint::default();
-
-        crate::render::shadow(
-            &mut canvas,
-            m,
-            m,
-            width,
-            height,
-            12.0 * s,
-            crate::render::Shadow {
-                steps: 10,
-                spread: 2.0 * s,
-                drop: 6.0 * s,
-                alpha: 10,
-            },
-        );
-        let panel = rounded_rect(m + 0.5, m + 0.5, width - 1.0, height - 1.0, 12.0 * s)?;
-        paint.set_color(Color::from_rgba8(40, 40, 44, 245));
-        canvas.fill_shape(&panel, &paint);
-        crate::render::edge(&mut canvas, &panel, 40);
+        let width = size.0 as f32;
+        let cx = m + width / 2.0;
 
         // The title, then what to do, centred.
         let mut y = m + 18.0 * s;
-        if let Some((text, used)) = text::render(TITLE, &self.title_style(), self.text_width()) {
-            crate::render::blit(&mut canvas, &text, m + (width - used as f32) / 2.0, y, 1.0);
-        }
-        y += (Self::line_height(&self.title_style()) + self.px(4.0)) as f32;
+        let room = self.text_width();
+        crate::dialog::centred(&mut canvas, TITLE, &self.title_style(), room, cx, y, 1.0);
+        y += (line_height(&self.title_style()) + self.px(4.0)) as f32;
         for line in self.message_lines() {
-            if let Some((text, used)) = text::render(&line, &self.small_style(), self.text_width())
-            {
-                crate::render::blit(&mut canvas, &text, m + (width - used as f32) / 2.0, y, 0.75);
-            }
-            y += Self::line_height(&self.small_style()) as f32;
+            crate::dialog::centred(&mut canvas, &line, &self.small_style(), room, cx, y, 0.75);
+            y += line_height(&self.small_style()) as f32;
         }
 
         // The list: a darker box, one row per app, the chosen one in blue.
         let (left, top, list_width, list_height) = self.list_box();
         let (lx, ly) = (m + left as f32, m + top as f32);
         if let Some(shape) = rounded_rect(lx, ly, list_width as f32, list_height as f32, 6.0 * s) {
-            paint.set_color(Color::from_rgba8(0, 0, 0, 70));
-            canvas.fill_shape(&shape, &paint);
+            crate::render::Canvas::fill_shape(
+                &mut canvas,
+                &shape,
+                &crate::render::paint(Color::from_rgba8(0, 0, 0, 70)),
+            );
             crate::render::edge(&mut canvas, &shape, 24);
         }
         let row_h = ROW * s;
@@ -359,17 +302,16 @@ impl State {
         for (shown, i) in (self.top..self.apps.len()).take(ROWS).enumerate() {
             let app = &self.apps[i];
             let ry = ly + 4.0 * s + shown as f32 * row_h;
-            if i == self.selected
-                && let Some(shape) = rounded_rect(
+            if i == self.selected {
+                crate::render::fill_rounded(
+                    &mut canvas,
                     lx + 4.0 * s,
                     ry,
                     list_width as f32 - 8.0 * s,
                     row_h,
                     5.0 * s,
-                )
-            {
-                paint.set_color(Color::from_rgba8(10, 132, 255, 255));
-                canvas.fill_shape(&shape, &paint);
+                    Color::from_rgba8(10, 132, 255, 255),
+                );
             }
             if let Some(pixmap) = &app.icon {
                 let y = ry + (row_h - icon) / 2.0;
@@ -408,26 +350,14 @@ impl State {
             let ty = by + (bh as f32 - text.height() as f32) / 2.0;
             crate::render::blit(&mut canvas, &text, lx, ty, 0.5);
         }
-        let enabled = !self.apps.is_empty();
-        let (r, g, b, a) = match (enabled, self.button_pressed, self.button_hovered) {
-            (false, _, _) => (255, 255, 255, 30),
-            (true, true, _) => (0, 100, 210, 255),
-            (true, _, true) => (40, 150, 255, 255),
-            _ => (10, 132, 255, 255),
+        let shown = if self.apps.is_empty() {
+            Shown::Off
+        } else {
+            self.button.shown(())
         };
-        if let Some(shape) = rounded_rect(bx, by, bw as f32, bh as f32, 7.0 * s) {
-            paint.set_color(Color::from_rgba8(r, g, b, a));
-            canvas.fill_shape(&shape, &paint);
-        }
-        let label = text::Style {
-            size: 13.0 * s,
-            bold: false,
-        };
-        if let Some((text, used)) = text::render("Force Quit", &label, bw as u32) {
-            let tx = bx + (bw as f32 - used as f32) / 2.0;
-            let ty = by + (bh as f32 - text.height() as f32) / 2.0;
-            crate::render::blit(&mut canvas, &text, tx, ty, if enabled { 1.0 } else { 0.4 });
-        }
+        let at = (bx, by, bw as f32, bh as f32);
+        self.d
+            .button(&mut canvas, at, "Force Quit", Look::Blue(shown));
         Some(canvas)
     }
 }
@@ -467,9 +397,7 @@ unsafe extern "system" fn force_quit_proc(
         WM_MOUSEMOVE => {
             let (x, y) = point();
             with(|s| {
-                let hovered = s.on_button(x, y);
-                if hovered != s.button_hovered {
-                    s.button_hovered = hovered;
+                if s.button.hover(s.button_at(x, y)) {
                     s.draw();
                 }
             });
@@ -487,35 +415,27 @@ unsafe extern "system" fn force_quit_proc(
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
             let (x, y) = point();
             let double = message == WM_LBUTTONDBLCLK;
-            let capture = with(|s| {
+            with(|s| {
                 if let Some(row) = s.row_at(x, y) {
                     s.selected = row;
                     if double {
                         s.quit = Some(row);
                     }
-                    s.draw();
-                    return false;
+                } else {
+                    s.button.press(hwnd, s.button_at(x, y));
                 }
-                s.button_pressed = s.on_button(x, y);
                 s.draw();
-                s.button_pressed
             });
-            if capture == Some(true) {
-                unsafe { SetCapture(hwnd) };
-            }
             LRESULT(0)
         }
         WM_LBUTTONUP => {
             let (x, y) = point();
             with(|s| {
-                if std::mem::take(&mut s.button_pressed) && s.on_button(x, y) {
+                if s.button.release(s.button_at(x, y)).is_some() {
                     s.quit = Some(s.selected);
                 }
                 s.draw();
             });
-            unsafe {
-                let _ = ReleaseCapture();
-            }
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == REFRESH_TIMER => {
@@ -534,7 +454,7 @@ unsafe extern "system" fn force_quit_proc(
             // the front. Asked a moment later, once the new front window is known.
             with(|s| {
                 let front = unsafe { GetForegroundWindow() };
-                if !s.asking && front != s.hwnd {
+                if !s.asking && front != s.d.hwnd {
                     s.done = true;
                 }
             });
@@ -544,13 +464,6 @@ unsafe extern "system" fn force_quit_proc(
     }
 }
 
-fn register_class() {
-    crate::win::register(WNDCLASSEXW {
-        style: CS_DBLCLKS,
-        ..crate::win::class(w!("LimaniForceQuit"), force_quit_proc)
-    });
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -558,22 +471,8 @@ mod tests {
     #[test]
     #[ignore = "writes force-quit.png"]
     fn preview_force_quit() {
-        let mut state = State {
-            hwnd: HWND::default(),
-            scale: 1.0,
-            surface: None,
-            position: POINT::default(),
-            apps: Vec::new(),
-            hung: Vec::new(),
-            selected: 1,
-            top: 0,
-            button_hovered: false,
-            button_pressed: false,
-            asking: false,
-            quit: None,
-            done: false,
-            gather: Vec::new,
-        };
+        let mut state = State::new(Dialog::offscreen(), Vec::new);
+        state.selected = 1;
         state.apps = ["Brave", "Visual Studio Code", "Discord", "File Explorer"]
             .iter()
             .map(|name| Entry {
@@ -583,11 +482,8 @@ mod tests {
             })
             .collect();
         state.hung = vec![false, false, true, false];
-        let (width, height) = state.size();
-        let margin = state.px(MARGIN);
-        let canvas = state
-            .paint((width + 2 * margin) as u32, (height + 2 * margin) as u32)
-            .unwrap();
+        let (sw, sh) = state.d.window_size(state.size());
+        let canvas = state.paint(sw, sh).unwrap();
         canvas.save_png("force-quit.png").unwrap();
     }
 }

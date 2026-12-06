@@ -532,7 +532,7 @@ impl State {
                         crate::render::blit(&mut canvas, &glyphs, x, ty, 1.0);
                     }
                     ty += self.px(18.0);
-                    let lines = crate::alert::wrap(&note.body, &self.style(12.5, false), inner);
+                    let lines = crate::dialog::wrap(&note.body, &self.style(12.5, false), inner);
                     for (n, line) in lines.iter().take(2).enumerate() {
                         let line = if n == 1 && lines.len() > 2 {
                             format!("{line}…")
@@ -635,7 +635,7 @@ impl State {
                     crate::render::blit(&mut canvas, &glyphs, x, ty, 1.0);
                 }
                 ty += self.px(20.0);
-                for line in crate::alert::wrap(body, &self.style(12.5, false), inner)
+                for line in crate::dialog::wrap(body, &self.style(12.5, false), inner)
                     .iter()
                     .take(2)
                 {

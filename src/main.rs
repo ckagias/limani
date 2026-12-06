@@ -10,6 +10,7 @@ mod apps_view;
 mod clipboard;
 mod control;
 mod corners;
+mod dialog;
 mod dock_list;
 mod drag;
 mod drop;

@@ -7,21 +7,15 @@
 use std::cell::RefCell;
 
 use tiny_skia::{Color, LineCap, Paint, PathBuilder, Pixmap, Stroke};
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
-use windows::Win32::UI::HiDpi::GetDpiForSystem;
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    ReleaseCapture, SetCapture, SetFocus, VK_ESCAPE, VK_RETURN,
-};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, DestroyWindow, SWP_SHOWWINDOW, SetForegroundWindow, SetTimer, WM_KEYDOWN,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_TIMER, WS_EX_LAYERED, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST,
+    DefWindowProcW, SetTimer, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_TIMER,
 };
 use windows::core::w;
 
+use crate::dialog::{Buttons, Dialog, Look, MARGIN, line_height};
 use crate::render::Canvas;
-use crate::render::rounded_rect;
-use crate::surface::Surface;
 use crate::text;
 
 /// What an alert asks.
@@ -44,14 +38,10 @@ enum Button {
 }
 
 struct State {
-    hwnd: HWND,
+    d: Dialog,
     alert: Alert,
-    surface: Option<Surface>,
-    scale: f32,
-    position: POINT,
     seconds: Option<u32>,
-    hovered: Option<Button>,
-    pressed: Option<Button>,
+    buttons: Buttons<Button>,
     answer: Option<bool>,
 }
 
@@ -61,8 +51,6 @@ thread_local! {
 
 /// Panel width, in points.
 const WIDTH: f32 = 272.0;
-/// Room around the panel for its shadow, in points.
-const MARGIN: f32 = 24.0;
 const ICON: f32 = 44.0;
 const BUTTON_HEIGHT: f32 = 28.0;
 const TIMER: usize = 1;
@@ -73,73 +61,47 @@ pub fn ask(alert: Alert) -> bool {
     if STATE.with_borrow(|s| s.is_some()) {
         return false;
     }
-    register_class();
-    let scale = unsafe { GetDpiForSystem() } as f32 / 96.0;
-    let Ok(hwnd) = crate::win::popup(
-        WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
-        w!("LimaniAlert"),
-        w!("Limani"),
-    ) else {
+    crate::win::register(crate::win::class(w!("LimaniAlert"), alert_proc));
+    let Some(d) = Dialog::new(w!("LimaniAlert"), w!("Limani")) else {
         return false;
     };
+    let hwnd = d.hwnd;
     let seconds = alert.countdown;
     let mut state = State {
-        hwnd,
+        d,
         alert,
-        surface: None,
-        scale,
-        position: POINT::default(),
         seconds,
-        hovered: None,
-        pressed: None,
+        buttons: Buttons::default(),
         answer: None,
     };
-    let (width, height) = state.size();
-    let margin = state.px(MARGIN);
-    state.surface = Surface::new((width + 2 * margin) as u32, (height + 2 * margin) as u32);
-    // Centred across the main screen, a third of the way down, as macOS places its alerts.
-    let screen = crate::shell::primary_screen().work;
-    state.position = POINT {
-        x: (screen.left + screen.right) / 2 - width / 2 - margin,
-        y: screen.top + (screen.bottom - screen.top) / 4 - margin,
-    };
+    state.d.place(state.size(), 4);
     state.draw();
     STATE.with_borrow_mut(|s| *s = Some(state));
-    unsafe {
-        crate::win::raise(hwnd, SWP_SHOWWINDOW);
-        let _ = SetForegroundWindow(hwnd);
-        let _ = SetFocus(Some(hwnd));
-        if seconds.is_some() {
-            SetTimer(Some(hwnd), TIMER, 1000, None);
-        }
+    crate::dialog::show(hwnd);
+    if seconds.is_some() {
+        unsafe { SetTimer(Some(hwnd), TIMER, 1000, None) };
     }
-    let answer = loop {
-        if let Some(answer) = STATE.with_borrow(|s| s.as_ref().and_then(|s| s.answer)) {
-            break answer;
-        }
-        if !crate::win::pump() {
-            break false;
-        }
-    };
-    // Take the state away first: destroying the window sends it messages.
+    let mut answer = None;
+    crate::dialog::run(|| {
+        answer = STATE.with_borrow(|s| s.as_ref().and_then(|s| s.answer));
+        answer.is_some()
+    });
     STATE.with_borrow_mut(|s| *s = None);
-    unsafe {
-        let _ = DestroyWindow(hwnd);
-    }
-    answer
+    crate::dialog::close(hwnd);
+    answer.unwrap_or(false)
 }
 
 impl State {
     fn px(&self, v: f32) -> i32 {
-        (v * self.scale).round() as i32
+        self.d.px(v)
     }
 
     fn title_lines(&self) -> Vec<String> {
-        wrap(&self.alert.title, &self.title_style(), self.text_width())
+        crate::dialog::wrap(&self.alert.title, &self.title_style(), self.text_width())
     }
 
     fn message_lines(&self) -> Vec<String> {
-        wrap(
+        crate::dialog::wrap(
             &(self.alert.message)(self.seconds),
             &self.message_style(),
             self.text_width(),
@@ -148,14 +110,14 @@ impl State {
 
     fn title_style(&self) -> text::Style {
         text::Style {
-            size: 13.0 * self.scale,
+            size: 13.0 * self.d.scale,
             bold: true,
         }
     }
 
     fn message_style(&self) -> text::Style {
         text::Style {
-            size: 11.5 * self.scale,
+            size: 11.5 * self.d.scale,
             bold: false,
         }
     }
@@ -164,16 +126,12 @@ impl State {
         self.px(WIDTH - 40.0) as u32
     }
 
-    fn line_height(style: &text::Style) -> i32 {
-        (style.size * 1.45).ceil() as i32
-    }
-
     /// Where the buttons start, from the panel's top.
     fn buttons_top(&self) -> i32 {
-        let title = self.title_lines().len().max(1) as i32 * Self::line_height(&self.title_style());
+        let title = self.title_lines().len().max(1) as i32 * line_height(&self.title_style());
         // Room for a message one line longer than now, so the countdown never resizes it.
         let message =
-            (self.message_lines().len() as i32).max(2) * Self::line_height(&self.message_style());
+            (self.message_lines().len() as i32).max(2) * line_height(&self.message_style());
         self.px(20.0 + ICON + 14.0) + title + self.px(6.0) + message + self.px(18.0)
     }
 
@@ -211,39 +169,15 @@ impl State {
     }
 
     fn draw(&self) {
-        let Some(surface) = &self.surface else { return };
-        let (sw, sh) = surface.size();
-        let Some(mut canvas) = Pixmap::new(sw, sh) else {
-            return;
-        };
-        let s = self.scale;
-        let m = self.px(MARGIN) as f32;
-        let (width, height) = self.size();
-        let (width, height) = (width as f32, height as f32);
-        let mut paint = Paint::default();
+        self.d.present(|sw, sh| self.paint(sw, sh));
+    }
 
-        // A soft shadow, a little below the panel.
-        crate::render::shadow(
-            &mut canvas,
-            m,
-            m,
-            width,
-            height,
-            12.0 * s,
-            crate::render::Shadow {
-                steps: 10,
-                spread: 2.0 * s,
-                drop: 6.0 * s,
-                alpha: 10,
-            },
-        );
-        let Some(panel) = rounded_rect(m + 0.5, m + 0.5, width - 1.0, height - 1.0, 12.0 * s)
-        else {
-            return;
-        };
-        paint.set_color(Color::from_rgba8(40, 40, 44, 245));
-        canvas.fill_shape(&panel, &paint);
-        crate::render::edge(&mut canvas, &panel, 40);
+    fn paint(&self, sw: u32, sh: u32) -> Option<Pixmap> {
+        let size = self.size();
+        let mut canvas = self.d.panel((sw, sh), size, 12.0)?;
+        let s = self.d.scale;
+        let m = self.px(MARGIN) as f32;
+        let width = size.0 as f32;
 
         match &self.alert.icon {
             Some(icon) => {
@@ -266,47 +200,24 @@ impl State {
             (self.message_lines(), self.message_style()),
         ] {
             for line in lines {
-                if let Some((text, used)) = text::render(&line, &style, self.text_width()) {
-                    let x = m + (width - used as f32) / 2.0;
-                    crate::render::blit(&mut canvas, &text, x, y, 1.0);
-                }
-                y += Self::line_height(&style) as f32;
+                let room = self.text_width();
+                crate::dialog::centred(&mut canvas, &line, &style, room, m + width / 2.0, y, 1.0);
+                y += line_height(&style) as f32;
             }
             y += 6.0 * s;
         }
 
         let top = m + self.buttons_top() as f32;
-        let label_style = text::Style {
-            size: 13.0 * s,
-            bold: false,
-        };
         for (button, left, w) in self.button_spans() {
-            let lit = self.hovered == Some(button);
-            let down = lit && self.pressed == Some(button);
-            let (r, g, b, a) = match (button, down, lit) {
-                (Button::Confirm, true, _) => (0, 100, 210, 255),
-                (Button::Confirm, _, true) => (40, 150, 255, 255),
-                (Button::Confirm, _, _) => (10, 132, 255, 255),
-                (Button::Cancel, true, _) => (255, 255, 255, 30),
-                (Button::Cancel, _, true) => (255, 255, 255, 64),
-                (Button::Cancel, _, _) => (255, 255, 255, 46),
+            let shown = self.buttons.shown(button);
+            let (label, look) = match button {
+                Button::Cancel => ("Cancel", Look::Grey(shown)),
+                Button::Confirm => (self.alert.confirm, Look::Blue(shown)),
             };
-            let x = m + left as f32;
-            if let Some(shape) = rounded_rect(x, top, w as f32, BUTTON_HEIGHT * s, 7.0 * s) {
-                paint.set_color(Color::from_rgba8(r, g, b, a));
-                canvas.fill_shape(&shape, &paint);
-            }
-            let label = match button {
-                Button::Cancel => "Cancel",
-                Button::Confirm => self.alert.confirm,
-            };
-            if let Some((text, used)) = text::render(label, &label_style, w as u32) {
-                let tx = x + (w as f32 - used as f32) / 2.0;
-                let ty = top + (BUTTON_HEIGHT * s - text.height() as f32) / 2.0;
-                crate::render::blit(&mut canvas, &text, tx, ty, 1.0);
-            }
+            let at = (m + left as f32, top, w as f32, BUTTON_HEIGHT * s);
+            self.d.button(&mut canvas, at, label, look);
         }
-        surface.present(self.hwnd, &canvas, self.position);
+        Some(canvas)
     }
 }
 
@@ -339,30 +250,6 @@ fn draw_power(canvas: &mut Pixmap, cx: f32, cy: f32, size: f32) {
     }
 }
 
-/// Breaks `text` into lines no wider than `width` in `style`.
-pub fn wrap(text: &str, style: &text::Style, width: u32) -> Vec<String> {
-    let fits =
-        |line: &str| text::render(line, style, 4 * width).is_some_and(|(_, used)| used <= width);
-    let mut lines = Vec::new();
-    let mut line = String::new();
-    for word in text.split_whitespace() {
-        let longer = if line.is_empty() {
-            word.to_owned()
-        } else {
-            format!("{line} {word}")
-        };
-        if line.is_empty() || fits(&longer) {
-            line = longer;
-        } else {
-            lines.push(std::mem::replace(&mut line, word.to_owned()));
-        }
-    }
-    if !line.is_empty() {
-        lines.push(line);
-    }
-    lines
-}
-
 /// Runs `f` on the alert's state, if it's showing; never while it's already borrowed.
 fn with<R>(f: impl FnOnce(&mut State) -> R) -> Option<R> {
     STATE.with(|s| s.try_borrow_mut().ok()?.as_mut().map(f))
@@ -386,9 +273,7 @@ unsafe extern "system" fn alert_proc(
         WM_MOUSEMOVE => {
             let (x, y) = point();
             with(|s| {
-                let hovered = s.button_at(x, y);
-                if hovered != s.hovered {
-                    s.hovered = hovered;
+                if s.buttons.hover(s.button_at(x, y)) {
                     s.draw();
                 }
             });
@@ -396,29 +281,20 @@ unsafe extern "system" fn alert_proc(
         }
         WM_LBUTTONDOWN => {
             let (x, y) = point();
-            let on = with(|s| {
-                s.pressed = s.button_at(x, y);
-                s.hovered = s.pressed;
+            with(|s| {
+                s.buttons.press(hwnd, s.button_at(x, y));
                 s.draw();
-                s.pressed.is_some()
             });
-            if on == Some(true) {
-                unsafe { SetCapture(hwnd) };
-            }
             LRESULT(0)
         }
         WM_LBUTTONUP => {
             let (x, y) = point();
             with(|s| {
-                let pressed = s.pressed.take();
-                if pressed.is_some() && pressed == s.button_at(x, y) {
-                    s.answer = Some(pressed == Some(Button::Confirm));
+                if let Some(button) = s.buttons.release(s.button_at(x, y)) {
+                    s.answer = Some(button == Button::Confirm);
                 }
                 s.draw();
             });
-            unsafe {
-                let _ = ReleaseCapture();
-            }
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == TIMER => {
@@ -436,30 +312,39 @@ unsafe extern "system" fn alert_proc(
     }
 }
 
-fn register_class() {
-    crate::win::register(crate::win::class(w!("LimaniAlert"), alert_proc));
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn long_text_wraps_and_short_text_stays_whole() {
-        let style = text::Style {
-            size: 13.0,
-            bold: true,
-        };
-        let lines = wrap(
-            "Are you sure you want to shut down your computer now?",
-            &style,
-            232,
-        );
-        assert!(lines.len() >= 2, "{lines:?}");
-        assert_eq!(
-            lines.join(" "),
-            "Are you sure you want to shut down your computer now?"
-        );
-        assert_eq!(wrap("Short", &style, 232), ["Short"]);
+    #[ignore = "writes alert.png and alert-icon.png"]
+    fn preview_alert() {
+        for (file, icon, hovered) in [
+            ("alert.png", None, Some(Button::Confirm)),
+            ("alert-icon.png", Pixmap::new(64, 64), Some(Button::Cancel)),
+        ] {
+            let mut state = State {
+                d: Dialog::offscreen(),
+                alert: Alert {
+                    title: "Are you sure you want to shut down your computer now?".to_owned(),
+                    message: |left| {
+                        format!(
+                            "If you do nothing, the computer will shut down in {} seconds.",
+                            left.unwrap_or(0)
+                        )
+                    },
+                    confirm: "Shut Down",
+                    countdown: Some(60),
+                    icon,
+                },
+                seconds: Some(42),
+                buttons: Buttons::default(),
+                answer: None,
+            };
+            state.buttons.hover(hovered);
+            let (sw, sh) = state.d.window_size(state.size());
+            let canvas = state.paint(sw, sh).unwrap();
+            canvas.save_png(file).unwrap();
+        }
     }
 }

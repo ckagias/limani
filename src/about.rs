@@ -6,7 +6,7 @@
 use std::cell::RefCell;
 
 use tiny_skia::{Color, GradientStop, LinearGradient, Paint, Pixmap, Point, SpreadMode, Transform};
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Gdi::{DISPLAY_DEVICEW, EnumDisplayDevicesW};
 use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 use windows::Win32::System::Registry::{
@@ -15,25 +15,20 @@ use windows::Win32::System::Registry::{
 use windows::Win32::System::SystemInformation::{
     ComputerNamePhysicalDnsHostname, GetComputerNameExW, GetPhysicallyInstalledSystemMemory,
 };
-use windows::Win32::UI::HiDpi::GetDpiForSystem;
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    ReleaseCapture, SetCapture, SetFocus, VK_ESCAPE, VK_RETURN,
-};
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, DestroyWindow, GetForegroundWindow, SWP_SHOWWINDOW, WA_INACTIVE, WM_ACTIVATE,
-    WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WS_EX_LAYERED, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST,
+    DefWindowProcW, GetForegroundWindow, WA_INACTIVE, WM_ACTIVATE, WM_KEYDOWN, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEMOVE,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
+use crate::dialog::{Buttons, Dialog, Look, MARGIN};
 use crate::render::Canvas;
 use crate::render::rounded_rect;
-use crate::surface::Surface;
 use crate::text;
 
 /// Panel width, in points.
 const WIDTH: f32 = 300.0;
-const MARGIN: f32 = 24.0;
 /// The computer picture's height.
 const PICTURE: f32 = 96.0;
 const BUTTON_HEIGHT: f32 = 28.0;
@@ -51,13 +46,10 @@ pub struct Facts {
 }
 
 struct State {
-    hwnd: HWND,
-    scale: f32,
-    surface: Option<Surface>,
-    position: POINT,
+    d: Dialog,
     facts: Facts,
-    hovered: bool,
-    pressed: bool,
+    /// The More Info… button, the only one.
+    button: Buttons<()>,
     more_info: bool,
     done: bool,
 }
@@ -68,57 +60,23 @@ thread_local! {
 
 /// Shows the window until it's closed, keeping the rest of the app running meanwhile.
 pub fn show() {
-    if let Some(hwnd) = STATE.with_borrow(|s| s.as_ref().map(|s| s.hwnd)) {
+    if let Some(hwnd) = STATE.with_borrow(|s| s.as_ref().map(|s| s.d.hwnd)) {
         crate::running::activate(hwnd);
         return;
     }
-    register_class();
-    let scale = unsafe { GetDpiForSystem() } as f32 / 96.0;
-    let Ok(hwnd) = crate::win::popup(
-        WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
-        w!("LimaniAbout"),
-        w!("About This PC"),
-    ) else {
+    crate::win::register(crate::win::class(w!("LimaniAbout"), about_proc));
+    let Some(d) = Dialog::new(w!("LimaniAbout"), w!("About This PC")) else {
         return;
     };
-    let mut state = State {
-        hwnd,
-        scale,
-        surface: None,
-        position: POINT::default(),
-        facts: facts(),
-        hovered: false,
-        pressed: false,
-        more_info: false,
-        done: false,
-    };
-    let (width, height) = state.size();
-    let margin = state.px(MARGIN);
-    state.surface = Surface::new((width + 2 * margin) as u32, (height + 2 * margin) as u32);
-    let screen = crate::shell::primary_screen().work;
-    state.position = POINT {
-        x: (screen.left + screen.right) / 2 - width / 2 - margin,
-        y: screen.top + (screen.bottom - screen.top) / 6 - margin,
-    };
+    let hwnd = d.hwnd;
+    let mut state = State::new(d, facts());
+    state.d.place(state.size(), 6);
     state.draw();
     STATE.with_borrow_mut(|s| *s = Some(state));
-    unsafe {
-        crate::win::raise(hwnd, SWP_SHOWWINDOW);
-        crate::running::activate(hwnd);
-        let _ = SetFocus(Some(hwnd));
-    }
-    loop {
-        if STATE.with_borrow(|s| s.as_ref().is_none_or(|s| s.done)) {
-            break;
-        }
-        if !crate::win::pump() {
-            break;
-        }
-    }
+    crate::dialog::show(hwnd);
+    crate::dialog::run(|| STATE.with_borrow(|s| s.as_ref().is_none_or(|s| s.done)));
     let more_info = STATE.with_borrow_mut(|s| s.take().is_some_and(|s| s.more_info));
-    unsafe {
-        let _ = DestroyWindow(hwnd);
-    }
+    crate::dialog::close(hwnd);
     if more_info {
         crate::shell::open(w!("ms-settings:about"));
     }
@@ -338,26 +296,32 @@ fn reg_dword(root: HKEY, key: &str, value: &str) -> Option<u32> {
 }
 
 impl State {
+    fn new(d: Dialog, facts: Facts) -> Self {
+        Self {
+            d,
+            facts,
+            button: Buttons::default(),
+            more_info: false,
+            done: false,
+        }
+    }
+
     fn px(&self, v: f32) -> i32 {
-        (v * self.scale).round() as i32
+        self.d.px(v)
     }
 
     fn name_style(&self) -> text::Style {
         text::Style {
-            size: 20.0 * self.scale,
+            size: 20.0 * self.d.scale,
             bold: true,
         }
     }
 
     fn small_style(&self) -> text::Style {
         text::Style {
-            size: 11.5 * self.scale,
+            size: 11.5 * self.d.scale,
             bold: false,
         }
-    }
-
-    fn line(style: &text::Style) -> i32 {
-        (style.size * 1.45).ceil() as i32
     }
 
     /// The label column's width and the value column's, in pixels.
@@ -367,22 +331,25 @@ impl State {
     }
 
     fn value_lines(&self, value: &str) -> Vec<String> {
-        crate::alert::wrap(value, &self.small_style(), self.columns().1 as u32)
+        crate::dialog::wrap(value, &self.small_style(), self.columns().1 as u32)
     }
 
     /// Where the rows start, from the panel's top.
     fn rows_top(&self) -> i32 {
         let model = if self.facts.model.is_some() {
-            Self::line(&self.small_style())
+            crate::dialog::line_height(&self.small_style())
         } else {
             0
         };
-        self.px(28.0 + PICTURE + 18.0) + Self::line(&self.name_style()) + model + self.px(16.0)
+        self.px(28.0 + PICTURE + 18.0)
+            + crate::dialog::line_height(&self.name_style())
+            + model
+            + self.px(16.0)
     }
 
     /// The button, from the panel's top left: left, top, width, height.
     fn button(&self) -> (i32, i32, i32, i32) {
-        let line = Self::line(&self.small_style()) + self.px(4.0);
+        let line = crate::dialog::line_height(&self.small_style()) + self.px(4.0);
         let rows: i32 = self
             .facts
             .rows
@@ -402,66 +369,48 @@ impl State {
         (self.px(WIDTH), top + height + self.px(22.0))
     }
 
-    fn on_button(&self, x: i32, y: i32) -> bool {
+    /// The More Info… button, if it's at a point in the window.
+    fn button_at(&self, x: i32, y: i32) -> Option<()> {
         let margin = self.px(MARGIN);
         let (left, top, width, height) = self.button();
         let (x, y) = (x - margin, y - margin);
-        x >= left && x < left + width && y >= top && y < top + height
+        (x >= left && x < left + width && y >= top && y < top + height).then_some(())
     }
 
     fn draw(&self) {
-        let Some(surface) = &self.surface else { return };
-        let (sw, sh) = surface.size();
-        if let Some(canvas) = self.paint(sw, sh) {
-            surface.present(self.hwnd, &canvas, self.position);
-        }
+        self.d.present(|sw, sh| self.paint(sw, sh));
     }
 
     fn paint(&self, sw: u32, sh: u32) -> Option<Pixmap> {
-        let mut canvas = Pixmap::new(sw, sh)?;
-        let s = self.scale;
+        let size = self.size();
+        let mut canvas = self.d.panel((sw, sh), size, 14.0)?;
+        let s = self.d.scale;
         let m = self.px(MARGIN) as f32;
-        let (width, height) = self.size();
-        let (width, height) = (width as f32, height as f32);
-        let mut paint = Paint::default();
-        crate::render::shadow(
-            &mut canvas,
-            m,
-            m,
-            width,
-            height,
-            14.0 * s,
-            crate::render::Shadow {
-                steps: 10,
-                spread: 2.0 * s,
-                drop: 6.0 * s,
-                alpha: 10,
-            },
-        );
-        let panel = rounded_rect(m + 0.5, m + 0.5, width - 1.0, height - 1.0, 14.0 * s)?;
-        paint.set_color(Color::from_rgba8(40, 40, 44, 245));
-        canvas.fill_shape(&panel, &paint);
-        crate::render::edge(&mut canvas, &panel, 40);
+        let cx = m + size.0 as f32 / 2.0;
 
-        draw_computer(&mut canvas, m + width / 2.0, m + 28.0 * s, PICTURE * s);
+        draw_computer(&mut canvas, cx, m + 28.0 * s, PICTURE * s);
 
         let inner = self.px(WIDTH - 40.0) as u32;
         let mut y = m + (28.0 + PICTURE + 18.0) * s;
-        if let Some((text, used)) = text::render(&self.facts.name, &self.name_style(), inner) {
-            crate::render::blit(&mut canvas, &text, m + (width - used as f32) / 2.0, y, 1.0);
-        }
-        y += Self::line(&self.name_style()) as f32;
-        if let Some(model) = &self.facts.model
-            && let Some((text, used)) = text::render(model, &self.small_style(), inner)
-        {
-            crate::render::blit(&mut canvas, &text, m + (width - used as f32) / 2.0, y, 0.6);
+        crate::dialog::centred(
+            &mut canvas,
+            &self.facts.name,
+            &self.name_style(),
+            inner,
+            cx,
+            y,
+            1.0,
+        );
+        y += crate::dialog::line_height(&self.name_style()) as f32;
+        if let Some(model) = &self.facts.model {
+            crate::dialog::centred(&mut canvas, model, &self.small_style(), inner, cx, y, 0.6);
         }
 
         // Label on the left, right-aligned and dimmer; value on the right, wrapping.
         let (label_w, value_w) = self.columns();
         let left = m + 20.0 * s;
         let value_x = left + (label_w + self.px(10.0)) as f32;
-        let line = (Self::line(&self.small_style()) + self.px(4.0)) as f32;
+        let line = (crate::dialog::line_height(&self.small_style()) + self.px(4.0)) as f32;
         let mut y = m + self.rows_top() as f32;
         for (label, value) in &self.facts.rows {
             if let Some((text, used)) = text::render(label, &self.small_style(), label_w as u32) {
@@ -484,24 +433,13 @@ impl State {
 
         let (bx, by, bw, bh) = self.button();
         let (bx, by) = (m + bx as f32, m + by as f32);
-        let alpha = match (self.pressed, self.hovered) {
-            (true, _) => 30,
-            (_, true) => 64,
-            _ => 46,
-        };
-        if let Some(shape) = rounded_rect(bx, by, bw as f32, bh as f32, 7.0 * s) {
-            paint.set_color(Color::from_rgba8(255, 255, 255, alpha));
-            canvas.fill_shape(&shape, &paint);
-        }
-        let label = text::Style {
-            size: 13.0 * s,
-            bold: false,
-        };
-        if let Some((text, used)) = text::render("More Info…", &label, bw as u32) {
-            let tx = bx + (bw as f32 - used as f32) / 2.0;
-            let ty = by + (bh as f32 - text.height() as f32) / 2.0;
-            crate::render::blit(&mut canvas, &text, tx, ty, 1.0);
-        }
+        let look = Look::Grey(self.button.shown(()));
+        self.d.button(
+            &mut canvas,
+            (bx, by, bw as f32, bh as f32),
+            "More Info…",
+            look,
+        );
         Some(canvas)
     }
 }
@@ -586,9 +524,7 @@ unsafe extern "system" fn about_proc(
         WM_MOUSEMOVE => {
             let (x, y) = point();
             with(|s| {
-                let hovered = s.on_button(x, y);
-                if hovered != s.hovered {
-                    s.hovered = hovered;
+                if s.button.hover(s.button_at(x, y)) {
                     s.draw();
                 }
             });
@@ -596,33 +532,26 @@ unsafe extern "system" fn about_proc(
         }
         WM_LBUTTONDOWN => {
             let (x, y) = point();
-            let on = with(|s| {
-                s.pressed = s.on_button(x, y);
+            with(|s| {
+                s.button.press(hwnd, s.button_at(x, y));
                 s.draw();
-                s.pressed
             });
-            if on == Some(true) {
-                unsafe { SetCapture(hwnd) };
-            }
             LRESULT(0)
         }
         WM_LBUTTONUP => {
             let (x, y) = point();
             with(|s| {
-                if std::mem::take(&mut s.pressed) && s.on_button(x, y) {
+                if s.button.release(s.button_at(x, y)).is_some() {
                     s.more_info = true;
                     s.done = true;
                 }
                 s.draw();
             });
-            unsafe {
-                let _ = ReleaseCapture();
-            }
             LRESULT(0)
         }
         WM_ACTIVATE if (wparam.0 & 0xFFFF) as u32 == WA_INACTIVE => {
             with(|s| {
-                if unsafe { GetForegroundWindow() } != s.hwnd {
+                if unsafe { GetForegroundWindow() } != s.d.hwnd {
                     s.done = true;
                 }
             });
@@ -630,10 +559,6 @@ unsafe extern "system" fn about_proc(
         }
         _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
     }
-}
-
-fn register_class() {
-    crate::win::register(crate::win::class(w!("LimaniAbout"), about_proc));
 }
 
 #[cfg(test)]
@@ -655,23 +580,10 @@ mod tests {
     #[test]
     #[ignore = "writes about.png from this PC's own facts"]
     fn preview_about() {
-        let state = State {
-            hwnd: HWND::default(),
-            scale: 1.0,
-            surface: None,
-            position: POINT::default(),
-            facts: facts(),
-            hovered: false,
-            pressed: false,
-            more_info: false,
-            done: false,
-        };
+        let state = State::new(Dialog::offscreen(), facts());
         println!("{:?}", state.facts);
-        let (width, height) = state.size();
-        let margin = state.px(MARGIN);
-        let canvas = state
-            .paint((width + 2 * margin) as u32, (height + 2 * margin) as u32)
-            .unwrap();
+        let (sw, sh) = state.d.window_size(state.size());
+        let canvas = state.paint(sw, sh).unwrap();
         canvas.save_png("about.png").unwrap();
     }
 }
