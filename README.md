@@ -2,13 +2,13 @@
 
 Replaces the Windows 11 taskbar with a macOS-style Dock, menu bar, Apps and Spotlight, with the macOS touches that go with them: Notification Center, Quick Look, screenshots, the genie effect and more.
 
-> **0.9.0 is a pre-release.** Every main feature is in, but some are new. If something misbehaves, please [open an issue](https://github.com/ckagias/limani/issues). Every feature has its own switch in Settings, so you can turn off anything that gets in your way.
+> **0.9.1 is a pre-release.** Every main feature is in, but some are new. If something misbehaves, please [open an issue](https://github.com/ckagias/limani/issues). Every feature has its own switch in Settings, so you can turn off anything that gets in your way.
 
 ![Limani on a Windows 11 desktop](docs/desktop.png)
 
 ## Install
 
-1. Download `limani-0.9.0.zip` from [Releases](https://github.com/ckagias/limani/releases) and unzip it anywhere, for example in `C:\Program Files\Limani` or your user folder.
+1. Download `limani-0.9.1.zip` from [Releases](https://github.com/ckagias/limani/releases) and unzip it anywhere, for example in `C:\Program Files\Limani` or your user folder.
 2. Run `limani.exe`. The Windows taskbar hides and the Dock and menu bar take its place.
 3. Limani starts by itself when you sign in from then on. To stop that, open Limani Settings from the menu at the top left and turn off **Open Limani at login**.
 

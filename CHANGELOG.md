@@ -6,9 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-06
+
 ### Added
 
 - In the app switcher, ↓ lists the chosen app's windows by title, as App Exposé does on macOS: ↑ and ↓ move through them, and letting go of Alt brings just that window forward. Minimized windows are shown dimmed.
+
+### Changed
+
+- Internal cleanup: about 1,600 lines of repeated code were folded into shared helpers. Nothing looks or works differently.
 
 ### Fixed
 
@@ -59,5 +65,6 @@ The first release, a pre-release: every main feature is in, and some are new. Pl
 
 - A settings window with a switch for every feature, kept in `%APPDATA%\Limani\settings.ini`
 
-[Unreleased]: https://github.com/ckagias/limani/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/ckagias/limani/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/ckagias/limani/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/ckagias/limani/releases/tag/v0.9.0
