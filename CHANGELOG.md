@@ -13,6 +13,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 
 - Choosing an app in the app switcher brought only its last-used window forward, leaving its other windows behind other apps. All of the app's open windows now come forward together, in their previous order, as on macOS.
+- Clicking a Dock icon brought forward only one of the app's windows. When another app is in front, all of the app's open windows now come forward together, as in the app switcher and on macOS. Clicking again while the app is in front still steps through its windows.
 
 ## [0.9.0] - 2026-12-05
 

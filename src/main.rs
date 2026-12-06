@@ -487,6 +487,8 @@ enum Click {
     /// A folder at the end of the dock: opened, with no bounce.
     Open(apps::App),
     Activate(HWND),
+    /// Every open window of an app, most recent first: all come forward together.
+    ActivateApp(Vec<HWND>),
     Minimize(HWND),
 }
 
@@ -1531,9 +1533,19 @@ impl Dock {
                 Click::Activate(only)
             });
         }
-        // A fixed order, so repeated clicks visit every window instead of bouncing between
-        // the two most recent.
         let most_recent = windows[0];
+        if !windows.iter().any(|&hwnd| running::is_in_front(hwnd)) {
+            // Another app is in front: all of this app's open windows come forward, as on
+            // macOS. With every window minimized, the most recent one comes back.
+            let all_minimized = windows.iter().all(|&hwnd| running::is_minimized(hwnd));
+            return Some(if all_minimized {
+                Click::Activate(most_recent)
+            } else {
+                Click::ActivateApp(windows)
+            });
+        }
+        // Already in front: each click steps to the next window, in a fixed order, so repeated
+        // clicks visit every window instead of bouncing between the two most recent.
         windows.sort_by_key(|hwnd| hwnd.0 as usize);
         let in_front = windows.iter().position(|&hwnd| running::is_in_front(hwnd));
         Some(Click::Activate(match in_front {
@@ -3010,6 +3022,7 @@ fn open_icon(index: usize, new_window: bool) {
         Some(Click::Open(app)) if app.kind == apps::Kind::AllApps => apps_view::toggle(),
         Some(Click::Launch(app)) | Some(Click::Open(app)) => app.launch(),
         Some(Click::Activate(window)) => running::activate(window),
+        Some(Click::ActivateApp(windows)) => running::activate_app(&windows),
         Some(Click::Minimize(window)) => running::minimize(window),
         None => {}
     }
