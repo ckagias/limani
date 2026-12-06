@@ -222,7 +222,7 @@ impl State {
     /// Works out where everything goes and where the window sits, for a stack rising from
     /// `anchor`.
     fn lay_out(&mut self, anchor: POINT) {
-        let screen = crate::shell::screen_at(anchor).monitor;
+        let screen = crate::shell::screen_at(anchor).work;
         let m = self.px(MARGIN);
         self.targets.clear();
         match self.view {
