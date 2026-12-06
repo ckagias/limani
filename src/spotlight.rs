@@ -201,7 +201,7 @@ fn dismiss() {
 }
 
 fn with<R>(f: impl FnOnce(&mut Spot) -> R) -> Option<R> {
-    SPOT.with_borrow_mut(|s| s.as_mut().map(f))
+    SPOT.with(|s| s.try_borrow_mut().ok()?.as_mut().map(f))
 }
 
 impl Spot {

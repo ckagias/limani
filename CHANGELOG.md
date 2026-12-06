@@ -9,6 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 
 - A folder stack tall enough to reach the top of the screen could slide under the menu bar or the Dock. Stacks now stay inside the space the menu bar and the Dock leave free.
+- Spotlight could crash Limani if its state was read again while already in use. It now skips that read, as the other panels do.
 
 ## [0.9.1] - 2026-12-06
 
