@@ -8,9 +8,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [0.9.2] - 2026-12-06
 
+### Added
+
+- An installer, `limani-0.9.2-setup.exe`: it installs Limani for your account, without administrator rights, with a Start menu shortcut and an entry in Windows' Installed apps.
+- An uninstaller, from Installed apps, Limani Settings (General → Uninstall…) or the setup file. It brings the taskbar back and deletes Limani and its settings. The setup file also removes copies that were only unzipped, including older versions. Added to this release on 2026-12-07.
+
 ### Changed
 
-- The exe in the release zip is about 30% smaller, 1.5 MB instead of 2.1 MB: release builds now optimize the whole program at once and stop at once on a crash instead of unwinding (Limani still gives the taskbar back first).
+- The exe in the release zip is about 25% smaller, 1.6 MB instead of 2.1 MB: release builds now optimize the whole program at once and stop at once on a crash instead of unwinding (Limani still gives the taskbar back first).
 
 ### Fixed
 

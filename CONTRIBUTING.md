@@ -38,6 +38,7 @@ limani/
 │   ├── shell.rs            # Everything that touches the Windows shell: hiding the taskbar, screens, launching
 │   ├── settings.rs         # settings.ini, and the Feature switches every feature hangs off
 │   ├── settings_ui.rs      # The Settings window
+│   ├── setup.rs            # Installing and uninstalling
 │   ├── render.rs           # The Dock's drawing
 │   ├── text.rs             # Text, through Windows' font engine
 │   ├── menu.rs             # macOS-style menus, used by the Dock, the menu bar and Spotlight

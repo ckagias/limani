@@ -67,6 +67,8 @@ enum Control {
     RevealDelay,
     /// How long a hidden Dock takes to slide in.
     RevealSpeed,
+    /// The button that uninstalls Limani.
+    Uninstall,
 }
 
 impl Control {
@@ -77,11 +79,11 @@ impl Control {
         )
     }
 
-    /// A drop-down menu of choices.
+    /// A drop-down menu of choices, or a button the same size.
     fn is_choice(self) -> bool {
         matches!(
             self,
-            Control::Corner(_) | Control::DownloadsView | Control::WinKey
+            Control::Corner(_) | Control::DownloadsView | Control::WinKey | Control::Uninstall
         )
     }
 }
@@ -302,7 +304,11 @@ const GROUPS: [(&str, &[Row]); 7] = [
     ),
     (
         "General",
-        &[Row::new(Control::Login, "Open Limani at login")],
+        &[
+            Row::new(Control::Login, "Open Limani at login"),
+            Row::new(Control::Uninstall, "Uninstall Limani")
+                .note("Asks first. Brings the Windows taskbar back."),
+        ],
     ),
 ];
 
@@ -778,6 +784,8 @@ impl Window {
                 } else if row.control == Control::WinKey {
                     let label = self.values.settings.win_key.label();
                     self.draw_choice(&mut canvas, p.target, label, dim);
+                } else if row.control == Control::Uninstall {
+                    self.draw_button(&mut canvas, p.target, "Uninstall…");
                 } else {
                     self.draw_switch(&mut canvas, p.target, self.switched_on(row.control), dim);
                 }
@@ -851,6 +859,25 @@ impl Window {
         {
             paint.set_color(Color::from_rgba8(255, 255, 255, (opacity * 255.0) as u8));
             canvas.fill_shape(&knob, &paint);
+        }
+    }
+
+    /// A plain button with `text` centred in it.
+    fn draw_button(&self, canvas: &mut Pixmap, area: Rect, text: &str) {
+        let s = self.scale;
+        let (x, y, w, h) = (area.left(), area.top(), area.width(), area.height());
+        let color = Color::from_rgba8(TRACK.0, TRACK.1, TRACK.2, 255);
+        crate::render::fill_rounded(canvas, x, y, w, h, 6.0 * s, color);
+        let style = text::Style {
+            size: 13.0 * s,
+            bold: false,
+        };
+        if let Some((glyphs, used)) = text::render(text, &style, w as u32) {
+            let (tx, ty) = (
+                x + (w - used as f32) / 2.0,
+                y + (h - glyphs.height() as f32) / 2.0,
+            );
+            crate::render::blit(canvas, &glyphs, tx, ty, 1.0);
         }
     }
 
@@ -1050,6 +1077,10 @@ unsafe extern "system" fn settings_proc(
                     |s| &mut s.win_key,
                     None,
                 ),
+                Some((Control::Uninstall, _)) => {
+                    crate::setup::start_uninstall();
+                    None
+                }
                 _ => None,
             };
             if change.is_some() {

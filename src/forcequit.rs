@@ -108,8 +108,10 @@ fn confirm_and_quit(index: usize) {
     };
     let yes = crate::alert::ask(crate::alert::Alert {
         title: format!("Do you want to force “{name}” to quit?"),
-        message: |_| "You will lose any unsaved changes.".to_owned(),
+        message: Box::new(|_| "You will lose any unsaved changes.".to_owned()),
         confirm: "Force Quit",
+        cancel: Some("Cancel"),
+        other: None,
         countdown: None,
         icon,
     });

@@ -37,6 +37,7 @@ mod search_sources;
 mod settings;
 use settings::Feature;
 mod settings_ui;
+mod setup;
 mod shell;
 mod spotlight;
 mod stack;
@@ -1973,6 +1974,15 @@ fn main() -> windows::core::Result<()> {
         shell::restore_other_taskbars();
         default_hook(info);
     }));
+
+    if let Some((mode, quiet)) = setup::mode() {
+        unsafe {
+            let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            OleInitialize(None)?;
+        }
+        let done = setup::run(mode, quiet);
+        std::process::exit(i32::from(!done));
+    }
 
     // Limani already runs: a second dock would fight it for the screen, so hand over.
     if let Some(running) = running::other_limani() {
@@ -4436,8 +4446,10 @@ fn power_alert(title: &str, confirm: &'static str, message: fn(Option<u32>) -> S
     let countdown = with_dock(|d| d.settings.has(Feature::PowerCountdown)).unwrap_or(false);
     alert::ask(alert::Alert {
         title: title.to_owned(),
-        message,
+        message: Box::new(message),
         confirm,
+        cancel: Some("Cancel"),
+        other: None,
         countdown: countdown.then_some(60),
         icon: None,
     })

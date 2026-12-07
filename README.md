@@ -8,17 +8,23 @@ Replaces the Windows 11 taskbar with a macOS-style Dock, menu bar, Apps and Spot
 
 ## Install
 
-1. Download `limani-0.9.2.zip` from [Releases](https://github.com/ckagias/limani/releases) and unzip it anywhere, for example in `C:\Program Files\Limani` or your user folder.
-2. Run `limani.exe`. The Windows taskbar hides and the Dock and menu bar take its place.
+1. Download `limani-0.9.2-setup.exe` from [Releases](https://github.com/ckagias/limani/releases) and run it.
+2. Click **Install**. The Windows taskbar hides and the Dock and menu bar take its place.
 3. Limani starts by itself when you sign in from then on. To stop that, open Limani Settings from the menu at the top left and turn off **Open Limani at login**.
+
+Limani is installed in `%LOCALAPPDATA%\Programs\Limani`, for your account only, with a Start menu shortcut. To use it without installing, download `limani-0.9.2.zip` instead, unzip it anywhere and run `limani.exe`.
 
 Limani isn't signed, so the first time you run it Windows SmartScreen may say it "prevented an unrecognized app from starting". Click **More info**, then **Run anyway**. You can also [build it yourself](#building).
 
-Limani needs Windows 11 on an x64 PC. It doesn't need administrator rights or an installer.
+Limani needs Windows 11 on an x64 PC. It doesn't need administrator rights.
 
 ### Uninstall
 
-Turn off **Open Limani at login** in Limani Settings, then right-click an empty part of the Dock and choose **Quit Limani**: the taskbar comes back. Then delete `limani.exe` and the `%APPDATA%\Limani` folder, which holds the settings.
+Any of these works. Each asks first, then brings the taskbar back and deletes Limani and its settings:
+
+- Open Windows Settings → Apps → Installed apps, and uninstall **Limani** there (if you installed it with the setup file).
+- Open Limani Settings from the menu at the top left, and click **Uninstall…** under General.
+- Run `limani-0.9.2-setup.exe` and click **Uninstall Limani**. This also removes a copy that was only unzipped, including older versions, if it's running or opens at login.
 
 ## Dock
 
@@ -167,7 +173,7 @@ Each of these has a switch in Settings, which gives the keys back to Windows (Ct
 
 ## Settings
 
-The settings window sets the Dock's size and magnification, hides the Dock or the menu bar automatically (with how long the pointer waits at the edge and how fast the Dock slides in), chooses what a tap of the Windows key opens (Apps, Spotlight or the Start menu) and what each hot corner does, and starts Limani at login. Every feature has its own switch.
+The settings window sets the Dock's size and magnification, hides the Dock or the menu bar automatically (with how long the pointer waits at the edge and how fast the Dock slides in), chooses what a tap of the Windows key opens (Apps, Spotlight or the Start menu) and what each hot corner does, starts Limani at login, and uninstalls it. Every feature has its own switch.
 
 ![Settings](docs/settings.png)
 
@@ -195,7 +201,7 @@ Measured after an hour of use that included Spotlight, Quick Look, screenshots a
 
 - **Memory:** about 70 MB of its own (a 125 MB working set, which counts Windows libraries shared with other apps)
 - **CPU:** close to 0% while idle; it draws only when something moves, and wakes only a few times a second (for the clock and the tray icons)
-- **Size:** a single 1.5 MB exe
+- **Size:** a single 1.6 MB exe
 
 ## Building
 

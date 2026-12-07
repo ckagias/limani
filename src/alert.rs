@@ -1,6 +1,6 @@
 //! Alerts drawn the way macOS draws them, for questions like "Are you sure you want to shut
 //! down your computer now?": a dark rounded panel near the top of the main screen with an
-//! icon, a bold question, a line of detail and two buttons side by side, the one that acts in
+//! icon, a bold question, a line of detail and its buttons side by side, the one that acts in
 //! blue. Return chooses it, Esc cancels. With a countdown, as on macOS, it acts by itself
 //! once the time runs out.
 
@@ -22,27 +22,33 @@ use crate::text;
 pub struct Alert {
     pub title: String,
     /// The line under the title, given the seconds left when there's a countdown.
-    pub message: fn(Option<u32>) -> String,
+    pub message: Box<dyn Fn(Option<u32>) -> String>,
     /// The blue button's name, as "Shut Down".
     pub confirm: &'static str,
+    /// The grey button's name, as "Cancel"; None when there's nothing to cancel.
+    pub cancel: Option<&'static str>,
+    /// A second thing to do, on a button of its own below the others.
+    pub other: Option<&'static str>,
     /// Seconds until the alert acts by itself.
     pub countdown: Option<u32>,
     /// The picture at the top: an app's icon, or the power symbol if None.
     pub icon: Option<Pixmap>,
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Button {
+/// How an alert was answered: the button chosen.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Answer {
     Cancel,
     Confirm,
+    Other,
 }
 
 struct State {
     d: Dialog,
     alert: Alert,
     seconds: Option<u32>,
-    buttons: Buttons<Button>,
-    answer: Option<bool>,
+    buttons: Buttons<Answer>,
+    answer: Option<Answer>,
 }
 
 thread_local! {
@@ -58,12 +64,17 @@ const TIMER: usize = 1;
 /// Shows `alert` until it's answered, keeping the rest of the app running meanwhile. Returns
 /// whether its action was chosen (or its countdown ran out).
 pub fn ask(alert: Alert) -> bool {
+    choose(alert) == Answer::Confirm
+}
+
+/// As `ask`, but says which button was chosen.
+pub fn choose(alert: Alert) -> Answer {
     if STATE.with_borrow(|s| s.is_some()) {
-        return false;
+        return Answer::Cancel;
     }
     crate::win::register(crate::win::class(w!("LimaniAlert"), alert_proc));
     let Some(d) = Dialog::new(w!("LimaniAlert"), w!("Limani")) else {
-        return false;
+        return Answer::Cancel;
     };
     let hwnd = d.hwnd;
     let seconds = alert.countdown;
@@ -88,7 +99,7 @@ pub fn ask(alert: Alert) -> bool {
     });
     STATE.with_borrow_mut(|s| *s = None);
     crate::dialog::close(hwnd);
-    answer.unwrap_or(false)
+    answer.unwrap_or(Answer::Cancel)
 }
 
 impl State {
@@ -137,35 +148,48 @@ impl State {
 
     /// Panel size in pixels.
     fn size(&self) -> (i32, i32) {
+        let other = match self.alert.other {
+            Some(_) => self.px(BUTTON_HEIGHT + 8.0),
+            None => 0,
+        };
         (
             self.px(WIDTH),
-            self.buttons_top() + self.px(BUTTON_HEIGHT + 16.0),
+            self.buttons_top() + self.px(BUTTON_HEIGHT + 16.0) + other,
         )
     }
 
-    /// Each button's left edge and width, from the panel's left.
-    fn button_spans(&self) -> [(Button, i32, i32); 2] {
-        let (width, _) = self.size();
+    /// Each button with its name, left edge, top and width, from the panel's top left.
+    fn button_spans(&self) -> Vec<(Answer, &'static str, i32, i32, i32)> {
         let (side, gap) = (self.px(16.0), self.px(8.0));
-        let each = (width - 2 * side - gap) / 2;
-        [
-            (Button::Cancel, side, each),
-            (Button::Confirm, side + each + gap, each),
-        ]
+        let whole = self.px(WIDTH) - 2 * side;
+        let each = (whole - gap) / 2;
+        let top = self.buttons_top();
+        let confirm = self.alert.confirm;
+        let mut spans = match self.alert.cancel {
+            Some(cancel) => vec![
+                (Answer::Cancel, cancel, side, top, each),
+                (Answer::Confirm, confirm, side + each + gap, top, each),
+            ],
+            None => vec![(Answer::Confirm, confirm, side, top, whole)],
+        };
+        if let Some(other) = self.alert.other {
+            let below = top + self.px(BUTTON_HEIGHT + 8.0);
+            spans.push((Answer::Other, other, side, below, whole));
+        }
+        spans
     }
 
     /// The button at a point in the window.
-    fn button_at(&self, x: i32, y: i32) -> Option<Button> {
+    fn button_at(&self, x: i32, y: i32) -> Option<Answer> {
         let margin = self.px(MARGIN);
         let (x, y) = (x - margin, y - margin);
-        let top = self.buttons_top();
-        if y < top || y >= top + self.px(BUTTON_HEIGHT) {
-            return None;
-        }
+        let height = self.px(BUTTON_HEIGHT);
         self.button_spans()
             .into_iter()
-            .find(|&(_, left, width)| x >= left && x < left + width)
-            .map(|(button, _, _)| button)
+            .find(|&(_, _, left, top, width)| {
+                x >= left && x < left + width && y >= top && y < top + height
+            })
+            .map(|(button, ..)| button)
     }
 
     fn draw(&self) {
@@ -207,14 +231,13 @@ impl State {
             y += 6.0 * s;
         }
 
-        let top = m + self.buttons_top() as f32;
-        for (button, left, w) in self.button_spans() {
+        for (button, label, left, top, w) in self.button_spans() {
             let shown = self.buttons.shown(button);
-            let (label, look) = match button {
-                Button::Cancel => ("Cancel", Look::Grey(shown)),
-                Button::Confirm => (self.alert.confirm, Look::Blue(shown)),
+            let look = match button {
+                Answer::Confirm => Look::Blue(shown),
+                _ => Look::Grey(shown),
             };
-            let at = (m + left as f32, top, w as f32, BUTTON_HEIGHT * s);
+            let at = (m + left as f32, m + top as f32, w as f32, BUTTON_HEIGHT * s);
             self.d.button(&mut canvas, at, label, look);
         }
         Some(canvas)
@@ -266,7 +289,12 @@ unsafe extern "system" fn alert_proc(
         WM_KEYDOWN => {
             let key = wparam.0 as u16;
             if key == VK_RETURN.0 || key == VK_ESCAPE.0 {
-                with(|s| s.answer = Some(key == VK_RETURN.0));
+                let answer = if key == VK_RETURN.0 {
+                    Answer::Confirm
+                } else {
+                    Answer::Cancel
+                };
+                with(|s| s.answer = Some(answer));
             }
             LRESULT(0)
         }
@@ -291,7 +319,7 @@ unsafe extern "system" fn alert_proc(
             let (x, y) = point();
             with(|s| {
                 if let Some(button) = s.buttons.release(s.button_at(x, y)) {
-                    s.answer = Some(button == Button::Confirm);
+                    s.answer = Some(button);
                 }
                 s.draw();
             });
@@ -303,7 +331,7 @@ unsafe extern "system" fn alert_proc(
                     s.seconds = Some(left - 1);
                     s.draw();
                 }
-                Some(_) => s.answer = Some(true),
+                Some(_) => s.answer = Some(Answer::Confirm),
                 None => {}
             });
             LRESULT(0)
@@ -319,21 +347,28 @@ mod tests {
     #[test]
     #[ignore = "writes alert.png and alert-icon.png"]
     fn preview_alert() {
-        for (file, icon, hovered) in [
-            ("alert.png", None, Some(Button::Confirm)),
-            ("alert-icon.png", Pixmap::new(64, 64), Some(Button::Cancel)),
+        for (file, icon, hovered, other) in [
+            ("alert.png", None, Some(Answer::Confirm), None),
+            (
+                "alert-icon.png",
+                Pixmap::load_png("assets/limani.png").ok(),
+                Some(Answer::Cancel),
+                Some("Uninstall Limani"),
+            ),
         ] {
             let mut state = State {
                 d: Dialog::offscreen(),
                 alert: Alert {
                     title: "Are you sure you want to shut down your computer now?".to_owned(),
-                    message: |left| {
+                    message: Box::new(|left| {
                         format!(
                             "If you do nothing, the computer will shut down in {} seconds.",
                             left.unwrap_or(0)
                         )
-                    },
+                    }),
                     confirm: "Shut Down",
+                    cancel: Some("Cancel"),
+                    other,
                     countdown: Some(60),
                     icon,
                 },
