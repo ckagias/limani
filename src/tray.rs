@@ -6,7 +6,7 @@
 use std::cell::RefCell;
 
 use tiny_skia::{IntSize, Pixmap};
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS,
     DeleteDC, DeleteObject, HGDIOBJ, SelectObject,
@@ -242,6 +242,7 @@ fn keep_front() {
 /// does. Apps find the dock's window first when they ask Windows for the taskbar, and the
 /// taskbar button API (progress bars, overlay icons, thumbnail buttons) reads this property
 /// from it: without it, WPF windows with taskbar info fail to open ("not implemented").
+/// With badges on, it's pointed at the dock's own window for them instead (see `badges`).
 /// Checked with the front, as Explorer makes a new one when it restarts.
 fn share_taskband() {
     let Some(hwnd) = TRAY.with(|cell| cell.try_borrow().ok()?.as_ref().map(|t| t.hwnd)) else {
@@ -251,7 +252,10 @@ fn share_taskband() {
         return;
     };
     unsafe {
-        let taskband = GetPropW(explorer, w!("TaskbandHWND"));
+        let taskband = match crate::badges::window() {
+            Some(window) => HANDLE(window.0),
+            None => GetPropW(explorer, w!("TaskbandHWND")),
+        };
         if GetPropW(hwnd, w!("TaskbandHWND")) != taskband {
             let _ = SetPropW(hwnd, w!("TaskbandHWND"), Some(taskband));
         }
@@ -544,7 +548,7 @@ fn guid_bytes(g: &[u8]) -> [u8; 16] {
 
 /// Draws an icon into a picture with proper transparency, whether or not the icon has an
 /// alpha channel: drawn once on black and once on white, the difference is its opacity.
-fn render(icon: HICON, size: u32) -> Option<Pixmap> {
+pub fn render(icon: HICON, size: u32) -> Option<Pixmap> {
     if icon.is_invalid() || size == 0 {
         return None;
     }

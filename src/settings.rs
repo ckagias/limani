@@ -77,6 +77,7 @@ pub enum Feature {
     QuickLook,
     TitleBarGenie,
     UnpinFromTaskbar,
+    Badges,
 }
 
 /// Each feature's key in the settings file, whether it starts on, and the file's comment.
@@ -105,7 +106,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 49] = [
+pub const FEATURES: [FeatureInfo; 50] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -351,6 +352,11 @@ pub const FEATURES: [FeatureInfo; 49] = [
         Feature::UnpinFromTaskbar,
         "unpin_from_taskbar",
         "removing a pinned app from the Dock unpins it from the taskbar too; off, it's only hidden from the Dock",
+    ),
+    on(
+        Feature::Badges,
+        "show_badges",
+        "the badges apps put on their taskbar buttons, such as unread counts, show on their Dock icons",
     ),
 ];
 

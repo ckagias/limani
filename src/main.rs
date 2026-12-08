@@ -7,6 +7,7 @@ mod about;
 mod alert;
 mod apps;
 mod apps_view;
+mod badges;
 mod clipboard;
 mod control;
 mod corners;
@@ -170,6 +171,8 @@ const WM_WINDOWS_CHANGED: u32 = WM_APP + 2;
 /// A window started to minimize, however it was (wParam: the window).
 const WM_WINDOW_MINIMIZED: u32 = WM_APP + 18;
 const WM_FOCUS_CHANGED: u32 = WM_APP + 3;
+/// An app's badge changed.
+const WM_BADGES: u32 = WM_APP + 19;
 /// Sent to the menu bar when the apps' tray icons change.
 const WM_TRAY_CHANGED: u32 = WM_APP + 4;
 /// Win+number: wParam is the app's place in the dock, lParam 1 for a new window.
@@ -1047,6 +1050,7 @@ impl Dock {
             .map(|a| if indicators { a.eased() } else { 0.0 })
             .collect();
         let none_running = vec![false; self.running.len()];
+        let badges = self.badges();
         let scene = render::Scene {
             icons: &self.icons,
             running: if indicators {
@@ -1057,6 +1061,7 @@ impl Dock {
             active: &active,
             lifts: &lifts,
             faded: &self.faded,
+            badges: &badges,
             drop,
             edge_strip: self.hiding,
             hidden: self.drag.as_ref().map(|drag| drag.index),
@@ -1128,6 +1133,22 @@ impl Dock {
         } else {
             self.start_animating();
         }
+    }
+
+    /// The badge on each app's icon.
+    fn badges(&self) -> Vec<Option<Rc<badges::Badge>>> {
+        let badges = badges::all();
+        if badges.is_empty() {
+            return Vec::new();
+        }
+        self.apps
+            .iter()
+            .map(|app| {
+                let mine =
+                    |b: &&Rc<badges::Badge>| app.kind == apps::Kind::App && app.owns(&b.window);
+                badges.iter().rev().find(mine).cloned()
+            })
+            .collect()
     }
 
     /// Notes which apps have every window minimized. Returns whether that changed.
@@ -1462,6 +1483,7 @@ impl Dock {
             quick_look: s.has(Feature::QuickLook),
         });
         clipboard::set_on(self.menubar.hwnd, s.has(Feature::ClipboardHistory));
+        badges::set_on(s.has(Feature::Badges), self.hwnd, WM_BADGES);
         spotlight::set_run_as_admin(s.has(Feature::SpotlightRunAsAdmin));
         self.menubar.set_parts(menubar::Parts {
             status: s.has(Feature::MenuBarStatus),
@@ -3694,6 +3716,13 @@ unsafe extern "system" fn window_proc(
         }
         WM_DISPLAYCHANGE => {
             check_soon(hwnd);
+            LRESULT(0)
+        }
+        WM_BADGES => {
+            with_dock(|d| {
+                d.dirty = true;
+                d.start_animating();
+            });
             LRESULT(0)
         }
         message if message != 0 && message == SHELL_HOOK.get() => {

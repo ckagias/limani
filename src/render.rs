@@ -8,6 +8,8 @@ use tiny_skia::{
     Transform,
 };
 
+use crate::badges::Badge;
+
 /// How far the magnification reaches either side of the cursor, in icon slots.
 const REACH: f32 = 2.5;
 
@@ -296,6 +298,8 @@ pub struct Scene<'a> {
     pub lifts: &'a [f32],
     /// Apps whose windows are all minimized, drawn see-through as macOS draws hidden apps.
     pub faded: &'a [bool],
+    /// The badge on each app's icon.
+    pub badges: &'a [Option<Rc<Badge>>],
     /// How far the dock has slid down out of sight, in pixels.
     pub drop: f32,
     /// Keep the strip under the bar hit-testable, for revealing a hidden dock.
@@ -306,6 +310,10 @@ pub struct Scene<'a> {
 
 /// How solid the icon of an app with every window minimized is drawn.
 const FADED_OPACITY: f32 = 0.45;
+/// How big a badge is, and how far it reaches past its icon's top right corner, for an icon of
+/// size 1.
+const BADGE: f32 = 0.42;
+const BADGE_OVERHANG: f32 = 0.06;
 
 pub fn draw(canvas: &mut Pixmap, layout: &Layout, frame: &Frame, scene: &Scene) {
     let Scene {
@@ -314,6 +322,7 @@ pub fn draw(canvas: &mut Pixmap, layout: &Layout, frame: &Frame, scene: &Scene) 
         active,
         lifts,
         faded,
+        badges,
         drop,
         edge_strip,
         hidden,
@@ -407,6 +416,8 @@ pub fn draw(canvas: &mut Pixmap, layout: &Layout, frame: &Frame, scene: &Scene) 
     }
 
     let bottom = height - pad;
+    // Where each icon is, for its badge: drawn after them all, so that no icon covers one.
+    let mut placed = Vec::with_capacity(icons.len());
     for (i, ((icon, &left), &size)) in icons.iter().zip(&frame.lefts).zip(&frame.sizes).enumerate()
     {
         if hidden == Some(i) {
@@ -420,6 +431,7 @@ pub fn draw(canvas: &mut Pixmap, layout: &Layout, frame: &Frame, scene: &Scene) 
             .min(bottom - size)
             .max(0.0);
         let top = bottom - size - lift;
+        placed.push((i, left, top, size));
         let opacity = if faded.get(i).copied().unwrap_or(false) {
             FADED_OPACITY
         } else {
@@ -458,6 +470,14 @@ pub fn draw(canvas: &mut Pixmap, layout: &Layout, frame: &Frame, scene: &Scene) 
                 Transform::from_row(scale, 0.0, 0.0, scale, x, y),
                 None,
             );
+        }
+    }
+    for (i, left, top, size) in placed {
+        if let Some(Some(badge)) = badges.get(i) {
+            let side = size * BADGE;
+            let x = left + size * (1.0 + BADGE_OVERHANG) - side;
+            let y = (top - size * BADGE_OVERHANG).max(0.0);
+            draw_scaled(canvas, &badge.picture, x, y, side, 1.0);
         }
     }
 }
@@ -637,6 +657,7 @@ mod tests {
             active: &zeros,
             lifts: &zeros,
             faded: &[],
+            badges: &[],
             drop: 0.0,
             edge_strip: false,
             hidden: None,

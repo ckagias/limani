@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- Badges, such as Discord's unread count, show on apps' icons in the Dock. An app that's already open may need a restart first. Settings → Dock can turn them off.
+
 ## [0.9.3] - 2026-12-08
 
 ### Changed

@@ -278,6 +278,19 @@ pub struct Window {
     pub exe_name: Option<String>,
 }
 
+/// `hwnd` and the app it belongs to, whether or not it has a taskbar button now.
+pub fn window(hwnd: HWND) -> Window {
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    let exe = exe_path(pid);
+    Window {
+        hwnd,
+        aumid: window_app_id(hwnd).or_else(|| process_app_id(pid)),
+        exe_name: exe.as_deref().and_then(file_name),
+        exe,
+    }
+}
+
 /// Windows that have a taskbar button, front to back.
 pub fn taskbar_windows() -> Vec<Window> {
     let mut found = Search::default();

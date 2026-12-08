@@ -129,6 +129,7 @@ The Dock shows the same pinned and running apps as the taskbar, and hides the ta
 - Windows shrink into their icon when minimized from the Dock. With the genie effect on (Settings → Dock) they pour into it instead, whether minimized from the Dock, their title bar, Win+Down or Hide, and flow back out when you click the icon
 - Minimized windows can get tiles of their own past the divider, showing the window, as macOS does (Settings → Dock)
 - Icons of apps with every window minimized fade, as hidden apps do on macOS
+- Apps' taskbar badges, such as Discord's unread count, show on their icons
 - Up to three recently closed apps stay past the divider
 - Ctrl-click an icon to show its app in File Explorer, Alt-click to switch to it and hide the app you were in, and hold Alt in an icon's menu for Force Quit
 - Right-click an icon for its windows, a new window, options, Hide and Quit; scroll up over an icon to show its windows
@@ -336,7 +337,7 @@ Limani runs entirely on your PC and makes no network connections of its own; web
 
 ## Known limitations
 
-- Badges on taskbar buttons (such as unread counts) aren't shown yet.
+- An app that was already open when Limani started may have to be restarted before its badge shows in the Dock.
 - Notification Center can't press a notification's buttons or turn on Do Not Disturb: Windows offers no way to.
 - While the genie plays for windows minimized from their title bar, Windows' own minimize animation is turned off, so windows restored some other way (such as with Alt+Tab) appear without one.
 - Quick Look takes Space in File Explorer's file list, so a name with a space in it can't be typed there to jump to a file.
