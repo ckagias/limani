@@ -17,6 +17,7 @@ mod drop;
 mod field;
 mod forcequit;
 mod genie;
+mod guard;
 mod hotkeys;
 mod icons;
 mod label;
@@ -75,12 +76,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetAncestor, GetWindowRect, HTCLIENT, IDC_ARROW, IDC_HAND, IDC_SIZENS, LoadCursorW,
     MA_NOACTIVATE, MSG, MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, PostMessageW,
     PostQuitMessage, QS_ALLINPUT, RegisterShellHookWindow, RegisterWindowMessageW, SC_MONITORPOWER,
-    SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetCursor, SetWindowPos,
-    ShowWindow, TranslateMessage, WM_APP, WM_CAPTURECHANGED, WM_DESTROY, WM_DISPLAYCHANGE,
-    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR,
-    WM_SETTINGCHANGE, WM_SYSCOMMAND, WM_TIMER, WNDCLASSEXW, WS_CHILD, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    SW_HIDE, SW_SHOWNOACTIVATE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SetCursor, SetWindowPos, ShowWindow, TranslateMessage, WM_APP, WM_CAPTURECHANGED, WM_DESTROY,
+    WM_DISPLAYCHANGE, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP,
+    WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN,
+    WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE, WM_SYSCOMMAND, WM_TIMER, WNDCLASSEXW, WS_CHILD,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
     WS_EX_TRANSPARENT, WindowFromPoint,
 };
 use windows::core::{PCWSTR, w};
@@ -1975,6 +1976,11 @@ fn main() -> windows::core::Result<()> {
         default_hook(info);
     }));
 
+    if let Some(dock) = guard::guarding() {
+        guard::run(dock);
+        return Ok(());
+    }
+
     if let Some((mode, quiet)) = setup::mode() {
         unsafe {
             let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -2169,6 +2175,7 @@ fn main() -> windows::core::Result<()> {
         // The shell tells hook windows when an app flashes its taskbar button.
         SHELL_HOOK.set(RegisterWindowMessageW(w!("SHELLHOOK")));
         let _ = RegisterShellHookWindow(hwnd);
+        guard::start();
         shell::hide_taskbar();
         // The dock goes to whichever screen the user wants: Windows' taskbar leaves the others.
         shell::hide_other_taskbars();
@@ -2553,32 +2560,11 @@ fn shut_down(hwnd: HWND) {
     unsafe {
         let _ = RevokeDragDrop(hwnd);
     }
-    shell::restore_taskbar();
     shell::unregister_appbar(hwnd);
-    // Hand back exactly the area the shell itself would leave free: the menu bar's strip at
-    // the top, and the dock's at the bottom if it took one.
-    let screen = shell::primary_screen();
-    let bottom = if with_dock(|d| d.reserving).unwrap_or(false) {
-        shell::taskbar_top().unwrap_or(screen.monitor.bottom)
-    } else {
-        screen.work.bottom
-    };
-    shell::set_work_area(RECT {
-        top: screen.monitor.top,
-        bottom,
-        ..screen.work
-    });
-    // A dock on another screen gives its strip back too, before Windows' taskbars return there.
-    if let Some(dock_screen) = with_dock(|d| d.screen()) {
-        if dock_screen.monitor != screen.monitor {
-            shell::set_work_area(RECT {
-                top: dock_screen.monitor.top,
-                bottom: dock_screen.monitor.bottom,
-                ..dock_screen.work
-            });
-        }
-    }
-    shell::restore_other_taskbars();
+    // First, so that what follows reaches Explorer's taskbar and not the dock's stand-in.
+    tray::stop();
+    shell::restore_taskbar();
+    shell::give_screen_back();
 }
 
 /// Reads the settings file again and takes on whatever changed.
@@ -4573,12 +4559,12 @@ fn hide_others() {
 /// Brings back every window Hide and Hide Others put away that's still minimized, behind
 /// the app in front, as Show All does on macOS.
 fn show_all() {
-    use windows::Win32::UI::WindowsAndMessaging::{IsWindow, SW_SHOWNOACTIVATE, ShowWindow};
+    use windows::Win32::UI::WindowsAndMessaging::{IsWindow, SW_SHOWNOACTIVATE, ShowWindowAsync};
     let hidden = with_dock(|d| std::mem::take(&mut d.hidden)).unwrap_or_default();
     for window in hidden {
         unsafe {
             if IsWindow(Some(window)).as_bool() && running::is_minimized(window) {
-                let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
+                let _ = ShowWindowAsync(window, SW_SHOWNOACTIVATE);
             }
         }
     }
@@ -4620,7 +4606,7 @@ fn cycle_windows(backwards: bool) {
                 0,
                 0,
                 0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
             );
         }
     } else if let Some(&last) = windows.last() {

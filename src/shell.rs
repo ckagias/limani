@@ -28,10 +28,10 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::Shell::{SHEmptyRecycleBinW, ShellExecuteW};
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::Win32::UI::WindowsAndMessaging::{
-    EVENT_OBJECT_SHOW, EnumWindows, FindWindowExW, FindWindowW, GetWindowRect,
-    GetWindowThreadProcessId, HWND_BROADCAST, IsWindowVisible, IsZoomed, OBJID_WINDOW,
-    PostMessageW, SMTO_ABORTIFHUNG, SPI_SETWORKAREA, SW_HIDE, SW_SHOWNA, SWP_ASYNCWINDOWPOS,
-    SWP_NOACTIVATE, SWP_NOZORDER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SendMessageTimeoutW,
+    EVENT_OBJECT_SHOW, EnumWindows, FindWindowExW, GetWindowRect, GetWindowThreadProcessId,
+    HWND_BROADCAST, HWND_TOPMOST, IsWindowVisible, IsZoomed, OBJID_WINDOW, PostMessageW,
+    SMTO_ABORTIFHUNG, SPI_SETWORKAREA, SW_HIDE, SW_SHOWNA, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SendMessageTimeoutW,
     SetWindowPos, ShowWindow, SystemParametersInfoW, WINEVENT_OUTOFCONTEXT, WM_SETTINGCHANGE,
 };
 use windows::core::{BOOL, HSTRING, PCWSTR, w};
@@ -390,7 +390,7 @@ fn write_other_taskbars(value: u32) {
             size_of::<u32>() as u32,
         );
         // Explorer takes the change from its taskbar's settings message.
-        if let Ok(tray) = FindWindowW(w!("Shell_TrayWnd"), None) {
+        if let Some(tray) = explorer_tray() {
             let _ = SendMessageTimeoutW(
                 tray,
                 WM_SETTINGCHANGE,
@@ -439,6 +439,41 @@ pub fn restore_other_taskbars() {
         write_other_taskbars(own);
     }
     let _ = std::fs::remove_file(file);
+}
+
+/// Puts back what a Limani that didn't get to quit had changed: the taskbar, and the space
+/// the Dock and menu bar kept on every screen.
+pub fn give_screen_back() {
+    show_taskbar_now();
+    let primary = primary_screen();
+    for screen in screens() {
+        let bottom = if screen.monitor == primary.monitor {
+            taskbar_top().unwrap_or(screen.monitor.bottom)
+        } else {
+            screen.monitor.bottom
+        };
+        set_work_area(RECT {
+            top: screen.monitor.top,
+            bottom,
+            ..screen.work
+        });
+    }
+    // After that: the taskbars that return to the other screens take their own space there.
+    restore_other_taskbars();
+    // The dock sent the taskbar behind every window (see `tray::take_front`).
+    if let Some(tray) = explorer_tray() {
+        unsafe {
+            let _ = SetWindowPos(
+                tray,
+                Some(HWND_TOPMOST),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+            );
+        }
+    }
 }
 
 /// Presses Windows+`key`, as if typed: Windows+A opens Quick Settings, Windows+N the

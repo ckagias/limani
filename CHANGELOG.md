@@ -9,10 +9,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Changed
 
 - Removing an app from the Dock unpins it from the taskbar too. Settings → Dock can turn this off, so it only leaves the Dock.
+- The genie effect is off for new users, as it can lag on some PCs. Settings → Dock turns it on.
 
 ### Fixed
 
 - Limani crashed when it had empty text to draw.
+- Quitting Limani could leave the taskbar behind maximized windows, and missing from other screens.
+- The taskbar stayed hidden if Limani crashed or was ended in Task Manager. It now comes back by itself.
+- An app that stopped responding could freeze the Dock when its window was minimized or brought back.
+- Dropping a whole drive, such as C:, on a Dock icon with other files could give the app a broken path.
 - Some Store apps, such as Notepad, went by their file's name in the Dock ("notepad"), and one kept there would have stopped opening after the app updated.
 
 ## [0.9.2] - 2026-12-06

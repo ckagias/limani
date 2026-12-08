@@ -10,7 +10,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use tiny_skia::Pixmap;
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT, WAIT_OBJECT_0, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WAIT_OBJECT_0, WPARAM};
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree, IPersistFile,
 };
@@ -411,7 +411,7 @@ fn quit_running() -> Result<Vec<PathBuf>, String> {
                 // It hangs: end it, and give back what it couldn't.
                 let _ = TerminateProcess(process, 1);
                 gone = ended(3000);
-                give_screen_back();
+                shell::give_screen_back();
             }
             let _ = CloseHandle(process);
             if !gone {
@@ -420,17 +420,6 @@ fn quit_running() -> Result<Vec<PathBuf>, String> {
         }
     }
     Ok(programs)
-}
-
-fn give_screen_back() {
-    shell::show_taskbar_now();
-    shell::restore_other_taskbars();
-    let screen = shell::primary_screen();
-    shell::set_work_area(RECT {
-        top: screen.monitor.top,
-        bottom: shell::taskbar_top().unwrap_or(screen.monitor.bottom),
-        ..screen.work
-    });
 }
 
 /// Deletes `exe`, the program running now, once it has ended (it's tried for a minute), then

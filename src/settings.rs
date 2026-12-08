@@ -141,7 +141,7 @@ pub const FEATURES: [FeatureInfo; 49] = [
         "minimize_animation",
         "windows shrink into their icon when minimized from the Dock",
     ),
-    on(
+    off(
         Feature::Genie,
         "minimize_genie",
         "minimizing pours the window into its icon like a genie, as on macOS; off shrinks it",

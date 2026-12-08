@@ -24,9 +24,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     EVENT_OBJECT_UNCLOAKED, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND,
     EVENT_SYSTEM_MINIMIZESTART, EnumWindows, GA_ROOTOWNER, GW_OWNER, GWL_EXSTYLE, GetAncestor,
     GetClassNameW, GetForegroundWindow, GetShellWindow, GetWindow, GetWindowLongW, GetWindowRect,
-    GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed,
-    OBJID_WINDOW, PostMessageW, SW_MINIMIZE, SW_RESTORE, SetForegroundWindow, ShowWindow,
-    WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_CLOSE, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    GetWindowTextLengthW, GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsWindowVisible,
+    IsZoomed, OBJID_WINDOW, PostMessageW, SW_MINIMIZE, SW_RESTORE, SetForegroundWindow,
+    ShowWindowAsync, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_CLOSE, WS_EX_APPWINDOW,
+    WS_EX_TOOLWINDOW,
 };
 use windows::core::{BOOL, PWSTR};
 
@@ -493,7 +494,8 @@ pub fn file_name(path: &str) -> Option<String> {
 pub fn activate(hwnd: HWND) {
     unsafe {
         if IsIconic(hwnd).as_bool() {
-            let _ = ShowWindow(hwnd, SW_RESTORE);
+            // Without waiting for the app, which may have stopped responding.
+            let _ = ShowWindowAsync(hwnd, SW_RESTORE);
         }
         let _ = SetForegroundWindow(hwnd);
         if GetForegroundWindow() != hwnd {
@@ -507,7 +509,7 @@ pub fn activate(hwnd: HWND) {
 /// order they were. Minimized windows stay minimized, unless every window is.
 pub fn activate_app(windows: &[HWND]) {
     use windows::Win32::UI::WindowsAndMessaging::{
-        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SetWindowPos,
+        SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SetWindowPos,
     };
     let open: Vec<HWND> = windows
         .iter()
@@ -530,7 +532,7 @@ pub fn activate_app(windows: &[HWND]) {
                 0,
                 0,
                 0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS,
             );
         }
         above = window;
@@ -539,12 +541,16 @@ pub fn activate_app(windows: &[HWND]) {
 
 /// Brings `hwnd` forward when Windows won't let the dock: after a keyboard shortcut, the key
 /// went to the app in front, not the dock. Sharing that app's input state for a moment lets
-/// the switch through, as the taskbar's own shortcuts do.
+/// the switch through, as the taskbar's own shortcuts do. Not with an app that has stopped
+/// responding, which the dock would then wait for.
 fn force_foreground(hwnd: HWND) {
     use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
     use windows::Win32::UI::WindowsAndMessaging::BringWindowToTop;
     unsafe {
         let front = GetForegroundWindow();
+        if IsHungAppWindow(front).as_bool() || IsHungAppWindow(hwnd).as_bool() {
+            return;
+        }
         let front_thread = GetWindowThreadProcessId(front, None);
         let own = GetCurrentThreadId();
         let attached = front_thread != 0
@@ -640,7 +646,8 @@ pub fn restored_place(hwnd: HWND) -> Option<RECT> {
 
 pub fn minimize(hwnd: HWND) {
     unsafe {
-        let _ = ShowWindow(hwnd, SW_MINIMIZE);
+        // Without waiting for the app, which may have stopped responding.
+        let _ = ShowWindowAsync(hwnd, SW_MINIMIZE);
     }
 }
 
@@ -697,6 +704,41 @@ mod tests {
         right: 1920,
         bottom: 1080,
     };
+
+    /// A window whose thread is busy for two seconds, as a frozen app's is.
+    #[test]
+    fn minimizing_does_not_wait_for_a_busy_app() {
+        use std::time::{Duration, Instant};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, WS_EX_NOACTIVATE, WS_OVERLAPPED, WS_VISIBLE,
+        };
+        let (send, receive) = std::sync::mpsc::channel();
+        let busy = std::thread::spawn(move || unsafe {
+            let hwnd = CreateWindowExW(
+                WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                windows::core::w!("STATIC"),
+                None,
+                WS_OVERLAPPED | WS_VISIBLE,
+                -30000,
+                -30000,
+                100,
+                100,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            send.send(hwnd.0 as isize).unwrap();
+            std::thread::sleep(Duration::from_secs(2));
+            let _ = DestroyWindow(hwnd);
+        });
+        let hwnd = HWND(receive.recv().unwrap() as *mut _);
+        let start = Instant::now();
+        minimize(hwnd);
+        assert!(start.elapsed() < Duration::from_millis(500));
+        busy.join().unwrap();
+    }
 
     #[test]
     fn a_game_or_video_fills_the_screen_but_a_maximized_window_does_not() {

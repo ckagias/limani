@@ -15,9 +15,9 @@ use tiny_skia::{Color, Pixmap};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, GetForegroundWindow, IsIconic, MA_NOACTIVATE, SW_HIDE, SW_MINIMIZE,
-    SWP_NOACTIVATE, SWP_SHOWWINDOW, ShowWindow, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
-    WM_TIMER, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    DefWindowProcW, GetForegroundWindow, IsIconic, MA_NOACTIVATE, SW_HIDE, SWP_NOACTIVATE,
+    SWP_SHOWWINDOW, ShowWindow, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_TIMER,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 use windows::core::w;
 
@@ -196,12 +196,10 @@ pub fn command(command: Command) {
                 .flatten()
                 .unwrap_or_default();
             for window in windows {
-                unsafe {
-                    if command == Command::Quit {
-                        crate::running::close(window);
-                    } else {
-                        let _ = ShowWindow(window, SW_MINIMIZE);
-                    }
+                if command == Command::Quit {
+                    crate::running::close(window);
+                } else {
+                    crate::running::minimize(window);
                 }
             }
             // A quit app leaves the switcher; a hidden one stays, as on macOS.

@@ -34,7 +34,7 @@ The Dock shows the same pinned and running apps as the taskbar, and hides the ta
 - A dot marks running apps, and a wider, brighter one the app in front
 - Hovering a running app shows live previews of its windows
 - Apps bounce while they launch, and an app that needs your attention bounces until you switch to it, where the taskbar would flash it
-- Windows pour into their icon with the genie effect when minimized, whether from the Dock, their title bar, Win+Down or Hide, and flow back out when you click the icon
+- Windows shrink into their icon when minimized from the Dock. With the genie effect on (Settings → Dock) they pour into it instead, whether minimized from the Dock, their title bar, Win+Down or Hide, and flow back out when you click the icon
 - Minimized windows can get tiles of their own past the divider, showing the window, as macOS does (Settings → Dock)
 - Icons of apps with every window minimized fade, as hidden apps do on macOS
 - Up to three recently closed apps stay past the divider

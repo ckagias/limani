@@ -14,8 +14,8 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::WindowsAndMessaging::{
-    AllowSetForegroundWindow, DI_NORMAL, DefWindowProcW, DrawIconEx, EnumWindows, FindWindowW,
-    GWL_STYLE, GetPropW, GetWindowLongW, GetWindowThreadProcessId, HICON, HWND_BOTTOM,
+    AllowSetForegroundWindow, DI_NORMAL, DefWindowProcW, DestroyWindow, DrawIconEx, EnumWindows,
+    FindWindowW, GWL_STYLE, GetPropW, GetWindowLongW, GetWindowThreadProcessId, HICON, HWND_BOTTOM,
     HWND_BROADCAST, IsWindow, PostMessageW, RegisterWindowMessageW, SMTO_ABORTIFHUNG,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SendMessageTimeoutW,
     SendNotifyMessageW, SetPropW, SetWindowLongW, SetWindowPos, WINDOWPOS, WM_ACTIVATEAPP,
@@ -166,6 +166,15 @@ pub fn start(hwnd: HWND, notify: HWND, message: u32, size: u32) {
     ask_everyone_for_icons();
     // Explorer takes the front for a moment when told; catch any icons that went to it.
     schedule_resend();
+}
+
+/// Stops receiving tray icons: from here on, apps and Windows find Explorer's taskbar.
+pub fn stop() {
+    if let Some(tray) = TRAY.take() {
+        unsafe {
+            let _ = DestroyWindow(tray.hwnd);
+        }
+    }
 }
 
 /// Makes sure apps find the dock's tray window before Explorer's. Returns true if it had

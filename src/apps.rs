@@ -141,7 +141,7 @@ impl App {
         if files.is_empty() {
             return false;
         }
-        let arguments: Vec<String> = files.iter().map(|f| format!("\"{f}\"")).collect();
+        let arguments: Vec<String> = files.iter().map(|f| quoted(f)).collect();
         self.launch_with(Some(&arguments.join(" ")));
         true
     }
@@ -534,6 +534,13 @@ fn pinned_app(id_list: Vec<u8>) -> Option<App> {
     Some(app)
 }
 
+/// `path` in quotes, as one argument of a command line. A backslash before the closing quote,
+/// as in a drive's `C:\`, is doubled: alone, it would make the quote part of the path.
+fn quoted(path: &str) -> String {
+    let slashes = path.len() - path.trim_end_matches('\\').len();
+    format!("\"{path}{}\"", &path[path.len() - slashes..])
+}
+
 /// Reads the app ID, target and launch arguments of a pinned shortcut. Apps that launch
 /// through an updater, like Discord's `Update.exe --processStart Discord.exe`, name the real
 /// app in the arguments. Shortcuts with no file target point at shell folders, which open in
@@ -650,6 +657,12 @@ fn process_start(arguments: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dropped_drive_stays_one_argument() {
+        assert_eq!(quoted(r"C:\a b\c.txt"), r#""C:\a b\c.txt""#);
+        assert_eq!(quoted(r"C:\"), r#""C:\\""#);
+    }
 
     #[test]
     fn programs_are_named_by_their_description() {
