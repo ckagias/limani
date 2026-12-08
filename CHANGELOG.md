@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.9.5] - 2026-12-09
+
 ### Added
 
 - An update button: Settings → General → Check for Updates…. It asks GitHub for the latest version and can download and install it. Limani goes online only when you click it. Copies that weren't installed, only unzipped, are taken to the download page instead.
@@ -119,7 +121,8 @@ The first release, a pre-release: every main feature is in, and some are new. Pl
 
 - A settings window with a switch for every feature, kept in `%APPDATA%\Limani\settings.ini`
 
-[Unreleased]: https://github.com/ckagias/limani/compare/v0.9.4...HEAD
+[Unreleased]: https://github.com/ckagias/limani/compare/v0.9.5...HEAD
+[0.9.5]: https://github.com/ckagias/limani/compare/v0.9.4...v0.9.5
 [0.9.4]: https://github.com/ckagias/limani/compare/v0.9.3...v0.9.4
 [0.9.3]: https://github.com/ckagias/limani/compare/v0.9.2...v0.9.3
 [0.9.2]: https://github.com/ckagias/limani/compare/v0.9.1...v0.9.2
