@@ -40,7 +40,7 @@ The Dock shows the same pinned and running apps as the taskbar, and hides the ta
 - Up to three recently closed apps stay past the divider
 - Ctrl-click an icon to show its app in File Explorer, Alt-click to switch to it and hide the app you were in, and hold Alt in an icon's menu for Force Quit
 - Right-click an icon for its windows, a new window, options, Hide and Quit; scroll up over an icon to show its windows
-- Drag icons to reorder them, or off the Dock to remove them; drop files on an icon to open them with that app
+- Drag icons to reorder them, or off the Dock to remove them, which unpins them from the taskbar too (Settings → Dock); drop files on an icon to open them with that app
 - The Apps icon at the front opens every installed app (see [Apps](#apps))
 - Downloads and the Recycle Bin sit at the end, past a divider; Downloads opens as a stack of its newest files, as a fan, a grid or a list
 - Any folder can join the Dock as a stack too: drag it onto the Dock, or choose Add Folder to Dock… in the Downloads menu

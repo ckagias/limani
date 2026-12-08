@@ -175,6 +175,11 @@ const GROUPS: [(&str, &[Row]); 7] = [
                 .note("However a window is minimized. Turns Windows' own animation off."),
             switch(Feature::Rearrange, "Rearrange icons by dragging")
                 .note("Drag one off the Dock to remove it."),
+            switch(
+                Feature::UnpinFromTaskbar,
+                "Removing an app unpins it from the taskbar",
+            )
+            .note("Off: it only leaves the Dock."),
             switch(Feature::DividerResize, "Resize by dragging the divider")
                 .note("Drag a divider in the Dock up or down."),
             switch(Feature::DockSpacers, "Show spacers")

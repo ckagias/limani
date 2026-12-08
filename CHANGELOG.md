@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- Removing an app from the Dock unpins it from the taskbar too. Settings → Dock can turn this off, so it only leaves the Dock.
+
 ### Fixed
 
 - Limani crashed when it had empty text to draw, such as the preview of a window with no title.

@@ -76,6 +76,7 @@ pub enum Feature {
     NotificationCenter,
     QuickLook,
     TitleBarGenie,
+    UnpinFromTaskbar,
 }
 
 /// Each feature's key in the settings file, whether it starts on, and the file's comment.
@@ -104,7 +105,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 48] = [
+pub const FEATURES: [FeatureInfo; 49] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -345,6 +346,11 @@ pub const FEATURES: [FeatureInfo; 48] = [
         Feature::TitleBarGenie,
         "minimize_genie_everywhere",
         "with the genie on, windows minimized from their title bar (or Win+Down, or Hide) pour into their Dock icon too; Windows' own minimize animation is off meanwhile, and put back after",
+    ),
+    on(
+        Feature::UnpinFromTaskbar,
+        "unpin_from_taskbar",
+        "removing a pinned app from the Dock unpins it from the taskbar too; off, it's only hidden from the Dock",
     ),
 ];
 

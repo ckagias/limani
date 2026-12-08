@@ -19,10 +19,11 @@ use windows::Win32::System::Threading::CreateEventW;
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
 use windows::Win32::UI::Shell::{
-    FOLDERID_Downloads, IShellItem, IShellLinkW, KF_FLAG_DEFAULT, SEE_MASK_FLAG_NO_UI,
-    SEE_MASK_IDLIST, SHCreateItemFromIDList, SHCreateItemFromParsingName, SHELLEXECUTEINFOW,
-    SHGetKnownFolderPath, SHQUERYRBINFO, SHQueryRecycleBinW, SIGDN, SIGDN_FILESYSPATH,
-    SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING, ShellExecuteExW, ShellLink,
+    FOLDERID_Downloads, IShellItem, IShellLinkW, IStartMenuPinnedList, KF_FLAG_DEFAULT,
+    SEE_MASK_FLAG_NO_UI, SEE_MASK_IDLIST, SHCreateItemFromIDList, SHCreateItemFromParsingName,
+    SHELLEXECUTEINFOW, SHGetKnownFolderPath, SHQUERYRBINFO, SHQueryRecycleBinW, SIGDN,
+    SIGDN_FILESYSPATH, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING, ShellExecuteExW,
+    ShellLink, StartMenuPin,
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{HSTRING, Interface, PCWSTR, w};
@@ -378,6 +379,20 @@ pub fn recycle_bin_full() -> bool {
         ..Default::default()
     };
     unsafe { SHQueryRecycleBinW(PCWSTR::null(), &mut info) }.is_ok() && info.i64NumItems > 0
+}
+
+/// Unpins `pin`, one of [`pinned`], from the taskbar. [`PinWatch`] signals once it's gone.
+/// Call it with nothing borrowed: the shell may send messages meanwhile.
+pub fn unpin(pin: &App) -> windows::core::Result<()> {
+    let Target::Pin(id_list) = &pin.target else {
+        return Ok(());
+    };
+    unsafe {
+        let item: IShellItem = SHCreateItemFromIDList(id_list.as_ptr().cast::<ITEMIDLIST>())?;
+        let pins: IStartMenuPinnedList =
+            CoCreateInstance(&StartMenuPin, None, CLSCTX_INPROC_SERVER)?;
+        pins.RemoveFromList(&item)
+    }
 }
 
 /// Signals an event whenever the taskbar's pin list changes, so pinning or unpinning an app

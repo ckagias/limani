@@ -3371,9 +3371,11 @@ fn remove_all_apps(hwnd: HWND) {
     change_settings(hwnd, |s| s.features.set(Feature::AllApps, false));
 }
 
-/// Keeps `app` in the dock, or takes it out: a taskbar pin is only hidden from the dock, an
-/// app kept by the dock is forgotten. A running app stays until it closes, as on macOS.
+/// Keeps `app` in the dock, or takes it out: an app kept by the dock is forgotten, and a
+/// taskbar pin is hidden from the dock, then unpinned from the taskbar too if the settings say
+/// so. Should that fail, it stays hidden. A running app stays until it closes, as on macOS.
 fn keep_in_dock(hwnd: HWND, app: &apps::App, keep: bool) {
+    let mut unpin: Vec<apps::App> = Vec::new();
     let resized = with_dock(|d| {
         let key = app.key();
         // Kept, or taken out: either way it's no longer one of the recent apps.
@@ -3401,6 +3403,9 @@ fn keep_in_dock(hwnd: HWND, app: &apps::App, keep: bool) {
                 d.list.removed.push(key.clone());
             }
             d.list.order.retain(|k| *k != key);
+            if d.settings.has(Feature::UnpinFromTaskbar) {
+                unpin = d.pins.iter().filter(|p| p.key() == key).cloned().collect();
+            }
         }
         d.list.save();
         d.refresh(false)
@@ -3408,6 +3413,9 @@ fn keep_in_dock(hwnd: HWND, app: &apps::App, keep: bool) {
     .unwrap_or(false);
     if resized {
         fit_to_screen(hwnd);
+    }
+    for pin in &unpin {
+        let _ = apps::unpin(pin);
     }
 }
 
