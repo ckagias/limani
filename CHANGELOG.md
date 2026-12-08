@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- Spotlight finds apps when a letter is left out, such as `chrme` for Chrome.
+
 ## [0.9.4] - 2026-12-08
 
 ### Added

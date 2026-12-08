@@ -102,6 +102,10 @@ fn name_score(name: &str, query: &str) -> i32 {
     if query.chars().count() >= 3 && in_runs(name, query) {
         return 300;
     }
+    // One letter left out: "chrme" for Chrome.
+    if query.chars().count() >= 4 && misses_letter(name, query) {
+        return 250;
+    }
     0
 }
 
@@ -129,6 +133,23 @@ fn in_runs(name: &str, query: &str) -> bool {
     (0..name.len())
         .filter(|&i| name[i] == query[0] && starts_word(i))
         .any(|i| rest(&name, &query[1..], i + 1, &starts_word))
+}
+
+/// Whether a word in `name`, and what follows it, starts with `query` but for one letter that
+/// `query` leaves out. The word's first letter has to be there.
+fn misses_letter(name: &str, query: &str) -> bool {
+    let name: Vec<char> = name.chars().collect();
+    let query: Vec<char> = query.chars().collect();
+    (0..name.len())
+        .filter(|&i| i == 0 || !name[i - 1].is_alphanumeric())
+        .any(|i| {
+            let word = &name[i..];
+            let same = word.iter().zip(&query).take_while(|(a, b)| a == b).count();
+            same > 0
+                && word
+                    .get(same + 1..)
+                    .is_some_and(|rest| rest.starts_with(&query[same..]))
+        })
 }
 
 /// How well `entry` matches `query` (lower case), counting how often it's been opened.
@@ -710,6 +731,31 @@ mod tests {
         assert_eq!(name_score("windows memory diagnostic", "disc"), 0);
         assert_eq!(name_score("spotify", "sp z"), 0);
         assert_eq!(name_score("steam", "st"), 900);
+    }
+
+    #[test]
+    fn a_letter_can_be_left_out() {
+        for (name, query) in [
+            ("google chrome", "chrme"),
+            ("google chrome", "gogle"),
+            ("spotify", "sptify"),
+            ("visual studio code", "visul stu"),
+        ] {
+            assert!(name_score(name, query) > 0, "{query}");
+        }
+        for (name, query) in [
+            ("google chrome", "hrme"),
+            ("google chrome", "chme"),
+            ("steam", "stm"),
+            ("steam", "steamx"),
+        ] {
+            assert!(name_score(name, query) < 250, "{query}");
+        }
+        // Only a last resort, and only for apps.
+        assert!(name_score("chrome", "chrom") > name_score("chrome", "chrme"));
+        let entries = [entry("Chrome", Kind::App), entry("Chrome", Kind::File)];
+        let lines = find(&entries, "chrme", &HashMap::new());
+        assert_eq!(hits(&lines), ["Chrome"]);
     }
 
     #[test]
