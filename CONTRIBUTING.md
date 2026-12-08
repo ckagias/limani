@@ -33,12 +33,14 @@ Limani is one Windows program with no runtime besides Windows itself. Every pane
 
 ```
 limani/
+├── .github/                # Issue templates, and the workflow that builds releases
 ├── src/
 │   ├── main.rs             # Entry point, the Dock window and the message loop that ties everything together
 │   ├── shell.rs            # Everything that touches the Windows shell: hiding the taskbar, screens, launching
 │   ├── settings.rs         # settings.ini, and the Feature switches every feature hangs off
 │   ├── settings_ui.rs      # The Settings window
 │   ├── setup.rs            # Installing and uninstalling
+│   ├── guard.rs            # Brings the taskbar back if Limani crashes
 │   ├── render.rs           # The Dock's drawing
 │   ├── text.rs             # Text, through Windows' font engine
 │   ├── menu.rs             # macOS-style menus, used by the Dock, the menu bar and Spotlight

@@ -2,17 +2,17 @@
 
 Replaces the Windows 11 taskbar with a macOS-style Dock, menu bar, Apps and Spotlight, with the macOS touches that go with them: Notification Center, Quick Look, screenshots, the genie effect and more.
 
-> **0.9.2 is a pre-release.** Every main feature is in, but some are new. If something misbehaves, please [open an issue](https://github.com/ckagias/limani/issues). Every feature has its own switch in Settings, so you can turn off anything that gets in your way.
+> **Limani is still young.** Every main feature is in, but some are new. If something misbehaves, please [open an issue](https://github.com/ckagias/limani/issues). Every feature has its own switch in Settings, so you can turn off anything that gets in your way.
 
 ![Limani on a Windows 11 desktop](docs/desktop.png)
 
 ## Install
 
-1. Download `limani-0.9.2-setup.exe` from [Releases](https://github.com/ckagias/limani/releases) and run it.
+1. Download `limani-0.9.3-setup.exe` from [Releases](https://github.com/ckagias/limani/releases) and run it.
 2. Click **Install**. The Windows taskbar hides and the Dock and menu bar take its place.
 3. Limani starts by itself when you sign in from then on. To stop that, open Limani Settings from the menu at the top left and turn off **Open Limani at login**.
 
-Limani is installed in `%LOCALAPPDATA%\Programs\Limani`, for your account only, with a Start menu shortcut. To use it without installing, download `limani-0.9.2.zip` instead, unzip it anywhere and run `limani.exe`.
+Limani is installed in `%LOCALAPPDATA%\Programs\Limani`, for your account only, with a Start menu shortcut. To use it without installing, download `limani-0.9.3.zip` instead, unzip it anywhere and run `limani.exe`.
 
 Limani isn't signed, so the first time you run it Windows SmartScreen may say it "prevented an unrecognized app from starting". Click **More info**, then **Run anyway**. You can also [build it yourself](#building).
 
@@ -24,7 +24,7 @@ Any of these works. Each asks first, then brings the taskbar back and deletes Li
 
 - Open Windows Settings → Apps → Installed apps, and uninstall **Limani** there (if you installed it with the setup file).
 - Open Limani Settings from the menu at the top left, and click **Uninstall…** under General.
-- Run `limani-0.9.2-setup.exe` and click **Uninstall Limani**. This also removes a copy that was only unzipped, including older versions, if it's running or opens at login.
+- Run `limani-0.9.3-setup.exe` and click **Uninstall Limani**. This also removes a copy that was only unzipped, including older versions, if it's running or opens at login.
 
 ## Dock
 
@@ -189,7 +189,7 @@ Limani runs entirely on your PC and makes no network connections of its own; web
 
 ## Known limitations
 
-- Limani hides the Windows taskbar rather than removing it, so Explorer keeps running alongside it. Quitting Limani brings the taskbar back.
+- Limani hides the Windows taskbar rather than removing it, so Explorer keeps running alongside it. Quitting Limani brings the taskbar back, and so does a second, sleeping `limani.exe` if Limani crashes.
 - Badges on taskbar buttons (such as unread counts) aren't shown: Windows keeps them to its own taskbar.
 - Notification Center can't press a notification's buttons or turn on Do Not Disturb: Windows offers no way to.
 - While the genie plays for windows minimized from their title bar, Windows' own minimize animation is turned off, so windows restored some other way (such as with Alt+Tab) appear without one.

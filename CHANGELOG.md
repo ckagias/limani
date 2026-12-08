@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.9.3] - 2026-12-08
+
 ### Changed
 
 - Removing an app from the Dock unpins it from the taskbar too. Settings → Dock can turn this off, so it only leaves the Dock.
@@ -98,7 +100,8 @@ The first release, a pre-release: every main feature is in, and some are new. Pl
 
 - A settings window with a switch for every feature, kept in `%APPDATA%\Limani\settings.ini`
 
-[Unreleased]: https://github.com/ckagias/limani/compare/v0.9.2...HEAD
+[Unreleased]: https://github.com/ckagias/limani/compare/v0.9.3...HEAD
+[0.9.3]: https://github.com/ckagias/limani/compare/v0.9.2...v0.9.3
 [0.9.2]: https://github.com/ckagias/limani/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/ckagias/limani/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/ckagias/limani/releases/tag/v0.9.0
