@@ -32,7 +32,7 @@ Replacing the taskbar takes more access than most apps need. This is what Limani
 | Notifications | Notification Center, if you allow it in Windows Settings | Stays in Limani |
 | Tray icons | The menu bar, by standing in for the taskbar | Passed on to Windows unchanged |
 
-Limani makes no network connections of its own, runs without administrator rights, and doesn't inject code into other programs. The [README](README.md#privacy) lists what it saves on your PC.
+Limani goes online only when you click **Check for Updates…** in Settings, and then only to GitHub, over HTTPS. Before it runs an update, it checks that the file's SHA-256 is the one GitHub lists. Limani runs without administrator rights, and doesn't inject code into other programs. The [README](README.md#privacy) lists what it saves on your PC.
 
 ## Checking a download
 
@@ -51,6 +51,7 @@ In scope is anything that lets another program, a file or a web page use Limani 
 - Running a program or command you didn't choose
 - Getting Quick Look, Spotlight or a Dock stack to open a file you didn't ask for
 - Reading the clipboard history or your key presses through Limani
+- Making the update button install anything but a Limani release
 - Making the installer or uninstaller replace or delete anything that isn't Limani's
 
 Problems in Windows, or in the previewers Quick Look uses, belong with their makers. So do problems in the Rust crates Limani depends on.

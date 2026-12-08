@@ -21,7 +21,7 @@
 
 </div>
 
-Limani takes the place of the Windows taskbar. You get a Dock that magnifies, a menu bar, Spotlight search, Notification Center, Quick Look and more, in one 1.6 MB program that needs no administrator rights and makes no network connections.
+Limani takes the place of the Windows taskbar. You get a Dock that magnifies, a menu bar, Spotlight search, Notification Center, Quick Look and more, in one 1.6 MB program that needs no administrator rights and only goes online when you check for updates.
 
 Nearly everything has its own switch, so keep the parts you like and give the rest back to Windows.
 
@@ -40,6 +40,14 @@ You need Windows 11 on an x64 PC. Limani opens when you sign in; **Limani Settin
 <br>
 
 Download the zip from the [latest release](https://github.com/ckagias/limani/releases/latest) instead, unzip it anywhere and run `limani.exe`.
+
+</details>
+
+<details>
+<summary>Update</summary>
+<br>
+
+In Limani Settings, click **Check for Updates…** under General. If there's a newer version, **Update** downloads and installs it, and your settings stay. If you use the zip, it takes you to the download instead.
 
 </details>
 
@@ -291,7 +299,7 @@ Shaking the mouse makes the pointer big for a moment, as on macOS, then puts it 
 <summary><b>Settings</b></summary>
 <br>
 
-The settings window sets the Dock's size and magnification, hides the Dock or the menu bar automatically (with how long the pointer waits at the edge and how fast the Dock slides in), chooses what a tap of the Windows key opens (Apps, Spotlight or the Start menu) and what each hot corner does, starts Limani at login, and uninstalls it. Every feature has its own switch.
+The settings window sets the Dock's size and magnification, hides the Dock or the menu bar automatically (with how long the pointer waits at the edge and how fast the Dock slides in), chooses what a tap of the Windows key opens (Apps, Spotlight or the Start menu) and what each hot corner does, starts Limani at login, updates it, and uninstalls it. Every feature has its own switch.
 
 ![Settings](docs/settings.png)
 
@@ -341,7 +349,7 @@ No. It uses about 70 MB of memory after an hour of use, and close to 0% of the p
 
 ## Privacy
 
-Limani runs entirely on your PC and makes no network connections of its own; web searches from Spotlight open in your browser. What it keeps is in `%APPDATA%\Limani`: your settings, the Dock's order, Spotlight's most-used results, Recent Items, the Apps view's layout, and your own "Show my taskbar on all displays" choice while Limani has it off, so it can be put back. The clipboard history stays in memory and is never written to disk. Notifications are read only if you allow it in Windows Settings, and only to show them in Notification Center.
+Limani runs entirely on your PC. It goes online only when you click **Check for Updates…** in Settings, to ask GitHub for the latest release and, if you agree, download it. Web searches from Spotlight open in your browser. What it keeps is in `%APPDATA%\Limani`: your settings, the Dock's order, Spotlight's most-used results, Recent Items, the Apps view's layout, and your own "Show my taskbar on all displays" choice while Limani has it off, so it can be put back. The clipboard history stays in memory and is never written to disk. Notifications are read only if you allow it in Windows Settings, and only to show them in Notification Center.
 
 ## Known limitations
 

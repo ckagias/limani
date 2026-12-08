@@ -63,6 +63,7 @@ limani/
 │   ├── settings.rs         # settings.ini, and the Feature switches every feature hangs off
 │   ├── settings_ui.rs      # The Settings window
 │   ├── setup.rs            # Installing and uninstalling
+│   ├── update.rs           # The update button
 │   ├── guard.rs            # Brings the taskbar back if Limani crashes
 │   ├── render.rs           # The Dock's drawing
 │   ├── text.rs             # Text, through Windows' font engine
@@ -106,7 +107,7 @@ Every feature can be turned off, so anyone can keep Windows' own behavior for it
 - Don't block the message loop. Anything slow (reading the disk, icons, the network state) runs on a thread of its own.
 - Don't wait for other apps: one that has stopped responding would freeze the Dock. Use `ShowWindowAsync` and `SWP_ASYNCWINDOWPOS` on their windows.
 - Wait for events rather than checking on a timer. Limani should be asleep while nothing happens.
-- Stay local: no network connections, telemetry or accounts.
+- Stay local: no telemetry, no accounts, and no network connections besides the update button's.
 
 ### Commits
 

@@ -50,6 +50,7 @@ mod switcher;
 mod text;
 mod tiles;
 mod tray;
+mod update;
 mod win;
 mod zoom;
 
@@ -174,6 +175,8 @@ const WM_WINDOW_MINIMIZED: u32 = WM_APP + 18;
 const WM_FOCUS_CHANGED: u32 = WM_APP + 3;
 /// An app's badge or progress bar changed.
 const WM_BADGES: u32 = WM_APP + 19;
+/// A check for updates, or the download of one, ended.
+const WM_UPDATE: u32 = WM_APP + 20;
 /// Keeps the progress bars of busy apps moving.
 const BUSY_TIMER: usize = 60;
 const BUSY_MS: u32 = 40;
@@ -2694,6 +2697,11 @@ fn open_settings() {
     settings_ui::open(settings_ui::Host {
         read: settings_values,
         apply: apply_settings_values,
+        update: || {
+            if let Some(hwnd) = with_dock(|d| d.hwnd) {
+                update::check(hwnd, WM_UPDATE);
+            }
+        },
     });
 }
 
@@ -3711,6 +3719,12 @@ unsafe extern "system" fn window_proc(
                 Some(index) => icon_menu(hwnd, index),
                 None => show_menu(hwnd),
             }
+            LRESULT(0)
+        }
+        WM_UPDATE => {
+            settings_ui::redraw();
+            update::show_result(hwnd, WM_UPDATE);
+            settings_ui::redraw();
             LRESULT(0)
         }
         WM_APPBAR => {

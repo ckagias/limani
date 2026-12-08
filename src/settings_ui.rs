@@ -45,6 +45,8 @@ pub struct Host {
     /// Applies the values; `done` is false while a slider is still being dragged, so the
     /// dock can follow along without saving each step.
     pub apply: fn(&Values, done: bool),
+    /// Looks for a newer Limani.
+    pub update: fn(),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -69,6 +71,8 @@ enum Control {
     RevealSpeed,
     /// The button that uninstalls Limani.
     Uninstall,
+    /// The button that looks for a newer Limani.
+    Update,
 }
 
 impl Control {
@@ -83,7 +87,11 @@ impl Control {
     fn is_choice(self) -> bool {
         matches!(
             self,
-            Control::Corner(_) | Control::DownloadsView | Control::WinKey | Control::Uninstall
+            Control::Corner(_)
+                | Control::DownloadsView
+                | Control::WinKey
+                | Control::Uninstall
+                | Control::Update
         )
     }
 }
@@ -317,6 +325,11 @@ const GROUPS: [(&str, &[Row]); 7] = [
             Row::new(Control::Login, "Open Limani at login"),
             switch(Feature::ShakePointer, "Shake the mouse to find the pointer")
                 .note("It grows for a moment. Never over full-screen games."),
+            Row::new(
+                Control::Update,
+                concat!("Limani ", env!("CARGO_PKG_VERSION")),
+            )
+            .note("Asks GitHub for a newer version, only when you click."),
             Row::new(Control::Uninstall, "Uninstall Limani")
                 .note("Asks first. Brings the Windows taskbar back."),
         ],
@@ -362,6 +375,17 @@ pub fn show_values(values: Values) {
             && w.values != values
         {
             w.values = values;
+            w.redraw();
+        }
+    });
+}
+
+/// Draws the window again if it's open, after something besides the settings changed.
+pub fn redraw() {
+    WINDOW.with(|w| {
+        if let Ok(w) = w.try_borrow()
+            && let Some(w) = w.as_ref()
+        {
             w.redraw();
         }
     });
@@ -557,6 +581,7 @@ impl Window {
                 f.has(Feature::ShowDownloads) || f.has(Feature::FolderStacks)
             }
             Control::Corner(_) => self.values.settings.features.has(Feature::HotCorners),
+            Control::Update => !crate::update::busy(),
             _ => true,
         }
     }
@@ -796,7 +821,9 @@ impl Window {
                     let label = self.values.settings.win_key.label();
                     self.draw_choice(&mut canvas, p.target, label, dim);
                 } else if row.control == Control::Uninstall {
-                    self.draw_button(&mut canvas, p.target, "Uninstall…");
+                    self.draw_button(&mut canvas, p.target, "Uninstall…", dim);
+                } else if row.control == Control::Update {
+                    self.draw_button(&mut canvas, p.target, crate::update::button(), dim);
                 } else {
                     self.draw_switch(&mut canvas, p.target, self.switched_on(row.control), dim);
                 }
@@ -874,10 +901,10 @@ impl Window {
     }
 
     /// A plain button with `text` centred in it.
-    fn draw_button(&self, canvas: &mut Pixmap, area: Rect, text: &str) {
+    fn draw_button(&self, canvas: &mut Pixmap, area: Rect, text: &str, opacity: f32) {
         let s = self.scale;
         let (x, y, w, h) = (area.left(), area.top(), area.width(), area.height());
-        let color = Color::from_rgba8(TRACK.0, TRACK.1, TRACK.2, 255);
+        let color = Color::from_rgba8(TRACK.0, TRACK.1, TRACK.2, (opacity * 255.0) as u8);
         crate::render::fill_rounded(canvas, x, y, w, h, 6.0 * s, color);
         let style = text::Style {
             size: 13.0 * s,
@@ -888,7 +915,7 @@ impl Window {
                 x + (w - used as f32) / 2.0,
                 y + (h - glyphs.height() as f32) / 2.0,
             );
-            crate::render::blit(canvas, &glyphs, tx, ty, 1.0);
+            crate::render::blit(canvas, &glyphs, tx, ty, opacity);
         }
     }
 
@@ -1092,6 +1119,14 @@ unsafe extern "system" fn settings_proc(
                     crate::setup::start_uninstall();
                     None
                 }
+                Some((Control::Update, _)) => {
+                    let update = WINDOW.with_borrow(|w| w.as_ref().map(|w| w.host.update));
+                    if let Some(update) = update {
+                        update();
+                    }
+                    redraw();
+                    None
+                }
                 _ => None,
             };
             if change.is_some() {
@@ -1228,6 +1263,7 @@ mod tests {
             host: Host {
                 read: || unreachable!(),
                 apply: |_, _| {},
+                update: || {},
             },
             values: Values {
                 settings: Settings::default(),

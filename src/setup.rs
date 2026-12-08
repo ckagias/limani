@@ -41,6 +41,8 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 pub enum Mode {
     Install,
     Uninstall,
+    /// Install without asking, for a Limani that downloaded this to update itself.
+    Update,
 }
 
 /// What this run of the program is for, if not to be the Dock; and whether to do it without
@@ -59,6 +61,8 @@ fn mode_of(exe: &Path, arguments: &[String]) -> Option<(Mode, bool)> {
     let quiet = has("--quiet");
     if has("--uninstall") {
         Some((Mode::Uninstall, quiet))
+    } else if has("--update") {
+        Some((Mode::Update, quiet))
     } else if has("--install") || is_setup(exe) {
         Some((Mode::Install, quiet))
     } else {
@@ -90,6 +94,7 @@ pub fn run(mode: Mode, quiet: bool) -> bool {
         let answer = match mode {
             Mode::Install => ask_install(&places),
             Mode::Uninstall => ask_uninstall(),
+            Mode::Update => Answer::Confirm,
         };
         match answer {
             Answer::Confirm => {}
@@ -108,6 +113,18 @@ pub fn run(mode: Mode, quiet: bool) -> bool {
             if let Err(error) = &done {
                 tell(quiet, "Limani couldn't be installed.", error);
             }
+            done.is_ok()
+        }
+        Mode::Update => {
+            let done = install_and_start(&places);
+            if let Err(error) = &done {
+                // Better the old Limani than none.
+                if running_limani().is_none() {
+                    let _ = start(&places);
+                }
+                tell(quiet, "Limani couldn't be updated.", error);
+            }
+            delete_download();
             done.is_ok()
         }
         Mode::Uninstall => {
@@ -178,7 +195,7 @@ fn tell(quiet: bool, title: &str, detail: &str) {
 }
 
 /// Limani's own icon, built into the exe.
-fn icon() -> Option<Pixmap> {
+pub fn icon() -> Option<Pixmap> {
     let exe = std::env::current_exe().ok()?;
     let item = unsafe { SHCreateItemFromParsingName(&HSTRING::from(exe.as_path()), None) }.ok()?;
     crate::icons::load(&item, 128)
@@ -348,11 +365,38 @@ fn install_and_start(places: &Places) -> Result<(), String> {
     let own = std::env::current_exe().map_err(|e| e.to_string())?;
     quit_running()?;
     places.install(&own)?;
+    start(places)
+}
+
+/// Starts the installed Limani.
+fn start(places: &Places) -> Result<(), String> {
     Command::new(places.exe())
         .current_dir(&places.dir)
         .spawn()
         .map_err(|e| e.to_string())?;
     Ok(())
+}
+
+/// Deletes this very setup file and its folder, if it's one Limani downloaded to update.
+fn delete_download() {
+    let Ok(own) = std::env::current_exe() else {
+        return;
+    };
+    if let Some(dir) = own.parent()
+        && dir
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().starts_with(crate::update::FOLDER))
+    {
+        let _ = delete_once_closed(&own, dir);
+    }
+}
+
+/// Whether the copy of Limani that's running is the installed one.
+pub fn runs_installed() -> bool {
+    match (std::env::current_exe(), Places::user()) {
+        (Ok(own), Some(places)) => same_path(&own, &places.exe()),
+        _ => false,
+    }
 }
 
 fn uninstall_everything(places: &Places) -> Result<(), String> {
@@ -511,6 +555,10 @@ mod tests {
         assert_eq!(
             mode(r"C:\x\limani.exe", &["--uninstall", "--quiet"]),
             Some((Mode::Uninstall, true))
+        );
+        assert_eq!(
+            mode(r"C:\x\limani-0.9.6-setup.exe", &["--update"]),
+            Some((Mode::Update, false))
         );
     }
 

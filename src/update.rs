@@ -1,0 +1,416 @@
+//! Updates, from Limani Settings: the button asks GitHub for the latest release and, if it's
+//! newer and the user agrees, downloads its setup file, checks it's the file GitHub lists and
+//! has it install itself. This is all Limani ever does online, and only when the button is
+//! clicked.
+
+use std::ffi::c_void;
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use windows::Data::Json::JsonObject;
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::Networking::WinHttp::{
+    WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_FLAG_SECURE, WINHTTP_QUERY_FLAG_NUMBER,
+    WINHTTP_QUERY_STATUS_CODE, WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest,
+    WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
+    WinHttpSetTimeouts,
+};
+use windows::Win32::Security::Cryptography::{BCRYPT_SHA256_ALG_HANDLE, BCryptHash};
+use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
+use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
+use windows::core::{HSTRING, PCWSTR, w};
+
+use crate::alert::{Alert, Answer};
+
+const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
+const LATEST: &str = "https://api.github.com/repos/ckagias/limani/releases/latest";
+/// What a download is called, in a new folder of the user's temporary files. The setup file
+/// deletes a folder whose name starts this way once it's done.
+pub const FOLDER: &str = "limani-update-";
+/// Nothing Limani downloads comes close to this.
+const MOST_BYTES: usize = 64 << 20;
+
+/// A version, in an order where 0.9.10 comes after 0.9.9.
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
+struct Version([u32; 3]);
+
+impl Version {
+    /// The version in "0.9.5" or a release's "v0.9.5".
+    fn parse(text: &str) -> Option<Self> {
+        let mut parts = text.strip_prefix('v').unwrap_or(text).split('.');
+        let mut next = || parts.next()?.parse().ok();
+        let version = Version([next()?, next()?, next()?]);
+        parts.next().is_none().then_some(version)
+    }
+
+    fn own() -> Self {
+        Self::parse(env!("CARGO_PKG_VERSION")).unwrap_or(Version([0; 3]))
+    }
+}
+
+impl std::fmt::Display for Version {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let [major, minor, patch] = self.0;
+        write!(f, "{major}.{minor}.{patch}")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Release {
+    version: Version,
+    /// The SHA-256 of its setup file, in lower-case hex.
+    sha256: String,
+}
+
+impl Release {
+    fn setup_name(&self) -> String {
+        format!("limani-{}-setup.exe", self.version)
+    }
+
+    fn page(&self) -> String {
+        format!("{REPOSITORY}/releases/tag/v{}", self.version)
+    }
+}
+
+/// What came of a check or a download, for `show_result`.
+enum Outcome {
+    Latest,
+    Newer(Release),
+    Failed(&'static str, String),
+}
+
+static CHECKING: AtomicBool = AtomicBool::new(false);
+static DOWNLOADING: AtomicBool = AtomicBool::new(false);
+static OUTCOME: Mutex<Option<Outcome>> = Mutex::new(None);
+
+/// Whether a check or a download is under way.
+pub fn busy() -> bool {
+    CHECKING.load(Ordering::Relaxed) || DOWNLOADING.load(Ordering::Relaxed)
+}
+
+/// What the button in Settings says.
+pub fn button() -> &'static str {
+    if DOWNLOADING.load(Ordering::Relaxed) {
+        "Downloading…"
+    } else if CHECKING.load(Ordering::Relaxed) {
+        "Checking…"
+    } else {
+        "Check for Updates…"
+    }
+}
+
+/// Looks for a newer release in the background, posting `message` to `notify` once it knows:
+/// `show_result` then says what it found.
+pub fn check(notify: HWND, message: u32) {
+    if busy() {
+        return;
+    }
+    in_background(&CHECKING, notify, message, || {
+        Some(match latest() {
+            Ok(release) if release.version > Version::own() => Outcome::Newer(release),
+            Ok(_) => Outcome::Latest,
+            Err(error) => Outcome::Failed("Limani couldn't check for updates.", error),
+        })
+    });
+}
+
+/// Runs `work` on a thread of its own, with `flag` set meanwhile.
+fn in_background(
+    flag: &'static AtomicBool,
+    notify: HWND,
+    message: u32,
+    work: impl FnOnce() -> Option<Outcome> + Send + 'static,
+) {
+    flag.store(true, Ordering::Relaxed);
+    let notify = notify.0 as usize;
+    std::thread::spawn(move || {
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let outcome = work();
+        *OUTCOME.lock().unwrap_or_else(|e| e.into_inner()) = outcome;
+        flag.store(false, Ordering::Relaxed);
+        unsafe {
+            let _ = PostMessageW(Some(HWND(notify as *mut _)), message, WPARAM(0), LPARAM(0));
+        }
+    });
+}
+
+/// Says what a check found, and offers to update; `notify` and `message` are as for `check`.
+pub fn show_result(notify: HWND, message: u32) {
+    let outcome = OUTCOME.lock().unwrap_or_else(|e| e.into_inner()).take();
+    match outcome {
+        None => {}
+        Some(Outcome::Latest) => tell(
+            "You have the latest version.",
+            &format!("Limani {}", Version::own()),
+        ),
+        Some(Outcome::Failed(title, error)) => tell(title, &error),
+        Some(Outcome::Newer(release)) => match offer(&release) {
+            Answer::Cancel => {}
+            Answer::Confirm if crate::setup::runs_installed() => {
+                in_background(&DOWNLOADING, notify, message, move || {
+                    let error = download(&release).and_then(start).err()?;
+                    Some(Outcome::Failed("Limani couldn't be updated.", error))
+                });
+            }
+            Answer::Confirm | Answer::Other => crate::shell::open_path(release.page()),
+        },
+    }
+}
+
+fn offer(release: &Release) -> Answer {
+    let installed = crate::setup::runs_installed();
+    let own = Version::own();
+    let message = if installed {
+        format!("You have {own}. Limani closes for a moment to update.")
+    } else {
+        format!("You have {own}. This copy wasn't installed, so it can't update itself.")
+    };
+    crate::alert::choose(Alert {
+        title: format!("Limani {} is available.", release.version),
+        message: Box::new(move |_| message.clone()),
+        confirm: if installed { "Update" } else { "Download" },
+        cancel: Some("Not Now"),
+        other: installed.then_some("What's New"),
+        countdown: None,
+        icon: crate::setup::icon(),
+    })
+}
+
+fn tell(title: &str, detail: &str) {
+    let detail = detail.to_owned();
+    crate::alert::choose(Alert {
+        title: title.to_owned(),
+        message: Box::new(move |_| detail.clone()),
+        confirm: "OK",
+        cancel: None,
+        other: None,
+        countdown: None,
+        icon: crate::setup::icon(),
+    });
+}
+
+fn latest() -> Result<Release, String> {
+    let json = get(LATEST)?;
+    read_release(&String::from_utf8_lossy(&json))
+        .ok_or_else(|| "GitHub's answer wasn't understood. Try again later.".to_owned())
+}
+
+/// The release in GitHub's description of it.
+fn read_release(json: &str) -> Option<Release> {
+    let json = JsonObject::Parse(&HSTRING::from(json)).ok()?;
+    let text = |object: &JsonObject, name: &str| {
+        let value = object.GetNamedString(&HSTRING::from(name)).ok()?;
+        Some(value.to_string_lossy())
+    };
+    let mut release = Release {
+        version: Version::parse(&text(&json, "tag_name")?)?,
+        sha256: String::new(),
+    };
+    let name = release.setup_name();
+    let assets = json.GetNamedArray(&HSTRING::from("assets")).ok()?;
+    for i in 0..assets.Size().ok()? {
+        let asset = assets.GetObjectAt(i).ok()?;
+        if text(&asset, "name")? == name {
+            let digest = text(&asset, "digest")?;
+            release.sha256 = digest.strip_prefix("sha256:")?.to_lowercase();
+            return Some(release);
+        }
+    }
+    None
+}
+
+/// Downloads `release`'s setup file, and returns where it is.
+fn download(release: &Release) -> Result<PathBuf, String> {
+    let name = release.setup_name();
+    let url = format!("{REPOSITORY}/releases/download/v{}/{name}", release.version);
+    let bytes = get(&url)?;
+    if sha256(&bytes).as_ref() != Some(&release.sha256) {
+        return Err("The download was damaged. Try again.".to_owned());
+    }
+    // A folder that wasn't there before, so nothing in it can be taken for part of the setup.
+    let time = std::time::UNIX_EPOCH.elapsed().unwrap_or_default();
+    let dir = std::env::temp_dir().join(format!("{FOLDER}{}", time.as_nanos()));
+    let file = dir.join(name);
+    std::fs::create_dir(&dir)
+        .and_then(|()| std::fs::write(&file, &bytes))
+        .map_err(|e| {
+            discard(&file);
+            format!("{}: {e}", dir.display())
+        })?;
+    Ok(file)
+}
+
+/// Runs the downloaded setup file, which closes this Limani.
+fn start(setup: PathBuf) -> Result<(), String> {
+    Command::new(&setup)
+        .arg("--update")
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| {
+            discard(&setup);
+            e.to_string()
+        })
+}
+
+/// Deletes a download and its folder.
+fn discard(setup: &std::path::Path) {
+    let _ = std::fs::remove_file(setup);
+    if let Some(dir) = setup.parent() {
+        let _ = std::fs::remove_dir(dir);
+    }
+}
+
+fn sha256(bytes: &[u8]) -> Option<String> {
+    let mut hash = [0u8; 32];
+    unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, bytes, &mut hash) }
+        .ok()
+        .ok()?;
+    Some(hash.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+/// A WinHTTP handle, closed when dropped.
+struct Handle(*mut c_void);
+
+impl Handle {
+    fn new(handle: *mut c_void) -> windows::core::Result<Self> {
+        if handle.is_null() {
+            return Err(windows::core::Error::from_thread());
+        }
+        Ok(Self(handle))
+    }
+}
+
+impl Drop for Handle {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = WinHttpCloseHandle(self.0);
+        }
+    }
+}
+
+/// What's at `url`, which has to be an https one.
+fn get(url: &str) -> Result<Vec<u8>, String> {
+    let (status, bytes) = request(url).map_err(|_| {
+        "GitHub couldn't be reached. Check your internet connection and try again.".to_owned()
+    })?;
+    match status {
+        200 if bytes.len() <= MOST_BYTES => Ok(bytes),
+        // Too many questions from this internet address in the last hour.
+        403 | 429 => Err("GitHub is busy. Try again in an hour.".to_owned()),
+        _ => Err(format!("GitHub answered with error {status}.")),
+    }
+}
+
+/// Asks for `url`; returns the HTTP status and what came back. WinHTTP checks the server's
+/// certificate, and never follows a redirect away from https.
+fn request(url: &str) -> windows::core::Result<(u32, Vec<u8>)> {
+    let rest = url.strip_prefix("https://").unwrap_or_default();
+    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+    unsafe {
+        let session = Handle::new(WinHttpOpen(
+            w!("Limani"),
+            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+            PCWSTR::null(),
+            PCWSTR::null(),
+            0,
+        ))?;
+        WinHttpSetTimeouts(session.0, 10_000, 10_000, 10_000, 20_000)?;
+        let host = HSTRING::from(host);
+        let server = Handle::new(WinHttpConnect(session.0, &host, 443, 0))?;
+        let request = Handle::new(WinHttpOpenRequest(
+            server.0,
+            w!("GET"),
+            &HSTRING::from(format!("/{path}")),
+            PCWSTR::null(),
+            PCWSTR::null(),
+            std::ptr::null(),
+            WINHTTP_FLAG_SECURE,
+        ))?;
+        WinHttpSendRequest(request.0, None, None, 0, 0, 0)?;
+        WinHttpReceiveResponse(request.0, std::ptr::null_mut())?;
+        let mut status = 0u32;
+        let mut size = size_of::<u32>() as u32;
+        WinHttpQueryHeaders(
+            request.0,
+            WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+            PCWSTR::null(),
+            Some((&raw mut status).cast()),
+            &mut size,
+            std::ptr::null_mut(),
+        )?;
+        let mut bytes = Vec::new();
+        let mut buffer = vec![0u8; 64 << 10];
+        while bytes.len() <= MOST_BYTES {
+            let mut read = 0;
+            WinHttpReadData(
+                request.0,
+                buffer.as_mut_ptr().cast(),
+                buffer.len() as u32,
+                &mut read,
+            )?;
+            if read == 0 {
+                break;
+            }
+            bytes.extend_from_slice(&buffer[..read as usize]);
+        }
+        Ok((status, bytes))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn versions_compare_by_number() {
+        let v = |text| Version::parse(text).unwrap();
+        assert!(v("v0.9.10") > v("0.9.9"));
+        assert!(v("1.0.0") > v("0.9.10"));
+        assert_eq!(v("v0.9.5").to_string(), "0.9.5");
+        for bad in ["", "0.9", "0.9.5.1", "0.9.x", "0.9.5-beta", "../0.9.5"] {
+            assert_eq!(Version::parse(bad), None, "{bad}");
+        }
+        assert_ne!(Version::own(), Version([0; 3]));
+    }
+
+    #[test]
+    fn a_release_needs_its_setup_file() {
+        let json = |name: &str| {
+            format!(
+                r#"{{"tag_name":"v0.9.6","assets":[
+                    {{"name":"limani-0.9.6.zip","digest":"sha256:00"}},
+                    {{"name":"{name}","digest":"sha256:AB12"}}]}}"#
+            )
+        };
+        let release = read_release(&json("limani-0.9.6-setup.exe")).unwrap();
+        assert_eq!(release.version, Version([0, 9, 6]));
+        assert_eq!(release.sha256, "ab12");
+        assert_eq!(read_release(&json("other.exe")), None);
+        assert_eq!(read_release(r#"{"message":"Not Found"}"#), None);
+        assert_eq!(read_release("<html>"), None);
+    }
+
+    #[test]
+    fn hashes_are_sha_256() {
+        assert_eq!(
+            sha256(b"abc").unwrap(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+
+    #[test]
+    #[ignore = "goes online: downloads the latest release, without running it"]
+    fn the_latest_release_downloads() {
+        let release = latest().unwrap();
+        let setup = download(&release).unwrap();
+        println!("{}", setup.display());
+        let dir = setup.parent().unwrap();
+        assert!(std::fs::metadata(&setup).unwrap().len() > 1_000_000);
+        discard(&setup);
+        assert!(!dir.exists());
+        assert!(get("https://github.com/ckagias/limani/no-such-page").is_err());
+        assert!(get("https://expired.badssl.com/").is_err());
+    }
+}
