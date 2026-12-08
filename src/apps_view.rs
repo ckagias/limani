@@ -572,7 +572,8 @@ fn sort_by_name(apps: &mut [Listed]) {
 }
 
 /// How well `name` matches what was typed: a match at the start comes first, then one at the
-/// start of a word, then one anywhere. None if it doesn't match.
+/// start of a word, one anywhere, and last what else Spotlight would find: initials, words in
+/// any order or a letter left out. None if it doesn't match.
 fn rank(name: &str, query: &str) -> Option<u8> {
     let name = name.to_lowercase();
     let query = query.trim().to_lowercase();
@@ -585,7 +586,10 @@ fn rank(name: &str, query: &str) -> Option<u8> {
     if word_start {
         return Some(1);
     }
-    name.contains(&query).then_some(2)
+    if name.contains(&query) {
+        return Some(2);
+    }
+    crate::search::finds(&name, &query).then_some(3)
 }
 
 /// Which of `apps` to show for `query` in `category` (None for all), best first and A to Z
@@ -1977,6 +1981,24 @@ mod tests {
         assert_eq!(filter(&apps, "", None).len(), 4);
         assert!(filter(&apps, "xyz", None).is_empty());
         assert_eq!(names(&apps, &filter(&apps, "tep", None)), ["Notepad"]);
+    }
+
+    #[test]
+    fn searching_forgives_what_spotlight_does() {
+        let apps = listed(&["Google Chrome", "Notepad", "Visual Studio Code"]);
+        for (query, found) in [
+            ("chrme", "Google Chrome"),
+            ("vsc", "Visual Studio Code"),
+            ("code visual", "Visual Studio Code"),
+        ] {
+            assert_eq!(names(&apps, &filter(&apps, query, None)), [found]);
+        }
+        // After the names that have the text itself.
+        let apps = listed(&["Note Every Word", "Renew"]);
+        assert_eq!(
+            names(&apps, &filter(&apps, "new", None)),
+            ["Renew", "Note Every Word"]
+        );
     }
 
     #[test]

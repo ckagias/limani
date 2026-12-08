@@ -109,6 +109,11 @@ fn name_score(name: &str, query: &str) -> i32 {
     0
 }
 
+/// Whether `query` finds an app called `name`, both lower case.
+pub fn finds(name: &str, query: &str) -> bool {
+    name_score(name, query) > 0
+}
+
 /// Whether `query`'s letters appear in `name` in order, in runs that each start a word.
 fn in_runs(name: &str, query: &str) -> bool {
     let name: Vec<char> = name.chars().collect();
