@@ -2070,6 +2070,9 @@ fn main() -> windows::core::Result<()> {
             ..class(w!("LimaniMenuBar"), menubar_proc)
         });
         let menubar_window = create(w!("LimaniMenuBar"))?;
+        let settings = settings::Settings::load();
+        // Ready before the window below, which apps ask where their badges go.
+        badges::set_on(settings.has(Feature::Badges), HWND::default(), WM_BADGES);
         // Named like the taskbar, so apps hand the dock their tray icons. Never shown.
         register(bare_class(w!("Shell_TrayWnd"), tray::tray_proc));
         let tray_window = popup(
@@ -2077,6 +2080,7 @@ fn main() -> windows::core::Result<()> {
             w!("Shell_TrayWnd"),
             w!(""),
         )?;
+        tray::share_taskband_on(tray_window);
         // Explorer's taskbar holds its tray in a child window of this class; some apps look
         // for it.
         register(bare_class(w!("TrayNotifyWnd"), tray::tray_proc));
@@ -2101,7 +2105,6 @@ fn main() -> windows::core::Result<()> {
 
         let scale = GetDpiForSystem() as f32 / 96.0;
         let preview = preview::Preview::new(preview_window, scale);
-        let settings = settings::Settings::load();
         // Kept pointing at this copy of Limani, in case it moved.
         shell::set_start_at_login(settings.start_at_login);
         let layout = new_layout(0, scale, &settings, &[]);

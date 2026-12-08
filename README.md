@@ -337,7 +337,7 @@ Limani runs entirely on your PC and makes no network connections of its own; web
 
 ## Known limitations
 
-- An app that was already open when Limani started may have to be restarted before its badge shows in the Dock.
+- An app that was already open when Limani started may have to be restarted before its badge shows in the Dock. Discord shows a plain dot until then.
 - Notification Center can't press a notification's buttons or turn on Do Not Disturb: Windows offers no way to.
 - While the genie plays for windows minimized from their title bar, Windows' own minimize animation is turned off, so windows restored some other way (such as with Alt+Tab) appear without one.
 - Quick Look takes Space in File Explorer's file list, so a name with a space in it can't be typed there to jump to a file.

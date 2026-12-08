@@ -245,16 +245,21 @@ fn keep_front() {
 /// With badges on, it's pointed at the dock's own window for them instead (see `badges`).
 /// Checked with the front, as Explorer makes a new one when it restarts.
 fn share_taskband() {
-    let Some(hwnd) = TRAY.with(|cell| cell.try_borrow().ok()?.as_ref().map(|t| t.hwnd)) else {
-        return;
-    };
-    let Some(explorer) = shell::explorer_tray() else {
-        return;
-    };
+    if let Some(hwnd) = TRAY.with(|cell| cell.try_borrow().ok()?.as_ref().map(|t| t.hwnd)) {
+        share_taskband_on(hwnd);
+    }
+}
+
+/// The same for `hwnd`, which is to be the dock's tray window. Apps find it as soon as it's
+/// made and ask only once, so this can't wait for `start`.
+pub fn share_taskband_on(hwnd: HWND) {
     unsafe {
         let taskband = match crate::badges::window() {
             Some(window) => HANDLE(window.0),
-            None => GetPropW(explorer, w!("TaskbandHWND")),
+            None => match shell::explorer_tray() {
+                Some(explorer) => GetPropW(explorer, w!("TaskbandHWND")),
+                None => return,
+            },
         };
         if GetPropW(hwnd, w!("TaskbandHWND")) != taskband {
             let _ = SetPropW(hwnd, w!("TaskbandHWND"), Some(taskband));
