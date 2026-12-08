@@ -280,6 +280,14 @@ Pushing the pointer into a corner of the main screen shows the desktop, opens Ta
 </details>
 
 <details>
+<summary><b>Shake to find the pointer</b></summary>
+<br>
+
+Shaking the mouse makes the pointer big for a moment, as on macOS, then puts it back as it was. It does nothing while you hold a mouse button, or while a full-screen app or game is in front.
+
+</details>
+
+<details>
 <summary><b>Settings</b></summary>
 <br>
 

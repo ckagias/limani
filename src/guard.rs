@@ -17,7 +17,7 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::core::w;
 
-use crate::{running, shell};
+use crate::{running, shake, shell};
 
 const FLAG: &str = "--guard";
 /// How long a Dock that's being restarted gets to come back before the taskbar does.
@@ -53,6 +53,8 @@ pub fn run(dock: u32) {
     if quit {
         return;
     }
+    // It may have been big, being shaken.
+    shake::restore_pointers();
     std::thread::sleep(RESTART);
     // Started again already: the screen is that one's now.
     if running::other_limani().is_some() {

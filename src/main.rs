@@ -40,6 +40,7 @@ mod settings;
 use settings::Feature;
 mod settings_ui;
 mod setup;
+mod shake;
 mod shell;
 mod spotlight;
 mod stack;
@@ -1497,6 +1498,7 @@ impl Dock {
             quick_look: s.has(Feature::QuickLook),
         });
         clipboard::set_on(self.menubar.hwnd, s.has(Feature::ClipboardHistory));
+        shake::set_on(s.has(Feature::ShakePointer));
         badges::set_on(
             s.has(Feature::Badges),
             s.has(Feature::Progress),
@@ -2593,6 +2595,7 @@ fn check(hwnd: HWND) {
 }
 
 fn shut_down(hwnd: HWND) {
+    shake::set_on(false);
     // A window on its way out of the Dock still comes back.
     let restore = with_dock(|d| {
         d.genie.stop();

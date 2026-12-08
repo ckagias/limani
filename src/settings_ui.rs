@@ -315,6 +315,8 @@ const GROUPS: [(&str, &[Row]); 7] = [
         "General",
         &[
             Row::new(Control::Login, "Open Limani at login"),
+            switch(Feature::ShakePointer, "Shake the mouse to find the pointer")
+                .note("It grows for a moment. Never over full-screen games."),
             Row::new(Control::Uninstall, "Uninstall Limani")
                 .note("Asks first. Brings the Windows taskbar back."),
         ],

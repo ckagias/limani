@@ -79,6 +79,7 @@ pub enum Feature {
     UnpinFromTaskbar,
     Badges,
     Progress,
+    ShakePointer,
 }
 
 /// Each feature's key in the settings file, whether it starts on, and the file's comment.
@@ -107,7 +108,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 51] = [
+pub const FEATURES: [FeatureInfo; 52] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -363,6 +364,11 @@ pub const FEATURES: [FeatureInfo; 51] = [
         Feature::Progress,
         "show_progress",
         "the progress bars apps put on their taskbar buttons, such as a download's, show on their Dock icons",
+    ),
+    on(
+        Feature::ShakePointer,
+        "shake_to_find_pointer",
+        "shaking the mouse makes the pointer big for a moment, as on macOS; never over full-screen games",
     ),
 ];
 
