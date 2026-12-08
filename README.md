@@ -1,32 +1,124 @@
+<div align="center">
+
+<img src="assets/limani.png" alt="" width="112">
+
 # Limani
 
-Replaces the Windows 11 taskbar with a macOS-style Dock, menu bar, Apps and Spotlight, with the macOS touches that go with them: Notification Center, Quick Look, screenshots, the genie effect and more.
+**A macOS-style Dock, menu bar and Spotlight for Windows 11**
 
-> **Limani is still young.** Every main feature is in, but some are new. If something misbehaves, please [open an issue](https://github.com/ckagias/limani/issues). Every feature has its own switch in Settings, so you can turn off anything that gets in your way.
+[![Latest release](https://img.shields.io/github/v/release/ckagias/limani?label=release&color=0a84ff)](https://github.com/ckagias/limani/releases/latest)
+[![Windows 11](https://img.shields.io/badge/Windows-11-0078D4)](#install)
+[![Written in Rust](https://img.shields.io/badge/Rust-CE422B?logo=rust&logoColor=white)](#building)
+[![MIT license](https://img.shields.io/badge/license-MIT-34c759)](LICENSE)
 
-![Limani on a Windows 11 desktop](docs/desktop.png)
+### [Download for Windows 11](https://github.com/ckagias/limani/releases/latest)
+
+[Install](#install) • [Tour](#tour) • [All features](#all-features) • [Shortcuts](#keyboard-shortcuts) • [Questions](#questions) • [Privacy](#privacy) • [Building](#building)
+
+<br>
+
+<img src="docs/desktop.png" alt="Limani on a Windows 11 desktop: the menu bar along the top, the Dock at the bottom" width="100%">
+
+</div>
+
+Limani takes the place of the Windows taskbar. You get a Dock that magnifies, a menu bar, Spotlight search, Notification Center, Quick Look and more, in one 1.6 MB program that needs no administrator rights and makes no network connections.
+
+Nearly everything has its own switch, so keep the parts you like and give the rest back to Windows.
+
+*Limani (λιμάνι) is Greek for harbor. It's where you dock.*
 
 ## Install
 
-1. Download `limani-0.9.3-setup.exe` from [Releases](https://github.com/ckagias/limani/releases) and run it.
-2. Click **Install**. The Windows taskbar hides and the Dock and menu bar take its place.
-3. Limani starts by itself when you sign in from then on. To stop that, open Limani Settings from the menu at the top left and turn off **Open Limani at login**.
+1. Download the **setup file** from the [latest release](https://github.com/ckagias/limani/releases/latest) and run it.
+2. Windows may warn you, because Limani isn't signed. Click **More info**, then **Run anyway**.
+3. Click **Install**. The taskbar hides, and the Dock and menu bar take its place.
 
-Limani is installed in `%LOCALAPPDATA%\Programs\Limani`, for your account only, with a Start menu shortcut. To use it without installing, download `limani-0.9.3.zip` instead, unzip it anywhere and run `limani.exe`.
+You need Windows 11 on an x64 PC. Limani opens when you sign in; **Limani Settings**, in the menu at the top left, can change that.
 
-Limani isn't signed, so the first time you run it Windows SmartScreen may say it "prevented an unrecognized app from starting". Click **More info**, then **Run anyway**. You can also [build it yourself](#building).
+<details>
+<summary>Use it without installing</summary>
+<br>
 
-Limani needs Windows 11 on an x64 PC. It doesn't need administrator rights.
+Download the zip from the [latest release](https://github.com/ckagias/limani/releases/latest) instead, unzip it anywhere and run `limani.exe`.
 
-### Uninstall
+</details>
+
+<details>
+<summary>Uninstall</summary>
+<br>
 
 Any of these works. Each asks first, then brings the taskbar back and deletes Limani and its settings:
 
-- Open Windows Settings → Apps → Installed apps, and uninstall **Limani** there (if you installed it with the setup file).
-- Open Limani Settings from the menu at the top left, and click **Uninstall…** under General.
-- Run `limani-0.9.3-setup.exe` and click **Uninstall Limani**. This also removes a copy that was only unzipped, including older versions, if it's running or opens at login.
+- In Windows Settings → Apps → Installed apps, uninstall **Limani** (if you used the setup file).
+- In Limani Settings, click **Uninstall…** under General.
+- Run the setup file again and click **Uninstall Limani**. This also removes a copy that was only unzipped, if it's running or opens at login.
 
-## Dock
+</details>
+
+## Tour
+
+<div align="center">
+<img src="docs/dock-magnification.png" alt="The Dock, with the icons under the pointer magnified and the app's name above">
+</div>
+
+<table>
+<tr>
+<td width="50%" valign="top" align="center">
+<img src="docs/spotlight-apps.png" alt="Spotlight finding apps" width="100%">
+<br><b>Spotlight</b><br>
+Win+S finds apps, settings and files, does sums and searches the web.
+</td>
+<td width="50%" valign="top" align="center">
+<img src="docs/dock-preview.png" alt="Live previews of an app's windows above its Dock icon" width="100%">
+<br><b>Window previews</b><br>
+Rest the pointer on an icon to see its windows, live.
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top" align="center">
+<img src="docs/apps.png" alt="Apps, showing every installed app" width="100%">
+<br><b>Apps</b><br>
+Tap the Windows key for every app you have, A to Z or by category.
+</td>
+<td width="50%" valign="top" align="center">
+<img src="docs/quick-look.png" alt="Quick Look previewing a picture" width="100%">
+<br><b>Quick Look</b><br>
+Select a file in File Explorer and press Space.
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top" align="center">
+<img src="docs/control-center.png" alt="Control Center" width="70%">
+<br><b>Control Center</b><br>
+Wi-Fi, Bluetooth, brightness, volume and what's playing.
+</td>
+<td width="50%" valign="top" align="center">
+<img src="docs/notification-center.png" alt="Notification Center" width="82%">
+<br><b>Notification Center</b><br>
+Click the clock for your notifications and a calendar.
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top" align="center">
+<img src="docs/app-switcher.png" alt="The app switcher" width="100%">
+<br><b>App switcher</b><br>
+Alt+Tab with one icon per app. Off until you turn it on.
+</td>
+<td width="50%" valign="top" align="center">
+<img src="docs/screenshot-toolbar.png" alt="The screenshot toolbar" width="100%">
+<br><b>Screenshots</b><br>
+Win+Shift+3, 4 and 5, as on a Mac.
+</td>
+</tr>
+</table>
+
+## All features
+
+Click one to read more.
+
+<details>
+<summary><b>Dock</b></summary>
+<br>
 
 The Dock shows the same pinned and running apps as the taskbar, and hides the taskbar while it runs.
 
@@ -41,7 +133,7 @@ The Dock shows the same pinned and running apps as the taskbar, and hides the ta
 - Ctrl-click an icon to show its app in File Explorer, Alt-click to switch to it and hide the app you were in, and hold Alt in an icon's menu for Force Quit
 - Right-click an icon for its windows, a new window, options, Hide and Quit; scroll up over an icon to show its windows
 - Drag icons to reorder them, or off the Dock to remove them, which unpins them from the taskbar too (Settings → Dock); drop files on an icon to open them with that app
-- The Apps icon at the front opens every installed app (see [Apps](#apps))
+- The Apps icon at the front opens every installed app
 - Downloads and the Recycle Bin sit at the end, past a divider; Downloads opens as a stack of its newest files, as a fan, a grid or a list
 - Any folder can join the Dock as a stack too: drag it onto the Dock, or choose Add Folder to Dock… in the Downloads menu
 - Spacers and small spacers separate groups of icons (an icon's Options menu adds them)
@@ -58,7 +150,11 @@ The Dock shows the same pinned and running apps as the taskbar, and hides the ta
 
 ![The Downloads stack as a grid](docs/downloads-stack.png)
 
-## Menu bar
+</details>
+
+<details>
+<summary><b>Menu bar and Control Center</b></summary>
+<br>
 
 A bar along the top of the screen with the name of the app in front, the clock, status icons, the keyboard language and the apps' tray icons. It shows on the desktop, and slides down over apps when the pointer reaches the top. The clock can show the weekday and seconds, in 12- or 24-hour time.
 
@@ -89,7 +185,11 @@ The menu at the top left has About This PC, System Settings, Limani Settings, Ta
 
 ![Asking before shutting down](docs/shutdown-alert.png)
 
-## Notification Center
+</details>
+
+<details>
+<summary><b>Notification Center</b></summary>
+<br>
 
 Clicking the clock opens Notification Center: the notifications waiting in Windows as cards, newest first, and the month's calendar below them. Hover a card for its ✕ to clear it, or clear them all with Clear All. Clicking a card brings its app forward, and clicking the calendar opens Windows' own calendar and notifications.
 
@@ -97,13 +197,21 @@ Limani reads notifications only with your permission, under Windows Settings →
 
 ![Notification Center](docs/notification-center.png)
 
-## Apps
+</details>
+
+<details>
+<summary><b>Apps</b></summary>
+<br>
 
 A tap of the Windows key, or the Apps icon in the Dock, shows every installed app, as Apps does on macOS Tahoe, where it took Launchpad's place. The apps you open most come first, then every app A to Z. Tags along the top show one category at a time (Windows doesn't sort apps into categories, so Limani tells them from the apps' names), and the ⋯ button switches between a grid and a list. Typing searches, the arrow keys and Return open an app, Tab steps through the categories, and Esc or a click anywhere else puts it away.
 
 ![Apps](docs/apps.png)
 
-## Spotlight
+</details>
+
+<details>
+<summary><b>Spotlight and clipboard history</b></summary>
+<br>
 
 Opens with Win+S (Ctrl+Esc still opens Start, and Settings can make a tap of the Windows key open Spotlight instead of Apps). It finds apps, individual Windows settings, and files and folders, works out sums as you type, and searches the web. Return opens the result marked, and results you open often rank higher. Ctrl+Shift+Enter or Ctrl+Shift+click runs an app as administrator, and right-clicking a result offers Open, Run as administrator, Show in File Explorer and Copy Path.
 
@@ -118,7 +226,11 @@ Opens with Win+S (Ctrl+Esc still opens Start, and Settings can make a tap of the
 
 ![A result's right-click menu](docs/spotlight-menu.png)
 
-## Quick Look
+</details>
+
+<details>
+<summary><b>Quick Look</b></summary>
+<br>
 
 Select a file in File Explorer and press Space to preview it, as on macOS. The arrow keys still move through the files and the preview follows; Space or Esc closes it. Previews come from the same previewers as File Explorer's preview pane (pictures, text, Office files and others), and PDFs are drawn by Windows' own PDF reader, every page, scrolled with the mouse wheel. Files with no preview show a large thumbnail or their icon.
 
@@ -126,7 +238,11 @@ Space is only taken in File Explorer's list of files, never while you rename a f
 
 ![Quick Look previewing a picture](docs/quick-look.png)
 
-## Screenshots
+</details>
+
+<details>
+<summary><b>Screenshots</b></summary>
+<br>
 
 As on macOS, with a floating thumbnail at the bottom right afterwards: click it to open the picture, or right-click it to show it in File Explorer or delete it. Pictures are saved in Pictures\Screenshots.
 
@@ -140,7 +256,11 @@ As on macOS, with a floating thumbnail at the bottom right afterwards: click it 
 
 ![The floating thumbnail after a screenshot](docs/screenshot-thumbnail.png)
 
-## App switcher
+</details>
+
+<details>
+<summary><b>App switcher</b></summary>
+<br>
 
 With its switch on, Alt+Tab shows one icon per app, as Cmd-Tab does on macOS, rather than one thumbnail per window. Tab and Shift+Tab or ← and → move between apps, Q quits the one marked and H hides it, and letting go of Alt switches to it with all its windows. ↓ lists the marked app's windows by title, to bring just one of them forward. While a full-screen game or video is in front, Alt+Tab stays Windows' own.
 
@@ -148,9 +268,31 @@ With its switch on, Alt+Tab shows one icon per app, as Cmd-Tab does on macOS, ra
 
 ![The app switcher](docs/app-switcher.png)
 
-## Hot corners
+</details>
+
+<details>
+<summary><b>Hot corners</b></summary>
+<br>
 
 Pushing the pointer into a corner of the main screen shows the desktop, opens Task View, Notifications, Quick Settings, Spotlight or Start, locks the PC, starts the screen saver or puts the display to sleep, whichever is set for that corner. Corners do nothing while a full-screen app or game is in front.
+
+</details>
+
+<details>
+<summary><b>Settings</b></summary>
+<br>
+
+The settings window sets the Dock's size and magnification, hides the Dock or the menu bar automatically (with how long the pointer waits at the edge and how fast the Dock slides in), chooses what a tap of the Windows key opens (Apps, Spotlight or the Start menu) and what each hot corner does, starts Limani at login, and uninstalls it. Every feature has its own switch.
+
+![Settings](docs/settings.png)
+
+![Menu bar settings](docs/settings-menu-bar.png)
+
+![App switcher, shortcut and hot corner settings](docs/settings-corners.png)
+
+The same settings are kept in `%APPDATA%\Limani\settings.ini`, and changes apply as soon as the file is saved.
+
+</details>
 
 ## Keyboard shortcuts
 
@@ -171,17 +313,22 @@ Pushing the pointer into a corner of the main screen shows the desktop, opens Ta
 
 Each of these has a switch in Settings, which gives the keys back to Windows (Ctrl+Esc is never taken, and Ctrl+1 only works inside Spotlight). While a full-screen game or video is in front, Limani leaves every key to Windows, except Ctrl+Alt+Esc for Force Quit.
 
-## Settings
+## Questions
 
-The settings window sets the Dock's size and magnification, hides the Dock or the menu bar automatically (with how long the pointer waits at the edge and how fast the Dock slides in), chooses what a tap of the Windows key opens (Apps, Spotlight or the Start menu) and what each hot corner does, starts Limani at login, and uninstalls it. Every feature has its own switch.
+**How do I get the taskbar back?**<br>
+Right-click an empty part of the Dock and choose **Quit Limani**. The taskbar is only hidden, so it comes straight back. It also comes back if Limani crashes: a second, sleeping `limani.exe` is there to see to it.
 
-![Settings](docs/settings.png)
+**Does it get in the way of games?**<br>
+While a full-screen game or video is in front, Limani leaves every key to Windows, except Ctrl+Alt+Esc for Force Quit. Hot corners do nothing either.
 
-![Menu bar settings](docs/settings-menu-bar.png)
+**Does it work with more than one screen?**<br>
+Yes. The Dock moves to whichever screen you take the pointer to the bottom of. The menu bar stays on the main one.
 
-![App switcher, shortcut and hot corner settings](docs/settings-corners.png)
+**Is it heavy?**<br>
+No. It uses about 70 MB of memory after an hour of use, and close to 0% of the processor while idle.
 
-The same settings are kept in `%APPDATA%\Limani\settings.ini`, and changes apply as soon as the file is saved.
+**Something's broken. Where do I say so?**<br>
+[Open an issue](https://github.com/ckagias/limani/issues/new/choose). In the meantime you can probably turn that feature off in Settings.
 
 ## Privacy
 
@@ -189,30 +336,24 @@ Limani runs entirely on your PC and makes no network connections of its own; web
 
 ## Known limitations
 
-- Limani hides the Windows taskbar rather than removing it, so Explorer keeps running alongside it. Quitting Limani brings the taskbar back, and so does a second, sleeping `limani.exe` if Limani crashes.
-- Badges on taskbar buttons (such as unread counts) aren't shown: Windows keeps them to its own taskbar.
+- Badges on taskbar buttons (such as unread counts) aren't shown yet.
 - Notification Center can't press a notification's buttons or turn on Do Not Disturb: Windows offers no way to.
 - While the genie plays for windows minimized from their title bar, Windows' own minimize animation is turned off, so windows restored some other way (such as with Alt+Tab) appear without one.
 - Quick Look takes Space in File Explorer's file list, so a name with a space in it can't be typed there to jump to a file.
 
-## Resource use
-
-Measured after an hour of use that included Spotlight, Quick Look, screenshots and Notification Center:
-
-- **Memory:** about 70 MB of its own (a 125 MB working set, which counts Windows libraries shared with other apps)
-- **CPU:** close to 0% while idle; it draws only when something moves, and wakes only a few times a second (for the clock and the tray icons)
-- **Size:** a single 1.6 MB exe
-
 ## Building
 
-Limani is written in Rust and runs on Windows 11.
+You need [Rust](https://rustup.rs) and the Visual Studio C++ Build Tools.
 
 ```
+git clone https://github.com/ckagias/limani.git
+cd limani
 cargo build --release
+target\release\limani.exe
 ```
 
-Then run `target\release\limani.exe`. Quitting Limani brings the taskbar back. The smaller exe in the release zip comes from `cargo build --profile dist` (slower to build), in `target\dist\limani.exe`. See [CONTRIBUTING.md](CONTRIBUTING.md) for tests and how to report bugs, and [CHANGELOG.md](CHANGELOG.md) for what changed in each release.
+[CONTRIBUTING.md](CONTRIBUTING.md) explains how the code is laid out, and [CHANGELOG.md](CHANGELOG.md) lists what changed in each release.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). macOS, Dock and Spotlight are Apple's names. Limani isn't affiliated with Apple or Microsoft.

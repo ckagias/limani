@@ -1,37 +1,56 @@
-# Security Policy
+# Security
 
-## Supported Versions
+## Reporting a vulnerability
 
-Only the latest release gets security fixes. Make sure you're running it before reporting an issue.
+**Please don't open a public issue.** [Report it privately on GitHub](https://github.com/ckagias/limani/security/advisories/new) instead, where only you and the maintainer can see it.
 
-| Version | Supported |
+It helps to include:
+
+- What someone could do with it
+- The steps to reproduce it
+- Your Windows version, and Limani's (right-click `limani.exe` → Properties → Details)
+- Any logs or example code
+
+You'll get a reply as soon as possible, and news as the fix comes along. Once it's out, the release notes will credit you, unless you'd rather they didn't.
+
+## Supported versions
+
+| Version | Security fixes |
 |---|---|
-| 0.9.x | Yes |
+| The [latest release](https://github.com/ckagias/limani/releases/latest) | Yes |
+| Anything older | No, please update |
 
-## Reporting a Vulnerability
+## What Limani can see
 
-**Do not open a public GitHub issue for security vulnerabilities.**
+Replacing the taskbar takes more access than most apps need. This is what Limani uses it for:
 
-Report it privately using the [Security tab](https://github.com/ckagias/limani/security/advisories/new) of this repository ("Report a vulnerability"), or contact the maintainer directly through GitHub.
+| Access | Why | Where it goes |
+|---|---|---|
+| Key presses | To catch its own shortcuts, such as Win+S | Nowhere: keys that aren't shortcuts are passed on and not kept |
+| Text you copy | Clipboard history (Ctrl+4 in Spotlight) | Memory only, until Limani quits. Text that apps mark as private is left out |
+| Your open windows | The Dock, window previews and the app switcher | Stays in Limani |
+| Notifications | Notification Center, if you allow it in Windows Settings | Stays in Limani |
+| Tray icons | The menu bar, by standing in for the taskbar | Passed on to Windows unchanged |
 
-Please include:
+Limani makes no network connections of its own, runs without administrator rights, and doesn't inject code into other programs. The [README](README.md#privacy) lists what it saves on your PC.
 
-- A description of the vulnerability and its impact
-- Steps to reproduce it, with your Windows version and Limani's version
-- Any relevant logs or proof-of-concept code
+## Checking a download
 
-## What to Expect
+Limani isn't signed, which is why Windows warns about it. From 0.9.3 on, GitHub builds each release from the code in this repository, using [this workflow](.github/workflows/release.yml).
 
-- We'll acknowledge your report as soon as possible
-- We'll investigate and work on a fix, keeping you updated
-- Once fixed, we'll credit you in the release notes unless you'd prefer to stay anonymous
+To check that your download is the same file, compare its SHA-256 with the one listed beside it on the [release page](https://github.com/ckagias/limani/releases/latest). In PowerShell:
+
+```powershell
+Get-FileHash .\limani-0.9.3-setup.exe
+```
 
 ## Scope
 
-Limani runs only on your PC, without administrator rights, and makes no network connections of its own. In scope is anything that lets another program, a file or a web page use Limani to do something it otherwise couldn't, for example:
+In scope is anything that lets another program, a file or a web page use Limani to do something it otherwise couldn't, such as:
 
-- Running a program or command through Limani that the user didn't choose
-- The clipboard history reaching anywhere outside Limani: it's meant to stay in memory, never on disk or in another program
-- Making Quick Look, Spotlight or a Dock stack open or run a file the user didn't ask for
+- Running a program or command you didn't choose
+- Getting Quick Look, Spotlight or a Dock stack to open a file you didn't ask for
+- Reading the clipboard history or your key presses through Limani
+- Making the installer or uninstaller replace or delete anything that isn't Limani's
 
-Problems in Windows itself or in the previewers Quick Look uses should be reported to Microsoft. Problems in third-party crates should be reported upstream to the relevant project.
+Problems in Windows, or in the previewers Quick Look uses, belong with their makers. So do problems in the Rust crates Limani depends on.
