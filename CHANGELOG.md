@@ -13,6 +13,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Spotlight and Apps find apps when a letter is left out, such as `chrme` for Chrome.
 - Apps finds apps by their initials, such as `vsc` for Visual Studio Code, and by words in any order, as Spotlight does.
 
+### Changed
+
+- The genie effect is much smoother: Windows now animates one picture of the window at the screen's full refresh rate. A window minimized before Limani started, or while the genie was off, comes back without it.
+
 ## [0.9.4] - 2026-12-08
 
 ### Added

@@ -29,6 +29,7 @@ Replacing the taskbar takes more access than most apps need. This is what Limani
 | Key presses | To catch its own shortcuts, such as Win+S | Nowhere: keys that aren't shortcuts are passed on and not kept |
 | Text you copy | Clipboard history (Ctrl+4 in Spotlight) | Memory only, until Limani quits. Text that apps mark as private is left out |
 | Your open windows | The Dock, window previews and the app switcher | Stays in Limani |
+| Pictures of windows you minimize | The genie effect, if you turn it on | Memory only, until Limani quits at the latest |
 | Notifications | Notification Center, if you allow it in Windows Settings | Stays in Limani |
 | Tray icons | The menu bar, by standing in for the taskbar | Passed on to Windows unchanged |
 
