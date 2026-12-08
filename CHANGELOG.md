@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- Limani crashed when it had empty text to draw, such as the preview of a window with no title.
+
 ## [0.9.2] - 2026-12-06
 
 ### Added

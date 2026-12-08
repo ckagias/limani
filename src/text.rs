@@ -38,6 +38,10 @@ fn draw(text: &str, style: &Style, max_width: u32, keep_end: bool) -> Option<(Pi
     if width <= 0 || height <= 0 {
         return None;
     }
+    // Windows reads the first letter even of empty text, which crashes: there isn't one.
+    if text.is_empty() {
+        return Some((Pixmap::new(width as u32, height as u32)?, 0));
+    }
     unsafe {
         let memory = CreateCompatibleDC(None);
         let info = BITMAPINFO {
@@ -146,6 +150,19 @@ fn draw(text: &str, style: &Style, max_width: u32, keep_end: bool) -> Option<(Pi
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn empty_text_is_a_blank_image() {
+        let style = Style {
+            size: 13.0,
+            bold: false,
+        };
+        for draw in [render, render_end] {
+            let (image, used) = draw("", &style, 100).unwrap();
+            assert_eq!((image.width(), used), (100, 0));
+            assert!(image.data().iter().all(|b| *b == 0));
+        }
+    }
 
     #[test]
     fn a_long_field_shows_its_end_and_a_short_one_stays_as_it_was() {
