@@ -569,7 +569,7 @@ fn browser() -> Option<String> {
 /// Runs `target` as administrator through its own "Run as administrator" command, as Start
 /// does, so an app from the Start menu works as well as a program file. Anything without
 /// that command (a Store app, a document) just opens; declining the prompt does nothing.
-fn run_as_admin(target: &str) {
+pub fn run_as_admin(target: &str) {
     const ERROR_CANCELLED: i32 = 1223;
     let item =
         unsafe { SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(target), None) };

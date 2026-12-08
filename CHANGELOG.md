@@ -9,6 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 
 - An update button: Settings → General → Check for Updates…. It asks GitHub for the latest version and can download and install it. Limani goes online only when you click it. Copies that weren't installed, only unzipped, are taken to the download page instead.
+- Right-clicking an app in Apps offers Open, Run as administrator, Keep in Dock, Show in File Explorer and Uninstall….
 - Spotlight and Apps find apps when a letter is left out, such as `chrme` for Chrome.
 - Apps finds apps by their initials, such as `vsc` for Visual Studio Code, and by words in any order, as Spotlight does.
 

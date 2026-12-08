@@ -3420,6 +3420,28 @@ fn remove_all_apps(hwnd: HWND) {
     change_settings(hwnd, |s| s.features.set(Feature::AllApps, false));
 }
 
+/// How the Dock knows `app`, one of Apps', and whether it's kept there.
+fn app_in_dock(app: &apps::App) -> (apps::App, bool) {
+    with_dock(|d| {
+        let (docked, others) = d.apps.split_at(d.docked_end.min(d.apps.len()));
+        let find = |apps: &[apps::App]| apps.iter().find(|a| app.is_same(a)).cloned();
+        if let Some(found) = find(docked) {
+            return Some((found, true));
+        }
+        // A pin taken out of the Dock, or else a running app.
+        Some((find(&d.pins).or_else(|| find(others))?, false))
+    })
+    .flatten()
+    .unwrap_or_else(|| (app.clone(), false))
+}
+
+/// Keeps `app` in the Dock, or takes it out, from Apps.
+fn keep_from_apps(app: &apps::App, keep: bool) {
+    if let Some(hwnd) = with_dock(|d| d.hwnd) {
+        keep_in_dock(hwnd, app, keep);
+    }
+}
+
 /// Keeps `app` in the dock, or takes it out: an app kept by the dock is forgotten, and a
 /// taskbar pin is hidden from the dock, then unpinned from the taskbar too if the settings say
 /// so. Should that fail, it stays hidden. A running app stays until it closes, as on macOS.

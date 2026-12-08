@@ -4,7 +4,7 @@
 //! between a grid and a list. It opens from its icon in the Dock, or a tap of the Windows key.
 //! Typing searches, the arrows
 //! and Return pick an app, Tab steps through the categories, and Esc or a click anywhere else
-//! puts it away.
+//! puts it away. Right-clicking an app offers what else can be done with it.
 //!
 //! The apps and their icons are gathered on a background thread and kept, so it opens at once
 //! the next time; it draws whatever is ready and fills in the rest as it arrives. Windows
@@ -31,8 +31,8 @@ use windows::Win32::UI::Shell::{IShellItem, SHCreateItemFromParsingName};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetForegroundWindow, PostMessageW, SW_HIDE,
     SWP_SHOWWINDOW, SetForegroundWindow, ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CHAR,
-    WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_TIMER, WS_EX_LAYERED,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONUP, WM_TIMER,
+    WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::{HSTRING, w};
 
@@ -765,7 +765,7 @@ struct Pad {
     opened: Instant,
     /// Going away: when it started and the opacity it started from.
     closing: Option<(Instant, f32)>,
-    /// The ⋯ menu is open: losing the front to it doesn't put Apps away.
+    /// A menu is open: losing the front to it doesn't put Apps away.
     menu_open: bool,
     /// Tries left at taking the front.
     focus_tries: u32,
@@ -1748,6 +1748,85 @@ fn more_menu(hwnd: HWND) {
     }
 }
 
+const APP_OPEN: usize = 1;
+const APP_ADMIN: usize = 2;
+const APP_KEEP: usize = 3;
+const APP_SHOW_FILE: usize = 4;
+const APP_UNINSTALL: usize = 5;
+
+/// A right-click on cell `index`: marks its app and offers what can be done with it.
+fn app_menu(hwnd: HWND, index: usize) {
+    let Some((name, target)) = with(|p| {
+        let listed = &p.apps[p.cells.get(index)?.app];
+        let found = (listed.name.clone(), listed.target.clone());
+        p.menu_open = true;
+        p.press = None;
+        p.selected = Some(index);
+        p.draw();
+        Some(found)
+    })
+    .flatten() else {
+        return;
+    };
+    let app = crate::apps::App::from_start(&name, &target);
+    let file = app.exe.clone();
+    let (app, docked) = crate::app_in_dock(&app);
+    let mut menu = crate::menu::Menu::new();
+    menu.add(APP_OPEN, "Open");
+    // Store apps can't run as administrator, and have no file to show.
+    if file.is_some() {
+        menu.add(APP_ADMIN, "Run as administrator");
+    }
+    menu.separator();
+    menu.add(APP_KEEP, "Keep in Dock").checked(docked);
+    menu.add(APP_SHOW_FILE, "Show in File Explorer")
+        .enabled(file.is_some());
+    menu.separator();
+    menu.add(APP_UNINSTALL, "Uninstall…");
+    // Runs its own message loop: nothing may be borrowed.
+    let choice = crate::menu::show(
+        hwnd,
+        &menu,
+        crate::menu::Anchor {
+            point: crate::win::cursor(),
+            align: crate::menu::Align::Left,
+            edge: crate::menu::Edge::Top,
+        },
+    );
+    with(|p| p.menu_open = false);
+    // Goes away without giving the front back, as something else is about to take it.
+    let leave = || {
+        with(|p| p.previous = None);
+        close(None);
+    };
+    match choice {
+        APP_OPEN => close(Some(target)),
+        APP_ADMIN => {
+            leave();
+            crate::search::used(&target);
+            crate::spotlight::run_as_admin(&target);
+        }
+        APP_KEEP => crate::keep_from_apps(&app, !docked),
+        APP_SHOW_FILE => {
+            leave();
+            if let Some(file) = file {
+                crate::shell::show_in_explorer(&file);
+            }
+        }
+        // Windows' own list, which asks first and knows how each app is uninstalled.
+        APP_UNINSTALL => {
+            leave();
+            crate::shell::open_path("ms-settings:appsfeatures");
+        }
+        // The menu may have left the front elsewhere (a click on another app closed it).
+        _ => {
+            if unsafe { GetForegroundWindow() } != hwnd {
+                close(None);
+            }
+        }
+    }
+}
+
 unsafe extern "system" fn apps_proc(
     hwnd: HWND,
     message: u32,
@@ -1918,6 +1997,14 @@ unsafe extern "system" fn apps_proc(
                 Then::Menu => more_menu(hwnd),
                 Then::Close => close(None),
                 Then::Nothing => {}
+            }
+            LRESULT(0)
+        }
+        WM_RBUTTONUP => {
+            let (x, y) = point(lparam);
+            let hit = with(|p| p.closing.is_none().then(|| p.hit(x, y))).flatten();
+            if let Some(Press::Cell(index)) = hit {
+                app_menu(hwnd, index);
             }
             LRESULT(0)
         }

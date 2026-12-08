@@ -212,7 +212,7 @@ Limani reads notifications only with your permission, under Windows Settings →
 <summary><b>Apps</b></summary>
 <br>
 
-A tap of the Windows key, or the Apps icon in the Dock, shows every installed app, as Apps does on macOS Tahoe, where it took Launchpad's place. The apps you open most come first, then every app A to Z. Tags along the top show one category at a time (Windows doesn't sort apps into categories, so Limani tells them from the apps' names), and the ⋯ button switches between a grid and a list. Typing searches, the arrow keys and Return open an app, Tab steps through the categories, and Esc or a click anywhere else puts it away.
+A tap of the Windows key, or the Apps icon in the Dock, shows every installed app, as Apps does on macOS Tahoe, where it took Launchpad's place. The apps you open most come first, then every app A to Z. Tags along the top show one category at a time (Windows doesn't sort apps into categories, so Limani tells them from the apps' names), and the ⋯ button switches between a grid and a list. Typing searches, the arrow keys and Return open an app, Tab steps through the categories, and Esc or a click anywhere else puts it away. Right-clicking an app offers Open, Run as administrator, Keep in Dock, Show in File Explorer and Uninstall…, which opens Windows' Installed apps.
 
 ![Apps](docs/apps.png)
 
