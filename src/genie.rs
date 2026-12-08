@@ -10,7 +10,6 @@
 //! The way it works, its curves and the expressions the strips follow are from Muelle's genie
 //! (github.com/crafter-station/Muelle), MIT License, Copyright (c) 2026 Muelle contributors.
 
-use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
@@ -44,9 +43,9 @@ use windows::Win32::System::WinRT::{
     CreateDispatcherQueueController, DQTAT_COM_NONE, DQTYPE_THREAD_CURRENT, DispatcherQueueOptions,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    IsIconic, SW_HIDE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetWindowDisplayAffinity, SetWindowPos,
-    ShowWindow, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    DestroyWindow, IsIconic, SW_HIDE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetWindowDisplayAffinity,
+    SetWindowPos, ShowWindow, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WS_EX_NOACTIVATE,
+    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 use windows::core::{HSTRING, Interface, h, w};
 use windows_numerics::{Matrix3x2, Vector2};
@@ -69,6 +68,9 @@ const HANDOVER: u32 = 3;
 const PATIENCE: Duration = Duration::from_millis(750);
 /// How long the picture stays over a window being restored, so nothing blinks in between.
 const SETTLE: Duration = Duration::from_millis(100);
+/// How much memory the pictures of minimized windows may take: about 16 windows that fill a
+/// 1080p screen. Past that the oldest go, and those windows come back without the genie.
+const KEPT_BYTES: usize = 32 << 20;
 
 pub struct Genie {
     /// Holds the live thumbnail.
@@ -78,11 +80,12 @@ pub struct Genie {
     run: Option<Run>,
     /// A window whose picture has flowed out of its icon, to be restored now.
     restore: Option<HWND>,
-    /// Pictures of the windows minimized with the genie.
-    kept: HashMap<isize, Kept>,
+    /// Pictures of the windows minimized with the genie, oldest first.
+    kept: Vec<Kept>,
 }
 
 struct Kept {
+    window: HWND,
     picture: Picture,
     /// Where it was on screen.
     place: RECT,
@@ -130,7 +133,7 @@ impl Genie {
             stage: None,
             run: None,
             restore: None,
-            kept: HashMap::new(),
+            kept: Vec::new(),
         }
     }
 
@@ -170,9 +173,6 @@ impl Genie {
         reverse: bool,
     ) -> bool {
         self.stop();
-        self.kept.retain(|&raw, _| {
-            raw == window.0 as isize || unsafe { IsIconic(HWND(raw as _)) }.as_bool()
-        });
         if self.stage.is_none() {
             self.stage = Stage::new().ok();
         }
@@ -187,7 +187,7 @@ impl Genie {
     }
 
     fn pour_in(&mut self, window: HWND, icon: RECT, place: RECT, below: HWND) -> bool {
-        self.kept.remove(&(window.0 as isize));
+        self.kept.retain(|kept| kept.window != window);
         let Some((thumbnail, size)) = register(self.stand, window) else {
             return false;
         };
@@ -232,7 +232,8 @@ impl Genie {
     }
 
     fn pour_out(&mut self, window: HWND, icon: RECT, below: HWND) -> bool {
-        let (Some(kept), Some(stage)) = (self.kept.get(&(window.0 as isize)), &self.stage) else {
+        let kept = self.kept.iter().find(|kept| kept.window == window);
+        let (Some(kept), Some(stage)) = (kept, &self.stage) else {
             return false;
         };
         let place = kept.place;
@@ -275,10 +276,11 @@ impl Genie {
                                 show_thumbnail(thumbnail, run.window, union(run.window, run.icon));
                             }
                             let kept = Kept {
+                                window: run.target,
                                 picture: half,
                                 place: run.window,
                             };
-                            self.kept.insert(run.target.0 as isize, kept);
+                            keep(&mut self.kept, kept);
                             run.phase = Phase::Flying {
                                 started: Instant::now(),
                                 frames: 0,
@@ -328,6 +330,21 @@ impl Genie {
         }
     }
 
+    /// Lets go of the pictures of windows that are no longer minimized, however they came
+    /// back, or were closed.
+    pub fn tidy(&mut self) {
+        let busy = self.target();
+        self.kept
+            .retain(|kept| busy == Some(kept.window) || unsafe { IsIconic(kept.window) }.as_bool());
+    }
+
+    /// Lets go of everything, when the genie is turned off.
+    pub fn put_away(&mut self) {
+        self.stop();
+        self.kept = Vec::new();
+        self.stage = None;
+    }
+
     pub fn stop(&mut self) {
         let Some(run) = self.run.take() else { return };
         // A window cut short on its way out of the Dock is still restored.
@@ -335,7 +352,7 @@ impl Genie {
             self.restore = Some(run.target);
         }
         if run.reverse {
-            self.kept.remove(&(run.target.0 as isize));
+            self.kept.retain(|kept| kept.window != run.target);
         }
         unsafe {
             if matches!(run.phase, Phase::Copying(..)) {
@@ -588,6 +605,23 @@ impl Stage {
     }
 }
 
+impl Drop for Stage {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = DestroyWindow(self.hwnd);
+        }
+    }
+}
+
+/// Adds `new` to the pictures `kept`, letting the oldest go if they take too much memory.
+fn keep(kept: &mut Vec<Kept>, new: Kept) {
+    kept.push(new);
+    let size = |kept: &[Kept]| kept.iter().map(|k| k.picture.bytes.len()).sum::<usize>();
+    while size(kept) > KEPT_BYTES {
+        kept.remove(0);
+    }
+}
+
 /// `window`'s live thumbnail in `host`, and the size of the picture it shows.
 fn register(host: HWND, window: HWND) -> Option<(isize, SIZE)> {
     unsafe {
@@ -817,6 +851,27 @@ mod tests {
         // A maximized one's can hang over the work area.
         let shown = picture_place(rect(0, 28, 1920, 1040), SIZE { cx: 1936, cy: 1028 });
         assert_eq!(shown, rect(-8, 20, 1928, 1048));
+    }
+
+    #[test]
+    fn the_oldest_pictures_go_when_they_take_too_much_memory() {
+        let picture = |id: usize, bytes| Kept {
+            window: HWND(id as _),
+            picture: Picture {
+                width: 0,
+                height: 0,
+                bytes: vec![0; bytes],
+            },
+            place: RECT::default(),
+        };
+        let mut kept = Vec::new();
+        for id in 1..=5 {
+            keep(&mut kept, picture(id, KEPT_BYTES / 3));
+        }
+        let ids: Vec<usize> = kept.iter().map(|k| k.window.0 as usize).collect();
+        assert_eq!(ids, [3, 4, 5]);
+        keep(&mut kept, picture(6, KEPT_BYTES + 1));
+        assert!(kept.is_empty());
     }
 
     #[test]

@@ -978,6 +978,9 @@ impl Dock {
     /// Windows' own minimize animation is off, so it doesn't play alongside.
     fn apply_title_genie(&mut self) {
         let s = &self.settings;
+        if !s.has(Feature::MinimizeAnimation) || !s.has(Feature::Genie) {
+            self.genie.put_away();
+        }
         let want = s.has(Feature::MinimizeAnimation)
             && s.has(Feature::Genie)
             && s.has(Feature::TitleBarGenie);
@@ -1293,6 +1296,7 @@ impl Dock {
             docked.insert(0, all_apps);
         }
         self.windows = running::taskbar_windows();
+        self.genie.tidy();
         let mut apps = apps::arrange(&docked, &self.windows, &mut self.unpinned_order);
         let pinned = docked.len();
         self.note_recent(&apps[..pinned], &apps[pinned..]);
