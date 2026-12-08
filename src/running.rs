@@ -283,10 +283,16 @@ pub fn window(hwnd: HWND) -> Window {
     let mut pid = 0;
     unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
     let exe = exe_path(pid);
+    let exe_name = exe.as_deref().and_then(file_name);
+    let mut aumid = window_app_id(hwnd).or_else(|| process_app_id(pid));
+    // Such as the one copying files.
+    if exe_name.as_deref() == Some("explorer.exe") {
+        aumid.get_or_insert_with(|| EXPLORER_APP_ID.to_owned());
+    }
     Window {
         hwnd,
-        aumid: window_app_id(hwnd).or_else(|| process_app_id(pid)),
-        exe_name: exe.as_deref().and_then(file_name),
+        aumid,
+        exe_name,
         exe,
     }
 }

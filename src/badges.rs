@@ -1,8 +1,8 @@
-//! The badges apps put on their taskbar buttons, such as Discord's unread count, for the Dock's
-//! icons. Windows doesn't let one program read another's, but an app doesn't hand them to the
+//! The badges apps put on their taskbar buttons, such as Discord's unread count, and the progress
+//! bars they draw on them, such as a download's, for the Dock's icons. Windows doesn't let one program read another's, but an app doesn't hand them to the
 //! taskbar directly either: it asks the taskbar's window (the first `Shell_TrayWnd`, which is
 //! the dock's own, see `tray`) which window takes care of the buttons, and sends them there.
-//! While badges are on, that's a hidden window of the dock's. It keeps a copy and passes them on
+//! While either is on, that's a hidden window of the dock's. It keeps a copy and passes them on
 //! to Explorer, whose taskbar shows them once Limani quits.
 //!
 //! An app asks only once, so the badges of one that did before Limani started go to Explorer
@@ -37,8 +37,14 @@ use crate::{render, running, shell, tray, win};
 /// The messages apps send for their taskbar buttons all fall in here.
 const CALLS: std::ops::RangeInclusive<u32> = WM_USER + 50..=WM_USER + 100;
 const MARK_FULLSCREEN: u32 = WM_USER + 60;
+/// The button's window in wParam, and how much is done in lParam, out of `ALL_DONE`.
 const SET_PROGRESS_VALUE: u32 = WM_USER + 64;
+const ALL_DONE: f32 = 65534.0;
+/// The button's window in wParam, and the `TBPFLAG`s of its progress bar in lParam: none takes
+/// it away.
 const SET_PROGRESS_STATE: u32 = WM_USER + 65;
+/// Progress moves in this many steps, so the dock isn't drawn for changes nobody can see.
+const STEPS: f32 = 200.0;
 /// The button's window in wParam, and its badge, an icon, in lParam: none takes it away.
 const SET_OVERLAY_ICON: u32 = WM_USER + 79;
 /// Where messages registered by name start: adding, removing and activating buttons.
@@ -58,9 +64,53 @@ pub struct Badge {
     pub picture: Pixmap,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum State {
+    /// Working, with no telling how much is done.
+    Busy,
+    Normal,
+    Failed,
+    Paused,
+}
+
+/// A progress bar on an app's button.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Progress {
+    pub state: State,
+    /// How much is done, from 0 to 1.
+    pub done: f32,
+}
+
+impl Progress {
+    /// What `message`, carrying `value`, makes of the progress bar there was.
+    fn after(before: Option<Self>, message: u32, value: usize) -> Option<Self> {
+        let state = before.map(|p| p.state);
+        if message == SET_PROGRESS_VALUE {
+            let done = (value as f32 / ALL_DONE).min(1.0);
+            let state = match state {
+                None | Some(State::Busy) => State::Normal,
+                Some(state) => state,
+            };
+            let done = (done * STEPS).round() / STEPS;
+            return Some(Self { state, done });
+        }
+        let state = match value {
+            v if v & 4 != 0 => State::Failed,
+            v if v & 8 != 0 => State::Paused,
+            v if v & 2 != 0 => State::Normal,
+            v if v & 1 != 0 => State::Busy,
+            _ => return None,
+        };
+        let done = before.map_or(0.0, |p| p.done);
+        Some(Self { state, done })
+    }
+}
+
 thread_local! {
     static WINDOW: Cell<Option<HWND>> = const { Cell::new(None) };
     static ON: Cell<bool> = const { Cell::new(false) };
+    static PROGRESS_ON: Cell<bool> = const { Cell::new(false) };
+    static PROGRESS: RefCell<Vec<(running::Window, Progress)>> = const { RefCell::new(Vec::new()) };
     /// Who to tell of changes, and with which message.
     static NOTIFY: Cell<Option<(HWND, u32)>> = const { Cell::new(None) };
     static BADGES: RefCell<Vec<Rc<Badge>>> = const { RefCell::new(Vec::new()) };
@@ -68,28 +118,34 @@ thread_local! {
     static DOTS: RefCell<Vec<Rc<Badge>>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Starts or stops taking badges; `notify` gets `message` whenever one changes.
-pub fn set_on(on: bool, notify: HWND, message: u32) {
+/// Starts or stops taking badges and progress bars; `notify` gets `message` whenever one changes.
+pub fn set_on(on: bool, progress: bool, notify: HWND, message: u32) {
     NOTIFY.set(Some((notify, message)));
     let changed = ON.replace(on) != on;
     if !on {
         BADGES.take();
         DOTS.take();
-    } else if WINDOW.get().is_none() {
+    }
+    PROGRESS_ON.set(progress);
+    if !progress {
+        PROGRESS.take();
+    }
+    if (on || progress) && WINDOW.get().is_none() {
         win::register(win::bare_class(w!("LimaniTaskband"), taskband_proc));
         WINDOW.set(win::popup(WS_EX_TOOLWINDOW, w!("LimaniTaskband"), w!("")).ok());
     }
     if changed {
         let turn = TURN.fetch_add(1, Ordering::AcqRel) + 1;
-        if let Some(window) = window() {
+        if let Some(window) = window().filter(|_| on) {
             watch_explorer(window, turn);
         }
     }
 }
 
-/// The window apps should send their taskbar buttons' messages to, while badges are on.
+/// The window apps should send their taskbar buttons' messages to, while badges or progress bars
+/// are on.
 pub fn window() -> Option<HWND> {
-    WINDOW.get().filter(|_| ON.get())
+    WINDOW.get().filter(|_| ON.get() || PROGRESS_ON.get())
 }
 
 /// The badges set now, the ones to prefer last.
@@ -100,6 +156,48 @@ pub fn all() -> Vec<Rc<Badge>> {
         all.extend(badges.iter().cloned());
     });
     all
+}
+
+/// The progress bar of the first window `owned` accepts, newest first.
+pub fn progress(owned: impl Fn(&running::Window) -> bool) -> Option<Progress> {
+    PROGRESS.with_borrow(|all| {
+        let mut newest = all.iter().rev();
+        // A window that closed may not have taken its own away.
+        let open = |w: &running::Window| unsafe { IsWindow(Some(w.hwnd)) }.as_bool();
+        newest.find(|(w, _)| owned(w) && open(w)).map(|(_, p)| *p)
+    })
+}
+
+/// Forgets the progress bars of closed windows. Returns whether any of the rest is busy, which
+/// takes drawing again and again.
+pub fn any_busy() -> bool {
+    PROGRESS.with_borrow_mut(|all| {
+        all.retain(|(w, _)| unsafe { IsWindow(Some(w.hwnd)) }.as_bool());
+        all.iter().any(|(_, p)| p.state == State::Busy)
+    })
+}
+
+fn set_progress(hwnd: HWND, message: u32, value: usize) {
+    if !PROGRESS_ON.get() {
+        return;
+    }
+    let before = PROGRESS.with_borrow(|all| all.iter().find(|(w, _)| w.hwnd == hwnd).map(|e| e.1));
+    let after = Progress::after(before, message, value);
+    if before == after {
+        return;
+    }
+    // Looked up with nothing borrowed, and only for a new progress bar: values come fast.
+    let new = before.is_none().then(|| running::window(hwnd));
+    PROGRESS.with_borrow_mut(|all| match (after, new) {
+        (None, _) => all.retain(|(w, _)| w.hwnd != hwnd),
+        (Some(after), Some(window)) => all.push((window, after)),
+        (Some(after), None) => {
+            if let Some(entry) = all.iter_mut().find(|(w, _)| w.hwnd == hwnd) {
+                entry.1 = after;
+            }
+        }
+    });
+    notify();
 }
 
 unsafe extern "system" fn taskband_proc(
@@ -118,7 +216,12 @@ unsafe extern "system" fn taskband_proc(
             update_dots();
             LRESULT(0)
         }
-        MARK_FULLSCREEN | SET_PROGRESS_VALUE | SET_PROGRESS_STATE | REGISTERED.. => {
+        SET_PROGRESS_VALUE | SET_PROGRESS_STATE => {
+            set_progress(HWND(wparam.0 as *mut _), message, lparam.0 as usize);
+            forward(message, wparam, lparam);
+            LRESULT(0)
+        }
+        MARK_FULLSCREEN | REGISTERED.. => {
             forward(message, wparam, lparam);
             LRESULT(0)
         }
@@ -288,6 +391,21 @@ fn picture(icon: HICON) -> Option<Pixmap> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn progress_follows_the_taskbars_rules() {
+        let state = |p, v| Progress::after(p, SET_PROGRESS_STATE, v);
+        let value = |p, v| Progress::after(p, SET_PROGRESS_VALUE, v);
+        let half = value(None, 0x7FFF);
+        let at_half = |state| Some(Progress { state, done: 0.5 });
+        assert_eq!(half, at_half(State::Normal));
+        assert_eq!(value(state(None, 1), 0x7FFF), half);
+        assert_eq!(state(half, 8), at_half(State::Paused));
+        // An error stays one while the value changes, until the app says otherwise.
+        assert_eq!(value(state(None, 4), 0x7FFF), at_half(State::Failed));
+        assert_eq!(value(None, 0xFFFE).map(|p| p.done), Some(1.0));
+        assert_eq!(state(half, 0), None);
+    }
 
     #[test]
     fn only_discords_unread_descriptions_count() {

@@ -171,8 +171,13 @@ const WM_WINDOWS_CHANGED: u32 = WM_APP + 2;
 /// A window started to minimize, however it was (wParam: the window).
 const WM_WINDOW_MINIMIZED: u32 = WM_APP + 18;
 const WM_FOCUS_CHANGED: u32 = WM_APP + 3;
-/// An app's badge changed.
+/// An app's badge or progress bar changed.
 const WM_BADGES: u32 = WM_APP + 19;
+/// Keeps the progress bars of busy apps moving.
+const BUSY_TIMER: usize = 60;
+const BUSY_MS: u32 = 40;
+/// How long a busy app's progress bar takes to sweep across.
+const SWEEP_MS: u128 = 1400;
 /// Sent to the menu bar when the apps' tray icons change.
 const WM_TRAY_CHANGED: u32 = WM_APP + 4;
 /// Win+number: wParam is the app's place in the dock, lParam 1 for a new window.
@@ -289,6 +294,8 @@ struct Dock {
     hidden: Vec<HWND>,
     /// Apps whose windows are all minimized, drawn faded.
     faded: Vec<bool>,
+    /// When the dock started, which the sweep of busy progress bars goes by.
+    started: Instant,
     /// Taskbar windows, front to back, as of the last look.
     windows: Vec<running::Window>,
     icons: Vec<Rc<render::Icon>>,
@@ -1051,6 +1058,11 @@ impl Dock {
             .collect();
         let none_running = vec![false; self.running.len()];
         let badges = self.badges();
+        let progress: Vec<_> = self
+            .apps
+            .iter()
+            .map(|app| badges::progress(|w| app.kind == apps::Kind::App && app.owns(w)))
+            .collect();
         let scene = render::Scene {
             icons: &self.icons,
             running: if indicators {
@@ -1062,6 +1074,8 @@ impl Dock {
             lifts: &lifts,
             faded: &self.faded,
             badges: &badges,
+            progress: &progress,
+            sweep: (self.started.elapsed().as_millis() % SWEEP_MS) as f32 / SWEEP_MS as f32,
             drop,
             edge_strip: self.hiding,
             hidden: self.drag.as_ref().map(|drag| drag.index),
@@ -1483,7 +1497,12 @@ impl Dock {
             quick_look: s.has(Feature::QuickLook),
         });
         clipboard::set_on(self.menubar.hwnd, s.has(Feature::ClipboardHistory));
-        badges::set_on(s.has(Feature::Badges), self.hwnd, WM_BADGES);
+        badges::set_on(
+            s.has(Feature::Badges),
+            s.has(Feature::Progress),
+            self.hwnd,
+            WM_BADGES,
+        );
         spotlight::set_run_as_admin(s.has(Feature::SpotlightRunAsAdmin));
         self.menubar.set_parts(menubar::Parts {
             status: s.has(Feature::MenuBarStatus),
@@ -1977,6 +1996,8 @@ fn load_icon(app: &apps::App, layout: &render::Layout) -> render::Icon {
 thread_local! {
     static DOCK: RefCell<Option<Dock>> = const { RefCell::new(None) };
     static TASKBAR_CREATED: Cell<u32> = const { Cell::new(0) };
+    /// Whether `BUSY_TIMER` is running.
+    static BUSY: Cell<bool> = const { Cell::new(false) };
     static SHELL_HOOK: Cell<u32> = const { Cell::new(0) };
 }
 
@@ -2072,7 +2093,12 @@ fn main() -> windows::core::Result<()> {
         let menubar_window = create(w!("LimaniMenuBar"))?;
         let settings = settings::Settings::load();
         // Ready before the window below, which apps ask where their badges go.
-        badges::set_on(settings.has(Feature::Badges), HWND::default(), WM_BADGES);
+        badges::set_on(
+            settings.has(Feature::Badges),
+            settings.has(Feature::Progress),
+            HWND::default(),
+            WM_BADGES,
+        );
         // Named like the taskbar, so apps hand the dock their tray icons. Never shown.
         register(bare_class(w!("Shell_TrayWnd"), tray::tray_proc));
         let tray_window = popup(
@@ -2138,6 +2164,7 @@ fn main() -> windows::core::Result<()> {
                 running_keys: None,
                 hidden: Vec::new(),
                 faded: Vec::new(),
+                started: Instant::now(),
                 windows: Vec::new(),
                 icons: Vec::new(),
                 icon_cache: HashMap::new(),
@@ -3726,6 +3753,30 @@ unsafe extern "system" fn window_proc(
                 d.dirty = true;
                 d.start_animating();
             });
+            if badges::any_busy() {
+                // Left alone if it's running: starting it again would put it off.
+                if !BUSY.replace(true) {
+                    crate::win::start_timer(hwnd, BUSY_TIMER, BUSY_MS);
+                }
+            }
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == BUSY_TIMER => {
+            if !badges::any_busy() {
+                BUSY.set(false);
+                crate::win::stop_timer(hwnd, BUSY_TIMER);
+            }
+            // Not behind a game or a video: nobody would see it. Once more when the last one
+            // is done, in case its window closed without taking it away.
+            let front = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+            if !running::is_fullscreen(front) {
+                with_dock(|d| {
+                    if d.shown() {
+                        d.dirty = true;
+                        d.start_animating();
+                    }
+                });
+            }
             LRESULT(0)
         }
         message if message != 0 && message == SHELL_HOOK.get() => {

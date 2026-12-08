@@ -149,6 +149,8 @@ const GROUPS: [(&str, &[Row]); 7] = [
                 .note("When all of an app's windows are minimized."),
             switch(Feature::Badges, "Show badges on icons")
                 .note("Such as unread counts. An app that's open may need a restart."),
+            switch(Feature::Progress, "Show progress bars on icons")
+                .note("Such as a download's. An app that's open may need a restart."),
             switch(Feature::ShowNames, "Show app names on hover"),
             switch(Feature::ShowPreviews, "Show window previews on hover"),
             switch(

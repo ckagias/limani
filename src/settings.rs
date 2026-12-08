@@ -78,6 +78,7 @@ pub enum Feature {
     TitleBarGenie,
     UnpinFromTaskbar,
     Badges,
+    Progress,
 }
 
 /// Each feature's key in the settings file, whether it starts on, and the file's comment.
@@ -106,7 +107,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 50] = [
+pub const FEATURES: [FeatureInfo; 51] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -357,6 +358,11 @@ pub const FEATURES: [FeatureInfo; 50] = [
         Feature::Badges,
         "show_badges",
         "the badges apps put on their taskbar buttons, such as unread counts, show on their Dock icons",
+    ),
+    on(
+        Feature::Progress,
+        "show_progress",
+        "the progress bars apps put on their taskbar buttons, such as a download's, show on their Dock icons",
     ),
 ];
 

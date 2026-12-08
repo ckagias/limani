@@ -8,7 +8,7 @@ use tiny_skia::{
     Transform,
 };
 
-use crate::badges::Badge;
+use crate::badges::{Badge, Progress, State};
 
 /// How far the magnification reaches either side of the cursor, in icon slots.
 const REACH: f32 = 2.5;
@@ -300,6 +300,10 @@ pub struct Scene<'a> {
     pub faded: &'a [bool],
     /// The badge on each app's icon.
     pub badges: &'a [Option<Rc<Badge>>],
+    /// The progress bar on each app's icon.
+    pub progress: &'a [Option<Progress>],
+    /// How far busy progress bars are through their sweep, from 0 to 1.
+    pub sweep: f32,
     /// How far the dock has slid down out of sight, in pixels.
     pub drop: f32,
     /// Keep the strip under the bar hit-testable, for revealing a hidden dock.
@@ -323,6 +327,8 @@ pub fn draw(canvas: &mut Pixmap, layout: &Layout, frame: &Frame, scene: &Scene) 
         lifts,
         faded,
         badges,
+        progress,
+        sweep,
         drop,
         edge_strip,
         hidden,
@@ -473,6 +479,9 @@ pub fn draw(canvas: &mut Pixmap, layout: &Layout, frame: &Frame, scene: &Scene) 
         }
     }
     for (i, left, top, size) in placed {
+        if let Some(Some(progress)) = progress.get(i) {
+            draw_progress(canvas, progress, sweep, left, top, size);
+        }
         if let Some(Some(badge)) = badges.get(i) {
             let side = size * BADGE;
             let x = left + size * (1.0 + BADGE_OVERHANG) - side;
@@ -480,6 +489,47 @@ pub fn draw(canvas: &mut Pixmap, layout: &Layout, frame: &Frame, scene: &Scene) 
             draw_scaled(canvas, &badge.picture, x, y, side, 1.0);
         }
     }
+}
+
+/// Draws a progress bar across the bottom of the icon of `size` at `(left, top)`.
+fn draw_progress(
+    canvas: &mut Pixmap,
+    progress: &Progress,
+    sweep: f32,
+    left: f32,
+    top: f32,
+    size: f32,
+) {
+    let busy = progress.state == State::Busy;
+    // Some apps set it back to nothing rather than take it away.
+    if !busy && progress.done <= 0.0 {
+        return;
+    }
+    let (w, h) = (size * 0.84, (size * 0.17).max(6.0));
+    let (x, y) = (left + (size - w) / 2.0, top + size * 0.94 - h);
+    if let Some(track) = rounded_rect(x, y, w, h, h / 2.0) {
+        canvas.fill_shape(&track, &paint(Color::from_rgba8(72, 72, 76, 245)));
+        // Stands out on dark icons too.
+        edge(canvas, &track, 110);
+    }
+    let inset = (h * 0.18).max(1.0);
+    let (x, y, w, h) = (x + inset, y + inset, w - 2.0 * inset, h - 2.0 * inset);
+    let colour = match progress.state {
+        State::Busy | State::Normal => Color::from_rgba8(255, 255, 255, 255),
+        State::Failed => Color::from_rgba8(255, 69, 58, 255),
+        State::Paused => Color::from_rgba8(255, 214, 10, 255),
+    };
+    let (from, to) = if busy {
+        // A third of the bar, in from one end and out at the other.
+        let start = sweep * 1.33 - 0.33;
+        (start.max(0.0), (start + 0.33).min(1.0))
+    } else {
+        (0.0, progress.done)
+    };
+    // Never narrower than it's tall, so its ends stay round.
+    let width = ((to - from) * w).max(h);
+    let start = (x + from * w).min(x + w - width);
+    fill_rounded(canvas, start, y, width, h, h / 2.0, colour);
 }
 
 /// Filling and stroking without the arguments every picture here passes the same way: the
@@ -658,6 +708,8 @@ mod tests {
             lifts: &zeros,
             faded: &[],
             badges: &[],
+            progress: &[],
+            sweep: 0.0,
             drop: 0.0,
             edge_strip: false,
             hidden: None,
