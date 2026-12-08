@@ -12,7 +12,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
-- Limani crashed when it had empty text to draw, such as the preview of a window with no title.
+- Limani crashed when it had empty text to draw.
+- Some Store apps, such as Notepad, went by their file's name in the Dock ("notepad"), and one kept there would have stopped opening after the app updated.
 
 ## [0.9.2] - 2026-12-06
 

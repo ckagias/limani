@@ -10,6 +10,9 @@ use windows::Win32::Graphics::Dwm::{
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
 };
+use windows::Win32::Storage::Packaging::Appx::{
+    APPLICATION_USER_MODEL_ID_MAX_LENGTH, GetApplicationUserModelId,
+};
 use windows::Win32::System::Threading::{
     OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
     QueryFullProcessImageNameW, TerminateProcess,
@@ -287,6 +290,8 @@ pub fn taskbar_windows() -> Vec<Window> {
 struct Search {
     windows: Vec<Window>,
     exes: HashMap<u32, Option<String>>,
+    /// The app ID of each process that has one.
+    app_ids: HashMap<u32, Option<String>>,
 }
 
 unsafe extern "system" fn visit(hwnd: HWND, search: LPARAM) -> BOOL {
@@ -306,7 +311,15 @@ unsafe extern "system" fn visit(hwnd: HWND, search: LPARAM) -> BOOL {
         .or_insert_with(|| exe_path(pid))
         .clone();
     let exe_name = exe.as_deref().and_then(file_name);
-    let mut aumid = window_app_id(hwnd);
+    // Some Store apps, such as Notepad, leave their ID off their windows: Windows knows it by
+    // their process.
+    let mut aumid = window_app_id(hwnd).or_else(|| {
+        search
+            .app_ids
+            .entry(pid)
+            .or_insert_with(|| process_app_id(pid))
+            .clone()
+    });
     if exe_name.as_deref() == Some("explorer.exe") {
         // explorer.exe also runs the desktop and other shell windows; only its folder
         // windows are File Explorer.
@@ -329,6 +342,21 @@ const EXPLORER_APP_ID: &str = "microsoft.windows.explorer";
 fn window_app_id(hwnd: HWND) -> Option<String> {
     let store: IPropertyStore = unsafe { SHGetPropertyStoreForWindow(hwnd).ok()? };
     crate::apps::string_property(&store)
+}
+
+/// The lower-case app ID of a Store app's process; other programs have none.
+fn process_app_id(pid: u32) -> Option<String> {
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buffer = [0u16; APPLICATION_USER_MODEL_ID_MAX_LENGTH as usize];
+        let mut len = buffer.len() as u32;
+        let found = GetApplicationUserModelId(process, &mut len, Some(PWSTR(buffer.as_mut_ptr())));
+        let _ = CloseHandle(process);
+        found.ok().ok()?;
+        // The length counts the closing zero.
+        let id = String::from_utf16_lossy(&buffer[..(len as usize).saturating_sub(1)]);
+        (!id.is_empty()).then(|| id.to_lowercase())
+    }
 }
 
 /// Roughly the rule the taskbar uses: visible, not cloaked, not a tool window, and either

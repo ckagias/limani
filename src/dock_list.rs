@@ -69,7 +69,9 @@ impl DockList {
                 "order" if !rest.is_empty() => list.order.push(rest.to_owned()),
                 "remove" if !rest.is_empty() => list.removed.push(rest.to_owned()),
                 "keep" => list.kept.extend(Kept::parse(rest)),
-                "recent" => list.recent.extend(Kept::parse(rest)),
+                "recent" => list
+                    .recent
+                    .extend(Kept::parse(rest).filter(|k| !k.is_store_path())),
                 "stack" if !rest.is_empty() => list.stacks.push(rest.to_owned()),
                 _ => {}
             }
@@ -115,6 +117,12 @@ impl Kept {
             aumid: optional(aumid),
             exe: optional(exe),
         })
+    }
+
+    /// Whether it names a Store app by its program's path, as Limani up to 0.9.2 could: the
+    /// name is the file's, and the path stops working when the app updates.
+    pub fn is_store_path(&self) -> bool {
+        self.aumid.is_none() && self.target.to_lowercase().contains(r"\windowsapps\")
     }
 
     pub fn to_line(&self) -> String {
@@ -198,6 +206,17 @@ fn path() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recent_store_apps_known_only_by_path_are_dropped() {
+        let path = r"c:\program files\windowsapps\a.notepad_1.0_x64__b\notepad.exe";
+        let id = r"shell:AppsFolder\a.notepad_b!app";
+        let list = DockList::parse(&format!(
+            "recent notepad\t{path}\t\t{path}\nrecent Notepad\t{id}\ta.notepad_b!app\t{path}\n"
+        ));
+        assert_eq!(list.recent.len(), 1);
+        assert_eq!(list.recent[0].name, "Notepad");
+    }
 
     fn keys(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()

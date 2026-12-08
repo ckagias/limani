@@ -37,7 +37,9 @@ impl Recent {
         let mut recent = Self::default();
         for line in text.lines() {
             match line.split_once(' ') {
-                Some(("app", rest)) => recent.apps.extend(Kept::parse(rest)),
+                Some(("app", rest)) => recent
+                    .apps
+                    .extend(Kept::parse(rest).filter(|k| !k.is_store_path())),
                 Some(("cleared", at)) => recent.cleared = at.trim().parse().unwrap_or(0),
                 _ => {}
             }
