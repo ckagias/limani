@@ -21,7 +21,7 @@
 
 </div>
 
-Limani takes the place of the Windows taskbar. You get a Dock that magnifies, a menu bar, Spotlight search, Notification Center, Quick Look and more, in one 1.8 MB program that needs no administrator rights and only goes online when you check for updates.
+Limani takes the place of the Windows taskbar. You get a Dock that magnifies, a menu bar, Spotlight search, Notification Center, Quick Look and more, in one 1.9 MB program that needs no administrator rights and only goes online when you check for updates.
 
 Nearly everything has its own switch, so keep the parts you like and give the rest back to Windows.
 
@@ -148,7 +148,7 @@ The Dock shows the same pinned and running apps as the taskbar, and hides the ta
 - Downloads and the Recycle Bin sit at the end, past a divider; Downloads opens as a stack of its newest files, as a fan, a grid or a list
 - Any folder can join the Dock as a stack too: drag it onto the Dock, or choose Add Folder to Dock… in the Downloads menu
 - Spacers and small spacers separate groups of icons (an icon's Options menu adds them)
-- Drag the divider up or down to resize the Dock
+- Drag the divider up or down to resize the Dock, and set the space between its icons in Settings → Dock
 - Win+1…9 and Win+0 open the Dock's apps, like the taskbar's shortcuts
 - On more than one screen, the Dock follows the pointer to the screen it's on
 - The Dock and menu bar slide out of the way over maximized apps, and come back at the screen's edge
@@ -303,7 +303,7 @@ Shaking the mouse makes the pointer big for a moment, as on macOS, then puts it 
 <summary><b>Settings</b></summary>
 <br>
 
-The settings window looks like a macOS app, with traffic lights and a sidebar of pages: Dock, Windows & Animations, Menu Bar, Spotlight, Shortcuts & Switcher, Hot Corners and General. It sets the Dock's size and magnification, hides the Dock or the menu bar automatically (with how long the pointer waits at the edge and how fast the Dock slides in), chooses what a tap of the Windows key opens (Apps, Spotlight or the Start menu) and what each hot corner does, starts Limani at login, updates it, and uninstalls it. Every feature has its own switch.
+The settings window looks like a macOS app, with traffic lights and a sidebar of pages: Dock, Windows & Animations, Menu Bar, Spotlight, Shortcuts & Switcher, Hot Corners and General. It makes Limani light or dark or has it follow Windows' mode, sets the Dock's size, magnification and the space between its icons, hides the Dock or the menu bar automatically (with how long the pointer waits at the edge and how fast the Dock slides in), chooses what a tap of the Windows key opens (Apps, Spotlight or the Start menu) and what each hot corner does, starts Limani at login, updates it, and uninstalls it. Every feature has its own switch.
 
 ![Settings, on its Dock page](docs/settings.png)
 
@@ -346,7 +346,7 @@ While a full-screen game or video is in front, Limani leaves every key to Window
 Yes. The Dock moves to whichever screen you take the pointer to the bottom of. The menu bar stays on the main one.
 
 **Is it heavy?**<br>
-No. It uses about 70 MB of memory after an hour of use, and close to 0% of the processor while idle.
+No. It uses about 20 MB of memory and close to 0% of the processor while idle.
 
 **Something's broken. Where do I say so?**<br>
 [Open an issue](https://github.com/ckagias/limani/issues/new/choose). In the meantime you can probably turn that feature off in Settings.
@@ -364,6 +364,7 @@ Limani runs entirely on your PC. It goes online only when you click **Check for 
 - Office won't preview a file downloaded from the internet, in Quick Look or in File Explorer's preview pane. If you trust the file, tick **Unblock** in its Properties.
 - Word and PowerPoint take a moment to start their previews in Quick Look.
 - Quick Look shows SVGs without the text in them.
+- Apps' own icons in the menu bar stay as Windows draws them for its own mode, so with Limani light and Windows dark (or the other way round) they can be hard to see.
 
 ## Building
 

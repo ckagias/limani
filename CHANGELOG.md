@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.9.7] - 2026-12-09
+
 ### Added
 
 - Appearance: Limani can look light or dark, or follow Windows' mode, from Settings → General. The Dock, menu bar, menus, Spotlight, Apps, Control Center, notifications and Limani's own windows all change at once.
@@ -156,7 +158,8 @@ The first release, a pre-release: every main feature is in, and some are new. Pl
 
 - A settings window with a switch for every feature, kept in `%APPDATA%\Limani\settings.ini`
 
-[Unreleased]: https://github.com/ckagias/limani/compare/v0.9.6...HEAD
+[Unreleased]: https://github.com/ckagias/limani/compare/v0.9.7...HEAD
+[0.9.7]: https://github.com/ckagias/limani/compare/v0.9.6...v0.9.7
 [0.9.6]: https://github.com/ckagias/limani/compare/v0.9.5...v0.9.6
 [0.9.5]: https://github.com/ckagias/limani/compare/v0.9.4...v0.9.5
 [0.9.4]: https://github.com/ckagias/limani/compare/v0.9.3...v0.9.4
