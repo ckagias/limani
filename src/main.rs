@@ -370,8 +370,14 @@ struct Dock {
     last_tick: Instant,
     /// Follows the user's "Automatically hide the taskbar" setting.
     autohide: bool,
-    /// A full-screen app is in front, so the dock stays out of the way.
-    fullscreen: bool,
+    /// The screen a full-screen app in front fills (a game or video): the Dock stays out of
+    /// the way there, and the menu bar too if it's the primary screen. Other screens keep them.
+    fullscreen: Option<RECT>,
+    /// The window Windows last said was a full-screen app, with its place then. Windows' word
+    /// is kept while that window stays in front where it was, for games Limani's own check
+    /// misses; Windows doesn't always say when it's over (not once the Dock has moved to
+    /// another screen), so it lapses as soon as the window moves or another comes to the front.
+    told_fullscreen: Option<(HWND, RECT)>,
     /// The screens whose frontmost app window is maximized. Each screen counts on its own:
     /// working on another screen doesn't uncover a maximized app on the dock's.
     front_maximized: Vec<RECT>,
@@ -1734,6 +1740,26 @@ impl Dock {
         shell::screen_at(self.home)
     }
 
+    /// A full-screen app fills the Dock's screen.
+    fn fullscreen_here(&self) -> bool {
+        self.fullscreen == Some(self.screen().monitor)
+    }
+
+    /// The screen a full-screen app in front fills, if any; see `fullscreen`.
+    fn front_fullscreen(&mut self) -> Option<RECT> {
+        let front = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+        let mut place = RECT::default();
+        if front.is_invalid() || unsafe { GetWindowRect(front, &mut place) }.is_err() {
+            self.told_fullscreen = None;
+            return None;
+        }
+        if self.told_fullscreen != Some((front, place)) {
+            self.told_fullscreen = None;
+        }
+        (self.told_fullscreen.is_some() || running::is_fullscreen(front))
+            .then(|| shell::screen_at(shell::centre(&place)).monitor)
+    }
+
     fn start_timer(&self, id: usize, ms: u32) {
         crate::win::start_timer(self.hwnd, id, ms);
     }
@@ -1909,7 +1935,11 @@ impl Dock {
             return;
         }
         self.hiding = hides;
-        place_edge(self.edge, &self.screen().monitor, hides && !self.fullscreen);
+        place_edge(
+            self.edge,
+            &self.screen().monitor,
+            hides && !self.fullscreen_here(),
+        );
         if hides {
             if !self.tracking {
                 self.hide_unless_pointer_near();
@@ -2248,7 +2278,8 @@ fn main() -> windows::core::Result<()> {
                 autohide: shell::taskbar_autohides(),
                 home: POINT::default(),
                 follow: Vec::new(),
-                fullscreen: false,
+                fullscreen: None,
+                told_fullscreen: None,
                 front_maximized: Vec::new(),
                 hiding: shell::taskbar_autohides(),
                 reserving: false,
@@ -2520,7 +2551,7 @@ fn fit_to_screen(hwnd: HWND) {
     if let Some((actions, active)) = with_dock(|d| {
         (
             d.settings.corners,
-            d.settings.has(Feature::HotCorners) && !d.fullscreen,
+            d.settings.has(Feature::HotCorners) && d.fullscreen.is_none(),
         )
     }) {
         let monitors: Vec<RECT> = screens.iter().map(|s| s.monitor).collect();
@@ -2539,7 +2570,7 @@ fn fit_to_screen(hwnd: HWND) {
         };
         d.sync_hiding();
         d.redraw();
-        (d.edge, d.hiding && !d.fullscreen)
+        (d.edge, d.hiding && !d.fullscreen_here())
     }) else {
         return;
     };
@@ -2552,11 +2583,14 @@ fn fit_to_screen(hwnd: HWND) {
 
 /// Lines the bottom of every screen but the dock's with a strip that moves the dock there.
 fn place_follow_strips(screens: &[shell::Screen], dock: &RECT) {
-    let follow = with_dock(|d| d.settings.has(Feature::FollowPointer)).unwrap_or(true);
+    let (follow, fullscreen) =
+        with_dock(|d| (d.settings.has(Feature::FollowPointer), d.fullscreen))
+            .unwrap_or((true, None));
+    // Not over a full-screen game or video: the Dock would only be hidden there.
     let others: Vec<RECT> = screens
         .iter()
         .map(|s| s.monitor)
-        .filter(|m| m != dock && follow)
+        .filter(|m| m != dock && follow && Some(*m) != fullscreen)
         .collect();
     let Some(mut strips) = with_dock(|d| std::mem::take(&mut d.follow)) else {
         return;
@@ -2581,6 +2615,37 @@ fn place_follow_strips(screens: &[shell::Screen], dock: &RECT) {
     with_dock(|d| d.follow = strips);
 }
 
+/// Looks again at whether a full-screen app is in front, and on which screen, after Windows
+/// said one came or went or another window came to the front.
+fn check_fullscreen(hwnd: HWND) {
+    let changed = with_dock(|d| {
+        let now = d.front_fullscreen();
+        std::mem::replace(&mut d.fullscreen, now) != now
+    });
+    if changed == Some(true) {
+        show_for_fullscreen(hwnd);
+        fit_to_screen(hwnd);
+    }
+}
+
+/// Hides the Dock while a full-screen app fills its screen, and the menu bar while one fills
+/// the primary screen; shows them again otherwise.
+fn show_for_fullscreen(hwnd: HWND) {
+    let Some((hidden, any)) = with_dock(|d| {
+        let primary = shell::primary_screen().monitor;
+        d.hide_preview();
+        d.menubar.set_hidden(d.fullscreen == Some(primary));
+        d.keep_bar_stepping();
+        (d.fullscreen_here(), d.fullscreen.is_some())
+    }) else {
+        return;
+    };
+    hotkeys::set_fullscreen_front(any);
+    unsafe {
+        let _ = ShowWindow(hwnd, if hidden { SW_HIDE } else { SW_SHOWNOACTIVATE });
+    }
+}
+
 /// Moves the dock to the screen holding `point`, rising into place there.
 fn move_dock_to(hwnd: HWND, point: POINT) {
     with_dock(|d| {
@@ -2591,6 +2656,8 @@ fn move_dock_to(hwnd: HWND, point: POINT) {
         d.start_animating();
     });
     fit_to_screen(hwnd);
+    // Leaving the screen of a full-screen app, it shows again.
+    show_for_fullscreen(hwnd);
 }
 
 /// Lays the edge strip along the whole bottom row of the screen. It's drawn with the faintest
@@ -2888,7 +2955,7 @@ fn modifier_click(lparam: LPARAM, ctrl: bool, alt: bool) -> bool {
 /// app came to the front meanwhile.
 fn hot_corner(hwnd: HWND, corner: usize) {
     let Some((action, bar)) = with_dock(|d| {
-        let on = d.settings.has(Feature::HotCorners) && !d.fullscreen;
+        let on = d.settings.has(Feature::HotCorners) && d.fullscreen.is_none();
         on.then(|| (d.settings.corners.get(corner).copied(), d.menubar.hwnd))
     })
     .flatten() else {
@@ -3783,6 +3850,7 @@ unsafe extern "system" fn window_proc(
         WM_TIMER if wparam.0 == FOCUS_TIMER => {
             crate::win::stop_timer(hwnd, FOCUS_TIMER);
             with_dock(|d| d.update_active());
+            check_fullscreen(hwnd);
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == APPS_TIMER => {
@@ -3847,25 +3915,14 @@ unsafe extern "system" fn window_proc(
             match wparam.0 as u32 {
                 ABN_STATECHANGE => check_soon(hwnd),
                 ABN_FULLSCREENAPP => {
-                    let fullscreen = lparam.0 != 0;
-                    hotkeys::set_fullscreen_front(fullscreen);
-                    with_dock(|d| {
-                        d.fullscreen = fullscreen;
-                        d.hide_preview();
-                        d.menubar.set_hidden(fullscreen);
-                        d.keep_bar_stepping();
-                    });
-                    unsafe {
-                        let _ = ShowWindow(
-                            hwnd,
-                            if fullscreen {
-                                SW_HIDE
-                            } else {
-                                SW_SHOWNOACTIVATE
-                            },
-                        );
-                    }
-                    fit_to_screen(hwnd);
+                    let front =
+                        unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+                    let mut place = RECT::default();
+                    let told = (lparam.0 != 0
+                        && unsafe { GetWindowRect(front, &mut place) }.is_ok())
+                    .then_some((front, place));
+                    with_dock(|d| d.told_fullscreen = told);
+                    check_fullscreen(hwnd);
                 }
                 _ => {}
             }

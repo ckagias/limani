@@ -43,8 +43,9 @@ thread_local! {
     /// The window to tell, the message for windows coming and going, and the message for
     /// the foreground window changing.
     static NOTIFY: Cell<Option<(HWND, u32, u32)>> = const { Cell::new(None) };
-    /// Whether the front window was maximized when last seen, so only a change is reported.
-    static FRONT_ZOOMED: Cell<bool> = const { Cell::new(false) };
+    /// Whether the front window was maximized, and whether it filled its screen as a
+    /// full-screen game or video does, when last seen, so only a change is reported.
+    static FRONT_SHAPE: Cell<(bool, bool)> = const { Cell::new((false, false)) };
     /// The message posted, with the window in wParam, when a window starts to minimize.
     static MINIMIZE_NOTIFY: Cell<Option<u32>> = const { Cell::new(None) };
     /// Where each top-level window last was on screen while not minimized, for the genie
@@ -83,7 +84,7 @@ fn note_place(window: HWND) {
 /// Posts `message` to `hwnd` whenever a window anywhere appears, disappears, or is cloaked or
 /// uncloaked. These arrive in bursts, so the receiver should wait for quiet before looking.
 /// `focus_message` is posted when another window comes to the front, one is minimized or
-/// restored, or the front window is maximized or un-maximized.
+/// restored, or the front window is maximized or un-maximized, or goes full screen or back.
 pub fn watch(hwnd: HWND, message: u32, focus_message: u32) {
     NOTIFY.set(Some((hwnd, message, focus_message)));
     let ranges = [
@@ -136,16 +137,17 @@ unsafe extern "system" fn on_window_event(
         _ => {}
     }
     if event == EVENT_OBJECT_LOCATIONCHANGE {
-        // Windows move all the time; only the front one being maximized or restored matters.
+        // Windows move all the time; only the front one being maximized or restored, or
+        // going full screen or coming back, matters.
         if window != front {
             return;
         }
-        let zoomed = unsafe { IsZoomed(window).as_bool() };
-        if FRONT_ZOOMED.replace(zoomed) == zoomed {
+        let shape = front_shape(window);
+        if FRONT_SHAPE.replace(shape) == shape {
             return;
         }
     } else if event == EVENT_SYSTEM_FOREGROUND {
-        FRONT_ZOOMED.set(unsafe { IsZoomed(front).as_bool() });
+        FRONT_SHAPE.set(front_shape(front));
     }
     if let Some((hwnd, windows_message, focus_message)) = NOTIFY.get() {
         let message = match event {
@@ -438,6 +440,11 @@ pub fn is_start_or_search(hwnd: HWND) -> bool {
                 "startmenuexperiencehost.exe" | "searchhost.exe" | "searchapp.exe" | "searchui.exe"
             )
         })
+}
+
+/// Whether `window` is maximized, and whether it's full screen.
+fn front_shape(window: HWND) -> (bool, bool) {
+    (unsafe { IsZoomed(window).as_bool() }, is_fullscreen(window))
 }
 
 /// Whether `hwnd` fills its whole screen as a full-screen game or video does: not the desktop,
