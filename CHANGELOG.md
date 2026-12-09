@@ -6,9 +6,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.9.6] - 2026-12-09
+
 ### Added
 
 - Jump lists: right-clicking an app in the Dock shows what the taskbar shows there, the app's pinned and recent files and its own tasks, such as Brave's New private window or Steam's Library. A file opens in the app whose list it's in. Settings → Dock can turn them off.
+- Any app in the Dock can have an icon of your own, from a picture, an icon or a program: Options → Change Icon… in its menu, and Use Default Icon to go back. Settings → Dock can turn custom icons off.
+- Quick Look draws many more files itself: pictures at full size (GIFs move, and photos stand the way they were taken), SVGs, text and code, and what's in a zip. Anything else shows its icon with its kind, size and date, as on macOS.
+
+### Changed
+
+- Settings looks like a macOS app: traffic lights, a sidebar of seven pages and cards of options. It can be resized and made full screen.
+- Quick Look has traffic lights and a title bar of its own, and can be resized and made full screen.
+
+### Fixed
+
+- Quick Look didn't preview Word or PowerPoint files, nor audio or video when another app opens them by default, such as VLC for MP3s.
+- The Dock no longer stops while Word or PowerPoint start a preview in Quick Look.
 
 ## [0.9.5] - 2026-12-09
 
@@ -125,7 +139,8 @@ The first release, a pre-release: every main feature is in, and some are new. Pl
 
 - A settings window with a switch for every feature, kept in `%APPDATA%\Limani\settings.ini`
 
-[Unreleased]: https://github.com/ckagias/limani/compare/v0.9.5...HEAD
+[Unreleased]: https://github.com/ckagias/limani/compare/v0.9.6...HEAD
+[0.9.6]: https://github.com/ckagias/limani/compare/v0.9.5...v0.9.6
 [0.9.5]: https://github.com/ckagias/limani/compare/v0.9.4...v0.9.5
 [0.9.4]: https://github.com/ckagias/limani/compare/v0.9.3...v0.9.4
 [0.9.3]: https://github.com/ckagias/limani/compare/v0.9.2...v0.9.3

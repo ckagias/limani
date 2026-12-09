@@ -127,7 +127,7 @@ checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
 name = "limani"
-version = "0.9.5"
+version = "0.9.6"
 dependencies = [
  "embed-resource",
  "tiny-skia",

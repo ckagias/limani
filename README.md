@@ -21,7 +21,7 @@
 
 </div>
 
-Limani takes the place of the Windows taskbar. You get a Dock that magnifies, a menu bar, Spotlight search, Notification Center, Quick Look and more, in one 1.7 MB program that needs no administrator rights and only goes online when you check for updates.
+Limani takes the place of the Windows taskbar. You get a Dock that magnifies, a menu bar, Spotlight search, Notification Center, Quick Look and more, in one 1.8 MB program that needs no administrator rights and only goes online when you check for updates.
 
 Nearly everything has its own switch, so keep the parts you like and give the rest back to Windows.
 
@@ -142,6 +142,7 @@ The Dock shows the same pinned and running apps as the taskbar, and hides the ta
 - Ctrl-click an icon to show its app in File Explorer, Alt-click to switch to it and hide the app you were in, and hold Alt in an icon's menu for Force Quit
 - Right-click an icon for its windows, a new window, options, Hide and Quit; scroll up over an icon to show its windows
 - An icon's menu also has the app's jump list, as on the taskbar: its pinned and recent files and its own tasks, such as Brave's New private window (Settings → Dock)
+- Any app can have an icon of your own, from a picture, an icon or a program: Options → Change Icon… in its menu, and Use Default Icon to go back (Settings → Dock)
 - Drag icons to reorder them, or off the Dock to remove them, which unpins them from the taskbar too (Settings → Dock); drop files on an icon to open them with that app
 - The Apps icon at the front opens every installed app
 - Downloads and the Recycle Bin sit at the end, past a divider; Downloads opens as a stack of its newest files, as a fan, a grid or a list
@@ -242,7 +243,9 @@ Opens with Win+S (Ctrl+Esc still opens Start, and Settings can make a tap of the
 <summary><b>Quick Look</b></summary>
 <br>
 
-Select a file in File Explorer and press Space to preview it, as on macOS. The arrow keys still move through the files and the preview follows; Space or Esc closes it. Previews come from the same previewers as File Explorer's preview pane (pictures, text, Office files and others), and PDFs are drawn by Windows' own PDF reader, every page, scrolled with the mouse wheel. Files with no preview show a large thumbnail or their icon.
+Select a file in File Explorer and press Space to preview it, as on macOS. The arrow keys still move through the files and the preview follows; Space or Esc closes it. The window has macOS's traffic lights: red closes it and green makes it full screen (rest the pointer on it for Windows' snap layouts). Drag its edges to resize it.
+
+Office files, audio and video, fonts and others come from the same previewers as File Explorer's preview pane. Limani draws the rest itself: pictures at full size (GIFs move, and photos stand the way they were taken), SVGs, PDFs (every page, scrolled with the mouse wheel), text and code, and what's in a zip. Anything else shows its icon with its kind, size and date.
 
 Space is only taken in File Explorer's list of files, never while you rename a file or type in the address bar or the search box.
 
@@ -300,13 +303,13 @@ Shaking the mouse makes the pointer big for a moment, as on macOS, then puts it 
 <summary><b>Settings</b></summary>
 <br>
 
-The settings window sets the Dock's size and magnification, hides the Dock or the menu bar automatically (with how long the pointer waits at the edge and how fast the Dock slides in), chooses what a tap of the Windows key opens (Apps, Spotlight or the Start menu) and what each hot corner does, starts Limani at login, updates it, and uninstalls it. Every feature has its own switch.
+The settings window looks like a macOS app, with traffic lights and a sidebar of pages: Dock, Windows & Animations, Menu Bar, Spotlight, Shortcuts & Switcher, Hot Corners and General. It sets the Dock's size and magnification, hides the Dock or the menu bar automatically (with how long the pointer waits at the edge and how fast the Dock slides in), chooses what a tap of the Windows key opens (Apps, Spotlight or the Start menu) and what each hot corner does, starts Limani at login, updates it, and uninstalls it. Every feature has its own switch.
 
-![Settings](docs/settings.png)
+![Settings, on its Dock page](docs/settings.png)
 
 ![Menu bar settings](docs/settings-menu-bar.png)
 
-![App switcher, shortcut and hot corner settings](docs/settings-corners.png)
+![Hot corner settings](docs/settings-corners.png)
 
 The same settings are kept in `%APPDATA%\Limani\settings.ini`, and changes apply as soon as the file is saved.
 
@@ -358,6 +361,9 @@ Limani runs entirely on your PC. It goes online only when you click **Check for 
 - Notification Center can't press a notification's buttons or turn on Do Not Disturb: Windows offers no way to.
 - While the genie plays for windows minimized from their title bar, Windows' own minimize animation is turned off, so windows restored some other way (such as with Alt+Tab) appear without one.
 - Quick Look takes Space in File Explorer's file list, so a name with a space in it can't be typed there to jump to a file.
+- Office won't preview a file downloaded from the internet, in Quick Look or in File Explorer's preview pane. If you trust the file, tick **Unblock** in its Properties.
+- Word and PowerPoint take a moment to start their previews in Quick Look.
+- Quick Look shows SVGs without the text in them.
 
 ## Building
 
