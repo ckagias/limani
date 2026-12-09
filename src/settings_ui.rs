@@ -42,7 +42,9 @@ use windows::core::w;
 use crate::corners::Action;
 use crate::render::Canvas;
 use crate::render::rounded_rect;
-use crate::settings::{DELAY_RANGE, Feature, MAGNIFY_RANGE, SIZE_RANGE, SLIDE_RANGE, Settings};
+use crate::settings::{
+    DELAY_RANGE, Feature, MAGNIFY_RANGE, SIZE_RANGE, SLIDE_RANGE, SPACING_RANGE, Settings,
+};
 use crate::text;
 use crate::traffic::{self, Light};
 
@@ -74,6 +76,8 @@ enum Control {
     MaximizedHides,
     Login,
     WinKey,
+    /// The space between the Dock's icons.
+    Spacing,
     /// A feature's on/off switch.
     Feature(Feature),
     /// What a hot corner does, chosen from a menu; its place in `corners::NAMES`.
@@ -96,7 +100,11 @@ impl Control {
     fn is_slider(self) -> bool {
         matches!(
             self,
-            Control::Size | Control::Amount | Control::RevealDelay | Control::RevealSpeed
+            Control::Size
+                | Control::Spacing
+                | Control::Amount
+                | Control::RevealDelay
+                | Control::RevealSpeed
         )
     }
 
@@ -199,6 +207,7 @@ const PAGES: [Page; 7] = [
                 "Size",
                 &[
                     Row::new(Control::Size, "Size"),
+                    Row::new(Control::Spacing, "Space between icons"),
                     Row::new(Control::Magnify, "Magnification")
                         .note("Icons grow as the pointer passes over them."),
                     Row::new(Control::Amount, "Magnified size").sub(),
@@ -951,6 +960,11 @@ impl Window {
         let s = &self.values.settings;
         match control {
             Control::Size => format!("{} px", s.icon_size.round()),
+            // In pixels at the icons' size, as the Dock lays them out at 100%.
+            Control::Spacing => format!(
+                "{} px",
+                (s.icon_size.round() * 10.0 / 48.0 * s.icon_spacing).round()
+            ),
             Control::Amount => format!("{} px", (s.icon_size * s.magnification).round()),
             Control::RevealDelay if s.reveal_delay <= 0.0 => "None".into(),
             Control::RevealDelay => format!("{:.2} s", s.reveal_delay),
@@ -2119,6 +2133,7 @@ unsafe extern "system" fn settings_proc(
 fn slider(settings: &mut Settings, control: Control) -> (&mut f32, (f32, f32), f32) {
     match control {
         Control::Size => (&mut settings.icon_size, SIZE_RANGE, 1.0),
+        Control::Spacing => (&mut settings.icon_spacing, SPACING_RANGE, 20.0),
         Control::RevealDelay => (&mut settings.reveal_delay, DELAY_RANGE, 20.0),
         Control::RevealSpeed => (&mut settings.reveal_seconds, SLIDE_RANGE, 20.0),
         _ => (&mut settings.magnification, MAGNIFY_RANGE, 100.0),

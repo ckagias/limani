@@ -19,6 +19,8 @@ const MAX_MAGNIFY: f32 = 3.0;
 /// The settings window's sliders: icon size, and magnification while it's on.
 pub const SIZE_RANGE: (f32, f32) = (24.0, 96.0);
 pub const MAGNIFY_RANGE: (f32, f32) = (1.15, 2.5);
+/// Space between the Dock's icons, as a part of the usual space for their size.
+pub const SPACING_RANGE: (f32, f32) = (0.25, 2.0);
 /// How long the pointer waits at the screen's edge before a hidden Dock comes, in seconds.
 pub const DELAY_RANGE: (f32, f32) = (0.0, 1.0);
 /// How long a hidden Dock takes to slide in, in seconds.
@@ -412,6 +414,9 @@ impl Features {
 pub struct Settings {
     /// Resting icon size in pixels at 100% display scaling.
     pub icon_size: f32,
+    /// Space between the Dock's icons, as a part of the usual space for their size: 1 is
+    /// the usual, which grows and shrinks with the icons.
+    pub icon_spacing: f32,
     /// Seconds the pointer waits at the edge before a hidden Dock comes.
     pub reveal_delay: f32,
     /// Seconds a hidden Dock takes to slide in.
@@ -515,6 +520,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             icon_size: 40.0,
+            icon_spacing: 1.0,
             reveal_delay: 0.0,
             reveal_seconds: 0.2,
             magnification: 1.75,
@@ -609,6 +615,9 @@ impl Settings {
             }
             match key.trim() {
                 "icon_size" => settings.icon_size = value.clamp(MIN_ICON, MAX_ICON),
+                "icon_spacing" => {
+                    settings.icon_spacing = value.clamp(SPACING_RANGE.0, SPACING_RANGE.1)
+                }
                 "magnification" => settings.magnification = value.clamp(MIN_MAGNIFY, MAX_MAGNIFY),
                 "dock_reveal_delay" => {
                     settings.reveal_delay = value.clamp(DELAY_RANGE.0, DELAY_RANGE.1)
@@ -641,6 +650,9 @@ impl Settings {
              # Resting icon size in pixels at 100% display scaling ({MIN_ICON}-{MAX_ICON}).\n\
              icon_size = {}\n\
              \n\
+             # Space between icons, as a part of the usual space for their size (0.25-2).\n\
+             icon_spacing = {}\n\
+             \n\
              # Size of the icon under the pointer relative to its resting size\n\
              # ({MIN_MAGNIFY}-{MAX_MAGNIFY}), and whether magnification is on (1) or off (0).\n\
              magnification = {}\n\
@@ -666,6 +678,7 @@ impl Settings {
              # Win+S opens Spotlight and Ctrl+Esc opens Start either way.\n\
              win_key = {}\n",
             self.icon_size,
+            self.icon_spacing,
             self.magnification,
             u8::from(self.magnify),
             self.reveal_delay,
@@ -760,6 +773,7 @@ mod tests {
     fn saved_settings_read_back_the_same() {
         let settings = Settings {
             icon_size: 52.0,
+            icon_spacing: 1.5,
             reveal_delay: 0.4,
             reveal_seconds: 0.5,
             magnification: 1.35,

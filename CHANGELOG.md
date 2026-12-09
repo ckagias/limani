@@ -9,6 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 
 - Appearance: Limani can look light or dark, or follow Windows' mode, from Settings → General. The Dock, menu bar, menus, Spotlight, Apps, Control Center, notifications and Limani's own windows all change at once.
+- The space between the Dock's icons can be set in Settings → Dock, from tight to twice the usual.
 
 ### Changed
 

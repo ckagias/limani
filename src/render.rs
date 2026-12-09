@@ -89,6 +89,15 @@ impl Layout {
         layout
     }
 
+    /// The same layout with `spacing` times the usual space between icons. 1 changes nothing.
+    pub fn with_spacing(mut self, spacing: f32) -> Self {
+        if spacing != 1.0 {
+            self.gap = (self.icon as f32 * 10.0 / 48.0 * spacing).round() as u32;
+            self.origin = self.widest_reach().ceil() as u32 + 1;
+        }
+        self
+    }
+
     /// The same layout with slot `i` `widths[i]` of an icon wide, for small spacers.
     pub fn with_widths(mut self, widths: Vec<f32>) -> Self {
         self.widths = widths;
@@ -842,6 +851,19 @@ mod tests {
         let dividers = l.dividers(&f);
         assert_eq!(dividers.len(), 1);
         assert!(dividers[0] > f.lefts[1] + f.sizes[1] && dividers[0] < f.lefts[2]);
+    }
+
+    #[test]
+    fn spacing_widens_the_gaps_and_one_changes_nothing() {
+        let usual = layout(4);
+        let same = layout(4).with_spacing(1.0);
+        assert_eq!((same.gap, same.width()), (usual.gap, usual.width()));
+        let wide = layout(4).with_spacing(2.0);
+        assert_eq!(wide.gap, 20);
+        let f = wide.rest();
+        assert!((f.lefts[1] - (f.lefts[0] + f.sizes[0]) - 20.0).abs() < 0.01);
+        assert!(wide.width() > usual.width());
+        assert!(layout(4).with_spacing(0.25).width() < usual.width());
     }
 
     #[test]

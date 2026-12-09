@@ -1991,6 +1991,7 @@ fn new_layout(
         settings.magnifying(),
         breaks,
     )
+    .with_spacing(settings.icon_spacing)
 }
 
 /// How wide each app's slot in the Dock is: a whole icon, or half for a small spacer.
