@@ -6,6 +6,7 @@ use std::cell::Cell;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DispatchMessageW, GetCursorPos, GetMessageW, HTCLIENT, HWND_TOPMOST,
     IDC_ARROW, KillTimer, LoadCursorW, MSG, PostQuitMessage, RegisterClassExW,
@@ -153,6 +154,23 @@ pub fn cursor_in(hwnd: HWND) -> (i32, i32) {
     }
     (point.x, point.y)
 }
+
+/// Asks Windows to send `hwnd` WM_MOUSELEAVE once the pointer leaves it. Asked for again after
+/// each leave.
+pub fn track_leave(hwnd: HWND) {
+    let mut track = TRACKMOUSEEVENT {
+        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+        dwFlags: TME_LEAVE,
+        hwndTrack: hwnd,
+        dwHoverTime: 0,
+    };
+    unsafe {
+        let _ = TrackMouseEvent(&mut track);
+    }
+}
+
+/// Sent when the pointer leaves a window, once asked for with `track_leave`.
+pub const WM_MOUSELEAVE: u32 = 0x02A3;
 
 /// Whether a WM_SETCURSOR's `lparam` says the pointer is inside the window, not on its frame.
 pub fn over_inside(lparam: LPARAM) -> bool {

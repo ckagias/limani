@@ -21,6 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - With an app full screen on one screen, the Dock no longer disappears for good, along with the menu bar, when the pointer brings it to another screen. It now shows there, and stays away only from the full-screen screen.
 - Each opening of Settings no longer leaves a copy of Limani's icon behind in memory.
+- In Apps, an app no longer stays highlighted after the pointer moves off it or out of the window, and a press dragged out of Apps no longer stays pressed.
 
 ## [0.9.6] - 2026-12-09
 

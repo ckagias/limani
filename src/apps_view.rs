@@ -781,6 +781,10 @@ struct Pad {
     tags_scroll: f32,
     /// Marked by the pointer, the arrow keys or searching: an index into `cells`.
     selected: Option<usize>,
+    /// The pointer marked `selected`: it lets go when the pointer moves off it.
+    pointed: bool,
+    /// Windows will say when the pointer leaves the window.
+    tracking: bool,
     press: Option<Press>,
     last_mouse: (i32, i32),
     opened: Instant,
@@ -929,6 +933,8 @@ fn open() {
         scroll: 0.0,
         tags_scroll: 0.0,
         selected: None,
+        pointed: false,
+        tracking: false,
         press: None,
         last_mouse: (-1, -1),
         opened: Instant::now(),
@@ -1081,8 +1087,32 @@ impl Pad {
         }
         self.relayout();
         self.scroll = 0.0;
-        self.selected = (!self.field.is_empty() && !self.cells.is_empty()).then_some(0);
+        self.selected = self.searched();
+        self.pointed = false;
         self.draw();
+    }
+
+    /// What's marked when neither the pointer nor the keys marked anything: the best match
+    /// while searching, so Return starts it.
+    fn searched(&self) -> Option<usize> {
+        (!self.field.is_empty() && !self.cells.is_empty()).then_some(0)
+    }
+
+    /// The pointer moved off the app it marked, or out of the window: the app lets go, and
+    /// so does a press it was dragged away from.
+    fn unpoint(&mut self, left: bool) {
+        let mut changed = false;
+        if self.pointed {
+            self.pointed = false;
+            self.selected = self.searched();
+            changed = true;
+        }
+        if left && self.press.take().is_some() {
+            changed = true;
+        }
+        if changed {
+            self.draw();
+        }
     }
 
     fn relayout(&mut self) {
@@ -1147,6 +1177,7 @@ impl Pad {
             None => 0,
             Some(at) => step(&self.cells, at, key),
         });
+        self.pointed = false;
         self.reveal();
         self.draw();
     }
@@ -1704,7 +1735,7 @@ pub fn dock_icon(size: u32) -> Option<Pixmap> {
     Some(canvas)
 }
 
-use crate::win::point;
+use crate::win::{WM_MOUSELEAVE, point};
 
 /// Shows the ⋯ menu under its button and takes on the view chosen.
 fn more_menu(hwnd: HWND) {
@@ -1746,7 +1777,8 @@ fn more_menu(hwnd: HWND) {
             save_view(chosen);
             p.relayout();
             p.scroll = 0.0;
-            p.selected = (!p.field.is_empty() && !p.cells.is_empty()).then_some(0);
+            p.selected = p.searched();
+            p.pointed = false;
         }
         p.draw();
     });
@@ -1770,6 +1802,7 @@ fn app_menu(hwnd: HWND, index: usize) {
         p.menu_open = true;
         p.press = None;
         p.selected = Some(index);
+        p.pointed = true;
         p.draw();
         Some(found)
     })
@@ -1801,7 +1834,14 @@ fn app_menu(hwnd: HWND, index: usize) {
             edge: crate::menu::Edge::Top,
         },
     );
-    with(|p| p.menu_open = false);
+    // The pointer may have moved off the app while the menu was open.
+    let (x, y) = crate::win::cursor_in(hwnd);
+    with(|p| {
+        p.menu_open = false;
+        if p.hit(x, y) != Press::Cell(index) {
+            p.unpoint(true);
+        }
+    });
     // Goes away without giving the front back, as something else is about to take it.
     let leave = || {
         with(|p| p.previous = None);
@@ -1948,12 +1988,30 @@ unsafe extern "system" fn apps_proc(
                     return;
                 }
                 p.last_mouse = (x, y);
-                // The pointer marks the app under it, as on macOS.
+                if !std::mem::replace(&mut p.tracking, true) {
+                    crate::win::track_leave(hwnd);
+                }
+                // The pointer marks the app under it, as on macOS, and lets go of it when it
+                // moves off.
                 if let Press::Cell(i) = p.hit(x, y) {
-                    if p.selected != Some(i) {
+                    if p.selected != Some(i) || !p.pointed {
                         p.selected = Some(i);
+                        p.pointed = true;
                         p.draw();
                     }
+                } else {
+                    p.unpoint(false);
+                }
+            });
+            LRESULT(0)
+        }
+        WM_MOUSELEAVE => {
+            with(|p| {
+                p.tracking = false;
+                // A menu over Apps takes the pointer, but the app it's for stays marked.
+                if !p.menu_open {
+                    p.last_mouse = (-1, -1);
+                    p.unpoint(true);
                 }
             });
             LRESULT(0)
@@ -2255,6 +2313,8 @@ mod tests {
                 scroll: 0.0,
                 tags_scroll: 0.0,
                 selected: None,
+                pointed: false,
+                tracking: false,
                 press: None,
                 last_mouse: (0, 0),
                 opened: Instant::now(),
