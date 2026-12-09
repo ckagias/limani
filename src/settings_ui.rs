@@ -2110,12 +2110,13 @@ fn choose<T: Copy + PartialEq>(
     })
 }
 
-/// Limani's own icon, built into the exe, at the size of system metric `size`.
+/// Limani's own icon, built into the exe, at the size of system metric `size`. Shared: Windows
+/// keeps one copy, however often Settings opens.
 fn app_icon(
     size: windows::Win32::UI::WindowsAndMessaging::SYSTEM_METRICS_INDEX,
 ) -> windows::Win32::UI::WindowsAndMessaging::HICON {
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetSystemMetrics, HICON, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW,
+        GetSystemMetrics, HICON, IMAGE_ICON, LR_DEFAULTCOLOR, LR_SHARED, LoadImageW,
     };
     let side = unsafe { GetSystemMetrics(size) };
     // Id 1 in limani.rc.
@@ -2130,7 +2131,7 @@ fn app_icon(
             IMAGE_ICON,
             side,
             side,
-            LR_DEFAULTCOLOR,
+            LR_DEFAULTCOLOR | LR_SHARED,
         )
     }
     .map(|handle| HICON(handle.0))
