@@ -14,6 +14,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Changed
 
 - Text is drawn by DirectWrite, the engine Windows 11's own apps use, so it's smoother and better spaced, in light and dark.
+- Limani uses less than half the memory it did: about 20 MB instead of 50. Apps' icons are loaded by a short-lived helper, so the shell's cache of large icons goes with it, and Spotlight lets go of its index two minutes after it closes.
 
 ### Fixed
 

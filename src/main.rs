@@ -21,6 +21,7 @@ mod forcequit;
 mod genie;
 mod guard;
 mod hotkeys;
+mod icon_helper;
 mod icons;
 mod jumplist;
 mod label;
@@ -2088,6 +2089,12 @@ fn with_dock<R>(f: impl FnOnce(&mut Dock) -> R) -> Option<R> {
 }
 
 fn main() -> windows::core::Result<()> {
+    // A helper loading icons for Apps: it touches nothing else, so it comes first.
+    if let Some(size) = icon_helper::requested() {
+        icon_helper::run(size);
+        return Ok(());
+    }
+
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         shell::show_taskbar_now();

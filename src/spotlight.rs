@@ -45,6 +45,10 @@ const CARET_TIMER: usize = 1;
 /// Asks for the front again while Windows holds it back, as it can while Win is still down.
 const FOCUS_TIMER: usize = 2;
 const FOCUS_TRIES: u32 = 12;
+/// Put away this long, Spotlight lets go of its pictures and its index of apps and files:
+/// some 5 MB. Opened again, it gathers them anew in a moment, as it does every minute anyway.
+const TRIM_TIMER: usize = 3;
+const TRIM_MS: u32 = 120_000;
 
 /// Sizes at 100% scaling.
 const WIDTH: f32 = 680.0;
@@ -86,7 +90,7 @@ struct Spot {
     last_mouse: (i32, i32),
     icons: HashMap<String, Option<Pixmap>>,
     /// Rendered text by words, size, boldness and whether it was for the dark look.
-    texts: HashMap<(String, u32, bool, bool), Option<(Pixmap, u32)>>,
+    texts: HashMap<(String, u32, bool, bool), text::Rendered>,
     /// Searching the clipboard history (Ctrl+4) rather than everything.
     clipboard: bool,
 }
@@ -143,6 +147,7 @@ fn show(host: Host) {
     }) else {
         return;
     };
+    crate::win::stop_timer(hwnd, TRIM_TIMER);
     let raw = hwnd.0 as isize;
     search::refresh(move || unsafe {
         let _ = PostMessageW(Some(HWND(raw as _)), WM_GATHERED, WPARAM(0), LPARAM(0));
@@ -174,6 +179,7 @@ fn hide() {
         unsafe {
             crate::win::stop_timer(hwnd, CARET_TIMER);
             crate::win::stop_timer(hwnd, FOCUS_TIMER);
+            crate::win::start_timer(hwnd, TRIM_TIMER, TRIM_MS);
             let _ = ShowWindow(hwnd, SW_HIDE);
         }
     }
@@ -910,6 +916,23 @@ unsafe extern "system" fn spotlight_proc(
             // Without the keyboard Spotlight is no use, and nothing would put it away.
             if !got && tries == 0 {
                 hide();
+            }
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == TRIM_TIMER => {
+            crate::win::stop_timer(hwnd, TRIM_TIMER);
+            let hidden = with(|s| {
+                if !s.visible {
+                    s.surface = None;
+                    s.icons = HashMap::new();
+                    s.texts = HashMap::new();
+                    s.lines = Vec::new();
+                    s.selected = None;
+                }
+                !s.visible
+            });
+            if hidden == Some(true) {
+                search::forget();
             }
             LRESULT(0)
         }

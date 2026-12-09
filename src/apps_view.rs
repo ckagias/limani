@@ -533,16 +533,11 @@ fn gather(icon_size: u32) {
         }
         tell();
         // In list order, so the top of the list fills in first.
+        let mut missing: Vec<usize> = (0..apps.len())
+            .filter(|&i| apps[i].icon.is_none())
+            .collect();
         let mut since_told = 0;
-        for i in 0..apps.len() {
-            if apps[i].icon.is_some() {
-                continue;
-            }
-            let item: Option<IShellItem> =
-                unsafe { SHCreateItemFromParsingName(&HSTRING::from(&apps[i].target), None).ok() };
-            let Some(icon) = item.and_then(|item| crate::icons::load(&item, icon_size)) else {
-                continue;
-            };
+        let mut store = |i: usize, icon: Pixmap, apps: &mut Vec<Listed>| {
             let icon = Arc::new(icon);
             {
                 let mut c = shared.lock().unwrap_or_else(|e| e.into_inner());
@@ -555,6 +550,31 @@ fn gather(icon_size: u32) {
             if since_told == 12 {
                 since_told = 0;
                 tell();
+            }
+        };
+        // In a helper process, so the memory the shell keeps for big icons goes with it.
+        let names: Vec<String> = missing.iter().map(|&i| apps[i].target.clone()).collect();
+        if let Some(mut loader) = crate::icon_helper::spawn(icon_size, &names) {
+            let mut answered = vec![false; missing.len()];
+            while let Some((k, icon)) = loader.next() {
+                let Some(&i) = missing.get(k) else { break };
+                answered[k] = true;
+                if let Some(icon) = icon {
+                    store(i, icon, &mut apps);
+                }
+            }
+            // Anything it didn't get to (it stopped early) is loaded here after all.
+            missing = missing
+                .into_iter()
+                .zip(answered)
+                .filter_map(|(i, done)| (!done).then_some(i))
+                .collect();
+        }
+        for i in missing {
+            let item: Option<IShellItem> =
+                unsafe { SHCreateItemFromParsingName(&HSTRING::from(&apps[i].target), None).ok() };
+            if let Some(icon) = item.and_then(|item| crate::icons::load(&item, icon_size)) {
+                store(i, icon, &mut apps);
             }
         }
         {
@@ -769,7 +789,8 @@ struct Pad {
     menu_open: bool,
     /// Tries left at taking the front.
     focus_tries: u32,
-    labels: HashMap<(String, u32, u32, bool), Option<(Pixmap, u32)>>,
+    /// Rendered names by words, size, room and whether they were for the dark look.
+    labels: HashMap<(String, u32, u32, bool), text::Rendered>,
     /// The window in front before Apps opened, given the front back when nothing was started.
     previous: Option<HWND>,
 }

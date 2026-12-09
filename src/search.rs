@@ -550,6 +550,16 @@ pub fn index() -> &'static Arc<Mutex<Index>> {
     })
 }
 
+/// Lets go of the apps and files gathered, keeping only Spotlight's own items, until the next
+/// `refresh`. Windows' settings are kept apart and stay. Not while they're being gathered.
+pub fn forget() {
+    let mut state = index().lock().unwrap_or_else(|e| e.into_inner());
+    if !state.gathering {
+        state.entries = settings_entries();
+        state.gathered = None;
+    }
+}
+
 /// Gathers the apps and files again on a background thread if it's been a while, calling
 /// `done` there (to ask the window to search again) each time there's more to search.
 pub fn refresh(done: impl Fn() + Send + 'static) {

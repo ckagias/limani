@@ -21,6 +21,9 @@ pub struct Style {
     pub bold: bool,
 }
 
+/// Text as `render` gives it: the picture and the width the text takes, None if it has none.
+pub type Rendered = Option<(Pixmap, u32)>;
+
 /// Renders `text` on one line no wider than `max_width`, shortened with an ellipsis if needed.
 /// The image is exactly `max_width` wide and as tall as the line; the text sits at its left.
 /// Returns the image and the width the text actually takes.
