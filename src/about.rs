@@ -243,7 +243,7 @@ fn windows_version() -> String {
         .join(" ")
 }
 
-fn reg_string(root: HKEY, key: &str, value: &str) -> Option<String> {
+pub fn reg_string(root: HKEY, key: &str, value: &str) -> Option<String> {
     let (key, value) = (HSTRING::from(key), HSTRING::from(value));
     let mut size = 0u32;
     unsafe {

@@ -3,9 +3,10 @@
 //! arrow keys still move through the files and the preview follows the selection.
 //!
 //! The preview is Windows' own preview handler for the file, the one File Explorer's preview
-//! pane uses (pictures, PDFs, text, Office files...), always run in Windows' preview host
-//! process so a faulty one can't take Limani down. Files with none show Windows' large
-//! thumbnail of them, or their icon.
+//! pane uses (Office files, audio and video, fonts...), run apart from the Dock (see
+//! `quicklook_host`). For files with none, Limani draws what it can itself (see
+//! `quicklook_load`): PDFs, pictures (GIFs move), SVGs, text and what's in a zip; anything
+//! else shows its icon with its kind, size and date, as on macOS.
 //!
 //! The window draws its own title bar, as macOS's does: the traffic lights at the left (close,
 //! and full screen with Windows 11's snap layouts while the pointer rests on it) and the
@@ -14,27 +15,22 @@
 use std::cell::RefCell;
 
 use tiny_skia::{Color, Pixmap, PixmapPaint, Transform};
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, DIB_RGB_COLORS, EndPaint, InvalidateRect,
     PAINTSTRUCT, ScreenToClient, SetDIBitsToDevice,
 };
-use windows::Win32::System::Com::{
-    CLSCTX_ALL, CLSCTX_LOCAL_SERVER, CLSIDFromString, CoCreateInstance, IServiceProvider,
-};
+use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, IServiceProvider};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     ReleaseCapture, SetCapture, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, TrackMouseEvent,
 };
-use windows::Win32::UI::Shell::PropertiesSystem::{IInitializeWithFile, IInitializeWithStream};
 use windows::Win32::UI::Shell::{
-    ASSOCF_INIT_DEFAULTTOSTAR, ASSOCSTR_SHELLEXTENSION, AssocQueryStringW, IFolderView2,
-    IInitializeWithItem, IPreviewHandler, IPreviewHandlerVisuals, IShellBrowser, IShellItem,
-    IShellWindows, SHCreateStreamOnFileEx, SID_STopLevelBrowser, SIGDN_DESKTOPABSOLUTEPARSING,
-    SIGDN_FILESYSPATH, SIGDN_NORMALDISPLAY, ShellWindows,
+    IFolderView2, IShellBrowser, IShellItem, IShellWindows, SID_STopLevelBrowser,
+    SIGDN_DESKTOPABSOLUTEPARSING, SIGDN_FILESYSPATH, SIGDN_NORMALDISPLAY, ShellWindows,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GA_ROOT, GUI_INMENUMODE, GUITHREADINFO,
@@ -49,21 +45,25 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDBLCLK,
     WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSEMOVE,
 };
-use windows::core::{GUID, HSTRING, Interface, PCWSTR, w};
+use windows::core::{GUID, HSTRING, Interface, w};
 
+use crate::quicklook_load::{Frame, Info, Loaded};
 use crate::traffic::{self, Light};
 
 /// Follows the selection and the front window this often.
 const FOLLOW_TIMER: usize = 1;
 const FOLLOW_MS: u32 = 250;
 /// The background, as macOS's dark Quick Look.
-const BACKGROUND: (u8, u8, u8) = (30, 30, 32);
-/// The preview handler category, under a file type's shell extensions.
-const PREVIEW_HANDLER: &str = "{8895b1c6-b41f-4c1c-a562-0d564250836f}";
-const STGM_READ: u32 = 0;
-const STGM_SHARE_DENY_NONE: u32 = 0x40;
-/// Posted when a PDF's pages are drawn.
-const WM_PAGES: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 1;
+pub const BACKGROUND: (u8, u8, u8) = (30, 30, 32);
+/// Posted when what's shown of a file without a preview handler is ready.
+const WM_LOADED: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 1;
+/// Moves a GIF on to its next frame.
+const ANIMATE_TIMER: usize = 2;
+/// A text file's letters and the space round them, at 100%.
+const TEXT_SIZE: f32 = 13.0;
+const TEXT_PAD: f32 = 14.0;
+/// The largest an icon is drawn on the details shown of a file, at 100%.
+const ICON: f32 = 256.0;
 /// The most pages drawn of a PDF.
 const MOST_PAGES: u32 = 60;
 /// Space around and between a PDF's pages, in pixels.
@@ -82,12 +82,14 @@ const MIN_SIZE: (f32, f32) = (320.0, 240.0);
 const WM_MOUSELEAVE: u32 = 0x02A3;
 const WM_NCMOUSELEAVE: u32 = 0x02A2;
 
-/// A PDF's drawn pages, by the key of the item they're of, until the window takes them.
-static PAGES: std::sync::Mutex<Option<(String, Vec<Pixmap>)>> = std::sync::Mutex::new(None);
+/// What's shown of a file without a preview handler, by the key of the item it's of, until
+/// the window takes it.
+static LOADED: std::sync::Mutex<Option<(String, Loaded)>> = std::sync::Mutex::new(None);
 
-/// Draws the PDF at `path` on a thread of its own, its pages `width` pixels wide, and tells
-/// `hwnd` once they're done.
-fn render_pdf(path: String, key: String, width: u32, hwnd: HWND) {
+/// Works out what to show of the file at `path` on a thread of its own, a PDF's pages `width`
+/// pixels wide, and tells `hwnd` once it's ready. `refused` says the file's preview handler
+/// wouldn't show it.
+pub fn load(path: String, key: String, width: u32, hwnd: HWND, refused: bool) {
     let notify = hwnd.0 as usize;
     std::thread::spawn(move || {
         let _ = unsafe {
@@ -96,14 +98,27 @@ fn render_pdf(path: String, key: String, width: u32, hwnd: HWND) {
                 windows::Win32::System::Com::COINIT_MULTITHREADED,
             )
         };
-        let pages = pdf_pages(&path, width).unwrap_or_default();
-        if let Ok(mut slot) = PAGES.lock() {
-            *slot = Some((key, pages));
+        let pdf = path.to_lowercase().ends_with(".pdf");
+        let mut loaded = match pdf.then(|| pdf_pages(&path, width)) {
+            Some(Ok(pages)) if !pages.is_empty() => Loaded::Pages(pages),
+            Some(_) => Loaded::Info(crate::quicklook_load::info(&path)),
+            None => crate::quicklook_load::load(&path),
+        };
+        // Office won't preview a file downloaded from the internet, nor will File Explorer.
+        if let Loaded::Info(info) = &mut loaded
+            && refused
+            && crate::quicklook_load::downloaded(&path)
+        {
+            info.details
+                .push("Downloaded from the internet, so Windows won't preview it".into());
+        }
+        if let Ok(mut slot) = LOADED.lock() {
+            *slot = Some((key, loaded));
         }
         unsafe {
             let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
                 Some(HWND(notify as *mut _)),
-                WM_PAGES,
+                WM_LOADED,
                 WPARAM(0),
                 LPARAM(0),
             );
@@ -206,21 +221,34 @@ fn draw_pages(canvas: &mut Pixmap, pages: &[Pixmap], scroll: f32) {
     }
 }
 
+/// What Limani draws itself of a file Windows has no preview handler for.
+enum Shown {
+    /// Not ready yet, or a preview handler shows the file.
+    Nothing,
+    /// A PDF's pages, drawn by Windows' own PDF renderer, top to bottom.
+    Pages(Vec<Pixmap>),
+    /// A picture, and which of its frames is showing.
+    Picture(Vec<Frame>, usize),
+    Text(Vec<String>),
+    /// The file's icon (or Windows' thumbnail of it) with its details.
+    Info(Option<Pixmap>, Info),
+}
+
 struct Look {
     hwnd: HWND,
+    /// The window a preview handler draws in, over the content area, so it can't cover the
+    /// title bar whatever size it makes itself (Office's do). Shown only while one draws.
+    pane: HWND,
     /// The File Explorer window (or desktop) whose selection is shown.
     explorer: HWND,
     view: IFolderView2,
     /// The shown item's full parsing name, to notice when the selection moves.
     key: String,
-    handler: Option<IPreviewHandler>,
+    /// The shown item, for its icon.
+    item: Option<IShellItem>,
     /// What's drawn when there's no preview handler.
-    picture: Option<Pixmap>,
-    /// A call to the preview host is under way: the timer waits.
-    busy: bool,
-    /// A PDF's pages, drawn by Windows' own PDF renderer, top to bottom.
-    pages: Vec<Pixmap>,
-    /// How far down the pages are scrolled, in pixels.
+    shown: Shown,
+    /// How far down the pages or text are scrolled, in pixels.
     scroll: f32,
     /// The file's name, shown in the title bar.
     title: String,
@@ -343,16 +371,21 @@ pub fn toggle() {
     let Some(hwnd) = create(explorer) else {
         return;
     };
+    let Some(pane) = create_pane(hwnd) else {
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
+        return;
+    };
     LOOK.with_borrow_mut(|l| {
         *l = Some(Look {
             hwnd,
+            pane,
             explorer,
             view,
             key: String::new(),
-            handler: None,
-            picture: None,
-            busy: false,
-            pages: Vec::new(),
+            item: None,
+            shown: Shown::Nothing,
             scroll: 0.0,
             title: String::new(),
             over_lights: false,
@@ -377,9 +410,7 @@ fn close() {
     };
     unsafe {
         crate::win::stop_timer(look.hwnd, FOLLOW_TIMER);
-        if let Some(handler) = &look.handler {
-            let _ = handler.Unload();
-        }
+        crate::quicklook_host::unload();
         let _ = DestroyWindow(look.hwnd);
     }
 }
@@ -508,62 +539,34 @@ fn create(explorer: HWND) -> Option<HWND> {
 /// Shows `item`, letting the last preview go.
 fn show(item: &IShellItem) {
     let key = name(item, SIGDN_DESKTOPABSOLUTEPARSING).unwrap_or_default();
-    let Some((hwnd, old)) = with(|l| {
-        l.busy = true;
+    let Some((hwnd, pane)) = with(|l| {
         l.key = key.clone();
-        l.picture = None;
-        l.pages.clear();
+        l.item = Some(item.clone());
+        l.shown = Shown::Nothing;
         l.scroll = 0.0;
-        (l.hwnd, l.handler.take())
+        (l.hwnd, l.pane)
     }) else {
         return;
     };
-    if let Some(old) = old {
-        unsafe {
-            let _ = old.Unload();
-        }
-    }
+    crate::win::stop_timer(hwnd, ANIMATE_TIMER);
     let title = name(item, SIGDN_NORMALDISPLAY).unwrap_or_default();
     unsafe {
         let _ = SetWindowTextW(hwnd, &HSTRING::from(title.as_str()));
     }
     with(|l| l.title = title);
-    let path = name(item, SIGDN_FILESYSPATH);
-    let handler = path.as_deref().and_then(|path| preview(item, path, hwnd));
-    // Without a previewer (none comes with Windows), a PDF's pages are drawn by Windows' own
-    // PDF renderer, away from this thread: they come by `WM_PAGES`.
-    let pdf = handler.is_none()
-        && path
-            .as_deref()
-            .is_some_and(|p| p.to_lowercase().ends_with(".pdf"));
-    if pdf && let Some(path) = path.clone() {
-        let area = content_rect(hwnd);
-        render_pdf(
-            path,
-            key.clone(),
-            (area.right - area.left).clamp(600, 1600) as u32,
-            hwnd,
-        );
-    }
-    let picture = if handler.is_none() && !pdf {
-        let area = content_rect(hwnd);
-        let side = ((area.right - area.left).min(area.bottom - area.top) as f32 * 0.8)
-            .clamp(64.0, 1024.0) as u32;
-        crate::icons::thumbnail(item, side)
-    } else {
-        None
-    };
-    // The window may have gone meanwhile: the preview host is asked and answers in turn.
-    let kept = with(|l| {
-        l.handler = handler.clone();
-        l.picture = picture;
-        l.busy = false;
-    });
-    if kept.is_none()
-        && let Some(handler) = handler
-    {
-        unsafe {
-            let _ = handler.Unload();
+    // A file goes to its preview handler, away from this thread; without one, what Limani
+    // draws itself comes by `WM_LOADED`. An item that isn't a file (This PC, a library) shows
+    // its icon at once.
+    match name(item, SIGDN_FILESYSPATH) {
+        Some(path) => {
+            let area = content_rect(hwnd);
+            let width = (area.right - area.left).clamp(600, 1600) as u32;
+            crate::quicklook_host::show(key, path, hwnd, pane, pane_rect(hwnd), width);
+        }
+        None => {
+            crate::quicklook_host::unload();
+            let icon = icon_of(item, hwnd);
+            with(|l| l.shown = Shown::Info(icon, Info::default()));
         }
     }
     unsafe {
@@ -571,60 +574,64 @@ fn show(item: &IShellItem) {
     }
 }
 
-/// The file's preview handler, showing it in `host`, if it has one.
-fn preview(item: &IShellItem, path: &str, host: HWND) -> Option<IPreviewHandler> {
-    let extension = std::path::Path::new(path).extension()?.to_str()?;
-    let mut buffer = [0u16; 64];
-    let mut len = buffer.len() as u32;
-    unsafe {
-        AssocQueryStringW(
-            ASSOCF_INIT_DEFAULTTOSTAR,
-            ASSOCSTR_SHELLEXTENSION,
-            &HSTRING::from(format!(".{extension}")),
-            &HSTRING::from(PREVIEW_HANDLER),
-            Some(windows::core::PWSTR(buffer.as_mut_ptr())),
-            &mut len,
-        )
-        .ok()
-        .ok()?;
+/// The item's icon, or Windows' thumbnail of it, as big as the details show it.
+fn icon_of(item: &IShellItem, hwnd: HWND) -> Option<Pixmap> {
+    crate::icons::thumbnail(item, (ICON * scale_of(hwnd)).round().min(768.0) as u32)
+}
+
+/// Takes what was worked out of the shown file, if it's still the one shown.
+fn loaded(hwnd: HWND) {
+    let Some((key, loaded)) = LOADED.lock().ok().and_then(|mut p| p.take()) else {
+        return;
+    };
+    let Some(item) = with(|l| (l.key == key).then(|| l.item.clone()).flatten()).flatten() else {
+        return;
+    };
+    let shown = match loaded {
+        Loaded::Pages(pages) => Shown::Pages(pages),
+        Loaded::Picture(frames) => {
+            if frames.len() > 1 {
+                crate::win::start_timer(hwnd, ANIMATE_TIMER, frames[0].delay_ms);
+            }
+            Shown::Picture(frames, 0)
+        }
+        Loaded::Text(lines) => Shown::Text(lines),
+        Loaded::Info(info) => Shown::Info(icon_of(&item, hwnd), info),
+    };
+    with(|l| l.shown = shown);
+    redraw(hwnd);
+}
+
+/// Moves a GIF on to its next frame.
+fn animate(hwnd: HWND) {
+    let delay = with(|l| match &mut l.shown {
+        Shown::Picture(frames, at) if frames.len() > 1 => {
+            *at = (*at + 1) % frames.len();
+            Some(frames[*at].delay_ms)
+        }
+        _ => None,
+    })
+    .flatten();
+    match delay {
+        Some(delay) => {
+            crate::win::start_timer(hwnd, ANIMATE_TIMER, delay);
+            redraw(hwnd);
+        }
+        None => crate::win::stop_timer(hwnd, ANIMATE_TIMER),
     }
-    let clsid: GUID = unsafe { CLSIDFromString(PCWSTR(buffer.as_ptr())) }.ok()?;
-    unsafe {
-        // Only ever in another process: a handler that crashes takes the preview host down,
-        // not Limani.
-        let handler: IPreviewHandler = CoCreateInstance(&clsid, None, CLSCTX_LOCAL_SERVER).ok()?;
-        let initialized = if let Ok(init) = handler.cast::<IInitializeWithItem>() {
-            init.Initialize(item, STGM_READ).is_ok()
-        } else if let Ok(init) = handler.cast::<IInitializeWithFile>() {
-            init.Initialize(&HSTRING::from(path), STGM_READ).is_ok()
-        } else if let Ok(init) = handler.cast::<IInitializeWithStream>() {
-            SHCreateStreamOnFileEx(
-                &HSTRING::from(path),
-                STGM_READ | STGM_SHARE_DENY_NONE,
-                0,
-                false,
-                None,
-            )
-            .and_then(|stream| init.Initialize(&stream, STGM_READ))
-            .is_ok()
-        } else {
-            false
-        };
-        if !initialized {
-            return None;
-        }
-        if let Ok(visuals) = handler.cast::<IPreviewHandlerVisuals>() {
-            let (r, g, b) = BACKGROUND;
-            let _ =
-                visuals.SetBackgroundColor(COLORREF(r as u32 | (g as u32) << 8 | (b as u32) << 16));
-            let _ = visuals.SetTextColor(COLORREF(0x00F0F0F0));
-        }
-        handler.SetWindow(host, &content_rect(host)).ok()?;
-        if handler.DoPreview().is_err() {
-            let _ = handler.Unload();
-            return None;
-        }
-        Some(handler)
+}
+
+/// The text's line height, in pixels.
+fn line_height(s: f32) -> f32 {
+    (TEXT_SIZE * s * 1.45).ceil()
+}
+
+/// How tall what's shown is, scrolled through a window `width` pixels wide.
+fn content_height(shown: &Shown, width: f32, s: f32) -> f32 {
+    match shown {
+        Shown::Pages(pages) => pages_height(pages, width),
+        Shown::Text(lines) => lines.len() as f32 * line_height(s) + 2.0 * TEXT_PAD * s,
+        _ => 0.0,
     }
 }
 
@@ -632,7 +639,7 @@ fn preview(item: &IShellItem, path: &str, host: HWND) -> Option<IPreviewHandler>
 /// Explorer goes, leaves the front, or nothing is selected.
 fn follow() {
     let Some((hwnd, explorer, view, key)) =
-        with(|l| (!l.busy).then(|| (l.hwnd, l.explorer, l.view.clone(), l.key.clone()))).flatten()
+        with(|l| (l.hwnd, l.explorer, l.view.clone(), l.key.clone()))
     else {
         return;
     };
@@ -653,6 +660,95 @@ fn follow() {
                 show(&item);
             }
         }
+    }
+}
+
+/// Draws a picture fitted inside the canvas, never enlarged past its own size.
+fn draw_picture(canvas: &mut Pixmap, frame: &Frame) {
+    let (cw, ch) = (canvas.width() as f32, canvas.height() as f32);
+    let full = &frame.sizes[0];
+    let fit = (cw / full.width() as f32)
+        .min(ch / full.height() as f32)
+        .min(1.0);
+    let (pw, ph) = (full.width() as f32 * fit, full.height() as f32 * fit);
+    let picture = frame.at_least(pw);
+    let scale = pw / picture.width() as f32;
+    canvas.draw_pixmap(
+        0,
+        0,
+        picture.as_ref(),
+        &PixmapPaint {
+            quality: if scale == 1.0 {
+                tiny_skia::FilterQuality::Nearest
+            } else {
+                tiny_skia::FilterQuality::Bicubic
+            },
+            ..PixmapPaint::default()
+        },
+        Transform::from_scale(scale, scale).post_translate((cw - pw) / 2.0, (ch - ph) / 2.0),
+        None,
+    );
+}
+
+/// Draws the lines of a text file down the canvas, scrolled by `scroll`.
+fn draw_text(canvas: &mut Pixmap, lines: &[String], scroll: f32, s: f32) {
+    let style = crate::text::Style {
+        size: TEXT_SIZE * s,
+        bold: false,
+    };
+    let (pad, step) = (TEXT_PAD * s, line_height(s));
+    let room = (canvas.width() as f32 - 2.0 * pad).max(1.0) as u32;
+    let first = ((scroll - pad) / step).floor().max(0.0) as usize;
+    let mut y = pad + first as f32 * step - scroll;
+    for line in lines.iter().skip(first) {
+        if y > canvas.height() as f32 {
+            break;
+        }
+        if !line.is_empty()
+            && let Some((glyphs, _)) = crate::text::render_mono(line, &style, room)
+        {
+            crate::render::blit(canvas, &glyphs, pad, y, 0.9);
+        }
+        y += step;
+    }
+}
+
+/// Draws what macOS shows of a file it can't preview: its icon, and beside it its name, kind,
+/// size and date, all centred.
+fn draw_info(canvas: &mut Pixmap, icon: Option<&Pixmap>, name: &str, info: &Info, s: f32) {
+    let (cw, ch) = (canvas.width() as f32, canvas.height() as f32);
+    let side = (ICON * s).min(ch * 0.6).min(cw * 0.4);
+    let gap = 24.0 * s;
+    let room = (cw - side - gap - 2.0 * TEXT_PAD * s).max(1.0) as u32;
+    let title = crate::text::Style {
+        size: 20.0 * s,
+        bold: true,
+    };
+    let body = crate::text::Style {
+        size: 13.0 * s,
+        bold: false,
+    };
+    let mut lines = Vec::new();
+    lines.extend(crate::text::render(name, &title, room).map(|l| (l, 0.95)));
+    for detail in std::iter::once(&info.kind).chain(&info.details) {
+        if !detail.is_empty() {
+            lines.extend(crate::text::render(detail, &body, room).map(|l| (l, 0.6)));
+        }
+    }
+    let widest = lines.iter().map(|((_, used), _)| *used).max().unwrap_or(0) as f32;
+    let tall = lines
+        .iter()
+        .map(|((g, _), _)| g.height() as f32)
+        .sum::<f32>()
+        + 4.0 * s * lines.len().saturating_sub(1) as f32;
+    let left = ((cw - side - gap - widest) / 2.0).max(TEXT_PAD * s);
+    if let Some(icon) = icon {
+        crate::render::draw_scaled(canvas, icon, left, (ch - side) / 2.0, side, 1.0);
+    }
+    let mut y = (ch - tall) / 2.0;
+    for ((glyphs, _), opacity) in &lines {
+        crate::render::blit(canvas, glyphs, left + side + gap, y, *opacity);
+        y += glyphs.height() as f32 + 4.0 * s;
     }
 }
 
@@ -677,28 +773,14 @@ fn paint(hwnd: HWND) {
         canvas.fill(Color::from_rgba8(r, g, b, 255));
         content.fill(Color::from_rgba8(r, g, b, 255));
         let bar = with(|l| {
-            draw_pages(&mut content, &l.pages, l.scroll);
-            if let Some(picture) = &l.picture {
-                // Fitted inside, never enlarged past its own size.
-                let scale = (cw as f32 * 0.9 / picture.width() as f32)
-                    .min(ch as f32 * 0.9 / picture.height() as f32)
-                    .min(1.0);
-                let (pw, ph) = (
-                    picture.width() as f32 * scale,
-                    picture.height() as f32 * scale,
-                );
-                content.draw_pixmap(
-                    0,
-                    0,
-                    picture.as_ref(),
-                    &PixmapPaint {
-                        quality: tiny_skia::FilterQuality::Bicubic,
-                        ..PixmapPaint::default()
-                    },
-                    Transform::from_scale(scale, scale)
-                        .post_translate((cw as f32 - pw) / 2.0, (ch as f32 - ph) / 2.0),
-                    None,
-                );
+            match &l.shown {
+                Shown::Nothing => {}
+                Shown::Pages(pages) => draw_pages(&mut content, pages, l.scroll),
+                Shown::Picture(frames, at) => draw_picture(&mut content, &frames[*at]),
+                Shown::Text(lines) => draw_text(&mut content, lines, l.scroll, s),
+                Shown::Info(icon, info) => {
+                    draw_info(&mut content, icon.as_ref(), &l.title, info, s);
+                }
             }
             (l.title.clone(), l.over_lights, l.pressed)
         });
@@ -838,27 +920,32 @@ unsafe extern "system" fn quick_look_proc(
         }
         WM_ERASEBKGND => LRESULT(1),
         WM_SIZE => {
-            let handler = with(|l| l.handler.clone()).flatten();
-            unsafe {
-                if let Some(handler) = handler {
-                    let _ = handler.SetRect(&content_rect(hwnd));
+            if let Some(pane) = with(|l| l.pane) {
+                let area = content_rect(hwnd);
+                unsafe {
+                    let _ = SetWindowPos(
+                        pane,
+                        None,
+                        area.left,
+                        area.top,
+                        area.right - area.left,
+                        area.bottom - area.top,
+                        SWP_NOACTIVATE | windows::Win32::UI::WindowsAndMessaging::SWP_NOZORDER,
+                    );
                 }
+            }
+            crate::quicklook_host::resize(pane_rect(hwnd));
+            unsafe {
                 let _ = InvalidateRect(Some(hwnd), None, false);
             }
             LRESULT(0)
         }
-        WM_PAGES => {
-            let pages = PAGES.lock().ok().and_then(|mut p| p.take());
-            if let Some((key, pages)) = pages {
-                with(|l| {
-                    if l.key == key {
-                        l.pages = pages;
-                    }
-                });
-                unsafe {
-                    let _ = InvalidateRect(Some(hwnd), None, false);
-                }
-            }
+        WM_LOADED => {
+            loaded(hwnd);
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == ANIMATE_TIMER => {
+            animate(hwnd);
             LRESULT(0)
         }
         WM_MOUSEWHEEL => {
@@ -869,7 +956,7 @@ unsafe extern "system" fn quick_look_proc(
                 (area.bottom - area.top) as f32,
             );
             let moved = with(|l| {
-                let most = (pages_height(&l.pages, cw) - ch).max(0.0);
+                let most = (content_height(&l.shown, cw, scale_of(hwnd)) - ch).max(0.0);
                 let before = l.scroll;
                 l.scroll = (l.scroll - notches * 120.0).clamp(0.0, most);
                 l.scroll != before
@@ -999,6 +1086,64 @@ unsafe extern "system" fn quick_look_proc(
 
 fn register_class() {
     crate::win::register(crate::win::class(w!("LimaniQuickLook"), quick_look_proc));
+    crate::win::register(crate::win::class(w!("LimaniQuickLookPane"), pane_proc));
+}
+
+/// The content area, as the pane sees it: from its own top left.
+fn pane_rect(hwnd: HWND) -> RECT {
+    let area = content_rect(hwnd);
+    RECT {
+        left: 0,
+        top: 0,
+        right: area.right - area.left,
+        bottom: area.bottom - area.top,
+    }
+}
+
+/// The pane for preview handlers, hidden until one draws in it.
+fn create_pane(hwnd: HWND) -> Option<HWND> {
+    let area = content_rect(hwnd);
+    unsafe {
+        CreateWindowExW(
+            Default::default(),
+            w!("LimaniQuickLookPane"),
+            None,
+            windows::Win32::UI::WindowsAndMessaging::WS_CHILD | WS_CLIPCHILDREN,
+            area.left,
+            area.top,
+            area.right - area.left,
+            area.bottom - area.top,
+            Some(hwnd),
+            None,
+            GetModuleHandleW(None).ok().map(Into::into),
+            None,
+        )
+        .ok()
+    }
+}
+
+/// Fills the pane with Quick Look's background until the handler draws over it.
+unsafe extern "system" fn pane_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    use windows::Win32::Graphics::Gdi::{CreateSolidBrush, DeleteObject, FillRect, HDC};
+    if message == WM_ERASEBKGND {
+        let (r, g, b) = BACKGROUND;
+        let mut area = RECT::default();
+        unsafe {
+            let _ = GetClientRect(hwnd, &mut area);
+            let brush = CreateSolidBrush(windows::Win32::Foundation::COLORREF(
+                r as u32 | (g as u32) << 8 | (b as u32) << 16,
+            ));
+            FillRect(HDC(wparam.0 as *mut _), &area, brush);
+            let _ = DeleteObject(brush.into());
+        }
+        return LRESULT(1);
+    }
+    unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
 }
 
 #[cfg(test)]

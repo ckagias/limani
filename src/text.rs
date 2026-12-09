@@ -11,7 +11,7 @@ use windows::Win32::Graphics::Gdi::{
     DrawTextW, FW_NORMAL, FW_SEMIBOLD, HGDIOBJ, OUT_DEFAULT_PRECIS, SelectObject, SetBkMode,
     SetTextColor, TRANSPARENT,
 };
-use windows::core::w;
+use windows::core::{PCWSTR, w};
 
 pub struct Style {
     /// Text height in pixels.
@@ -23,16 +23,27 @@ pub struct Style {
 /// The image is exactly `max_width` wide and as tall as the line; the text sits at its left.
 /// Returns the image and the width the text actually takes.
 pub fn render(text: &str, style: &Style, max_width: u32) -> Option<(Pixmap, u32)> {
-    draw(text, style, max_width, false)
+    draw(text, style, max_width, false, w!("Segoe UI Variable Text"))
+}
+
+/// Renders `text` as [`render`] does, in a font whose letters are all one width, for code.
+pub fn render_mono(text: &str, style: &Style, max_width: u32) -> Option<(Pixmap, u32)> {
+    draw(text, style, max_width, false, w!("Consolas"))
 }
 
 /// Renders `text` as [`render`] does, but when it's too long it keeps the end and cuts the
 /// start off at the left edge, with no ellipsis: what a text field shows while typing.
 pub fn render_end(text: &str, style: &Style, max_width: u32) -> Option<(Pixmap, u32)> {
-    draw(text, style, max_width, true)
+    draw(text, style, max_width, true, w!("Segoe UI Variable Text"))
 }
 
-fn draw(text: &str, style: &Style, max_width: u32, keep_end: bool) -> Option<(Pixmap, u32)> {
+fn draw(
+    text: &str,
+    style: &Style,
+    max_width: u32,
+    keep_end: bool,
+    face: PCWSTR,
+) -> Option<(Pixmap, u32)> {
     let height = (style.size * 1.45).ceil() as i32;
     let width = max_width as i32;
     if width <= 0 || height <= 0 {
@@ -80,7 +91,7 @@ fn draw(text: &str, style: &Style, max_width: u32, keep_end: bool) -> Option<(Pi
             CLIP_DEFAULT_PRECIS,
             ANTIALIASED_QUALITY,
             0,
-            w!("Segoe UI Variable Text"),
+            face,
         );
         let old_bitmap = SelectObject(memory, HGDIOBJ(bitmap.0));
         let old_font = SelectObject(memory, HGDIOBJ(font.0));

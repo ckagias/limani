@@ -32,6 +32,8 @@ mod notifications;
 mod preview;
 mod privacy;
 mod quicklook;
+mod quicklook_host;
+mod quicklook_load;
 mod recent;
 mod render;
 mod running;
