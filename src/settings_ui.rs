@@ -1,26 +1,44 @@
-//! Limani's settings window, after macOS's System Settings › Desktop & Dock: grouped rounded
-//! panels on a dark window, with sliders and switches that change the dock as they move.
+//! Limani's settings window, after macOS's System Settings: traffic lights and a sidebar of
+//! pages with coloured icons on the left, and on the right the chosen page, its title above
+//! rounded cards of rows. An option that only matters while the switch above it is on folds
+//! away while that switch is off. Every change reaches the dock as it's made.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::time::Instant;
 
-use tiny_skia::{Color, Paint, Pixmap, Rect, Stroke, Transform};
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use tiny_skia::{
+    Color, FillRule, GradientStop, LineCap, LineJoin, LinearGradient, Paint, PathBuilder, Pixmap,
+    Point, Rect, SpreadMode, Stroke, Transform,
+};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
-    DWMWA_CAPTION_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute,
+    DWM_WINDOW_CORNER_PREFERENCE, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
+    DWMWCP_ROUND, DwmSetWindowAttribute,
 };
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, ClientToScreen, DIB_RGB_COLORS, EndPaint,
-    InvalidateRect, PAINTSTRUCT, SetDIBitsToDevice,
+    GetMonitorInfoW, InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+    PAINTSTRUCT, ScreenToClient, SetDIBitsToDevice,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForSystem};
-use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
+use windows::Win32::UI::HiDpi::GetDpiForSystem;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT,
+    TrackMouseEvent, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_UP,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, GetClientRect, IsIconic, SW_RESTORE, SW_SHOWNORMAL,
-    SetForegroundWindow, ShowWindow, WINDOW_EX_STYLE, WM_ACTIVATE, WM_DESTROY, WM_ERASEBKGND,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_SHOWWINDOW, WM_SIZE,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, HTCAPTION, HTCLIENT, IsIconic, SW_MINIMIZE,
+    SW_RESTORE, SW_SHOWNORMAL, SetForegroundWindow, ShowWindow, WA_INACTIVE, WINDOW_EX_STYLE,
+    WM_ACTIVATE, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST, WM_PAINT, WM_SHOWWINDOW, WM_SIZE,
     WNDCLASSEXW, WS_CAPTION, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetSystemMetrics, GetWindowRect, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTLEFT, HTMAXBUTTON,
+    HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_TOP, IsZoomed, MINMAXINFO, NCCALCSIZE_PARAMS,
+    SM_CXFRAME, SM_CXPADDEDBORDER, SM_CYFRAME, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER,
+    SetWindowPos, WM_GETMINMAXINFO, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP,
+    WM_NCMOUSEMOVE, WS_MAXIMIZEBOX, WS_THICKFRAME,
 };
 use windows::Win32::UI::WindowsAndMessaging::{SM_CXICON, SM_CXSMICON};
 use windows::core::w;
@@ -30,6 +48,7 @@ use crate::render::Canvas;
 use crate::render::rounded_rect;
 use crate::settings::{DELAY_RANGE, Feature, MAGNIFY_RANGE, SIZE_RANGE, SLIDE_RANGE, Settings};
 use crate::text;
+use crate::traffic::{self, Light};
 
 /// What the window shows and changes.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -49,7 +68,7 @@ pub struct Host {
     pub update: fn(),
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Control {
     Size,
     Magnify,
@@ -83,16 +102,17 @@ impl Control {
         )
     }
 
-    /// A drop-down menu of choices, or a button the same size.
+    /// A pop-up menu of choices.
     fn is_choice(self) -> bool {
         matches!(
             self,
-            Control::Corner(_)
-                | Control::DownloadsView
-                | Control::WinKey
-                | Control::Uninstall
-                | Control::Update
+            Control::Corner(_) | Control::DownloadsView | Control::WinKey
         )
+    }
+
+    /// A push button.
+    fn is_button(self) -> bool {
+        matches!(self, Control::Uninstall | Control::Update)
     }
 }
 
@@ -100,8 +120,8 @@ struct Row {
     control: Control,
     label: &'static str,
     caption: Option<&'static str>,
-    /// The words at either end of a slider.
-    ends: Option<(&'static str, &'static str)>,
+    /// Hangs under the row above, and folds away while what it depends on is off.
+    sub: bool,
 }
 
 impl Row {
@@ -111,7 +131,7 @@ impl Row {
             control,
             label,
             caption: None,
-            ends: None,
+            sub: false,
         }
     }
 
@@ -123,12 +143,9 @@ impl Row {
         }
     }
 
-    /// The same slider with words at either end.
-    const fn ends(self, low: &'static str, high: &'static str) -> Row {
-        Row {
-            ends: Some((low, high)),
-            ..self
-        }
+    /// The same row, hanging under the one above it.
+    const fn sub(self) -> Row {
+        Row { sub: true, ..self }
     }
 }
 
@@ -137,141 +154,248 @@ const fn switch(feature: Feature, label: &'static str) -> Row {
     Row::new(Control::Feature(feature), label)
 }
 
-const GROUPS: [(&str, &[Row]); 7] = [
-    (
-        "Dock",
-        &[
-            Row::new(Control::Size, "Size").ends("Small", "Large"),
-            Row::new(Control::Magnify, "Magnification"),
-            Row::new(Control::Amount, "Amount").ends("Small", "Large"),
-            Row::new(Control::DockHides, "Automatically hide and show the Dock"),
-            Row::new(
-                Control::MaximizedHides,
-                "Hide the Dock and menu bar over maximized apps",
-            )
-            .note("The app fills the screen; they come back at the screen's edge."),
-            Row::new(Control::RevealDelay, "Delay").ends("None", "1 second"),
-            Row::new(Control::RevealSpeed, "Slide").ends("Fast", "Slow"),
-            switch(Feature::ShowIndicators, "Show indicators for open apps"),
-            switch(Feature::FadeMinimized, "Fade the icons of minimized apps")
-                .note("When all of an app's windows are minimized."),
-            switch(Feature::Badges, "Show badges on icons")
-                .note("Such as unread counts. An app that's open may need a restart."),
-            switch(Feature::Progress, "Show progress bars on icons")
-                .note("Such as a download's. An app that's open may need a restart."),
-            switch(Feature::JumpLists, "Show jump lists in icon menus")
-                .note("Recent files and the app's own tasks, as on the taskbar."),
-            switch(Feature::CustomIcons, "Show custom icons")
-                .note("Pick one from an app's menu: Options, Change Icon."),
-            switch(Feature::ShowNames, "Show app names on hover"),
-            switch(Feature::ShowPreviews, "Show window previews on hover"),
-            switch(
-                Feature::MinimizedTiles,
-                "Minimized windows get their own tiles",
-            )
-            .note("Past the divider, showing the window. Off: into the app's icon."),
-            switch(
-                Feature::ScrollPreviews,
-                "Scroll on an icon to see its windows",
-            )
-            .note("Up shows them at once; down puts them away."),
-            switch(Feature::LaunchBounce, "Animate opening apps"),
-            switch(
-                Feature::AttentionBounce,
-                "Bounce apps that need your attention",
-            )
-            .note("Until you switch to them, where the taskbar would flash them."),
-            switch(
-                Feature::MinimizeAnimation,
-                "Animate minimizing into the Dock",
+/// A rounded panel of rows, with a title above it or none.
+struct Card {
+    title: Option<&'static str>,
+    rows: &'static [Row],
+}
+
+const fn card(title: &'static str, rows: &'static [Row]) -> Card {
+    Card {
+        title: Some(title),
+        rows,
+    }
+}
+
+const fn untitled(rows: &'static [Row]) -> Card {
+    Card { title: None, rows }
+}
+
+/// The white sign on a page's sidebar tile.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Glyph {
+    Dock,
+    Windows,
+    MenuBar,
+    Search,
+    Keyboard,
+    Corners,
+    Gear,
+}
+
+struct Page {
+    name: &'static str,
+    glyph: Glyph,
+    /// The tile's colour at its top and bottom.
+    tile: ((u8, u8, u8), (u8, u8, u8)),
+    cards: &'static [Card],
+}
+
+const PAGES: [Page; 7] = [
+    Page {
+        name: "Dock",
+        glyph: Glyph::Dock,
+        tile: ((74, 163, 255), (10, 108, 240)),
+        cards: &[
+            card(
+                "Size",
+                &[
+                    Row::new(Control::Size, "Size"),
+                    Row::new(Control::Magnify, "Magnification")
+                        .note("Icons grow as the pointer passes over them."),
+                    Row::new(Control::Amount, "Magnified size").sub(),
+                ],
             ),
-            switch(Feature::Genie, "Use the genie effect")
-                .note("The window pours into its icon. Off, it shrinks instead."),
-            switch(Feature::TitleBarGenie, "Genie from the title bar too")
-                .note("However a window is minimized. Turns Windows' own animation off."),
-            switch(Feature::Rearrange, "Rearrange icons by dragging")
-                .note("Drag one off the Dock to remove it."),
-            switch(
-                Feature::UnpinFromTaskbar,
-                "Removing an app unpins it from the taskbar",
-            )
-            .note("Off: it only leaves the Dock."),
-            switch(Feature::DividerResize, "Resize by dragging the divider")
-                .note("Drag a divider in the Dock up or down."),
-            switch(Feature::DockSpacers, "Show spacers")
-                .note("Add one from an app's menu: Options, Add Spacer After."),
-            switch(Feature::ModifierClicks, "Ctrl and Alt clicks on icons")
-                .note("Ctrl shows in Explorer; Alt hides the app you were in."),
-            switch(Feature::AllApps, "Show Apps")
-                .note("Every installed app, by category, A to Z. Type to search."),
-            switch(Feature::ShowDownloads, "Show the Downloads stack"),
-            switch(Feature::FolderStacks, "Show added folders")
-                .note("Add one from the Downloads menu: Add Folder to Dock."),
-            Row::new(Control::DownloadsView, "Open stacks as")
-                .note("Fan rises from the icon; Grid shows previews."),
-            switch(Feature::ShowRecycleBin, "Show the Recycle Bin"),
-            switch(Feature::RecentApps, "Show recent apps in the Dock")
-                .note("Up to three apps you closed stay past the divider."),
-            switch(
-                Feature::FollowPointer,
-                "Move the Dock to the screen with the pointer",
-            )
-            .note("With more than one screen, at the bottom edge of another."),
-            switch(
-                Feature::NumberHotkeys,
-                "Open Dock apps with Win+1 to 9 and Win+0",
+            card(
+                "Showing and hiding",
+                &[
+                    Row::new(Control::DockHides, "Automatically hide and show the Dock"),
+                    Row::new(
+                        Control::MaximizedHides,
+                        "Hide the Dock and menu bar over maximized apps",
+                    )
+                    .note("They come back at the screen's edge."),
+                    Row::new(Control::RevealDelay, "Delay before it shows").sub(),
+                    Row::new(Control::RevealSpeed, "Time to slide in").sub(),
+                    switch(
+                        Feature::FollowPointer,
+                        "Move the Dock to the screen with the pointer",
+                    )
+                    .note("With more than one screen, at the bottom edge of another."),
+                ],
+            ),
+            card(
+                "Icons",
+                &[
+                    switch(Feature::ShowIndicators, "Show indicators for open apps"),
+                    switch(Feature::FadeMinimized, "Fade the icons of minimized apps")
+                        .note("When all of an app's windows are minimized."),
+                    switch(Feature::ShowNames, "Show app names on hover"),
+                    switch(Feature::Badges, "Show badges on icons")
+                        .note("Such as unread counts. An app that's open may need a restart."),
+                    switch(Feature::Progress, "Show progress bars on icons")
+                        .note("Such as a download's. An app that's open may need a restart."),
+                    switch(Feature::JumpLists, "Show jump lists in icon menus")
+                        .note("Recent files and the app's own tasks, as on the taskbar."),
+                    switch(Feature::CustomIcons, "Show custom icons")
+                        .note("Pick one from an app's menu: Options, Change Icon."),
+                ],
+            ),
+            card(
+                "In the Dock",
+                &[
+                    switch(Feature::AllApps, "Show Apps")
+                        .note("Every installed app, by category, A to Z. Type to search."),
+                    switch(Feature::ShowDownloads, "Show the Downloads stack"),
+                    switch(Feature::FolderStacks, "Show added folders")
+                        .note("Add one from the Downloads menu: Add Folder to Dock."),
+                    Row::new(Control::DownloadsView, "Open stacks as")
+                        .note("Fan rises from the icon; Grid shows previews."),
+                    switch(Feature::ShowRecycleBin, "Show the Recycle Bin"),
+                    switch(Feature::RecentApps, "Show recent apps in the Dock")
+                        .note("Up to three apps you closed stay past the divider."),
+                    switch(Feature::DockSpacers, "Show spacers")
+                        .note("Add one from an app's menu: Options, Add Spacer After."),
+                ],
+            ),
+            card(
+                "Arranging",
+                &[
+                    switch(Feature::Rearrange, "Rearrange icons by dragging")
+                        .note("Drag one off the Dock to remove it."),
+                    switch(
+                        Feature::UnpinFromTaskbar,
+                        "Removing an app unpins it from the taskbar",
+                    )
+                    .note("Off: it only leaves the Dock."),
+                    switch(Feature::DividerResize, "Resize by dragging the divider")
+                        .note("Drag a divider in the Dock up or down."),
+                    switch(Feature::ModifierClicks, "Ctrl and Alt clicks on icons")
+                        .note("Ctrl shows in Explorer; Alt hides the app you were in."),
+                    switch(
+                        Feature::NumberHotkeys,
+                        "Open Dock apps with Win+1 to 9 and Win+0",
+                    ),
+                ],
             ),
         ],
-    ),
-    (
-        "Menu Bar",
-        &[
-            switch(Feature::ShowMenuBar, "Show the menu bar"),
-            Row::new(
-                Control::BarHides,
-                "Automatically hide and show the menu bar",
-            )
-            .note("Always on the desktop; over apps, when the pointer reaches the top."),
-            switch(Feature::MenuBarStatus, "Show network, volume and battery"),
-            switch(Feature::MenuBarTray, "Show apps' tray icons"),
-            switch(Feature::MenuBarDate, "Show the date"),
-            switch(Feature::ClockWeekday, "Show the day of the week"),
-            switch(Feature::ClockSeconds, "Show seconds"),
-            switch(Feature::Clock24Hour, "Use a 24-hour clock")
-                .note("Off follows Windows' own time format."),
-            switch(Feature::NowPlaying, "Show Now Playing")
-                .note("What's playing, with play, pause and skip."),
-            switch(Feature::PrivacyDots, "Show microphone and camera dots")
-                .note("Orange while an app uses the mic, green for the camera."),
-            switch(Feature::MenuBarLanguage, "Show the keyboard language")
-                .note("Click it to switch languages, as the input menu on macOS."),
-            switch(
-                Feature::NotificationCenter,
-                "Clicking the clock opens Notification Center",
-            )
-            .note("Notifications and a calendar, as on macOS. Off: Windows' own."),
-            switch(Feature::ControlCenter, "Show Control Center")
-                .note("Wi-Fi, Bluetooth, brightness, sound and what's playing."),
-            switch(Feature::MenuIcons, "Show icons in the system menu")
-                .note("A small icon beside each item, as on macOS."),
-            switch(
-                Feature::AboutWindow,
-                "About This PC opens Limani's own window",
-            )
-            .note("As About This Mac. Off, it opens Windows' About page."),
-            switch(Feature::RecentItems, "Show Recent Items in the system menu")
-                .note("The apps and documents you opened lately."),
-            switch(
-                Feature::PowerCountdown,
-                "Shut down automatically if left unanswered",
-            )
-            .note("Restart, Shut Down and Log Out go ahead after 60 seconds."),
+    },
+    Page {
+        name: "Windows & Animations",
+        glyph: Glyph::Windows,
+        tile: ((181, 123, 255), (125, 63, 240)),
+        cards: &[
+            card(
+                "Windows",
+                &[
+                    switch(Feature::ShowPreviews, "Show window previews on hover"),
+                    switch(
+                        Feature::ScrollPreviews,
+                        "Scroll on an icon to see its windows",
+                    )
+                    .note("Up shows them at once; down puts them away."),
+                    switch(
+                        Feature::MinimizedTiles,
+                        "Minimized windows get their own tiles",
+                    )
+                    .note("Past the divider, showing the window. Off: into the app's icon."),
+                ],
+            ),
+            card(
+                "Animations",
+                &[
+                    switch(Feature::LaunchBounce, "Animate opening apps"),
+                    switch(
+                        Feature::AttentionBounce,
+                        "Bounce apps that need your attention",
+                    )
+                    .note("Until you switch to them, where the taskbar would flash them."),
+                    switch(
+                        Feature::MinimizeAnimation,
+                        "Animate minimizing into the Dock",
+                    ),
+                    switch(Feature::Genie, "Use the genie effect")
+                        .note("The window pours into its icon. Off, it shrinks instead.")
+                        .sub(),
+                    switch(Feature::TitleBarGenie, "Genie from the title bar too")
+                        .note("However a window is minimized. Turns Windows' own animation off.")
+                        .sub(),
+                ],
+            ),
         ],
-    ),
-    (
-        "Spotlight",
-        &[
+    },
+    Page {
+        name: "Menu Bar",
+        glyph: Glyph::MenuBar,
+        tile: ((255, 159, 69), (240, 100, 10)),
+        cards: &[
+            untitled(&[
+                switch(Feature::ShowMenuBar, "Show the menu bar"),
+                Row::new(
+                    Control::BarHides,
+                    "Automatically hide and show the menu bar",
+                )
+                .note("Always on the desktop; over apps, when the pointer reaches the top."),
+            ]),
+            card(
+                "Status",
+                &[
+                    switch(Feature::MenuBarStatus, "Show network, volume and battery"),
+                    switch(Feature::MenuBarTray, "Show apps' tray icons"),
+                    switch(Feature::MenuBarLanguage, "Show the keyboard language")
+                        .note("Click it to switch languages, as the input menu on macOS."),
+                    switch(Feature::PrivacyDots, "Show microphone and camera dots")
+                        .note("Orange while an app uses the mic, green for the camera."),
+                    switch(Feature::NowPlaying, "Show Now Playing")
+                        .note("What's playing, with play, pause and skip."),
+                    switch(Feature::ControlCenter, "Show Control Center")
+                        .note("Wi-Fi, Bluetooth, brightness, sound and what's playing."),
+                ],
+            ),
+            card(
+                "Clock",
+                &[
+                    switch(Feature::MenuBarDate, "Show the date"),
+                    switch(Feature::ClockWeekday, "Show the day of the week").sub(),
+                    switch(Feature::ClockSeconds, "Show seconds"),
+                    switch(Feature::Clock24Hour, "Use a 24-hour clock")
+                        .note("Off follows Windows' own time format."),
+                    switch(
+                        Feature::NotificationCenter,
+                        "Clicking the clock opens Notification Center",
+                    )
+                    .note("Notifications and a calendar, as on macOS. Off: Windows' own."),
+                ],
+            ),
+            card(
+                "System menu",
+                &[
+                    switch(Feature::MenuIcons, "Show icons in the system menu")
+                        .note("A small icon beside each item, as on macOS."),
+                    switch(
+                        Feature::AboutWindow,
+                        "About This PC opens Limani's own window",
+                    )
+                    .note("As About This Mac. Off, it opens Windows' About page."),
+                    switch(Feature::RecentItems, "Show Recent Items in the system menu")
+                        .note("The apps and documents you opened lately."),
+                    switch(
+                        Feature::PowerCountdown,
+                        "Shut down automatically if left unanswered",
+                    )
+                    .note("Restart, Shut Down and Log Out go ahead after 60 seconds."),
+                ],
+            ),
+        ],
+    },
+    Page {
+        name: "Spotlight",
+        glyph: Glyph::Search,
+        tile: ((79, 208, 138), (23, 148, 79)),
+        cards: &[untitled(&[
             switch(Feature::SpotlightWinS, "Open Spotlight with Win+S"),
+            Row::new(Control::WinKey, "The Windows key opens")
+                .note("A tap of the key alone. Ctrl+Esc still opens Start."),
             switch(
                 Feature::SpotlightRunAsAdmin,
                 "Run as administrator with Ctrl+Shift",
@@ -279,95 +403,211 @@ const GROUPS: [(&str, &[Row]); 7] = [
             .note("Ctrl+Shift+Enter, Ctrl+Shift+click, or right-click a result."),
             switch(Feature::ClipboardHistory, "Clipboard history with Ctrl+4")
                 .note("Text you copy, in memory only. Passwords are never kept."),
-            Row::new(Control::WinKey, "The Windows key opens")
-                .note("A tap of the key alone. Ctrl+Esc still opens Start."),
-        ],
-    ),
-    (
-        "App Switcher",
-        &[
-            switch(Feature::AppSwitcher, "Switch apps with Alt+Tab, as Cmd-Tab")
-                .note("One icon per app. Q quits, H hides. Full-screen games keep Windows' own."),
-        ],
-    ),
-    (
-        "Shortcuts",
-        &[
-            switch(Feature::CycleWindows, "Cycle an app's windows with Alt+`")
-                .note("As Cmd+` on macOS. Shift goes back. Full-screen games keep the keys."),
-            switch(
-                Feature::ForceQuitWindow,
-                "Force Quit window with Ctrl+Alt+Esc",
-            )
-            .note("As Cmd+Option+Esc. Also in the system menu."),
-            switch(Feature::HideShortcuts, "Hide apps with Win+H").note(
-                "Win+Alt+H hides the others, as Cmd+Option+H. Replaces voice typing's Win+H.",
+        ])],
+    },
+    Page {
+        name: "Shortcuts & Switcher",
+        glyph: Glyph::Keyboard,
+        tile: ((125, 122, 255), (75, 71, 214)),
+        cards: &[
+            card(
+                "Switching",
+                &[
+                    switch(Feature::AppSwitcher, "Switch apps with Alt+Tab, as Cmd-Tab")
+                        .note("One icon per app. Q quits, H hides. Games keep Windows' own."),
+                    switch(Feature::CycleWindows, "Cycle an app's windows with Alt+`")
+                        .note("As Cmd+` on macOS. Shift goes back."),
+                ],
             ),
-            switch(Feature::QuickLook, "Quick Look (Space in File Explorer)")
-                .note("Previews the selected file. Never while typing a name."),
-            switch(
-                Feature::Screenshots,
-                "Screenshots with Win+Shift+3, 4 and 5",
-            )
-            .note("Screen, part (Space: window) and toolbar. Add Ctrl to copy instead of saving."),
+            card(
+                "Shortcuts",
+                &[
+                    switch(
+                        Feature::ForceQuitWindow,
+                        "Force Quit window with Ctrl+Alt+Esc",
+                    )
+                    .note("As Cmd+Option+Esc. Also in the system menu."),
+                    switch(Feature::HideShortcuts, "Hide apps with Win+H")
+                        .note("Win+Alt+H hides the others. Replaces voice typing's Win+H."),
+                    switch(Feature::QuickLook, "Quick Look (Space in File Explorer)")
+                        .note("Previews the selected file. Never while typing a name."),
+                    switch(
+                        Feature::Screenshots,
+                        "Screenshots with Win+Shift+3, 4 and 5",
+                    )
+                    .note("Screen, part (Space: window) and toolbar. Ctrl copies instead."),
+                ],
+            ),
         ],
-    ),
-    (
-        "Hot Corners",
-        &[
+    },
+    Page {
+        name: "Hot Corners",
+        glyph: Glyph::Corners,
+        tile: ((255, 107, 138), (224, 36, 79)),
+        cards: &[untitled(&[
             switch(Feature::HotCorners, "Hot corners")
                 .note("Push the pointer into a corner of the main screen."),
-            Row::new(Control::Corner(0), "Top left"),
-            Row::new(Control::Corner(1), "Top right"),
-            Row::new(Control::Corner(2), "Bottom left"),
-            Row::new(Control::Corner(3), "Bottom right"),
+            Row::new(Control::Corner(0), "Top left").sub(),
+            Row::new(Control::Corner(1), "Top right").sub(),
+            Row::new(Control::Corner(2), "Bottom left").sub(),
+            Row::new(Control::Corner(3), "Bottom right").sub(),
+        ])],
+    },
+    Page {
+        name: "General",
+        glyph: Glyph::Gear,
+        tile: ((161, 161, 166), (110, 110, 115)),
+        cards: &[
+            untitled(&[
+                Row::new(Control::Login, "Open Limani at login"),
+                switch(Feature::ShakePointer, "Shake the mouse to find the pointer")
+                    .note("It grows for a moment. Never over full-screen games."),
+            ]),
+            card(
+                "Limani",
+                &[
+                    Row::new(
+                        Control::Update,
+                        concat!("Limani ", env!("CARGO_PKG_VERSION")),
+                    )
+                    .note("Asks GitHub for a newer version, only when you click."),
+                    Row::new(Control::Uninstall, "Uninstall Limani")
+                        .note("Asks first. Brings the Windows taskbar back."),
+                ],
+            ),
         ],
-    ),
-    (
-        "General",
-        &[
-            Row::new(Control::Login, "Open Limani at login"),
-            switch(Feature::ShakePointer, "Shake the mouse to find the pointer")
-                .note("It grows for a moment. Never over full-screen games."),
-            Row::new(
-                Control::Update,
-                concat!("Limani ", env!("CARGO_PKG_VERSION")),
-            )
-            .note("Asks GitHub for a newer version, only when you click."),
-            Row::new(Control::Uninstall, "Uninstall Limani")
-                .note("Asks first. Brings the Windows taskbar back."),
-        ],
-    ),
+    },
 ];
 
-/// Window width at 100% scaling.
-const WIDTH: f32 = 560.0;
+/// The window's size at 100% scaling.
+const WIDTH: f32 = 860.0;
+/// The smallest the window can be made, at 100% scaling.
+const MIN_SIZE: (f32, f32) = (680.0, 480.0);
+/// The widest the cards grow in a wide window; past it they stay centred.
+const MAX_COLUMN: f32 = 760.0;
+/// How near an edge the pointer can resize the window.
+const EDGE: f32 = 6.0;
+const HEIGHT: f32 = 640.0;
+/// The sidebar's width.
+const SIDEBAR: f32 = 200.0;
+/// The strip along the top that holds the traffic lights and the page's title, and drags
+/// the window.
+const HEADER: f32 = 52.0;
+/// Where the traffic lights' top left is.
+const LIGHTS: (f32, f32) = (18.0, 18.0);
+/// The sidebar's pages: their height and the space beside them.
+const NAV_ROW: f32 = 32.0;
+const NAV_PAD: f32 = 10.0;
+/// The page's margin left and right of its cards.
+const GUTTER: f32 = 24.0;
+/// How far a sub row's name stands in from its card's edge.
+const SUB_INDENT: f32 = 34.0;
+/// The controls' sizes.
+const SWITCH: (f32, f32) = (38.0, 22.0);
+const SLIDER: (f32, f32) = (256.0, 28.0);
+/// The room the slider leaves for its value at its right.
+const SLIDER_VALUE: f32 = 52.0;
+const CHOICE: (f32, f32) = (170.0, 24.0);
+const BUTTON: (f32, f32) = (160.0, 24.0);
+
+/// Sent when the pointer leaves, once asked for with `TrackMouseEvent`.
+const WM_MOUSELEAVE: u32 = 0x02A3;
+/// The same for the parts of the window Windows treats as its frame: here, the green light.
+const WM_NCMOUSELEAVE: u32 = 0x02A2;
+
+const CONTENT: (u8, u8, u8) = (30, 30, 32);
+const SIDEBAR_BG: (u8, u8, u8) = (37, 37, 40);
+const ACCENT: (u8, u8, u8) = (10, 132, 255);
+const RED: (u8, u8, u8) = (255, 69, 58);
+
+/// White at `alpha` (0 to 1), the way the window draws its lines and fills.
+fn white(alpha: f32) -> Color {
+    Color::from_rgba8(255, 255, 255, (alpha * 255.0).round() as u8)
+}
+
+fn rgb((r, g, b): (u8, u8, u8)) -> Color {
+    Color::from_rgba8(r, g, b, 255)
+}
 
 struct Window {
     hwnd: HWND,
     scale: f32,
+    /// The window's size in pixels.
+    width: f32,
+    height: f32,
     host: Host,
     values: Values,
+    /// The page shown, its place in `PAGES`.
+    page: usize,
     /// The slider being dragged.
     dragging: Option<Control>,
     last_live: Instant,
-    /// How far the content is scrolled down, in pixels, when it's taller than the window.
+    /// How far the page is scrolled down, in pixels, when it's taller than the window.
     scroll: f32,
-    /// A hot corner's button was pressed: its menu opens once the window isn't borrowed,
-    /// below this point on screen.
+    /// A choice's button was pressed: its menu opens once the window isn't borrowed, below
+    /// this point on screen.
     choice_menu: Option<(Control, POINT)>,
+    /// The window is in front.
+    active: bool,
+    /// What the pointer is over.
+    hover: Hover,
+    /// The traffic light being pressed.
+    pressed: Option<Light>,
+    /// Whether Windows will say when the pointer leaves the inside, and the green light.
+    tracking: bool,
+    frame_tracking: bool,
 }
 
-/// Where a row and its control are, in pixels within the window.
-struct Placed {
-    control: Control,
-    row: Rect,
-    /// A slider's track or a switch.
-    target: Rect,
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Hover {
+    Nothing,
+    Lights,
+    Page(usize),
+    /// A button or a choice in the page.
+    Control(Control),
+}
+
+/// What a press on the window turned out to need, done once it's no longer borrowed.
+enum After {
+    Nothing,
+    Apply(Values, bool),
+    Close,
+    Minimize,
+    /// The green light: into full screen, or back.
+    FullScreen,
 }
 
 thread_local! {
     static WINDOW: RefCell<Option<Window>> = const { RefCell::new(None) };
+    /// The page last shown, shown again the next time the window opens.
+    static LAST_PAGE: Cell<usize> = const { Cell::new(0) };
+    /// Where the window was before it went full screen, while it is.
+    static FULL: Cell<Option<RECT>> = const { Cell::new(None) };
+}
+
+/// Where a row and its control are. `y` counts from the top of the page's scrolling area.
+struct Placed {
+    control: Control,
+    row: Rect,
+    target: Rect,
+    /// The row's place in its card: 0 is the first.
+    index: usize,
+    sub: bool,
+    label: &'static str,
+    caption: Option<&'static str>,
+}
+
+/// A card's panel, and its title's middle if it has one.
+struct Panel {
+    rect: Rect,
+    title: Option<(&'static str, f32)>,
+}
+
+struct Laid {
+    rows: Vec<Placed>,
+    panels: Vec<Panel>,
+    /// The bottom of the page.
+    bottom: f32,
 }
 
 /// Shows `values` in the window if it's open, after the settings changed elsewhere (the file
@@ -379,6 +619,7 @@ pub fn show_values(values: Values) {
             && w.values != values
         {
             w.values = values;
+            w.clamp_scroll();
             w.redraw();
         }
     });
@@ -410,22 +651,17 @@ pub fn open(host: Host) {
     register_class();
     let dpi = unsafe { GetDpiForSystem() };
     let scale = dpi as f32 / 96.0;
-    // Taller than the screen allows, the content scrolls.
     let screen = crate::shell::primary_screen().work;
-    let height = content_height(scale).min(((screen.bottom - screen.top) as f32 * 0.85) as i32);
-    let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-    let mut frame = RECT {
-        left: 0,
-        top: 0,
-        right: (WIDTH * scale).round() as i32,
-        bottom: height,
-    };
-    unsafe {
-        let _ = AdjustWindowRectExForDpi(&mut frame, style, false, WINDOW_EX_STYLE(0), dpi);
-    }
-    let (width, height) = (frame.right - frame.left, frame.bottom - frame.top);
+    let width = (WIDTH * scale).round() as i32;
+    // Taller than the screen allows, the page scrolls.
+    let height =
+        ((HEIGHT * scale).round() as i32).min(((screen.bottom - screen.top) as f32 * 0.85) as i32);
     let x = screen.left + (screen.right - screen.left - width) / 2;
     let y = screen.top + (screen.bottom - screen.top - height) / 3;
+    // A captioned window, so it has Windows' shadow, a taskbar button and minimizes; its
+    // whole inside is drawn by Limani, the caption included (`WM_NCCALCSIZE`).
+    let style =
+        WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_THICKFRAME;
     let Ok(hwnd) = (unsafe {
         CreateWindowExW(
             WINDOW_EX_STYLE(0),
@@ -445,7 +681,7 @@ pub fn open(host: Host) {
         return;
     };
     unsafe {
-        // A dark title bar the same colour as the window, as in macOS's dark mode.
+        // Dark edges, and round corners on Windows 11, as a macOS window has.
         let dark = windows::core::BOOL::from(true);
         let _ = DwmSetWindowAttribute(
             hwnd,
@@ -453,17 +689,12 @@ pub fn open(host: Host) {
             (&raw const dark).cast(),
             size_of_val(&dark) as u32,
         );
-        let caption = COLORREF(u32::from_le_bytes([
-            BACKGROUND.0,
-            BACKGROUND.1,
-            BACKGROUND.2,
-            0,
-        ]));
+        let round: DWM_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND;
         let _ = DwmSetWindowAttribute(
             hwnd,
-            DWMWA_CAPTION_COLOR,
-            (&raw const caption).cast(),
-            size_of_val(&caption) as u32,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            (&raw const round).cast(),
+            size_of_val(&round) as u32,
         );
     }
     let values = (host.read)();
@@ -471,12 +702,20 @@ pub fn open(host: Host) {
         *w = Some(Window {
             hwnd,
             scale,
+            width: width as f32,
+            height: height as f32,
             host,
             values,
+            page: LAST_PAGE.get().min(PAGES.len() - 1),
             dragging: None,
             last_live: Instant::now(),
             scroll: 0.0,
             choice_menu: None,
+            active: true,
+            hover: Hover::Nothing,
+            pressed: None,
+            tracking: false,
+            frame_tracking: false,
         })
     });
     unsafe {
@@ -485,78 +724,19 @@ pub fn open(host: Host) {
     }
 }
 
-const BACKGROUND: (u8, u8, u8) = (30, 30, 32);
-const PANEL: (u8, u8, u8) = (44, 44, 47);
-const BLUE: (u8, u8, u8) = (10, 132, 255);
-const TRACK: (u8, u8, u8) = (72, 72, 76);
-
-/// How tall the window's content is, in pixels.
-fn content_height(scale: f32) -> i32 {
-    layout(scale).1.round() as i32
-}
-
 fn row_height(row: &Row) -> f32 {
-    if row.ends.is_some() || row.caption.is_some() {
-        58.0
-    } else {
-        44.0
-    }
-}
-
-/// Places every row and control; returns them and the bottom of the content.
-fn layout(scale: f32) -> (Vec<Placed>, f32) {
-    let s = scale;
-    let margin = 20.0 * s;
-    let width = WIDTH * s;
-    let mut y = 64.0 * s;
-    let mut placed = Vec::new();
-    for (_, rows) in GROUPS {
-        y += 26.0 * s; // the group's heading
-        for row in rows {
-            let h = row_height(row) * s;
-            let rect = Rect::from_xywh(margin, y, width - 2.0 * margin, h).unwrap();
-            let right = rect.right() - 16.0 * s;
-            let target = if row.control.is_slider() {
-                Rect::from_ltrb(margin + 190.0 * s, y + 12.0 * s, right, y + 32.0 * s)
-            } else if row.control.is_choice() {
-                Rect::from_xywh(
-                    right - 190.0 * s,
-                    y + h / 2.0 - 12.0 * s,
-                    190.0 * s,
-                    24.0 * s,
-                )
-            } else {
-                Rect::from_xywh(right - 40.0 * s, y + h / 2.0 - 12.0 * s, 40.0 * s, 24.0 * s)
-            }
-            .unwrap();
-            placed.push(Placed {
-                control: row.control,
-                row: rect,
-                target,
-            });
-            y += h;
-        }
-        y += 18.0 * s;
-    }
-    (placed, y + 4.0 * s)
+    if row.caption.is_some() { 56.0 } else { 44.0 }
 }
 
 impl Window {
     fn enabled(&self, control: Control) -> bool {
-        let bar = self.values.settings.features.has(Feature::ShowMenuBar);
+        let features = &self.values.settings.features;
+        let bar = features.has(Feature::ShowMenuBar);
         match control {
             Control::Amount => self.values.settings.magnify,
-            Control::Feature(Feature::Genie) => self
-                .values
-                .settings
-                .features
-                .has(Feature::MinimizeAnimation),
+            Control::Feature(Feature::Genie) => features.has(Feature::MinimizeAnimation),
             Control::Feature(Feature::TitleBarGenie) => {
-                self.values
-                    .settings
-                    .features
-                    .has(Feature::MinimizeAnimation)
-                    && self.values.settings.features.has(Feature::Genie)
+                features.has(Feature::MinimizeAnimation) && features.has(Feature::Genie)
             }
             Control::BarHides
             | Control::Feature(
@@ -574,20 +754,181 @@ impl Window {
                 | Feature::AboutWindow
                 | Feature::NotificationCenter,
             ) => bar,
-            Control::Feature(Feature::ClockWeekday) => {
-                bar && self.values.settings.features.has(Feature::MenuBarDate)
-            }
+            Control::Feature(Feature::ClockWeekday) => bar && features.has(Feature::MenuBarDate),
             Control::RevealDelay | Control::RevealSpeed => {
                 self.values.dock_hides || self.values.settings.hide_over_maximized
             }
             Control::DownloadsView => {
-                let f = &self.values.settings.features;
-                f.has(Feature::ShowDownloads) || f.has(Feature::FolderStacks)
+                features.has(Feature::ShowDownloads) || features.has(Feature::FolderStacks)
             }
-            Control::Corner(_) => self.values.settings.features.has(Feature::HotCorners),
+            Control::Corner(_) => features.has(Feature::HotCorners),
             Control::Update => !crate::update::busy(),
             _ => true,
         }
+    }
+
+    /// Places the page's cards, rows and controls, leaving out sub rows that are folded away.
+    fn layout(&self) -> Laid {
+        let s = self.scale;
+        let (left, right) = self.column();
+        let mut y = 4.0 * s;
+        let mut rows = Vec::new();
+        let mut panels = Vec::new();
+        for card in PAGES[self.page].cards {
+            let title = card.title.map(|title| {
+                let mid = y + 9.0 * s;
+                y += 24.0 * s;
+                (title, mid)
+            });
+            let top = y;
+            let mut index = 0;
+            for row in card.rows {
+                if row.sub && !self.enabled(row.control) {
+                    continue;
+                }
+                let h = row_height(row) * s;
+                let rect = Rect::from_ltrb(left, y, right, y + h).unwrap();
+                let mid = y + h / 2.0;
+                let end = right - 14.0 * s;
+                let target = |(w, h): (f32, f32)| {
+                    Rect::from_xywh(end - w * s, mid - h * s / 2.0, w * s, h * s).unwrap()
+                };
+                let target = if row.control.is_slider() {
+                    // The track, leaving room at its right for the value.
+                    let (w, h) = SLIDER;
+                    Rect::from_xywh(
+                        end - w * s,
+                        mid - h * s / 2.0,
+                        (w - SLIDER_VALUE) * s,
+                        h * s,
+                    )
+                    .unwrap()
+                } else if row.control.is_choice() {
+                    target(CHOICE)
+                } else if row.control.is_button() {
+                    target(BUTTON)
+                } else {
+                    target(SWITCH)
+                };
+                rows.push(Placed {
+                    control: row.control,
+                    row: rect,
+                    target,
+                    index,
+                    sub: row.sub,
+                    label: row.label,
+                    caption: row.caption,
+                });
+                index += 1;
+                y += h;
+            }
+            if index > 0 {
+                panels.push(Panel {
+                    rect: Rect::from_ltrb(left, top, right, y).unwrap(),
+                    title,
+                });
+            }
+            y += 16.0 * s;
+        }
+        Laid {
+            rows,
+            panels,
+            bottom: y + 8.0 * s,
+        }
+    }
+
+    /// Where the cards' left and right edges are: the page's width less its margins, and
+    /// centred no wider than `MAX_COLUMN`.
+    fn column(&self) -> (f32, f32) {
+        let s = self.scale;
+        let room = self.width - SIDEBAR * s;
+        let width = (room - 2.0 * GUTTER * s).min(MAX_COLUMN * s).max(1.0);
+        let left = SIDEBAR * s + (room - width) / 2.0;
+        (left, left + width)
+    }
+
+    /// The height of the page's scrolling area.
+    fn view_height(&self) -> f32 {
+        self.height - HEADER * self.scale
+    }
+
+    fn clamp_scroll(&mut self) {
+        let most = (self.layout().bottom - self.view_height()).max(0.0);
+        self.scroll = self.scroll.clamp(0.0, most);
+    }
+
+    fn show_page(&mut self, page: usize) {
+        let page = page.min(PAGES.len() - 1);
+        if page != self.page {
+            self.page = page;
+            self.scroll = 0.0;
+            self.dragging = None;
+            LAST_PAGE.set(page);
+            self.redraw();
+        }
+    }
+
+    /// The page in the sidebar at `(x, y)`.
+    fn page_at(&self, x: f32, y: f32) -> Option<usize> {
+        let s = self.scale;
+        if x < NAV_PAD * s || x > (SIDEBAR - NAV_PAD) * s || y < HEADER * s {
+            return None;
+        }
+        let i = ((y - HEADER * s) / (NAV_ROW * s)).floor() as usize;
+        (i < PAGES.len()).then_some(i)
+    }
+
+    fn light_at(&self, x: f32, y: f32) -> Option<Light> {
+        let s = self.scale;
+        traffic::hit(LIGHTS.0 * s, LIGHTS.1 * s, s, x, y)
+    }
+
+    /// What Windows should take `(x, y)` for: an edge that resizes the window, the strip
+    /// along the top that drags it, the green light (so Windows 11 offers its snap layouts
+    /// there, as for a maximize button), or the inside.
+    fn hit_test(&self, x: f32, y: f32, resizable: bool) -> u32 {
+        let s = self.scale;
+        if resizable {
+            let edge = EDGE * s;
+            let (l, r) = (x < edge, x >= self.width - edge);
+            let (t, b) = (y < edge, y >= self.height - edge);
+            match (l, r, t, b) {
+                (true, _, true, _) => return HTTOPLEFT,
+                (_, true, true, _) => return HTTOPRIGHT,
+                (true, _, _, true) => return HTBOTTOMLEFT,
+                (_, true, _, true) => return HTBOTTOMRIGHT,
+                (true, ..) => return HTLEFT,
+                (_, true, ..) => return HTRIGHT,
+                (_, _, true, _) => return HTTOP,
+                (_, _, _, true) => return HTBOTTOM,
+                _ => {}
+            }
+        }
+        match self.light_at(x, y) {
+            Some(Light::Zoom) => HTMAXBUTTON,
+            Some(_) => HTCLIENT,
+            None if y < HEADER * s => HTCAPTION,
+            None => HTCLIENT,
+        }
+    }
+
+    /// The button or choice in the page at `(x, y)`.
+    fn control_at(&self, x: f32, y: f32) -> Option<Control> {
+        let s = self.scale;
+        if x < SIDEBAR * s || y < HEADER * s {
+            return None;
+        }
+        let y = y - HEADER * s + self.scroll;
+        self.layout()
+            .rows
+            .iter()
+            .find(|p| {
+                (p.control.is_choice() || p.control.is_button())
+                    && (p.target.left()..=p.target.right()).contains(&x)
+                    && (p.target.top()..=p.target.bottom()).contains(&y)
+                    && self.enabled(p.control)
+            })
+            .map(|p| p.control)
     }
 
     /// A slider's value as a fraction of its range, and back.
@@ -601,6 +942,19 @@ impl Window {
         let (value, (low, high), steps) = slider(&mut self.values.settings, control);
         let exact = low + (high - low) * fraction.clamp(0.0, 1.0);
         *value = (exact * steps).round() / steps;
+    }
+
+    /// What a slider shows at its right.
+    fn slider_text(&self, control: Control) -> String {
+        let s = &self.values.settings;
+        match control {
+            Control::Size => format!("{} px", s.icon_size.round()),
+            Control::Amount => format!("{} px", (s.icon_size * s.magnification).round()),
+            Control::RevealDelay if s.reveal_delay <= 0.0 => "None".into(),
+            Control::RevealDelay => format!("{:.2} s", s.reveal_delay),
+            Control::RevealSpeed => format!("{:.2} s", s.reveal_seconds),
+            _ => String::new(),
+        }
     }
 
     fn switched_on(&self, control: Control) -> bool {
@@ -633,30 +987,48 @@ impl Window {
         }
     }
 
-    /// The pointer went down at `(x, y)`. Returns values to apply, and whether they're final.
-    fn press(&mut self, x: f32, y: f32) -> Option<(Values, bool)> {
-        let y = y + self.scroll;
-        let (placed, _) = layout(self.scale);
-        let hit = placed.iter().find(|p| {
-            let grow = 6.0 * self.scale;
+    /// The pointer went down at `(x, y)` in the window.
+    fn press(&mut self, x: f32, y: f32) -> After {
+        if let Some(light) = self.light_at(x, y) {
+            if light != Light::Zoom {
+                self.pressed = Some(light);
+                unsafe { SetCapture(self.hwnd) };
+                self.redraw();
+            }
+            return After::Nothing;
+        }
+        if let Some(page) = self.page_at(x, y) {
+            self.show_page(page);
+            return After::Nothing;
+        }
+        let s = self.scale;
+        if x < SIDEBAR * s || y < HEADER * s {
+            return After::Nothing;
+        }
+        let y = y - HEADER * s + self.scroll;
+        let laid = self.layout();
+        let Some(hit) = laid.rows.iter().find(|p| {
+            let grow = 6.0 * s;
             x >= p.target.left() - grow
                 && x <= p.target.right() + grow
                 && y >= p.target.top() - grow
                 && y <= p.target.bottom() + grow
-        })?;
+        }) else {
+            return After::Nothing;
+        };
         if !self.enabled(hit.control) {
-            return None;
+            return After::Nothing;
         }
-        if hit.control.is_choice() {
+        if hit.control.is_choice() || hit.control.is_button() {
             let mut below = POINT {
                 x: hit.target.left().round() as i32,
-                y: (hit.target.bottom() - self.scroll).round() as i32 + 4,
+                y: (hit.target.bottom() + HEADER * s - self.scroll).round() as i32 + 4,
             };
             unsafe {
                 let _ = ClientToScreen(self.hwnd, &mut below);
             }
             self.choice_menu = Some((hit.control, below));
-            return None;
+            return After::Nothing;
         }
         if hit.control.is_slider() {
             self.dragging = Some(hit.control);
@@ -664,35 +1036,130 @@ impl Window {
             return self.drag(x);
         }
         self.flip(hit.control);
+        // A switch can fold rows away, and the page grow shorter than where it's scrolled.
+        self.clamp_scroll();
         self.redraw();
-        Some((self.values, true))
+        After::Apply(self.values, true)
+    }
+
+    /// The pointer moved to `(x, y)`: the dragged slider follows it, and what's under it
+    /// lights up.
+    fn moved(&mut self, x: f32, y: f32) -> After {
+        let hover = if self.light_at(x, y).is_some() || (self.pressed.is_some()) {
+            Hover::Lights
+        } else if let Some(page) = self.page_at(x, y) {
+            Hover::Page(page)
+        } else if let Some(control) = self.control_at(x, y) {
+            Hover::Control(control)
+        } else {
+            Hover::Nothing
+        };
+        if hover != self.hover {
+            self.hover = hover;
+            self.redraw();
+        }
+        if !self.tracking {
+            let mut track = TRACKMOUSEEVENT {
+                cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: TME_LEAVE,
+                hwndTrack: self.hwnd,
+                dwHoverTime: 0,
+            };
+            self.tracking = unsafe { TrackMouseEvent(&mut track) }.is_ok();
+        }
+        self.drag(x)
+    }
+
+    fn left(&mut self) {
+        self.tracking = false;
+        if self.hover != Hover::Nothing && self.pressed.is_none() {
+            self.hover = Hover::Nothing;
+            self.redraw();
+        }
+    }
+
+    /// The pointer is over the green light, which Windows treats as part of the frame.
+    fn over_zoom(&mut self) {
+        if self.hover != Hover::Lights {
+            self.hover = Hover::Lights;
+            self.redraw();
+        }
+        if !self.frame_tracking {
+            let mut track = TRACKMOUSEEVENT {
+                cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: TME_LEAVE | TME_NONCLIENT,
+                hwndTrack: self.hwnd,
+                dwHoverTime: 0,
+            };
+            self.frame_tracking = unsafe { TrackMouseEvent(&mut track) }.is_ok();
+        }
+    }
+
+    fn left_zoom(&mut self) {
+        self.frame_tracking = false;
+        if self.pressed == Some(Light::Zoom) {
+            self.pressed = None;
+        }
+        if self.hover == Hover::Lights {
+            self.hover = Hover::Nothing;
+        }
+        self.redraw();
     }
 
     /// The dragged slider follows the pointer to `x`.
-    fn drag(&mut self, x: f32) -> Option<(Values, bool)> {
-        let control = self.dragging?;
-        let (placed, _) = layout(self.scale);
-        let track = placed.iter().find(|p| p.control == control)?.target;
+    fn drag(&mut self, x: f32) -> After {
+        let Some(control) = self.dragging else {
+            return After::Nothing;
+        };
+        let Some(track) = self
+            .layout()
+            .rows
+            .iter()
+            .find(|p| p.control == control)
+            .map(|p| p.target)
+        else {
+            return After::Nothing;
+        };
+        let inset = 9.0 * self.scale;
         let before = self.values;
-        self.set_fraction(control, (x - track.left()) / track.width());
+        self.set_fraction(
+            control,
+            (x - track.left() - inset) / (track.width() - 2.0 * inset),
+        );
         if self.values == before {
-            return None;
+            return After::Nothing;
         }
         self.redraw();
         // The dock rebuilds its icons for each size: follow along a few times a second.
         if self.last_live.elapsed().as_millis() < 60 {
-            return None;
+            return After::Nothing;
         }
         self.last_live = Instant::now();
-        Some((self.values, false))
+        After::Apply(self.values, false)
     }
 
-    fn release(&mut self) -> Option<(Values, bool)> {
-        self.dragging.take()?;
+    fn release(&mut self, x: f32, y: f32) -> After {
+        if let Some(light) = self.pressed.take() {
+            unsafe {
+                let _ = ReleaseCapture();
+            }
+            self.redraw();
+            if self.light_at(x, y) != Some(light) {
+                return After::Nothing;
+            }
+            return match light {
+                Light::Close => After::Close,
+                Light::Minimize => After::Minimize,
+                Light::Zoom => After::Nothing,
+            };
+        }
+        if self.dragging.take().is_none() {
+            return After::Nothing;
+        }
         unsafe {
             let _ = ReleaseCapture();
         }
-        Some((self.values, true))
+        After::Apply(self.values, true)
     }
 
     fn redraw(&self) {
@@ -701,215 +1168,362 @@ impl Window {
         }
     }
 
+    /// Scrolls by `lines` wheel notches (positive is down), within the page.
+    fn scroll_by(&mut self, lines: f32) {
+        let before = self.scroll;
+        self.scroll += lines * 60.0 * self.scale;
+        self.clamp_scroll();
+        if self.scroll != before {
+            self.redraw();
+        }
+    }
+
     fn draw(&self) -> Option<Pixmap> {
         let s = self.scale;
-        let (placed, bottom) = layout(s);
-        let mut canvas = Pixmap::new((WIDTH * s).round() as u32, bottom.round() as u32)?;
-        let rgb = |(r, g, b): (u8, u8, u8)| Color::from_rgba8(r, g, b, 255);
-        canvas.fill(rgb(BACKGROUND));
-        let mut paint = Paint::default();
-        let id = Transform::identity();
-        let label = |size: f32, bold: bool| text::Style {
-            size: size * s,
-            bold,
-        };
-        let write = |canvas: &mut Pixmap,
-                     text: &str,
-                     style: &text::Style,
-                     x: f32,
-                     mid: f32,
-                     opacity: f32| {
-            if let Some((glyphs, _)) = text::render(text, style, (420.0 * s) as u32) {
-                crate::render::blit(
-                    canvas,
-                    &glyphs,
-                    x,
-                    mid - glyphs.height() as f32 / 2.0,
-                    opacity,
-                );
-            }
-        };
-        let margin = 20.0 * s;
+        let (width, height) = (self.width.round() as u32, self.height.round() as u32);
+        let mut canvas = Pixmap::new(width, height.max(1))?;
+        canvas.fill(rgb(CONTENT));
+
+        // The page first, scrolled; the header and sidebar are then drawn over its edges.
+        self.draw_page(&mut canvas, HEADER * s - self.scroll);
+        let header = Rect::from_xywh(SIDEBAR * s, 0.0, self.width - SIDEBAR * s, HEADER * s)?;
+        let (left, right) = self.column();
+        canvas.fill_rect(
+            header,
+            &crate::render::paint(rgb(CONTENT)),
+            Transform::identity(),
+            None,
+        );
         write(
             &mut canvas,
-            "Desktop & Dock",
-            &label(20.0, true),
-            margin,
-            34.0 * s,
-            1.0,
+            PAGES[self.page].name,
+            15.0 * s,
+            true,
+            left,
+            (LIGHTS.1 + 6.0) * s,
+            0.92,
+            (right - left) as u32,
         );
-
-        let mut index = 0;
-        for (heading, rows) in GROUPS {
-            let first = &placed[index];
-            let last = &placed[index + rows.len() - 1];
-            write(
-                &mut canvas,
-                heading,
-                &label(13.0, true),
-                margin + 4.0 * s,
-                first.row.top() - 13.0 * s,
-                0.6,
-            );
-            // The group's panel, with a hairline between its rows.
-            if let Some(panel) = rounded_rect(
-                first.row.left(),
-                first.row.top(),
-                first.row.width(),
-                last.row.bottom() - first.row.top(),
-                10.0 * s,
-            ) {
-                paint.set_color(rgb(PANEL));
-                canvas.fill_shape(&panel, &paint);
-                paint.set_color(Color::from_rgba8(255, 255, 255, 18));
-                canvas.stroke_shape(&panel, &paint, &Stroke::default());
-            }
-            for (i, row) in rows.iter().enumerate() {
-                let p = &placed[index + i];
-                if i > 0 {
-                    if let Some(rule) = Rect::from_xywh(
-                        p.row.left() + 14.0 * s,
-                        p.row.top(),
-                        p.row.width() - 28.0 * s,
-                        1.0,
-                    ) {
-                        paint.set_color(Color::from_rgba8(255, 255, 255, 20));
-                        canvas.fill_rect(rule, &paint, id, None);
-                    }
-                }
-                let enabled = self.enabled(row.control);
-                let dim = if enabled { 1.0 } else { 0.4 };
-                let x = p.row.left() + 14.0 * s;
-                let mid = if row.control.is_slider() {
-                    (p.target.top() + p.target.bottom()) / 2.0
-                } else if row.caption.is_some() {
-                    p.row.top() + 20.0 * s
-                } else {
-                    (p.row.top() + p.row.bottom()) / 2.0
-                };
-                write(&mut canvas, row.label, &label(13.0, false), x, mid, dim);
-                if let Some(caption) = row.caption {
-                    write(
-                        &mut canvas,
-                        caption,
-                        &label(11.0, false),
-                        x,
-                        mid + 18.0 * s,
-                        0.55,
-                    );
-                }
-                if row.control.is_slider() {
-                    self.draw_slider(&mut canvas, p.target, self.fraction(row.control), dim);
-                    if let Some((low, high)) = row.ends {
-                        let small = label(11.0, false);
-                        let y = p.target.bottom() + 8.0 * s;
-                        write(&mut canvas, low, &small, p.target.left(), y, 0.55 * dim);
-                        if let Some((_, used)) = text::render(high, &small, (200.0 * s) as u32) {
-                            write(
-                                &mut canvas,
-                                high,
-                                &small,
-                                p.target.right() - used as f32,
-                                y,
-                                0.55 * dim,
-                            );
-                        }
-                    }
-                } else if let Control::Corner(corner) = row.control {
-                    let label = self.values.settings.corners[corner].label();
-                    self.draw_choice(&mut canvas, p.target, label, dim);
-                } else if row.control == Control::DownloadsView {
-                    let label = self.values.settings.downloads_view.label();
-                    self.draw_choice(&mut canvas, p.target, label, dim);
-                } else if row.control == Control::WinKey {
-                    let label = self.values.settings.win_key.label();
-                    self.draw_choice(&mut canvas, p.target, label, dim);
-                } else if row.control == Control::Uninstall {
-                    self.draw_button(&mut canvas, p.target, "Uninstall…", dim);
-                } else if row.control == Control::Update {
-                    self.draw_button(&mut canvas, p.target, crate::update::button(), dim);
-                } else {
-                    self.draw_switch(&mut canvas, p.target, self.switched_on(row.control), dim);
-                }
-            }
-            index += rows.len();
-        }
+        self.draw_scroll_bar(&mut canvas);
+        self.draw_sidebar(&mut canvas);
         Some(canvas)
     }
 
-    fn draw_slider(&self, canvas: &mut Pixmap, area: Rect, fraction: f32, opacity: f32) {
+    fn draw_sidebar(&self, canvas: &mut Pixmap) {
         let s = self.scale;
-        let mid = (area.top() + area.bottom()) / 2.0;
-        let mut paint = Paint::default();
-        let alpha = (opacity * 255.0) as u8;
-        let x = area.left() + area.width() * fraction;
-        let bar = |canvas: &mut Pixmap, left: f32, right: f32, color: (u8, u8, u8)| {
-            if let Some(track) = rounded_rect(
-                left,
-                mid - 2.0 * s,
-                (right - left).max(0.1),
-                4.0 * s,
-                2.0 * s,
-            ) {
-                let mut paint = Paint::default();
-                paint.set_color(Color::from_rgba8(color.0, color.1, color.2, alpha));
-                canvas.fill_shape(&track, &paint);
+        let id = Transform::identity();
+        if let Some(side) = Rect::from_xywh(0.0, 0.0, SIDEBAR * s, self.height) {
+            canvas.fill_rect(side, &crate::render::paint(rgb(SIDEBAR_BG)), id, None);
+        }
+        if let Some(line) = Rect::from_xywh(SIDEBAR * s - 1.0, 0.0, 1.0, self.height) {
+            canvas.fill_rect(line, &crate::render::paint(white(0.09)), id, None);
+        }
+        traffic::draw(
+            canvas,
+            LIGHTS.0 * s,
+            LIGHTS.1 * s,
+            s,
+            traffic::Look {
+                active: self.active,
+                hovered: self.hover == Hover::Lights,
+                pressed: self.pressed,
+                zoom: true,
+            },
+        );
+        for (i, page) in PAGES.iter().enumerate() {
+            let top = (HEADER + i as f32 * NAV_ROW) * s;
+            let (x, w, h) = (NAV_PAD * s, (SIDEBAR - 2.0 * NAV_PAD) * s, NAV_ROW * s);
+            let chosen = i == self.page;
+            if chosen {
+                crate::render::fill_rounded(canvas, x, top, w, h, 7.0 * s, rgb(ACCENT));
+            } else if self.hover == Hover::Page(i) {
+                crate::render::fill_rounded(canvas, x, top, w, h, 7.0 * s, white(0.08));
             }
+            let tile = 22.0 * s;
+            let tx = x + 6.0 * s;
+            draw_tile(canvas, page, tx, top + (h - tile) / 2.0, tile);
+            write(
+                canvas,
+                page.name,
+                13.0 * s,
+                false,
+                tx + tile + 8.0 * s,
+                top + h / 2.0,
+                if chosen { 1.0 } else { 0.92 },
+                (w - tile - 20.0 * s) as u32,
+            );
+        }
+        // Limani and its version at the foot of the sidebar.
+        let foot = self.height - 18.0 * s;
+        write(
+            canvas,
+            "Limani",
+            11.0 * s,
+            false,
+            (NAV_PAD + 8.0) * s,
+            foot,
+            0.55,
+            (100.0 * s) as u32,
+        );
+        let version = concat!("v", env!("CARGO_PKG_VERSION"));
+        let style = text::Style {
+            size: 11.0 * s,
+            bold: false,
         };
-        bar(canvas, area.left(), area.right(), TRACK);
-        bar(canvas, area.left(), x, BLUE);
-        // The knob: white, with a faint shadow.
-        let r = 10.0 * s;
-        for (grow, a) in [(1.5 * s, 50u8), (0.0, 255)] {
-            if let Some(knob) = tiny_skia::PathBuilder::from_circle(
+        if let Some((_, used)) = text::render(version, &style, (100.0 * s) as u32) {
+            write(
+                canvas,
+                version,
+                11.0 * s,
+                false,
+                (SIDEBAR - NAV_PAD - 8.0) * s - used as f32,
+                foot,
+                0.55,
+                (100.0 * s) as u32,
+            );
+        }
+    }
+
+    /// Draws the page's cards with the page's top at `top`.
+    fn draw_page(&self, canvas: &mut Pixmap, top: f32) {
+        let s = self.scale;
+        let laid = self.layout();
+        let id = Transform::identity();
+        for panel in &laid.panels {
+            let r = panel.rect;
+            if let Some((title, mid)) = panel.title {
+                write(
+                    canvas,
+                    title,
+                    12.0 * s,
+                    true,
+                    r.left() + 4.0 * s,
+                    top + mid,
+                    0.55,
+                    (r.width()) as u32,
+                );
+            }
+            if let Some(shape) =
+                rounded_rect(r.left(), top + r.top(), r.width(), r.height(), 10.0 * s)
+            {
+                canvas.fill_shape(&shape, &crate::render::paint(white(0.06)));
+                canvas.stroke_shape(
+                    &shape,
+                    &crate::render::paint(white(0.09)),
+                    &Stroke::default(),
+                );
+            }
+        }
+        for p in &laid.rows {
+            let indent = if p.sub { SUB_INDENT } else { 14.0 } * s;
+            if p.index > 0 {
+                // A hairline between rows; a sub row's starts where its name does.
+                if let Some(line) = Rect::from_xywh(
+                    p.row.left() + indent,
+                    top + p.row.top(),
+                    p.row.width() - indent,
+                    1.0,
+                ) {
+                    canvas.fill_rect(line, &crate::render::paint(white(0.09)), id, None);
+                }
+            }
+            let enabled = self.enabled(p.control);
+            let dim = if enabled { 1.0 } else { 0.4 };
+            // A button or choice under the pointer lights up.
+            let hot = enabled && self.hover == Hover::Control(p.control);
+            let x = p.row.left() + indent;
+            let room = (p.target.left() - x - 16.0 * s).max(1.0) as u32;
+            let mid = top + (p.row.top() + p.row.bottom()) / 2.0;
+            let label_mid = if p.caption.is_some() {
+                mid - 9.0 * s
+            } else {
+                mid
+            };
+            write(
+                canvas,
+                p.label,
+                13.0 * s,
+                false,
                 x,
-                mid + if a == 255 { 0.0 } else { 1.0 * s },
-                r + grow,
-            ) {
-                paint.set_color(if a == 255 {
-                    Color::from_rgba8(255, 255, 255, alpha)
-                } else {
-                    Color::from_rgba8(0, 0, 0, (a as f32 * opacity) as u8)
-                });
-                canvas.fill_shape(&knob, &paint);
+                label_mid,
+                0.92 * dim,
+                room,
+            );
+            if let Some(caption) = p.caption {
+                write(
+                    canvas,
+                    caption,
+                    11.5 * s,
+                    false,
+                    x,
+                    mid + 9.0 * s,
+                    0.55 * dim,
+                    room,
+                );
+            }
+            let target = Rect::from_xywh(
+                p.target.left(),
+                top + p.target.top(),
+                p.target.width(),
+                p.target.height(),
+            );
+            let Some(target) = target else { continue };
+            match p.control {
+                c if c.is_slider() => {
+                    self.draw_slider(canvas, target, self.fraction(c), dim);
+                    write(
+                        canvas,
+                        &self.slider_text(c),
+                        12.0 * s,
+                        false,
+                        target.right() + 10.0 * s,
+                        (target.top() + target.bottom()) / 2.0,
+                        0.92 * dim,
+                        ((SLIDER_VALUE - 10.0) * s) as u32,
+                    );
+                }
+                Control::Corner(corner) => {
+                    let label = self.values.settings.corners[corner].label();
+                    self.draw_choice(canvas, target, label, hot, dim);
+                }
+                Control::DownloadsView => {
+                    let label = self.values.settings.downloads_view.label();
+                    self.draw_choice(canvas, target, label, hot, dim);
+                }
+                Control::WinKey => {
+                    let label = self.values.settings.win_key.label();
+                    self.draw_choice(canvas, target, label, hot, dim);
+                }
+                Control::Uninstall => {
+                    let fill = if hot { rgb((255, 105, 95)) } else { rgb(RED) };
+                    self.draw_button(canvas, target, "Uninstall…", fill, dim)
+                }
+                Control::Update => self.draw_button(
+                    canvas,
+                    target,
+                    crate::update::button(),
+                    white(if hot { 0.32 } else { 0.22 }),
+                    dim,
+                ),
+                c => self.draw_switch(canvas, target, self.switched_on(c), dim),
             }
         }
     }
 
+    /// A thin bar at the page's right while there's more of it than fits.
+    fn draw_scroll_bar(&self, canvas: &mut Pixmap) {
+        let s = self.scale;
+        let view = self.view_height();
+        let total = self.layout().bottom;
+        if total <= view + 0.5 {
+            return;
+        }
+        let length = (view * view / total).max(24.0 * s);
+        let at = HEADER * s + (view - length) * (self.scroll / (total - view));
+        crate::render::fill_rounded(
+            canvas,
+            self.width - 8.0 * s,
+            at + 2.0 * s,
+            4.0 * s,
+            length - 4.0 * s,
+            2.0 * s,
+            white(0.27),
+        );
+    }
+
+    /// A flat track with a dot for each tenth, filled up to a short upright handle.
+    fn draw_slider(&self, canvas: &mut Pixmap, area: Rect, fraction: f32, opacity: f32) {
+        let s = self.scale;
+        let (x, y, w, h) = (area.left(), area.top(), area.width(), area.height());
+        let inset = 9.0 * s;
+        let at = x + inset + (w - 2.0 * inset) * fraction;
+        let Some(track) = rounded_rect(x, y, w, h, 9.0 * s) else {
+            return;
+        };
+        let fade = |c: Color| {
+            let mut c = c;
+            c.apply_opacity(opacity);
+            crate::render::paint(c)
+        };
+        canvas.fill_shape(&track, &fade(white(0.06)));
+        // The fill: round at the left like the track, cut straight at the handle. The handle
+        // never comes nearer an end than the rounding, so the fill always clears it.
+        let r = inset;
+        let mut fill = PathBuilder::new();
+        fill.move_to(x + r, y);
+        fill.line_to(at, y);
+        fill.line_to(at, y + h);
+        fill.line_to(x + r, y + h);
+        fill.quad_to(x, y + h, x, y + h - r);
+        fill.line_to(x, y + r);
+        fill.quad_to(x, y, x + r, y);
+        fill.close();
+        if let Some(fill) = fill.finish() {
+            canvas.fill_path(
+                &fill,
+                &fade(white(0.18)),
+                FillRule::Winding,
+                Transform::identity(),
+                None,
+            );
+        }
+        canvas.stroke_shape(&track, &fade(white(0.09)), &Stroke::default());
+        let mid = y + h / 2.0;
+        for i in 0..=10 {
+            let dot = x + inset + (w - 2.0 * inset) * i as f32 / 10.0;
+            let mut c = white(0.28);
+            c.apply_opacity(opacity);
+            crate::render::circle(canvas, dot, mid, 1.5 * s, c);
+        }
+        let mut handle = Color::from_rgba8(245, 245, 247, 255);
+        handle.apply_opacity(opacity);
+        crate::render::fill_rounded(
+            canvas,
+            at - 2.0 * s,
+            mid - 7.0 * s,
+            4.0 * s,
+            14.0 * s,
+            2.0 * s,
+            handle,
+        );
+    }
+
+    /// A green switch when on, grey when off, its white knob at the side it's set to.
     fn draw_switch(&self, canvas: &mut Pixmap, area: Rect, on: bool, opacity: f32) {
         let s = self.scale;
-        let mut paint = Paint::default();
-        if let Some(pill) = rounded_rect(
+        let mut track = if on { rgb(ACCENT) } else { white(0.2) };
+        track.apply_opacity(opacity);
+        crate::render::fill_rounded(
+            canvas,
             area.left(),
             area.top(),
             area.width(),
             area.height(),
             area.height() / 2.0,
-        ) {
-            let (r, g, b) = if on { BLUE } else { TRACK };
-            paint.set_color(Color::from_rgba8(r, g, b, (opacity * 255.0) as u8));
-            canvas.fill_shape(&pill, &paint);
-        }
+            track,
+        );
         let r = area.height() / 2.0 - 2.0 * s;
         let cx = if on {
             area.right() - 2.0 * s - r
         } else {
             area.left() + 2.0 * s + r
         };
-        if let Some(knob) =
-            tiny_skia::PathBuilder::from_circle(cx, (area.top() + area.bottom()) / 2.0, r)
-        {
-            paint.set_color(Color::from_rgba8(255, 255, 255, (opacity * 255.0) as u8));
-            canvas.fill_shape(&knob, &paint);
-        }
+        let cy = (area.top() + area.bottom()) / 2.0;
+        let mut shadow = Color::from_rgba8(0, 0, 0, 70);
+        shadow.apply_opacity(opacity);
+        crate::render::circle(canvas, cx, cy + 0.8 * s, r + 0.6 * s, shadow);
+        let mut knob = Color::WHITE;
+        knob.apply_opacity(opacity);
+        crate::render::circle(canvas, cx, cy, r, knob);
     }
 
-    /// A plain button with `text` centred in it.
-    fn draw_button(&self, canvas: &mut Pixmap, area: Rect, text: &str, opacity: f32) {
+    /// A push button with `text` centred in it.
+    fn draw_button(&self, canvas: &mut Pixmap, area: Rect, text: &str, fill: Color, opacity: f32) {
         let s = self.scale;
         let (x, y, w, h) = (area.left(), area.top(), area.width(), area.height());
-        let color = Color::from_rgba8(TRACK.0, TRACK.1, TRACK.2, (opacity * 255.0) as u8);
-        crate::render::fill_rounded(canvas, x, y, w, h, 6.0 * s, color);
+        let mut fill = fill;
+        fill.apply_opacity(opacity);
+        crate::render::fill_rounded(canvas, x, y, w, h, 6.0 * s, fill);
         let style = text::Style {
             size: 13.0 * s,
             bold: false,
@@ -923,70 +1537,46 @@ impl Window {
         }
     }
 
-    /// A pop-up button showing `text`, with a chevron, as macOS draws menus to choose from.
-    fn draw_choice(&self, canvas: &mut Pixmap, area: Rect, text: &str, opacity: f32) {
+    /// A pop-up button showing `text`, with the up-and-down chevrons macOS puts on one.
+    fn draw_choice(&self, canvas: &mut Pixmap, area: Rect, text: &str, hot: bool, opacity: f32) {
         let s = self.scale;
-        let alpha = (opacity * 255.0) as u8;
-        let mut paint = Paint::default();
-        if let Some(button) = rounded_rect(
-            area.left(),
-            area.top(),
-            area.width(),
-            area.height(),
-            6.0 * s,
-        ) {
-            paint.set_color(Color::from_rgba8(TRACK.0, TRACK.1, TRACK.2, alpha));
-            canvas.fill_shape(&button, &paint);
+        let (x, y, w, h) = (area.left(), area.top(), area.width(), area.height());
+        if let Some(button) = rounded_rect(x, y, w, h, 6.0 * s) {
+            let mut fill = white(if hot { 0.17 } else { 0.1 });
+            fill.apply_opacity(opacity);
+            canvas.fill_shape(&button, &crate::render::paint(fill));
+            let mut line = white(0.09);
+            line.apply_opacity(opacity);
+            canvas.stroke_shape(&button, &crate::render::paint(line), &Stroke::default());
         }
-        let style = text::Style {
-            size: 13.0 * s,
-            bold: false,
-        };
-        if let Some((glyphs, _)) = text::render(text, &style, (area.width() - 34.0 * s) as u32) {
-            let mid = (area.top() + area.bottom()) / 2.0;
-            crate::render::blit(
-                canvas,
-                &glyphs,
-                area.left() + 10.0 * s,
-                mid - glyphs.height() as f32 / 2.0,
-                opacity,
-            );
-        }
-        // A small chevron pointing down.
-        let (cx, cy) = (area.right() - 14.0 * s, (area.top() + area.bottom()) / 2.0);
-        let mut chevron = tiny_skia::PathBuilder::new();
-        chevron.move_to(cx - 4.0 * s, cy - 2.0 * s);
-        chevron.line_to(cx, cy + 2.0 * s);
-        chevron.line_to(cx + 4.0 * s, cy - 2.0 * s);
-        if let Some(chevron) = chevron.finish() {
-            paint.set_color(Color::from_rgba8(255, 255, 255, (opacity * 200.0) as u8));
+        write(
+            canvas,
+            text,
+            12.5 * s,
+            false,
+            x + 10.0 * s,
+            y + h / 2.0,
+            0.92 * opacity,
+            (w - 34.0 * s) as u32,
+        );
+        let (cx, cy) = (x + w - 14.0 * s, y + h / 2.0);
+        let mut chevrons = PathBuilder::new();
+        chevrons.move_to(cx - 3.0 * s, cy - 1.5 * s);
+        chevrons.line_to(cx, cy - 4.5 * s);
+        chevrons.line_to(cx + 3.0 * s, cy - 1.5 * s);
+        chevrons.move_to(cx - 3.0 * s, cy + 1.5 * s);
+        chevrons.line_to(cx, cy + 4.5 * s);
+        chevrons.line_to(cx + 3.0 * s, cy + 1.5 * s);
+        if let Some(chevrons) = chevrons.finish() {
+            let mut colour = white(0.8);
+            colour.apply_opacity(opacity);
             let stroke = Stroke {
-                width: 1.5 * s,
-                line_cap: tiny_skia::LineCap::Round,
-                line_join: tiny_skia::LineJoin::Round,
+                width: 1.4 * s,
+                line_cap: LineCap::Round,
+                line_join: LineJoin::Round,
                 ..Stroke::default()
             };
-            canvas.stroke_shape(&chevron, &paint, &stroke);
-        }
-    }
-
-    /// The window's inside height, in pixels.
-    fn view_height(&self) -> f32 {
-        let mut client = RECT::default();
-        unsafe {
-            let _ = GetClientRect(self.hwnd, &mut client);
-        }
-        (client.bottom - client.top) as f32
-    }
-
-    /// Scrolls by `lines` wheel notches (positive is down), within the content.
-    fn scroll_by(&mut self, lines: f32) {
-        let (_, bottom) = layout(self.scale);
-        let most = (bottom - self.view_height()).max(0.0);
-        let scroll = (self.scroll + lines * 60.0 * self.scale).clamp(0.0, most);
-        if scroll != self.scroll {
-            self.scroll = scroll;
-            self.redraw();
+            canvas.stroke_shape(&chevrons, &crate::render::paint(colour), &stroke);
         }
     }
 
@@ -994,31 +1584,9 @@ impl Window {
         let hwnd = self.hwnd;
         let mut ps = PAINTSTRUCT::default();
         let dc = unsafe { BeginPaint(hwnd, &mut ps) };
-        if let Some(mut canvas) = self.draw() {
-            let view = (self.view_height().round() as u32).clamp(1, canvas.height());
-            let top = (self.scroll.round() as u32).min(canvas.height() - view);
-            if view < canvas.height() {
-                // A thin scroll bar, as macOS shows while there's more to see.
-                let s = self.scale;
-                let total = canvas.height() as f32;
-                let length = view as f32 * view as f32 / total;
-                let at = top as f32 + view as f32 * top as f32 / total;
-                if let Some(bar) = rounded_rect(
-                    canvas.width() as f32 - 8.0 * s,
-                    at + 2.0 * s,
-                    4.0 * s,
-                    length - 4.0 * s,
-                    2.0 * s,
-                ) {
-                    let mut paint = Paint::default();
-                    paint.set_color(Color::from_rgba8(255, 255, 255, 70));
-                    canvas.fill_shape(&bar, &paint);
-                }
-            }
-            let row = canvas.width() as usize * 4;
-            let canvas_height = view;
+        if let Some(canvas) = self.draw() {
             // Windows wants blue, green, red; the picture is opaque, so no alpha to undo.
-            let mut bits = canvas.data()[top as usize * row..(top + view) as usize * row].to_vec();
+            let mut bits = canvas.data().to_vec();
             for pixel in bits.chunks_exact_mut(4) {
                 pixel.swap(0, 2);
             }
@@ -1026,7 +1594,7 @@ impl Window {
                 bmiHeader: BITMAPINFOHEADER {
                     biSize: size_of::<BITMAPINFOHEADER>() as u32,
                     biWidth: canvas.width() as i32,
-                    biHeight: -(canvas_height as i32),
+                    biHeight: -(canvas.height() as i32),
                     biPlanes: 1,
                     biBitCount: 32,
                     biCompression: BI_RGB.0,
@@ -1040,11 +1608,11 @@ impl Window {
                     0,
                     0,
                     canvas.width(),
-                    canvas_height,
+                    canvas.height(),
                     0,
                     0,
                     0,
-                    canvas_height,
+                    canvas.height(),
                     bits.as_ptr().cast(),
                     &info,
                     DIB_RGB_COLORS,
@@ -1053,6 +1621,193 @@ impl Window {
         }
         unsafe {
             let _ = EndPaint(hwnd, &ps);
+        }
+    }
+}
+
+/// Writes `text` in white at `opacity`, its left at `x` and its middle at `mid`.
+#[allow(clippy::too_many_arguments)]
+fn write(
+    canvas: &mut Pixmap,
+    text: &str,
+    size: f32,
+    bold: bool,
+    x: f32,
+    mid: f32,
+    opacity: f32,
+    max_width: u32,
+) {
+    let style = text::Style { size, bold };
+    if let Some((glyphs, _)) = text::render(text, &style, max_width.max(1)) {
+        crate::render::blit(
+            canvas,
+            &glyphs,
+            x,
+            mid - glyphs.height() as f32 / 2.0,
+            opacity,
+        );
+    }
+}
+
+/// A page's icon: its white sign on a rounded tile shaded from one colour to another, as
+/// System Settings draws them.
+fn draw_tile(canvas: &mut Pixmap, page: &Page, x: f32, y: f32, side: f32) {
+    let Some(tile) = rounded_rect(x, y, side, side, side * 5.5 / 24.0) else {
+        return;
+    };
+    let (top, bottom) = page.tile;
+    let mut paint = Paint::default();
+    paint.anti_alias = true;
+    paint.shader = LinearGradient::new(
+        Point::from_xy(x, y),
+        Point::from_xy(x, y + side),
+        vec![
+            GradientStop::new(0.0, rgb(top)),
+            GradientStop::new(1.0, rgb(bottom)),
+        ],
+        SpreadMode::Pad,
+        Transform::identity(),
+    )
+    .unwrap_or_else(|| tiny_skia::Shader::SolidColor(rgb(bottom)));
+    canvas.fill_shape(&tile, &paint);
+
+    // The sign, drawn on a 24-point grid.
+    let k = side / 24.0;
+    let p = |px: f32, py: f32| (x + px * k, y + py * k);
+    let fill = |canvas: &mut Pixmap, px: f32, py: f32, w: f32, h: f32, r: f32, alpha: f32| {
+        let (fx, fy) = p(px, py);
+        crate::render::fill_rounded(canvas, fx, fy, w * k, h * k, r * k, white(alpha));
+    };
+    let pen = |width: f32| Stroke {
+        width: width * k,
+        line_cap: LineCap::Round,
+        line_join: LineJoin::Round,
+        ..Stroke::default()
+    };
+    let solid = crate::render::paint(Color::WHITE);
+    match page.glyph {
+        Glyph::Dock => {
+            // Three icons on a shelf, the middle one magnified under the pointer.
+            fill(canvas, 4.5, 11.5, 4.2, 4.2, 1.1, 0.75);
+            fill(canvas, 9.0, 7.5, 6.0, 8.2, 1.5, 1.0);
+            fill(canvas, 15.3, 11.5, 4.2, 4.2, 1.1, 0.75);
+            fill(canvas, 3.5, 17.2, 17.0, 1.8, 0.9, 1.0);
+        }
+        Glyph::Windows => {
+            // A window pouring down into the Dock, as the genie does.
+            fill(canvas, 9.5, 3.5, 11.0, 7.0, 1.6, 1.0);
+            let mut trail = PathBuilder::new();
+            let go = |points: &[(f32, f32)]| {
+                let q: Vec<(f32, f32)> = points.iter().map(|&(px, py)| p(px, py)).collect();
+                q
+            };
+            let a = go(&[(10.2, 10.0), (19.8, 10.0)]);
+            trail.move_to(a[0].0, a[0].1);
+            trail.line_to(a[1].0, a[1].1);
+            let c = go(&[(19.8, 14.5), (10.0, 13.5), (9.2, 17.8)]);
+            trail.cubic_to(c[0].0, c[0].1, c[1].0, c[1].1, c[2].0, c[2].1);
+            let d = go(&[(6.0, 17.8)]);
+            trail.line_to(d[0].0, d[0].1);
+            let e = go(&[(6.6, 13.5), (10.2, 14.0), (10.2, 10.0)]);
+            trail.cubic_to(e[0].0, e[0].1, e[1].0, e[1].1, e[2].0, e[2].1);
+            trail.close();
+            if let Some(trail) = trail.finish() {
+                canvas.fill_path(
+                    &trail,
+                    &crate::render::paint(white(0.6)),
+                    FillRule::Winding,
+                    Transform::identity(),
+                    None,
+                );
+            }
+            fill(canvas, 3.5, 18.8, 17.0, 1.8, 0.9, 1.0);
+        }
+        Glyph::MenuBar => {
+            // The bar along the top with a menu dropped open from it.
+            fill(canvas, 3.5, 4.5, 17.0, 3.2, 1.4, 1.0);
+            fill(canvas, 6.0, 9.0, 9.5, 10.5, 1.6, 0.6);
+            for row in [11.0, 14.0, 17.0] {
+                fill(canvas, 7.6, row, 6.3, 1.3, 0.6, 1.0);
+            }
+        }
+        Glyph::Search => {
+            let mut path = PathBuilder::new();
+            let (cx, cy) = p(10.5, 10.5);
+            path.push_circle(cx, cy, 4.8 * k);
+            let (a, b) = (p(14.2, 14.2), p(18.5, 18.5));
+            path.move_to(a.0, a.1);
+            path.line_to(b.0, b.1);
+            if let Some(path) = path.finish() {
+                canvas.stroke_path(&path, &solid, &pen(2.0), Transform::identity(), None);
+            }
+        }
+        Glyph::Keyboard => {
+            if let Some(body) =
+                rounded_rect(p(3.5, 0.0).0, p(0.0, 6.5).1, 17.0 * k, 11.0 * k, 2.0 * k)
+            {
+                canvas.stroke_shape(&body, &solid, &pen(1.5));
+            }
+            for (row, keys) in [(9.0, 5), (12.0, 5)] {
+                for i in 0..keys {
+                    fill(canvas, 6.0 + i as f32 * 2.6, row, 1.6, 1.6, 0.4, 1.0);
+                }
+            }
+            fill(canvas, 8.0, 14.6, 8.0, 1.5, 0.6, 1.0);
+        }
+        Glyph::Corners => {
+            if let Some(screen) =
+                rounded_rect(p(4.0, 0.0).0, p(0.0, 5.0).1, 16.0 * k, 13.0 * k, 2.0 * k)
+            {
+                canvas.stroke_shape(&screen, &solid, &pen(1.5));
+            }
+            // The pointer pushed into the top left corner.
+            let mut path = PathBuilder::new();
+            let points = [(6.0, 7.0), (12.0, 7.0), (6.0, 13.0)];
+            let first = p(points[0].0, points[0].1);
+            path.move_to(first.0, first.1);
+            for &(px, py) in &points[1..] {
+                let q = p(px, py);
+                path.line_to(q.0, q.1);
+            }
+            path.close();
+            if let Some(path) = path.finish() {
+                canvas.fill_path(
+                    &path,
+                    &solid,
+                    FillRule::Winding,
+                    Transform::identity(),
+                    None,
+                );
+            }
+        }
+        Glyph::Gear => {
+            let (cx, cy) = p(12.0, 12.5);
+            let mut teeth = PathBuilder::new();
+            for i in 0..8 {
+                let a = (i as f32 * 45.0).to_radians();
+                let (dx, dy) = (a.cos(), a.sin());
+                let (nx, ny) = (-dy, dx);
+                let (inner, outer, half) = (4.5 * k, 8.4 * k, 1.5 * k);
+                teeth.move_to(cx + dx * inner + nx * half, cy + dy * inner + ny * half);
+                teeth.line_to(cx + dx * outer + nx * half, cy + dy * outer + ny * half);
+                teeth.line_to(cx + dx * outer - nx * half, cy + dy * outer - ny * half);
+                teeth.line_to(cx + dx * inner - nx * half, cy + dy * inner - ny * half);
+                teeth.close();
+            }
+            if let Some(teeth) = teeth.finish() {
+                canvas.fill_path(
+                    &teeth,
+                    &solid,
+                    FillRule::Winding,
+                    Transform::identity(),
+                    None,
+                );
+            }
+            let mut ring = PathBuilder::new();
+            ring.push_circle(cx, cy, 4.6 * k);
+            if let Some(ring) = ring.finish() {
+                canvas.stroke_path(&ring, &solid, &pen(3.0), Transform::identity(), None);
+            }
         }
     }
 }
@@ -1069,13 +1824,116 @@ unsafe extern "system" fn settings_proc(
         (x, y)
     };
     // Changes go to the dock once this window is no longer borrowed.
-    let apply = |change: Option<Option<(Values, bool)>>, apply: Option<fn(&Values, bool)>| {
-        if let (Some(Some((values, done))), Some(apply)) = (change, apply) {
-            apply(&values, done);
-        }
-    };
     let host = || WINDOW.with_borrow(|w| w.as_ref().map(|w| w.host.apply));
+    let finish = |after: Option<After>| match after {
+        Some(After::Apply(values, done)) => {
+            if let Some(apply) = host() {
+                apply(&values, done);
+            }
+        }
+        Some(After::Close) => unsafe {
+            let _ = DestroyWindow(hwnd);
+        },
+        Some(After::Minimize) => unsafe {
+            let _ = ShowWindow(hwnd, SW_MINIMIZE);
+        },
+        Some(After::FullScreen) => toggle_full_screen(hwnd),
+        _ => {}
+    };
     match message {
+        // The whole window is Limani's to draw: no title bar or frame from Windows.
+        WM_NCCALCSIZE => {
+            // Maximized, Windows hangs the frame past the screen's edges: keep the inside on
+            // the screen.
+            if wparam.0 != 0 && unsafe { IsZoomed(hwnd) }.as_bool() {
+                let params = lparam.0 as *mut NCCALCSIZE_PARAMS;
+                unsafe {
+                    let pad = GetSystemMetrics(SM_CXPADDEDBORDER);
+                    let (fx, fy) = (
+                        GetSystemMetrics(SM_CXFRAME) + pad,
+                        GetSystemMetrics(SM_CYFRAME) + pad,
+                    );
+                    let rect = &mut (*params).rgrc[0];
+                    rect.left += fx;
+                    rect.right -= fx;
+                    rect.top += fy;
+                    rect.bottom -= fy;
+                }
+            }
+            LRESULT(0)
+        }
+        WM_GETMINMAXINFO => {
+            let scale = unsafe { GetDpiForSystem() } as f32 / 96.0;
+            let info = lparam.0 as *mut MINMAXINFO;
+            unsafe {
+                (*info).ptMinTrackSize = POINT {
+                    x: (MIN_SIZE.0 * scale) as i32,
+                    y: (MIN_SIZE.1 * scale) as i32,
+                };
+            }
+            LRESULT(0)
+        }
+        // The green light: Windows offers its snap layouts while the pointer rests on it; a
+        // click goes full screen, so Windows mustn't maximize the window itself.
+        WM_NCMOUSEMOVE => {
+            if wparam.0 as u32 == HTMAXBUTTON {
+                WINDOW.with_borrow_mut(|w| {
+                    if let Some(w) = w.as_mut() {
+                        w.over_zoom();
+                    }
+                });
+            }
+            unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+        }
+        WM_NCMOUSELEAVE => {
+            WINDOW.with_borrow_mut(|w| {
+                if let Some(w) = w.as_mut() {
+                    w.left_zoom();
+                }
+            });
+            unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+        }
+        WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK if wparam.0 as u32 == HTMAXBUTTON => {
+            WINDOW.with_borrow_mut(|w| {
+                if let Some(w) = w.as_mut() {
+                    w.pressed = Some(Light::Zoom);
+                    w.redraw();
+                }
+            });
+            LRESULT(0)
+        }
+        WM_NCLBUTTONUP if wparam.0 as u32 == HTMAXBUTTON => {
+            let pressed = WINDOW.with_borrow_mut(|w| {
+                let w = w.as_mut()?;
+                w.redraw();
+                w.pressed.take()
+            });
+            if pressed == Some(Light::Zoom) {
+                finish(Some(After::FullScreen));
+            }
+            LRESULT(0)
+        }
+        WM_NCHITTEST => {
+            let mut at = POINT {
+                x: (lparam.0 & 0xFFFF) as u16 as i16 as i32,
+                y: ((lparam.0 >> 16) & 0xFFFF) as u16 as i16 as i32,
+            };
+            unsafe {
+                let _ = ScreenToClient(hwnd, &mut at);
+            }
+            // Maximized or full screen, the edges don't resize it.
+            let resizable = !unsafe { IsZoomed(hwnd) }.as_bool() && FULL.get().is_none();
+            let hit = WINDOW.with(|w| {
+                w.try_borrow().ok().and_then(|w| {
+                    w.as_ref()
+                        .map(|w| w.hit_test(at.x as f32, at.y as f32, resizable))
+                })
+            });
+            LRESULT(hit.unwrap_or(HTCLIENT) as isize)
+        }
+        // Keeps Windows from drawing its own title bar as the window comes and goes from the
+        // front.
+        WM_NCACTIVATE => unsafe { DefWindowProcW(hwnd, message, wparam, LPARAM(-1)) },
         WM_PAINT => {
             WINDOW.with_borrow(|w| match w {
                 Some(w) => w.paint(),
@@ -1090,9 +1948,9 @@ unsafe extern "system" fn settings_proc(
         WM_ERASEBKGND => LRESULT(1),
         WM_LBUTTONDOWN => {
             let (x, y) = point();
-            let change = WINDOW.with_borrow_mut(|w| w.as_mut().map(|w| w.press(x, y)));
-            apply(change, host());
-            // A hot corner's menu runs its own message loop, so it opens with nothing borrowed.
+            let after = WINDOW.with_borrow_mut(|w| w.as_mut().map(|w| w.press(x, y)));
+            finish(after);
+            // A choice's menu runs its own message loop, so it opens with nothing borrowed.
             let pending = WINDOW.with_borrow_mut(|w| w.as_mut().and_then(|w| w.choice_menu.take()));
             let change = match pending {
                 Some((Control::Corner(corner), below)) => choose(
@@ -1133,15 +1991,23 @@ unsafe extern "system" fn settings_proc(
                 }
                 _ => None,
             };
-            if change.is_some() {
-                apply(Some(change), host());
+            if let Some((values, done)) = change {
+                finish(Some(After::Apply(values, done)));
             }
             LRESULT(0)
         }
         WM_MOUSEMOVE => {
-            let (x, _) = point();
-            let change = WINDOW.with_borrow_mut(|w| w.as_mut().map(|w| w.drag(x)));
-            apply(change, host());
+            let (x, y) = point();
+            let after = WINDOW.with_borrow_mut(|w| w.as_mut().map(|w| w.moved(x, y)));
+            finish(after);
+            LRESULT(0)
+        }
+        WM_MOUSELEAVE => {
+            WINDOW.with_borrow_mut(|w| {
+                if let Some(w) = w.as_mut() {
+                    w.left();
+                }
+            });
             LRESULT(0)
         }
         WM_MOUSEWHEEL => {
@@ -1154,11 +2020,36 @@ unsafe extern "system" fn settings_proc(
             LRESULT(0)
         }
         WM_LBUTTONUP => {
-            let change = WINDOW.with_borrow_mut(|w| w.as_mut().map(|w| w.release()));
-            apply(change, host());
+            let (x, y) = point();
+            let after = WINDOW.with_borrow_mut(|w| w.as_mut().map(|w| w.release(x, y)));
+            finish(after);
+            LRESULT(0)
+        }
+        WM_KEYDOWN => {
+            let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
+            let key = wparam.0 as u16;
+            if key == VK_ESCAPE.0 && FULL.get().is_some() {
+                finish(Some(After::FullScreen));
+            } else if ctrl && key == u16::from(b'W') {
+                finish(Some(After::Close));
+            } else if ctrl && key == u16::from(b'M') {
+                finish(Some(After::Minimize));
+            } else if key == VK_UP.0 || key == VK_DOWN.0 {
+                WINDOW.with_borrow_mut(|w| {
+                    if let Some(w) = w.as_mut() {
+                        let page = if key == VK_UP.0 {
+                            w.page.saturating_sub(1)
+                        } else {
+                            w.page + 1
+                        };
+                        w.show_page(page);
+                    }
+                });
+            }
             LRESULT(0)
         }
         WM_DESTROY => {
+            FULL.set(None);
             WINDOW.with_borrow_mut(|w| *w = None);
             crate::running::own_window_changed();
             LRESULT(0)
@@ -1166,10 +2057,86 @@ unsafe extern "system" fn settings_proc(
         // The dock shows this window under Limani's icon, and a click there minimizes it
         // while it's in front, so the dock needs to hear when it comes and goes.
         WM_ACTIVATE | WM_SIZE | WM_SHOWWINDOW => {
+            // Resized, by an edge, snapped, maximized or full screen: lay the page out again.
+            const SIZE_MINIMIZED: usize = 1;
+            if message == WM_SIZE && wparam.0 != SIZE_MINIMIZED {
+                let (width, height) = (
+                    (lparam.0 & 0xFFFF) as f32,
+                    ((lparam.0 >> 16) & 0xFFFF) as f32,
+                );
+                WINDOW.with(|w| {
+                    if let Ok(mut w) = w.try_borrow_mut()
+                        && let Some(w) = w.as_mut()
+                        && width > 0.0
+                        && height > 0.0
+                    {
+                        w.width = width;
+                        w.height = height;
+                        w.clamp_scroll();
+                        w.redraw();
+                    }
+                });
+            }
+            if message == WM_ACTIVATE {
+                let active = (wparam.0 & 0xFFFF) as u32 != WA_INACTIVE;
+                WINDOW.with(|w| {
+                    if let Ok(mut w) = w.try_borrow_mut()
+                        && let Some(w) = w.as_mut()
+                        && w.active != active
+                    {
+                        w.active = active;
+                        w.redraw();
+                    }
+                });
+            }
             crate::running::own_window_changed();
             unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
         }
         _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
+    }
+}
+
+/// Puts the window over its whole screen, as macOS's full screen does, or back where it was.
+fn toggle_full_screen(hwnd: HWND) {
+    unsafe {
+        if let Some(back) = FULL.take() {
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                back.left,
+                back.top,
+                back.right - back.left,
+                back.bottom - back.top,
+                SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
+            return;
+        }
+        if IsZoomed(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+        }
+        let mut now = RECT::default();
+        if GetWindowRect(hwnd, &mut now).is_err() {
+            return;
+        }
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if !GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut info).as_bool()
+        {
+            return;
+        }
+        FULL.set(Some(now));
+        let screen = info.rcMonitor;
+        let _ = SetWindowPos(
+            hwnd,
+            Some(HWND_TOP),
+            screen.left,
+            screen.top,
+            screen.right - screen.left,
+            screen.bottom - screen.top,
+            SWP_FRAMECHANGED,
+        );
     }
 }
 
@@ -1264,6 +2231,8 @@ mod tests {
         Window {
             hwnd: HWND::default(),
             scale: 1.0,
+            width: WIDTH,
+            height: HEIGHT,
             host: Host {
                 read: || unreachable!(),
                 apply: |_, _| {},
@@ -1273,11 +2242,24 @@ mod tests {
                 settings: Settings::default(),
                 dock_hides: false,
             },
+            page: 0,
             dragging: None,
             last_live: Instant::now(),
             scroll: 0.0,
             choice_menu: None,
+            active: true,
+            hover: Hover::Nothing,
+            pressed: None,
+            tracking: false,
+            frame_tracking: false,
         }
+    }
+
+    fn all_rows() -> impl Iterator<Item = &'static Row> {
+        PAGES
+            .iter()
+            .flat_map(|page| page.cards.iter())
+            .flat_map(|card| card.rows.iter())
     }
 
     #[test]
@@ -1292,11 +2274,13 @@ mod tests {
     }
 
     #[test]
-    fn switches_flip_and_magnification_off_greys_its_slider() {
+    fn switches_flip_and_magnification_off_folds_its_slider_away() {
         let mut w = window();
+        assert!(w.layout().rows.iter().any(|p| p.control == Control::Amount));
         w.flip(Control::Magnify);
         assert!(!w.values.settings.magnify);
         assert!(!w.enabled(Control::Amount));
+        assert!(!w.layout().rows.iter().any(|p| p.control == Control::Amount));
         w.flip(Control::Login);
         assert!(!w.values.settings.start_at_login);
         w.flip(Control::Feature(Feature::ShowMenuBar));
@@ -1309,9 +2293,7 @@ mod tests {
         for info in &crate::settings::FEATURES {
             let control = Control::Feature(info.feature);
             assert!(
-                GROUPS
-                    .iter()
-                    .any(|(_, rows)| rows.iter().any(|row| row.control == control)),
+                all_rows().any(|row| row.control == control),
                 "{} has no switch in the settings window",
                 info.key
             );
@@ -1319,14 +2301,58 @@ mod tests {
     }
 
     #[test]
-    fn every_row_fits_in_the_window() {
-        let (placed, bottom) = layout(1.0);
-        let rows: usize = GROUPS.iter().map(|(_, rows)| rows.len()).sum();
-        assert_eq!(placed.len(), rows);
-        assert!(
-            placed
-                .iter()
-                .all(|p| p.row.bottom() <= bottom && p.target.right() <= WIDTH)
+    fn every_row_fits_on_its_page() {
+        let mut w = window();
+        for page in 0..PAGES.len() {
+            w.page = page;
+            let laid = w.layout();
+            for p in &laid.rows {
+                assert!(p.row.bottom() <= laid.bottom);
+                assert!(p.target.right() <= (WIDTH - GUTTER) * w.scale);
+                assert!(p.target.left() > SIDEBAR + GUTTER);
+            }
+        }
+    }
+
+    #[test]
+    fn pages_lights_and_the_title_strip_are_where_they_are_drawn() {
+        let w = window();
+        let (x, y) = (LIGHTS.0 + 6.0, LIGHTS.1 + 6.0);
+        assert_eq!(w.light_at(x, y), Some(Light::Close));
+        assert_eq!(w.hit_test(x, y, true), HTCLIENT);
+        assert_eq!(w.hit_test(x + 40.0, y, true), HTMAXBUTTON);
+        assert_eq!(w.hit_test(400.0, 20.0, true), HTCAPTION);
+        assert_eq!(w.hit_test(400.0, 80.0, true), HTCLIENT);
+        assert_eq!(w.hit_test(1.0, 300.0, true), HTLEFT);
+        assert_eq!(w.hit_test(1.0, 300.0, false), HTCLIENT);
+        assert_eq!(w.hit_test(WIDTH - 1.0, HEIGHT - 1.0, true), HTBOTTOMRIGHT);
+        assert_eq!(w.page_at(60.0, HEADER + 1.0), Some(0));
+        assert_eq!(w.page_at(60.0, HEADER + NAV_ROW * 2.5), Some(2));
+        assert_eq!(
+            w.page_at(60.0, HEADER + NAV_ROW * PAGES.len() as f32 + 1.0),
+            None
         );
+    }
+
+    /// Renders every page to `settings-<n>.png`, to look at without opening the window.
+    #[test]
+    #[ignore]
+    fn preview_pages() {
+        let mut w = window();
+        w.scale = 1.5;
+        w.width = WIDTH * 1.5;
+        w.height = HEIGHT * 1.5;
+        for page in 0..PAGES.len() {
+            w.page = page;
+            w.hover = if page == 1 {
+                Hover::Lights
+            } else {
+                Hover::Page(3)
+            };
+            w.draw()
+                .unwrap()
+                .save_png(format!("settings-{page}.png"))
+                .unwrap();
+        }
     }
 }

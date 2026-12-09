@@ -51,6 +51,7 @@ mod surface;
 mod switcher;
 mod text;
 mod tiles;
+mod traffic;
 mod tray;
 mod update;
 mod win;
