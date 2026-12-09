@@ -1,7 +1,7 @@
 //! The bar along the top of the screen, as on macOS: a system menu and the name of the app in
 //! front on the left; status icons and the clock on the right.
 
-use tiny_skia::{Color, LineCap, Paint, PathBuilder, Pixmap, PixmapPaint, Rect, Stroke, Transform};
+use tiny_skia::{Color, LineCap, Paint, PathBuilder, Pixmap, Rect, Stroke, Transform};
 use windows::Win32::Foundation::{HWND, POINT, RECT, SYSTEMTIME};
 use windows::Win32::Globalization::{GetDateFormatEx, GetTimeFormatEx, TIME_NOSECONDS};
 use windows::Win32::System::SystemInformation::GetLocalTime;
@@ -435,7 +435,7 @@ impl MenuBar {
         let (width, height) = (canvas.width() as f32, canvas.height() as f32);
         canvas.fill(Color::TRANSPARENT);
         let mut paint = Paint::default();
-        paint.set_color(Color::from_rgba8(22, 22, 26, 200));
+        paint.set_color(crate::theme::rgba([22, 22, 26, 200], [246, 246, 248, 205]));
         if let Some(bar) = Rect::from_xywh(0.0, 0.0, width, height) {
             canvas.fill_rect(bar, &paint, Transform::identity(), None);
         }
@@ -489,7 +489,7 @@ impl MenuBar {
             let mut x = left + pad + r;
             for (red, green, blue) in dots {
                 if let Some(dot) = PathBuilder::from_circle(x, height / 2.0, r) {
-                    let mut paint = white(255);
+                    let mut paint = ink(255);
                     paint.set_color(Color::from_rgba8(red, green, blue, 255));
                     canvas.fill_shape(&dot, &paint);
                 }
@@ -598,7 +598,7 @@ impl MenuBar {
             5.0 * self.scale,
         ) {
             let mut paint = Paint::default();
-            paint.set_color(Color::from_rgba8(255, 255, 255, alpha));
+            paint.set_color(crate::theme::ink(crate::theme::pick(alpha, alpha * 3 / 4)));
             canvas.fill_shape(&shape, &paint);
         }
     }
@@ -627,7 +627,7 @@ fn shorten(text: &str, most: usize) -> String {
 
 /// Two bars while something plays (click to pause), a triangle while it's paused.
 fn draw_play_mark(canvas: &mut Pixmap, x: f32, mid: f32, size: f32, playing: bool) {
-    let paint = white(230);
+    let paint = ink(230);
     let top = mid - size / 2.0;
     let mut path = PathBuilder::new();
     if playing {
@@ -652,20 +652,14 @@ fn draw_play_mark(canvas: &mut Pixmap, x: f32, mid: f32, size: f32, playing: boo
 /// letters like g and y, so an odd pixel left over goes above rather than below: that puts
 /// the letters themselves in line with the icons' middle.
 fn draw_text(canvas: &mut Pixmap, text: &Pixmap, x: f32, bar_height: f32) {
-    let y = ((bar_height - text.height() as f32) / 2.0).floor() as i32;
-    canvas.draw_pixmap(
-        x.round() as i32,
-        y,
-        text.as_ref(),
-        &PixmapPaint::default(),
-        Transform::identity(),
-        None,
-    );
+    let y = ((bar_height - text.height() as f32) / 2.0).floor();
+    crate::render::blit_text(canvas, text, x.round(), y, 1.0);
 }
 
-fn white(alpha: u8) -> Paint<'static> {
+/// A paint in the colour of text at `alpha`: white in dark, a near-black in light.
+fn ink(alpha: u8) -> Paint<'static> {
     let mut paint = Paint::default();
-    paint.set_color(Color::from_rgba8(255, 255, 255, alpha));
+    paint.set_color(crate::theme::ink(alpha));
     paint
 }
 
@@ -673,7 +667,7 @@ fn white(alpha: u8) -> Paint<'static> {
 fn draw_mark(canvas: &mut Pixmap, x: f32, y: f32, size: f32) {
     let gap = size * 0.14;
     let cell = (size - gap) / 2.0;
-    let paint = white(235);
+    let paint = ink(235);
     for (col, row) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
         if let Some(square) = rounded_rect(
             x + col * (cell + gap),
@@ -706,8 +700,8 @@ fn stroke(width: f32) -> Stroke {
 /// Wi-Fi as a dot and three arcs, lit by signal strength; a small screen for a cable; all
 /// dimmed when offline.
 fn draw_network(canvas: &mut Pixmap, cx: f32, mid: f32, s: f32, network: Network) {
-    let lit = white(235);
-    let dim = white(70);
+    let lit = ink(235);
+    let dim = ink(70);
     if network == Network::Wired {
         if let Some(screen) = rounded_rect(cx - 7.0 * s, mid - 6.0 * s, 14.0 * s, 9.5 * s, 1.5 * s)
         {
@@ -746,7 +740,7 @@ fn draw_switches(canvas: &mut Pixmap, cx: f32, mid: f32, s: f32) {
     for (dy, knob_right) in [(-4.0 * s, true), (4.0 * s, false)] {
         let top = mid + dy - h / 2.0;
         if let Some(pill) = rounded_rect(cx - w / 2.0, top, w, h, h / 2.0) {
-            canvas.stroke_shape(&pill, &white(235), &stroke(1.3 * s));
+            canvas.stroke_shape(&pill, &ink(235), &stroke(1.3 * s));
         }
         let r = h / 2.0 - 1.3 * s;
         let x = if knob_right {
@@ -755,14 +749,14 @@ fn draw_switches(canvas: &mut Pixmap, cx: f32, mid: f32, s: f32) {
             cx - w / 2.0 + h / 2.0
         };
         if let Some(knob) = PathBuilder::from_circle(x, mid + dy, r) {
-            canvas.fill_shape(&knob, &white(235));
+            canvas.fill_shape(&knob, &ink(235));
         }
     }
 }
 
 /// A speaker with up to two sound waves, or a cross when muted.
 fn draw_volume(canvas: &mut Pixmap, cx: f32, mid: f32, s: f32, volume: Volume) {
-    let lit = white(235);
+    let lit = ink(235);
     let left = cx - 7.0 * s;
     let mut body = PathBuilder::new();
     body.move_to(left, mid - 2.5 * s);
@@ -801,7 +795,7 @@ fn draw_battery(canvas: &mut Pixmap, x: f32, mid: f32, s: f32, battery: Battery)
     let (width, height) = (21.0 * s, 11.0 * s);
     let top = mid - height / 2.0;
     if let Some(body) = rounded_rect(x, top, width, height, 3.0 * s) {
-        canvas.stroke_shape(&body, &white(150), &stroke(1.2 * s));
+        canvas.stroke_shape(&body, &ink(150), &stroke(1.2 * s));
     }
     if let Some(nub) = rounded_rect(
         x + width + 1.0 * s,
@@ -810,11 +804,11 @@ fn draw_battery(canvas: &mut Pixmap, x: f32, mid: f32, s: f32, battery: Battery)
         4.0 * s,
         0.8 * s,
     ) {
-        canvas.fill_shape(&nub, &white(150));
+        canvas.fill_shape(&nub, &ink(150));
     }
     let inset = 2.0 * s;
     let level = (battery.percent as f32 / 100.0).clamp(0.05, 1.0);
-    let mut paint = white(235);
+    let mut paint = ink(235);
     if battery.charging {
         paint.set_color(Color::from_rgba8(90, 210, 110, 255));
     } else if battery.percent <= 20 {
@@ -934,6 +928,7 @@ fn format_with(format: impl FnOnce(Option<&mut [u16]>) -> i32) -> String {
 #[cfg(test)]
 mod hiding_tests {
     use super::*;
+    use tiny_skia::PixmapPaint;
 
     /// Draws the bar's right end four times, with nothing, the status icons, the language and
     /// Control Center hovered, one under the other, to check each item's background.

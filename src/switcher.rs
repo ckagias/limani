@@ -432,7 +432,7 @@ impl State {
             w,
             h,
             radius,
-            Color::from_rgba8(34, 34, 38, 232),
+            crate::theme::rgba([34, 34, 38, 232], [246, 246, 248, 232]),
         );
         if let Some(edge) = rounded_rect(m + 0.5, m + 0.5, w - 1.0, h - 1.0, radius) {
             crate::render::edge(&mut canvas, &edge, 40);
@@ -448,7 +448,7 @@ impl State {
                     self.icon + 2.0 * grow,
                     self.icon + 2.0 * grow,
                     14.0 * s,
-                    Color::from_rgba8(255, 255, 255, 46),
+                    crate::theme::ink(46),
                 );
             }
             if let Some(icon) = &entry.icon {
@@ -467,7 +467,7 @@ impl State {
                 let centre = (r.left + r.right) as f32 / 2.0;
                 let x = (centre - used as f32 / 2.0)
                     .clamp(m + 10.0 * s, m + w - 10.0 * s - used as f32);
-                crate::render::blit(&mut canvas, &name, x, r.bottom as f32 + 8.0 * s, 1.0);
+                crate::render::blit_text(&mut canvas, &name, x, r.bottom as f32 + 8.0 * s, 1.0);
             }
         }
         if let Some(list) = &self.list {
@@ -495,12 +495,13 @@ impl State {
                 if let Some((title, _)) = text::render(&list.titles[i], &style, room) {
                     // Minimized windows are dimmed, as on macOS.
                     let opacity = if list.minimized[i] { 0.55 } else { 1.0 };
-                    crate::render::blit(
+                    crate::render::blit_text_on(
                         &mut canvas,
                         &title,
                         x + 12.0 * s,
                         y + (rh - title.height() as f32) / 2.0,
                         opacity,
+                        i == list.chosen,
                     );
                 }
             }

@@ -53,8 +53,10 @@ use crate::traffic::{self, Light};
 /// Follows the selection and the front window this often.
 const FOLLOW_TIMER: usize = 1;
 const FOLLOW_MS: u32 = 250;
-/// The background, as macOS's dark Quick Look.
-pub const BACKGROUND: (u8, u8, u8) = (30, 30, 32);
+/// The background, as macOS's Quick Look: dark, or nearly white in light.
+pub fn background() -> (u8, u8, u8) {
+    crate::theme::pick((30, 30, 32), (246, 246, 248))
+}
 /// Posted when what's shown of a file without a preview handler is ready.
 const WM_LOADED: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 1;
 /// Moves a GIF on to its next frame.
@@ -514,7 +516,7 @@ fn create(explorer: HWND) -> Option<HWND> {
         .ok()?
     };
     unsafe {
-        let dark = 1i32;
+        let dark = i32::from(crate::theme::dark());
         let _ = DwmSetWindowAttribute(
             hwnd,
             DWMWA_USE_IMMERSIVE_DARK_MODE,
@@ -707,7 +709,7 @@ fn draw_text(canvas: &mut Pixmap, lines: &[String], scroll: f32, s: f32) {
         if !line.is_empty()
             && let Some((glyphs, _)) = crate::text::render_mono(line, &style, room)
         {
-            crate::render::blit(canvas, &glyphs, pad, y, 0.9);
+            crate::render::blit_text(canvas, &glyphs, pad, y, 0.9);
         }
         y += step;
     }
@@ -747,7 +749,7 @@ fn draw_info(canvas: &mut Pixmap, icon: Option<&Pixmap>, name: &str, info: &Info
     }
     let mut y = (ch - tall) / 2.0;
     for ((glyphs, _), opacity) in &lines {
-        crate::render::blit(canvas, glyphs, left + side + gap, y, *opacity);
+        crate::render::blit_text(canvas, glyphs, left + side + gap, y, *opacity);
         y += glyphs.height() as f32 + 4.0 * s;
     }
 }
@@ -769,7 +771,7 @@ fn paint(hwnd: HWND) {
     if let Some(mut canvas) = Pixmap::new(w, h)
         && let Some(mut content) = Pixmap::new(cw, ch)
     {
-        let (r, g, b) = BACKGROUND;
+        let (r, g, b) = background();
         canvas.fill(Color::from_rgba8(r, g, b, 255));
         content.fill(Color::from_rgba8(r, g, b, 255));
         let bar = with(|l| {
@@ -799,7 +801,7 @@ fn paint(hwnd: HWND) {
         };
         let room = (w as f32 - 2.0 * (LIGHTS.0 * s + 60.0 * s)).max(1.0) as u32;
         if let Some((glyphs, used)) = crate::text::render(&title, &style, room) {
-            crate::render::blit(
+            crate::render::blit_text(
                 &mut canvas,
                 &glyphs,
                 ((w as f32 - used as f32) / 2.0).max(LIGHTS.0 * s + 60.0 * s),
@@ -1131,7 +1133,7 @@ unsafe extern "system" fn pane_proc(
 ) -> LRESULT {
     use windows::Win32::Graphics::Gdi::{CreateSolidBrush, DeleteObject, FillRect, HDC};
     if message == WM_ERASEBKGND {
-        let (r, g, b) = BACKGROUND;
+        let (r, g, b) = background();
         let mut area = RECT::default();
         unsafe {
             let _ = GetClientRect(hwnd, &mut area);

@@ -52,6 +52,7 @@ mod status;
 mod surface;
 mod switcher;
 mod text;
+mod theme;
 mod tiles;
 mod traffic;
 mod tray;
@@ -2166,6 +2167,7 @@ fn main() -> windows::core::Result<()> {
         });
         let menubar_window = create(w!("LimaniMenuBar"))?;
         let settings = settings::Settings::load();
+        theme::apply(settings.appearance);
         // Ready before the window below, which apps ask where their badges go.
         badges::set_on(
             settings.has(Feature::Badges),
@@ -2734,10 +2736,24 @@ fn shut_down(hwnd: HWND) {
 /// Reads the settings file again and takes on whatever changed.
 fn reload_settings(hwnd: HWND) {
     let settings = settings::Settings::load();
+    apply_theme(settings.appearance);
     if with_dock(|d| d.apply_settings(settings)).unwrap_or(false) {
         fit_to_screen(hwnd);
     }
     settings_ui::show_values(settings_values());
+}
+
+/// Looks light or dark as `appearance` says, and draws again what's showing if that changed.
+/// Panels that aren't open are drawn the new way when they next open.
+fn apply_theme(appearance: settings::Appearance) {
+    if !theme::apply(appearance) {
+        return;
+    }
+    with_dock(|d| {
+        d.menubar.draw();
+        d.redraw();
+    });
+    settings_ui::redraw();
 }
 
 /// Saves the settings and applies them straight away, without waiting for the file watcher.
@@ -2747,6 +2763,7 @@ fn change_settings(hwnd: HWND, change: impl FnOnce(&mut settings::Settings)) {
     };
     change(&mut settings);
     settings.save();
+    apply_theme(settings.appearance);
     if with_dock(|d| d.apply_settings(settings)).unwrap_or(false) {
         fit_to_screen(hwnd);
     }
@@ -2824,6 +2841,7 @@ fn apply_settings_values(values: &settings_ui::Values, done: bool) {
         return;
     };
     let settings = values.settings;
+    apply_theme(settings.appearance);
     if done {
         settings.save();
         if values.dock_hides != shell::taskbar_autohides() {
@@ -3932,6 +3950,10 @@ unsafe extern "system" fn window_proc(
         // every settings change gets a look; when nothing differs this does nothing.
         WM_SETTINGCHANGE => {
             check_soon(hwnd);
+            // Windows' light or dark mode may have changed.
+            if let Some(appearance) = with_dock(|d| d.settings.appearance) {
+                apply_theme(appearance);
+            }
             LRESULT(0)
         }
         WM_DISPLAYCHANGE => {

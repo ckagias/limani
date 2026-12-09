@@ -4,7 +4,7 @@
 
 use std::cell::RefCell;
 
-use tiny_skia::{Color, IntRect, Pixmap, PixmapPaint, Rect, Transform};
+use tiny_skia::{Color, IntRect, Pixmap, Rect, Transform};
 use windows::Win32::Foundation::{HGLOBAL, HWND};
 use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
 use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
@@ -194,11 +194,8 @@ impl Field {
             }
             let crop = IntRect::from_xywh(0, 0, visible.max(1.0) as u32, glyphs.height());
             if let Some(part) = crop.and_then(|r| glyphs.clone_rect(r)) {
-                let paint = PixmapPaint {
-                    opacity: if empty { at.faint } else { 1.0 },
-                    ..PixmapPaint::default()
-                };
-                canvas.draw_pixmap(at.x as i32, top as i32, part.as_ref(), &paint, id, None);
+                let opacity = if empty { at.faint } else { 1.0 };
+                crate::render::blit_text(canvas, &part, at.x.floor(), top, opacity);
             }
             if !empty {
                 end = at.x + visible;

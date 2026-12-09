@@ -6,7 +6,7 @@
 
 use std::cell::RefCell;
 
-use tiny_skia::{Color, LineCap, Paint, PathBuilder, Pixmap, Stroke};
+use tiny_skia::{LineCap, Paint, PathBuilder, Pixmap, Stroke};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -247,7 +247,7 @@ impl State {
 /// A power symbol: a ring open at the top, with a bar through the gap.
 fn draw_power(canvas: &mut Pixmap, cx: f32, cy: f32, size: f32) {
     let mut paint = Paint::default();
-    paint.set_color(Color::from_rgba8(255, 255, 255, 230));
+    paint.set_color(crate::theme::ink(230));
     let stroke = Stroke {
         width: size * 0.09,
         line_cap: LineCap::Round,

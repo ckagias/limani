@@ -414,7 +414,7 @@ impl State {
         let mut y = m + self.rows_top() as f32;
         for (label, value) in &self.facts.rows {
             if let Some((text, used)) = text::render(label, &self.small_style(), label_w as u32) {
-                crate::render::blit(
+                crate::render::blit_text(
                     &mut canvas,
                     &text,
                     left + (label_w - used as i32) as f32,
@@ -425,7 +425,7 @@ impl State {
             let lines = self.value_lines(value);
             for (i, part) in lines.iter().enumerate() {
                 if let Some((text, _)) = text::render(part, &self.small_style(), value_w as u32) {
-                    crate::render::blit(&mut canvas, &text, value_x, y + i as f32 * line, 1.0);
+                    crate::render::blit_text(&mut canvas, &text, value_x, y + i as f32 * line, 1.0);
                 }
             }
             y += lines.len().max(1) as f32 * line;
@@ -453,6 +453,7 @@ fn draw_computer(canvas: &mut Pixmap, cx: f32, top: f32, size: f32) {
     let left = cx - w / 2.0;
     // The bezel, then the screen inside it.
     if let Some(bezel) = rounded_rect(left, top, w, h, size * 0.06) {
+        // A picture of a monitor: dark in either look, as macOS draws it.
         paint.set_color(Color::from_rgba8(20, 20, 22, 255));
         canvas.fill_shape(&bezel, &paint);
         crate::render::edge(canvas, &bezel, 60);

@@ -295,7 +295,7 @@ impl State {
             crate::render::Canvas::fill_shape(
                 &mut canvas,
                 &shape,
-                &crate::render::paint(Color::from_rgba8(0, 0, 0, 70)),
+                &crate::render::paint(crate::theme::rgba([0, 0, 0, 70], [255, 255, 255, 255])),
             );
             crate::render::edge(&mut canvas, &shape, 24);
         }
@@ -327,7 +327,8 @@ impl State {
             let room = (list_width as f32 - 50.0 * s) as u32;
             if let Some((text, _)) = text::render(&name, &self.row_style(), room) {
                 let ty = ry + (row_h - text.height() as f32) / 2.0;
-                crate::render::blit(&mut canvas, &text, lx + 38.0 * s, ty, 1.0);
+                let chosen = i == self.selected;
+                crate::render::blit_text_on(&mut canvas, &text, lx + 38.0 * s, ty, 1.0, chosen);
             }
         }
         if self.apps.is_empty()
@@ -335,7 +336,7 @@ impl State {
                 text::render("No apps are open.", &self.small_style(), self.text_width())
         {
             let ty = ly + (list_height as f32 - text.height() as f32) / 2.0;
-            crate::render::blit(
+            crate::render::blit_text(
                 &mut canvas,
                 &text,
                 lx + (list_width as f32 - used as f32) / 2.0,
@@ -350,7 +351,7 @@ impl State {
         let hint_room = (bx - lx - 8.0 * s) as u32;
         if let Some((text, _)) = text::render(HINT, &self.small_style(), hint_room) {
             let ty = by + (bh as f32 - text.height() as f32) / 2.0;
-            crate::render::blit(&mut canvas, &text, lx, ty, 0.5);
+            crate::render::blit_text(&mut canvas, &text, lx, ty, 0.5);
         }
         let shown = if self.apps.is_empty() {
             Shown::Off

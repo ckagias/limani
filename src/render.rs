@@ -369,9 +369,9 @@ pub fn draw(canvas: &mut Pixmap, layout: &Layout, frame: &Frame, scene: &Scene) 
         height - bar_top - 2.0 * inset,
         pad * 1.6,
     ) {
-        paint.set_color(Color::from_rgba8(28, 28, 32, 170));
+        paint.set_color(crate::theme::rgba([28, 28, 32, 170], [246, 246, 248, 180]));
         canvas.fill_shape(&shape, &paint);
-        paint.set_color(Color::from_rgba8(255, 255, 255, 40));
+        paint.set_color(crate::theme::rgba([255, 255, 255, 40], [0, 0, 0, 30]));
         let stroke = Stroke {
             width: 1.0,
             ..Stroke::default()
@@ -380,7 +380,7 @@ pub fn draw(canvas: &mut Pixmap, layout: &Layout, frame: &Frame, scene: &Scene) 
     }
 
     // A thin line between the dock's sections.
-    paint.set_color(Color::from_rgba8(255, 255, 255, 70));
+    paint.set_color(crate::theme::ink(crate::theme::pick(70, 50)));
     for x in layout.dividers(frame) {
         let x = x.round() + 0.5;
         if let Some(line) = Rect::from_xywh(
@@ -408,7 +408,7 @@ pub fn draw(canvas: &mut Pixmap, layout: &Layout, frame: &Frame, scene: &Scene) 
         }
         let width = 2.0 * dot_radius * (1.0 + 2.5 * front);
         let alpha = 160.0 + 95.0 * front;
-        paint.set_color(Color::from_rgba8(255, 255, 255, alpha.round() as u8));
+        paint.set_color(crate::theme::ink(alpha.round() as u8));
         let centre = left + size / 2.0;
         if let Some(mark) = rounded_rect(
             centre - width / 2.0,
@@ -585,6 +585,53 @@ pub fn blit(canvas: &mut Pixmap, image: &Pixmap, x: f32, y: f32, opacity: f32) {
     );
 }
 
+/// Draws text from `crate::text` (white, its alpha the letters) with its top left at `(x, y)`,
+/// in the colour of text for the look: as it is in dark, a near-black in light.
+pub fn blit_text(canvas: &mut Pixmap, text: &Pixmap, x: f32, y: f32, opacity: f32) {
+    if crate::theme::dark() {
+        blit(canvas, text, x, y, opacity);
+    } else {
+        blit(
+            canvas,
+            &tinted(text, crate::theme::ink_rgb()),
+            x,
+            y,
+            opacity,
+        );
+    }
+}
+
+/// Draws text as `blit_text` does, but in white while `selected`, on the blue of a chosen row.
+pub fn blit_text_on(
+    canvas: &mut Pixmap,
+    text: &Pixmap,
+    x: f32,
+    y: f32,
+    opacity: f32,
+    selected: bool,
+) {
+    if selected {
+        blit(canvas, text, x, y, opacity);
+    } else {
+        blit_text(canvas, text, x, y, opacity);
+    }
+}
+
+/// White text from `crate::text` in colour `(r, g, b)` instead.
+pub fn tinted(text: &Pixmap, (r, g, b): (u8, u8, u8)) -> Pixmap {
+    let mut out = text.clone();
+    for px in out.pixels_mut() {
+        let a = px.alpha();
+        // Premultiplied: each colour scaled by the letter's coverage.
+        let scale = |c: u8| ((u16::from(c) * u16::from(a) + 127) / 255) as u8;
+        if let Some(p) = tiny_skia::PremultipliedColorU8::from_rgba(scale(r), scale(g), scale(b), a)
+        {
+            *px = p;
+        }
+    }
+    out
+}
+
 /// Draws `image` scaled smoothly to fit a square `side` pixels wide, top left at `(x, y)`.
 pub fn draw_scaled(canvas: &mut Pixmap, image: &Pixmap, x: f32, y: f32, side: f32, opacity: f32) {
     let k = side / image.width().max(image.height()).max(1) as f32;
@@ -642,17 +689,14 @@ pub fn shadow(canvas: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, radius: f32, 
     }
 }
 
-/// A panel's fine light edge along `shape`, white at `alpha`.
+/// A panel's fine edge along `shape`: light at `alpha` in dark, a fainter dark line in light.
 pub fn edge(canvas: &mut Pixmap, shape: &Path, alpha: u8) {
     let stroke = Stroke {
         width: 1.0,
         ..Stroke::default()
     };
-    canvas.stroke_shape(
-        shape,
-        &paint(Color::from_rgba8(255, 255, 255, alpha)),
-        &stroke,
-    );
+    let colour = crate::theme::rgba([255, 255, 255, alpha], [0, 0, 0, alpha / 2]);
+    canvas.stroke_shape(shape, &paint(colour), &stroke);
 }
 
 pub fn rounded_rect(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<Path> {

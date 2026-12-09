@@ -84,6 +84,8 @@ enum Control {
     RevealDelay,
     /// How long a hidden Dock takes to slide in.
     RevealSpeed,
+    /// Light or dark, chosen from a menu.
+    Appearance,
     /// The button that uninstalls Limani.
     Uninstall,
     /// The button that looks for a newer Limani.
@@ -102,7 +104,7 @@ impl Control {
     fn is_choice(self) -> bool {
         matches!(
             self,
-            Control::Corner(_) | Control::DownloadsView | Control::WinKey
+            Control::Corner(_) | Control::DownloadsView | Control::WinKey | Control::Appearance
         )
     }
 
@@ -455,6 +457,8 @@ const PAGES: [Page; 7] = [
         tile: ((161, 161, 166), (110, 110, 115)),
         cards: &[
             untitled(&[
+                Row::new(Control::Appearance, "Appearance")
+                    .note("Follow Windows takes the mode of the taskbar and Start."),
                 Row::new(Control::Login, "Open Limani at login"),
                 switch(Feature::ShakePointer, "Shake the mouse to find the pointer")
                     .note("It grows for a moment. Never over full-screen games."),
@@ -509,8 +513,25 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 /// The same for the parts of the window Windows treats as its frame: here, the green light.
 const WM_NCMOUSELEAVE: u32 = 0x02A2;
 
-const CONTENT: (u8, u8, u8) = (30, 30, 32);
-const SIDEBAR_BG: (u8, u8, u8) = (37, 37, 40);
+/// The page's background.
+fn content() -> (u8, u8, u8) {
+    crate::theme::pick((30, 30, 32), (242, 242, 247))
+}
+
+/// The sidebar's background.
+fn sidebar_bg() -> (u8, u8, u8) {
+    crate::theme::pick((37, 37, 40), (232, 232, 237))
+}
+
+/// A card's background: a little lighter than the page in dark, white in light.
+fn card_fill() -> Color {
+    crate::theme::pick(ink(0.06), Color::WHITE)
+}
+
+/// Text, lines and faint fills at `alpha`: white in dark, a near-black in light.
+fn ink(alpha: f32) -> Color {
+    crate::theme::ink((alpha * 255.0).round() as u8)
+}
 const ACCENT: (u8, u8, u8) = (10, 132, 255);
 const RED: (u8, u8, u8) = (255, 69, 58);
 
@@ -1163,7 +1184,7 @@ impl Window {
         let s = self.scale;
         let (width, height) = (self.width.round() as u32, self.height.round() as u32);
         let mut canvas = Pixmap::new(width, height.max(1))?;
-        canvas.fill(rgb(CONTENT));
+        canvas.fill(rgb(content()));
 
         // The page first, scrolled; the header and sidebar are then drawn over its edges.
         self.draw_page(&mut canvas, HEADER * s - self.scroll);
@@ -1171,7 +1192,7 @@ impl Window {
         let (left, right) = self.column();
         canvas.fill_rect(
             header,
-            &crate::render::paint(rgb(CONTENT)),
+            &crate::render::paint(rgb(content())),
             Transform::identity(),
             None,
         );
@@ -1194,10 +1215,10 @@ impl Window {
         let s = self.scale;
         let id = Transform::identity();
         if let Some(side) = Rect::from_xywh(0.0, 0.0, SIDEBAR * s, self.height) {
-            canvas.fill_rect(side, &crate::render::paint(rgb(SIDEBAR_BG)), id, None);
+            canvas.fill_rect(side, &crate::render::paint(rgb(sidebar_bg())), id, None);
         }
         if let Some(line) = Rect::from_xywh(SIDEBAR * s - 1.0, 0.0, 1.0, self.height) {
-            canvas.fill_rect(line, &crate::render::paint(white(0.09)), id, None);
+            canvas.fill_rect(line, &crate::render::paint(ink(0.09)), id, None);
         }
         traffic::draw(
             canvas,
@@ -1219,21 +1240,26 @@ impl Window {
             if chosen {
                 crate::render::fill_rounded(canvas, x, top, w, h, 7.0 * s, rgb(ACCENT));
             } else if self.hover == Hover::Page(i) {
-                crate::render::fill_rounded(canvas, x, top, w, h, 7.0 * s, white(0.08));
+                crate::render::fill_rounded(canvas, x, top, w, h, 7.0 * s, ink(0.08));
             }
             let tile = 22.0 * s;
             let tx = x + 6.0 * s;
             draw_tile(canvas, page, tx, top + (h - tile) / 2.0, tile);
-            write(
-                canvas,
-                page.name,
-                13.0 * s,
-                false,
-                tx + tile + 8.0 * s,
-                top + h / 2.0,
-                if chosen { 1.0 } else { 0.92 },
-                (w - tile - 20.0 * s) as u32,
-            );
+            let (name_x, room) = (tx + tile + 8.0 * s, (w - tile - 20.0 * s) as u32);
+            if chosen {
+                write_white(canvas, page.name, 13.0 * s, name_x, top + h / 2.0, room);
+            } else {
+                write(
+                    canvas,
+                    page.name,
+                    13.0 * s,
+                    false,
+                    name_x,
+                    top + h / 2.0,
+                    0.92,
+                    room,
+                );
+            }
         }
         // Limani and its version at the foot of the sidebar.
         let foot = self.height - 18.0 * s;
@@ -1288,12 +1314,8 @@ impl Window {
             if let Some(shape) =
                 rounded_rect(r.left(), top + r.top(), r.width(), r.height(), 10.0 * s)
             {
-                canvas.fill_shape(&shape, &crate::render::paint(white(0.06)));
-                canvas.stroke_shape(
-                    &shape,
-                    &crate::render::paint(white(0.09)),
-                    &Stroke::default(),
-                );
+                canvas.fill_shape(&shape, &crate::render::paint(card_fill()));
+                canvas.stroke_shape(&shape, &crate::render::paint(ink(0.09)), &Stroke::default());
             }
         }
         for p in &laid.rows {
@@ -1306,7 +1328,7 @@ impl Window {
                     p.row.width() - indent,
                     1.0,
                 ) {
-                    canvas.fill_rect(line, &crate::render::paint(white(0.09)), id, None);
+                    canvas.fill_rect(line, &crate::render::paint(ink(0.09)), id, None);
                 }
             }
             let enabled = self.enabled(p.control);
@@ -1376,15 +1398,20 @@ impl Window {
                     let label = self.values.settings.win_key.label();
                     self.draw_choice(canvas, target, label, hot, dim);
                 }
+                Control::Appearance => {
+                    let label = self.values.settings.appearance.label();
+                    self.draw_choice(canvas, target, label, hot, dim);
+                }
                 Control::Uninstall => {
                     let fill = if hot { rgb((255, 105, 95)) } else { rgb(RED) };
-                    self.draw_button(canvas, target, "Uninstall…", fill, dim)
+                    self.draw_button(canvas, target, "Uninstall…", fill, true, dim)
                 }
                 Control::Update => self.draw_button(
                     canvas,
                     target,
                     crate::update::button(),
-                    white(if hot { 0.32 } else { 0.22 }),
+                    ink(if hot { 0.32 } else { 0.22 }),
+                    false,
                     dim,
                 ),
                 c => self.draw_switch(canvas, target, self.switched_on(c), dim),
@@ -1409,7 +1436,7 @@ impl Window {
             4.0 * s,
             length - 4.0 * s,
             2.0 * s,
-            white(0.27),
+            ink(0.27),
         );
     }
 
@@ -1427,7 +1454,7 @@ impl Window {
             c.apply_opacity(opacity);
             crate::render::paint(c)
         };
-        canvas.fill_shape(&track, &fade(white(0.06)));
+        canvas.fill_shape(&track, &fade(ink(0.06)));
         // The fill: round at the left like the track, cut straight at the handle. The handle
         // never comes nearer an end than the rounding, so the fill always clears it.
         let r = inset;
@@ -1443,21 +1470,21 @@ impl Window {
         if let Some(fill) = fill.finish() {
             canvas.fill_path(
                 &fill,
-                &fade(white(0.18)),
+                &fade(ink(0.18)),
                 FillRule::Winding,
                 Transform::identity(),
                 None,
             );
         }
-        canvas.stroke_shape(&track, &fade(white(0.09)), &Stroke::default());
+        canvas.stroke_shape(&track, &fade(ink(0.09)), &Stroke::default());
         let mid = y + h / 2.0;
         for i in 0..=10 {
             let dot = x + inset + (w - 2.0 * inset) * i as f32 / 10.0;
-            let mut c = white(0.28);
+            let mut c = ink(0.28);
             c.apply_opacity(opacity);
             crate::render::circle(canvas, dot, mid, 1.5 * s, c);
         }
-        let mut handle = Color::from_rgba8(245, 245, 247, 255);
+        let mut handle = crate::theme::rgba([245, 245, 247, 255], [120, 120, 128, 255]);
         handle.apply_opacity(opacity);
         crate::render::fill_rounded(
             canvas,
@@ -1473,7 +1500,7 @@ impl Window {
     /// A green switch when on, grey when off, its white knob at the side it's set to.
     fn draw_switch(&self, canvas: &mut Pixmap, area: Rect, on: bool, opacity: f32) {
         let s = self.scale;
-        let mut track = if on { rgb(ACCENT) } else { white(0.2) };
+        let mut track = if on { rgb(ACCENT) } else { ink(0.2) };
         track.apply_opacity(opacity);
         crate::render::fill_rounded(
             canvas,
@@ -1499,8 +1526,17 @@ impl Window {
         crate::render::circle(canvas, cx, cy, r, knob);
     }
 
-    /// A push button with `text` centred in it.
-    fn draw_button(&self, canvas: &mut Pixmap, area: Rect, text: &str, fill: Color, opacity: f32) {
+    /// A push button with `text` centred in it: white on a coloured `fill`, otherwise in ink.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_button(
+        &self,
+        canvas: &mut Pixmap,
+        area: Rect,
+        text: &str,
+        fill: Color,
+        coloured: bool,
+        opacity: f32,
+    ) {
         let s = self.scale;
         let (x, y, w, h) = (area.left(), area.top(), area.width(), area.height());
         let mut fill = fill;
@@ -1515,7 +1551,11 @@ impl Window {
                 x + (w - used as f32) / 2.0,
                 y + (h - glyphs.height() as f32) / 2.0,
             );
-            crate::render::blit(canvas, &glyphs, tx, ty, opacity);
+            if coloured {
+                crate::render::blit(canvas, &glyphs, tx, ty, opacity);
+            } else {
+                crate::render::blit_text(canvas, &glyphs, tx, ty, opacity);
+            }
         }
     }
 
@@ -1524,10 +1564,10 @@ impl Window {
         let s = self.scale;
         let (x, y, w, h) = (area.left(), area.top(), area.width(), area.height());
         if let Some(button) = rounded_rect(x, y, w, h, 6.0 * s) {
-            let mut fill = white(if hot { 0.17 } else { 0.1 });
+            let mut fill = ink(if hot { 0.17 } else { 0.1 });
             fill.apply_opacity(opacity);
             canvas.fill_shape(&button, &crate::render::paint(fill));
-            let mut line = white(0.09);
+            let mut line = ink(0.09);
             line.apply_opacity(opacity);
             canvas.stroke_shape(&button, &crate::render::paint(line), &Stroke::default());
         }
@@ -1550,7 +1590,7 @@ impl Window {
         chevrons.line_to(cx, cy + 4.5 * s);
         chevrons.line_to(cx + 3.0 * s, cy + 1.5 * s);
         if let Some(chevrons) = chevrons.finish() {
-            let mut colour = white(0.8);
+            let mut colour = ink(0.8);
             colour.apply_opacity(opacity);
             let stroke = Stroke {
                 width: 1.4 * s,
@@ -1607,7 +1647,7 @@ impl Window {
     }
 }
 
-/// Writes `text` in white at `opacity`, its left at `x` and its middle at `mid`.
+/// Writes `text` in ink at `opacity`, its left at `x` and its middle at `mid`.
 #[allow(clippy::too_many_arguments)]
 fn write(
     canvas: &mut Pixmap,
@@ -1621,13 +1661,17 @@ fn write(
 ) {
     let style = text::Style { size, bold };
     if let Some((glyphs, _)) = text::render(text, &style, max_width.max(1)) {
-        crate::render::blit(
-            canvas,
-            &glyphs,
-            x,
-            mid - glyphs.height() as f32 / 2.0,
-            opacity,
-        );
+        let y = mid - glyphs.height() as f32 / 2.0;
+        crate::render::blit_text(canvas, &glyphs, x, y, opacity);
+    }
+}
+
+/// Writes `text` in white, as `write` does, for the blue of a chosen row.
+fn write_white(canvas: &mut Pixmap, text: &str, size: f32, x: f32, mid: f32, max_width: u32) {
+    let style = text::Style { size, bold: false };
+    if let Some((glyphs, _)) = text::render(text, &style, max_width.max(1)) {
+        let y = mid - glyphs.height() as f32 / 2.0;
+        crate::render::blit(canvas, &glyphs, x, y, 1.0);
     }
 }
 
@@ -1941,6 +1985,14 @@ unsafe extern "system" fn settings_proc(
                     &crate::settings::WinTap::ALL,
                     crate::settings::WinTap::label,
                     |s| &mut s.win_key,
+                    None,
+                ),
+                Some((Control::Appearance, below)) => choose(
+                    hwnd,
+                    below,
+                    &crate::settings::Appearance::ALL,
+                    crate::settings::Appearance::label,
+                    |s| &mut s.appearance,
                     None,
                 ),
                 Some((Control::Uninstall, _)) => {
@@ -2266,17 +2318,21 @@ mod tests {
         w.scale = 1.5;
         w.width = WIDTH * 1.5;
         w.height = HEIGHT * 1.5;
-        for page in 0..PAGES.len() {
-            w.page = page;
-            w.hover = if page == 1 {
-                Hover::Lights
-            } else {
-                Hover::Page(3)
-            };
-            w.draw()
-                .unwrap()
-                .save_png(format!("settings-{page}.png"))
-                .unwrap();
+        for (dark, look) in [(true, "dark"), (false, "light")] {
+            crate::theme::set_dark(dark);
+            for page in 0..PAGES.len() {
+                w.page = page;
+                w.hover = if page == 1 {
+                    Hover::Lights
+                } else {
+                    Hover::Page(3)
+                };
+                w.draw()
+                    .unwrap()
+                    .save_png(format!("settings-{page}-{look}.png"))
+                    .unwrap();
+            }
         }
+        crate::theme::set_dark(true);
     }
 }

@@ -715,13 +715,13 @@ impl Overlay {
         let id = Transform::identity();
         let mut paint = Paint::default();
         if let Some(shape) = rounded_rect(0.5, 0.5, w - 1.0, h - 1.0, 12.0 * s) {
-            paint.set_color(Color::from_rgba8(36, 36, 40, 240));
+            paint.set_color(crate::theme::rgba([36, 36, 40, 240], [248, 248, 250, 240]));
             canvas.fill_shape(&shape, &paint);
             crate::render::edge(&mut canvas, &shape, 40);
         }
         let white = |alpha: u8| {
             let mut p = Paint::default();
-            p.set_color(Color::from_rgba8(255, 255, 255, alpha));
+            p.set_color(crate::theme::ink(alpha));
             p
         };
         let pen = Stroke {

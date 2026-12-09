@@ -769,7 +769,7 @@ struct Pad {
     menu_open: bool,
     /// Tries left at taking the front.
     focus_tries: u32,
-    labels: HashMap<(String, u32, u32), Option<(Pixmap, u32)>>,
+    labels: HashMap<(String, u32, u32, bool), Option<(Pixmap, u32)>>,
     /// The window in front before Apps opened, given the front back when nothing was started.
     previous: Option<HWND>,
 }
@@ -1207,7 +1207,7 @@ impl Pad {
 
     fn text(&mut self, text: &str, size: f32, max: u32) -> Option<(Pixmap, u32)> {
         self.labels
-            .entry((text.to_owned(), size.to_bits(), max))
+            .entry((text.to_owned(), size.to_bits(), max, crate::theme::dark()))
             .or_insert_with(|| text::render(text, &text::Style { size, bold: false }, max))
             .clone()
     }
@@ -1256,8 +1256,14 @@ impl Pad {
             Point::from_xy(0.0, m),
             Point::from_xy(0.0, m + ph),
             vec![
-                GradientStop::new(0.0, Color::from_rgba8(46, 46, 52, 246)),
-                GradientStop::new(1.0, Color::from_rgba8(30, 30, 35, 246)),
+                GradientStop::new(
+                    0.0,
+                    crate::theme::rgba([46, 46, 52, 246], [255, 255, 255, 246]),
+                ),
+                GradientStop::new(
+                    1.0,
+                    crate::theme::rgba([30, 30, 35, 246], [242, 242, 244, 246]),
+                ),
             ],
             SpreadMode::Pad,
             id,
@@ -1278,7 +1284,7 @@ impl Pad {
         if let Some(rule) =
             tiny_skia::Rect::from_xywh(m, m + self.px(FIELD_H) + self.px(TAGS_H), pw, 1.0)
         {
-            paint.set_color(Color::from_rgba8(255, 255, 255, 22));
+            paint.set_color(crate::theme::ink(22));
             canvas.fill_rect(rule, &paint, id, None);
         }
         self.draw_apps(&mut canvas);
@@ -1297,7 +1303,7 @@ impl Pad {
         glass.move_to(glass_x + 12.0 * s, mid + 3.5 * s);
         glass.line_to(glass_x + 17.0 * s, mid + 8.5 * s);
         if let Some(glass) = glass.finish() {
-            paint.set_color(Color::from_rgba8(255, 255, 255, 150));
+            paint.set_color(crate::theme::ink(150));
             let stroke = Stroke {
                 width: 2.0 * s,
                 line_cap: LineCap::Round,
@@ -1327,14 +1333,14 @@ impl Pad {
         circle.push_circle(bx, by, 15.0 * s);
         if let Some(circle) = circle.finish() {
             let lit = self.press == Some(Press::More) || self.menu_open;
-            paint.set_color(Color::from_rgba8(255, 255, 255, if lit { 50 } else { 24 }));
+            paint.set_color(crate::theme::ink(if lit { 50 } else { 24 }));
             canvas.fill_shape(&circle, &paint);
         }
         for dx in [-6.0, 0.0, 6.0] {
             let mut dot = PathBuilder::new();
             dot.push_circle(bx + dx * s, by, 1.7 * s);
             if let Some(dot) = dot.finish() {
-                paint.set_color(Color::from_rgba8(255, 255, 255, 210));
+                paint.set_color(crate::theme::ink(210));
                 canvas.fill_shape(&dot, &paint);
             }
         }
@@ -1367,9 +1373,9 @@ impl Pad {
                 let colour = if category == chosen {
                     Color::from_rgba8(10, 110, 240, 255)
                 } else if pressed == Some(i) {
-                    Color::from_rgba8(255, 255, 255, 50)
+                    crate::theme::ink(50)
                 } else {
-                    Color::from_rgba8(255, 255, 255, 22)
+                    crate::theme::ink(22)
                 };
                 paint.set_color(colour);
                 strip.fill_shape(&pill, &paint);
@@ -1378,24 +1384,22 @@ impl Pad {
             if let Some(part) =
                 IntRect::from_xywh(0, 0, used, glyphs.height()).and_then(|r| glyphs.clone_rect(r))
             {
-                strip.draw_pixmap(
-                    (x + self.px(14.0)) as i32,
-                    (top + (h - glyphs.height() as f32) / 2.0).round() as i32,
-                    part.as_ref(),
-                    &PixmapPaint {
-                        opacity: if category == chosen { 1.0 } else { 0.85 },
-                        ..PixmapPaint::default()
-                    },
-                    id,
-                    None,
+                let chosen = category == chosen;
+                crate::render::blit_text_on(
+                    &mut strip,
+                    &part,
+                    (x + self.px(14.0)).floor(),
+                    top + (h - glyphs.height() as f32) / 2.0,
+                    if chosen { 1.0 } else { 0.85 },
+                    chosen,
                 );
             }
         }
         // Tags past either edge fade out, so the row looks like it scrolls.
         let total = self.tags_width();
         let fade = self.px(40.0);
-        let panel = Color::from_rgba8(44, 44, 50, 255);
-        let clear = Color::from_rgba8(44, 44, 50, 0);
+        let panel = crate::theme::rgba([44, 44, 50, 255], [255, 255, 255, 255]);
+        let clear = crate::theme::rgba([44, 44, 50, 0], [255, 255, 255, 0]);
         let edges = [
             (
                 total - self.tags_scroll > strip_w + 1.0,
@@ -1454,7 +1458,7 @@ impl Pad {
                 cw - self.px(16.0),
                 1.0,
             ) {
-                paint.set_color(Color::from_rgba8(255, 255, 255, 26));
+                paint.set_color(crate::theme::ink(26));
                 view.fill_rect(rule, &paint, id, None);
             }
         }
@@ -1477,7 +1481,7 @@ impl Pad {
                             cell.h - 4.0 * s,
                             14.0 * s,
                         ) {
-                            paint.set_color(Color::from_rgba8(255, 255, 255, 30));
+                            paint.set_color(crate::theme::ink(30));
                             view.fill_shape(&mark, &paint);
                         }
                     }
@@ -1493,17 +1497,8 @@ impl Pad {
                         if let Some(part) = IntRect::from_xywh(0, 0, used, glyphs.height())
                             .and_then(|r| glyphs.clone_rect(r))
                         {
-                            view.draw_pixmap(
-                                lx as i32,
-                                ly as i32,
-                                part.as_ref(),
-                                &PixmapPaint {
-                                    opacity: if pressed { 0.6 } else { 0.92 },
-                                    ..PixmapPaint::default()
-                                },
-                                id,
-                                None,
-                            );
+                            let opacity = if pressed { 0.6 } else { 0.92 };
+                            crate::render::blit_text(&mut view, &part, lx, ly, opacity);
                         }
                     }
                 }
@@ -1524,16 +1519,13 @@ impl Pad {
                         if let Some(part) = IntRect::from_xywh(0, 0, used.max(1), glyphs.height())
                             .and_then(|r| glyphs.clone_rect(r))
                         {
-                            view.draw_pixmap(
-                                nx as i32,
-                                (y + (cell.h - glyphs.height() as f32) / 2.0).round() as i32,
-                                part.as_ref(),
-                                &PixmapPaint {
-                                    opacity: if pressed { 0.6 } else { 1.0 },
-                                    ..PixmapPaint::default()
-                                },
-                                id,
-                                None,
+                            crate::render::blit_text_on(
+                                &mut view,
+                                &part,
+                                nx.floor(),
+                                y + (cell.h - glyphs.height() as f32) / 2.0,
+                                if pressed { 0.6 } else { 1.0 },
+                                marked,
                             );
                         }
                     }
@@ -1551,17 +1543,8 @@ impl Pad {
                 if let Some(part) = IntRect::from_xywh(0, 0, used.max(1), glyphs.height())
                     .and_then(|r| glyphs.clone_rect(r))
                 {
-                    view.draw_pixmap(
-                        ((cw - used as f32) / 2.0) as i32,
-                        (ch * 0.4) as i32,
-                        part.as_ref(),
-                        &PixmapPaint {
-                            opacity: 0.5,
-                            ..PixmapPaint::default()
-                        },
-                        id,
-                        None,
-                    );
+                    let x = ((cw - used as f32) / 2.0).floor();
+                    crate::render::blit_text(&mut view, &part, x, (ch * 0.4).floor(), 0.5);
                 }
             }
         }
@@ -1572,7 +1555,7 @@ impl Pad {
             let thumb_h = (ch * ch / self.content_h).max(30.0 * s);
             let thumb_y = (ch - thumb_h) * (scroll / max);
             if let Some(thumb) = rounded_rect(cw - 5.0 * s, thumb_y, 4.0 * s, thumb_h, 2.0 * s) {
-                paint.set_color(Color::from_rgba8(255, 255, 255, 60));
+                paint.set_color(crate::theme::ink(60));
                 view.fill_shape(&thumb, &paint);
             }
         }
@@ -1636,7 +1619,7 @@ fn draw_icon(
                 side * 0.22,
             ) {
                 let mut paint = Paint::default();
-                paint.set_color(Color::from_rgba8(255, 255, 255, 24));
+                paint.set_color(crate::theme::ink(24));
                 canvas.fill_shape(&tile, &paint);
             }
         }
@@ -1657,7 +1640,10 @@ pub fn dock_icon(size: u32) -> Option<Pixmap> {
         Point::from_xy(0.0, inset + side),
         vec![
             GradientStop::new(0.0, Color::from_rgba8(70, 72, 84, 255)),
-            GradientStop::new(1.0, Color::from_rgba8(30, 31, 38, 255)),
+            GradientStop::new(
+                1.0,
+                crate::theme::rgba([30, 31, 38, 255], [242, 242, 244, 255]),
+            ),
         ],
         SpreadMode::Pad,
         id,

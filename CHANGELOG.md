@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- Appearance: Limani can look light or dark, or follow Windows' mode, from Settings → General. The Dock, menu bar, menus, Spotlight, Apps, Control Center, notifications and Limani's own windows all change at once.
+
+### Changed
+
+- Text is drawn by DirectWrite, the engine Windows 11's own apps use, so it's smoother and better spaced, in light and dark.
+
 ### Fixed
 
 - With an app full screen on one screen, the Dock no longer disappears for good, along with the menu bar, when the pointer brings it to another screen. It now shows there, and stays away only from the full-screen screen.

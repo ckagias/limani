@@ -8,9 +8,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use tiny_skia::{
-    Color, IntRect, LineCap, Paint, PathBuilder, Pixmap, PixmapPaint, Stroke, Transform,
-};
+use tiny_skia::{Color, IntRect, LineCap, Paint, PathBuilder, Pixmap, Stroke, Transform};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::DataExchange::{
@@ -87,7 +85,8 @@ struct Spot {
     origin: POINT,
     last_mouse: (i32, i32),
     icons: HashMap<String, Option<Pixmap>>,
-    texts: HashMap<(String, u32, bool), Option<(Pixmap, u32)>>,
+    /// Rendered text by words, size, boldness and whether it was for the dark look.
+    texts: HashMap<(String, u32, bool, bool), Option<(Pixmap, u32)>>,
     /// Searching the clipboard history (Ctrl+4) rather than everything.
     clipboard: bool,
 }
@@ -319,7 +318,12 @@ impl Spot {
     }
 
     fn text(&mut self, text: &str, size: f32, bold: bool) -> Option<&(Pixmap, u32)> {
-        let key = (text.to_owned(), (size * 10.0) as u32, bold);
+        let key = (
+            text.to_owned(),
+            (size * 10.0) as u32,
+            bold,
+            crate::theme::dark(),
+        );
         let max = self.px(WIDTH) as u32;
         self.texts
             .entry(key)
@@ -374,7 +378,7 @@ impl Spot {
             },
         );
         let panel = rounded_rect(m + 0.5, m + 0.5, width - 1.0, height - 1.0, radius)?;
-        paint.set_color(Color::from_rgba8(32, 32, 36, 253));
+        paint.set_color(crate::theme::rgba([32, 32, 36, 253], [244, 244, 246, 253]));
         canvas.fill_shape(&panel, &paint);
         crate::render::edge(&mut canvas, &panel, 46);
 
@@ -386,7 +390,7 @@ impl Spot {
         glass.move_to(glass_x + 5.0 * s, field_mid + 3.5 * s);
         glass.line_to(glass_x + 10.0 * s, field_mid + 8.5 * s);
         if let Some(glass) = glass.finish() {
-            paint.set_color(Color::from_rgba8(255, 255, 255, 140));
+            paint.set_color(crate::theme::ink(140));
             let stroke = Stroke {
                 width: 2.0 * s,
                 line_cap: LineCap::Round,
@@ -419,7 +423,7 @@ impl Spot {
 
         if !self.lines.is_empty() {
             if let Some(rule) = tiny_skia::Rect::from_xywh(m, m + self.px(FIELD), width, 1.0) {
-                paint.set_color(Color::from_rgba8(255, 255, 255, 30));
+                paint.set_color(crate::theme::ink(30));
                 canvas.fill_rect(rule, &paint, id, None);
             }
         }
@@ -432,16 +436,12 @@ impl Spot {
             match line {
                 Line::Heading(title) => {
                     if let Some((glyphs, _)) = self.text(title, 11.5 * s, true).cloned() {
-                        canvas.draw_pixmap(
-                            (m + 18.0 * s) as i32,
-                            (mid - glyphs.height() as f32 / 2.0 + 2.0 * s).round() as i32,
-                            glyphs.as_ref(),
-                            &PixmapPaint {
-                                opacity: 0.45,
-                                ..PixmapPaint::default()
-                            },
-                            id,
-                            None,
+                        crate::render::blit_text(
+                            &mut canvas,
+                            &glyphs,
+                            (m + 18.0 * s).floor(),
+                            mid - glyphs.height() as f32 / 2.0 + 2.0 * s,
+                            0.45,
                         );
                     }
                 }
@@ -475,13 +475,13 @@ impl Spot {
                         let shown = (used as f32).min(room);
                         let crop = IntRect::from_xywh(0, 0, shown.max(1.0) as u32, glyphs.height());
                         if let Some(part) = crop.and_then(|r| glyphs.clone_rect(r)) {
-                            canvas.draw_pixmap(
-                                name_x as i32,
-                                (mid - glyphs.height() as f32 / 2.0).round() as i32,
-                                part.as_ref(),
-                                &PixmapPaint::default(),
-                                id,
-                                None,
+                            crate::render::blit_text_on(
+                                &mut canvas,
+                                &part,
+                                name_x.floor(),
+                                mid - glyphs.height() as f32 / 2.0,
+                                1.0,
+                                lit,
                             );
                         }
                         detail_room = (m + width - 20.0 * s) - (name_x + shown + 16.0 * s);
@@ -498,16 +498,13 @@ impl Spot {
                                 glyphs.height(),
                             );
                             if let Some(part) = crop.and_then(|r| glyphs.clone_rect(r)) {
-                                canvas.draw_pixmap(
-                                    (m + width - 20.0 * s - shown) as i32,
-                                    (mid - glyphs.height() as f32 / 2.0).round() as i32,
-                                    part.as_ref(),
-                                    &PixmapPaint {
-                                        opacity: if lit { 0.8 } else { 0.5 },
-                                        ..PixmapPaint::default()
-                                    },
-                                    id,
-                                    None,
+                                crate::render::blit_text_on(
+                                    &mut canvas,
+                                    &part,
+                                    (m + width - 20.0 * s - shown).floor(),
+                                    mid - glyphs.height() as f32 / 2.0,
+                                    if lit { 0.8 } else { 0.5 },
+                                    lit,
                                 );
                             }
                         }

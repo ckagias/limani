@@ -417,7 +417,12 @@ impl State {
                 },
             );
             if let Some(shape) = rounded_rect(x, y, w, h, 18.0 * s) {
-                let shade = if lit { 62 } else { 46 };
+                let shade = match (crate::theme::dark(), lit) {
+                    (true, true) => 62,
+                    (true, false) => 46,
+                    (false, true) => 236,
+                    (false, false) => 248,
+                };
                 paint.set_color(Color::from_rgba8(shade, shade, shade + 4, 242));
                 canvas.fill_shape(&shape, &paint);
                 crate::render::edge(canvas, &shape, 36);
@@ -465,11 +470,14 @@ impl State {
                 let (bw, bh) = (used as f32 + self.px(20.0), self.px(24.0));
                 let (bx, by) = (m + width - bw, y + (self.px(HEADER) - bh) / 2.0);
                 let mut paint = Paint::default();
-                paint.set_color(Color::from_rgba8(58, 58, 62, if lit { 245 } else { 215 }));
+                paint.set_color(crate::theme::rgba(
+                    [58, 58, 62, if lit { 245 } else { 215 }],
+                    [236, 236, 240, if lit { 250 } else { 225 }],
+                ));
                 if let Some(shape) = rounded_rect(bx, by, bw, bh, bh / 2.0) {
                     canvas.fill_shape(&shape, &paint);
                 }
-                crate::render::blit(
+                crate::render::blit_text(
                     &mut canvas,
                     &glyphs,
                     bx + self.px(10.0),
@@ -506,7 +514,7 @@ impl State {
                     let when = ago(note.time, now_s, days_ago);
                     let small = self.style(11.0, false);
                     if let Some((glyphs, used)) = text::render(&when, &small, inner) {
-                        crate::render::blit(
+                        crate::render::blit_text(
                             &mut canvas,
                             &glyphs,
                             m + width - self.px(CARD_PAD) - used as f32,
@@ -522,13 +530,13 @@ impl State {
                     if let Some((glyphs, _)) =
                         text::render(&app, &small, inner - self.px(70.0) as u32)
                     {
-                        crate::render::blit(&mut canvas, &glyphs, x, ty, 0.55);
+                        crate::render::blit_text(&mut canvas, &glyphs, x, ty, 0.55);
                     }
                     ty += self.px(18.0);
                     if let Some((glyphs, _)) =
                         text::render(&note.title, &self.style(13.0, true), inner)
                     {
-                        crate::render::blit(&mut canvas, &glyphs, x, ty, 1.0);
+                        crate::render::blit_text(&mut canvas, &glyphs, x, ty, 1.0);
                     }
                     ty += self.px(18.0);
                     let lines = crate::dialog::wrap(&note.body, &self.style(12.5, false), inner);
@@ -541,7 +549,7 @@ impl State {
                         if let Some((glyphs, _)) =
                             text::render(&line, &self.style(12.5, false), inner)
                         {
-                            crate::render::blit(&mut canvas, &glyphs, x, ty, 0.85);
+                            crate::render::blit_text(&mut canvas, &glyphs, x, ty, 0.85);
                         }
                         ty += self.px(16.0);
                     }
@@ -551,7 +559,12 @@ impl State {
                         let (cx, cy) = (m + self.px(2.0), y + self.px(2.0));
                         let close_lit = self.hovered == Some(Target::Close(i));
                         let mut paint = Paint::default();
-                        let shade = if close_lit { 110 } else { 80 };
+                        let shade = match (crate::theme::dark(), close_lit) {
+                            (true, true) => 110,
+                            (true, false) => 80,
+                            (false, true) => 170,
+                            (false, false) => 200,
+                        };
                         paint.set_color(Color::from_rgba8(shade, shade, shade, 255));
                         if let Some(dot) =
                             tiny_skia::PathBuilder::from_circle(cx + r / 2.0, cy + r / 2.0, r)
@@ -565,7 +578,7 @@ impl State {
                         cross.move_to(ox + k, oy - k);
                         cross.line_to(ox - k, oy + k);
                         if let Some(cross) = cross.finish() {
-                            paint.set_color(Color::WHITE);
+                            paint.set_color(crate::theme::ink(255));
                             canvas.stroke_shape(
                                 &cross,
                                 &paint,
@@ -631,7 +644,7 @@ impl State {
                 let x = m + self.px(CARD_PAD);
                 let mut ty = y + self.px(CARD_PAD + 8.0);
                 if let Some((glyphs, _)) = text::render(title, &self.style(13.0, true), inner) {
-                    crate::render::blit(&mut canvas, &glyphs, x, ty, 1.0);
+                    crate::render::blit_text(&mut canvas, &glyphs, x, ty, 1.0);
                 }
                 ty += self.px(20.0);
                 for line in crate::dialog::wrap(body, &self.style(12.5, false), inner)
@@ -639,7 +652,7 @@ impl State {
                     .take(2)
                 {
                     if let Some((glyphs, _)) = text::render(line, &self.style(12.5, false), inner) {
-                        crate::render::blit(&mut canvas, &glyphs, x, ty, 0.7);
+                        crate::render::blit_text(&mut canvas, &glyphs, x, ty, 0.7);
                     }
                     ty += self.px(16.0);
                 }
@@ -712,7 +725,7 @@ impl State {
         let cell_h = self.px(22.0);
         for (i, letter) in ["S", "M", "T", "W", "T", "F", "S"].iter().enumerate() {
             if let Some((glyphs, used)) = text::render(letter, &self.style(10.5, true), 40) {
-                crate::render::blit(
+                crate::render::blit_text(
                     &mut canvas,
                     &glyphs,
                     x0 + cell_w * i as f32 + (cell_w - used as f32) / 2.0,
@@ -737,12 +750,13 @@ impl State {
             }
             let label = d.to_string();
             if let Some((glyphs, used)) = text::render(&label, &self.style(11.5, d == day), 40) {
-                crate::render::blit(
+                crate::render::blit_text_on(
                     &mut canvas,
                     &glyphs,
                     cx - used as f32 / 2.0,
                     cy - glyphs.height() as f32 / 2.0,
                     1.0,
+                    d == day,
                 );
             }
         }

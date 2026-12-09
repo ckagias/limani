@@ -362,10 +362,11 @@ fn start(path: &str, host: HWND, rect: RECT, clsid: &GUID) -> Option<IPreviewHan
             let _ = site.SetSite(&frame);
         }
         if let Ok(visuals) = handler.cast::<IPreviewHandlerVisuals>() {
-            let (r, g, b) = crate::quicklook::BACKGROUND;
+            let (r, g, b) = crate::quicklook::background();
             let _ =
                 visuals.SetBackgroundColor(COLORREF(r as u32 | (g as u32) << 8 | (b as u32) << 16));
-            let _ = visuals.SetTextColor(COLORREF(0x00F0F0F0));
+            let text = crate::theme::pick(0x00F0F0F0, 0x001E1C1C);
+            let _ = visuals.SetTextColor(COLORREF(text));
         }
         handler.SetWindow(host, &rect).ok()?;
         if handler.DoPreview().is_err() {

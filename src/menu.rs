@@ -3,9 +3,7 @@
 //! submenus. `show` works like Windows' own TrackPopupMenu: it runs until an item is chosen or
 //! the menu is dismissed, keeping the rest of the app running meanwhile.
 
-use tiny_skia::{
-    Color, LineCap, LineJoin, Paint, PathBuilder, Pixmap, PixmapPaint, Stroke, Transform,
-};
+use tiny_skia::{Color, LineCap, LineJoin, Paint, PathBuilder, Pixmap, Stroke, Transform};
 use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -626,12 +624,12 @@ impl<'a> Level<'a> {
         else {
             return;
         };
-        paint.set_color(Color::from_rgba8(34, 34, 38, 236));
+        paint.set_color(crate::theme::rgba([34, 34, 38, 236], [246, 246, 248, 236]));
         canvas.fill_shape(&panel, &paint);
         crate::render::edge(&mut canvas, &panel, 44);
 
         let pad = self.pad() as f32;
-        let line = |canvas: &mut Pixmap, points: &[(f32, f32)], width: f32| {
+        let line = |canvas: &mut Pixmap, points: &[(f32, f32)], width: f32, colour: Color| {
             let mut path = PathBuilder::new();
             path.move_to(points[0].0, points[0].1);
             for &(x, y) in &points[1..] {
@@ -639,7 +637,7 @@ impl<'a> Level<'a> {
             }
             let Some(path) = path.finish() else { return };
             let mut paint = Paint::default();
-            paint.set_color(Color::WHITE);
+            paint.set_color(colour);
             let stroke = Stroke {
                 width,
                 line_cap: LineCap::Round,
@@ -661,23 +659,19 @@ impl<'a> Level<'a> {
                         width - 2.0 * pad - 10.0 * s,
                         1.0,
                     ) {
-                        paint.set_color(Color::from_rgba8(255, 255, 255, 40));
+                        paint.set_color(crate::theme::ink(40));
                         canvas.fill_rect(rule, &paint, id, None);
                     }
                 }
                 Entry::Heading(_) => {
                     if let Some(glyphs) = &self.texts[row] {
                         // Its text sits low in its row, close to the items it names.
-                        canvas.draw_pixmap(
-                            (m + pad + 8.0 * s) as i32,
-                            (top + h - 4.0 * s - glyphs.height() as f32).round() as i32,
-                            glyphs.as_ref(),
-                            &PixmapPaint {
-                                opacity: 0.5,
-                                ..PixmapPaint::default()
-                            },
-                            id,
-                            None,
+                        crate::render::blit_text(
+                            &mut canvas,
+                            glyphs,
+                            m + pad + 8.0 * s,
+                            top + h - 4.0 * s - glyphs.height() as f32,
+                            0.5,
                         );
                     }
                 }
@@ -693,6 +687,12 @@ impl<'a> Level<'a> {
                     }
                     let opacity = if item.enabled { 1.0 } else { 0.32 };
                     let x = m + pad;
+                    // White on the blue of the row under the pointer, otherwise in ink.
+                    let ink = if lit {
+                        Color::WHITE
+                    } else {
+                        crate::theme::ink(255)
+                    };
                     if item.checked {
                         line(
                             &mut canvas,
@@ -702,6 +702,7 @@ impl<'a> Level<'a> {
                                 (x + 16.5 * s, mid - 4.0 * s),
                             ],
                             1.7 * s,
+                            ink,
                         );
                     }
                     if let Some(picture) = &item.picture {
@@ -717,25 +718,25 @@ impl<'a> Level<'a> {
                         && let Some(picture) = icon_picture(icon, s)
                     {
                         let half = picture.width() as f32 / 2.0;
-                        crate::render::blit(
+                        let (x, y) = (x + 12.0 * s - half, mid - half);
+                        crate::render::blit_text_on(
                             &mut canvas,
                             &picture,
-                            x + 12.0 * s - half,
-                            mid - half,
+                            x,
+                            y,
                             opacity * 0.92,
+                            lit,
                         );
                     }
                     if let Some(glyphs) = &self.texts[row] {
-                        canvas.draw_pixmap(
-                            (x + 24.0 * s) as i32,
-                            (mid - glyphs.height() as f32 / 2.0).round() as i32,
-                            glyphs.as_ref(),
-                            &PixmapPaint {
-                                opacity,
-                                ..PixmapPaint::default()
-                            },
-                            id,
-                            None,
+                        let (tx, ty) = (x + 24.0 * s, (mid - glyphs.height() as f32 / 2.0).round());
+                        crate::render::blit_text_on(
+                            &mut canvas,
+                            glyphs,
+                            tx.floor(),
+                            ty,
+                            opacity,
+                            lit,
                         );
                     }
                     if item.submenu.is_some() {
@@ -748,6 +749,7 @@ impl<'a> Level<'a> {
                                 (right - 3.5 * s, mid + 4.5 * s),
                             ],
                             1.6 * s,
+                            ink,
                         );
                     }
                 }
@@ -948,6 +950,7 @@ fn register_class() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tiny_skia::PixmapPaint;
 
     fn sample() -> Menu {
         let mut menu = Menu::new();
@@ -994,7 +997,7 @@ mod tests {
         let scale = 4.0;
         let cell = (18.0 * scale) as u32 + 8;
         let mut sheet = Pixmap::new(cell * icons.len() as u32, cell).unwrap();
-        sheet.fill(Color::from_rgba8(34, 34, 38, 255));
+        sheet.fill(crate::theme::rgba([34, 34, 38, 255], [246, 246, 248, 255]));
         for (i, icon) in icons.into_iter().enumerate() {
             let picture = icon_picture(icon, scale).unwrap();
             sheet.draw_pixmap(

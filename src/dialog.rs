@@ -110,7 +110,7 @@ impl Dialog {
         let panel =
             crate::render::rounded_rect(m + 0.5, m + 0.5, width - 1.0, height - 1.0, radius * s)?;
         let mut paint = tiny_skia::Paint::default();
-        paint.set_color(Color::from_rgba8(40, 40, 44, 245));
+        paint.set_color(crate::theme::rgba([40, 40, 44, 245], [252, 252, 254, 245]));
         crate::render::Canvas::fill_shape(&mut canvas, &panel, &paint);
         crate::render::edge(&mut canvas, &panel, 40);
         Some(canvas)
@@ -120,15 +120,15 @@ impl Dialog {
     pub fn button(&self, canvas: &mut Pixmap, at: (f32, f32, f32, f32), label: &str, look: Look) {
         let (x, y, w, h) = at;
         let s = self.scale;
-        let (r, g, b, a) = match look {
-            Look::Blue(Shown::Off) | Look::Grey(Shown::Pressed) => (255, 255, 255, 30),
-            Look::Blue(Shown::Pressed) => (0, 100, 210, 255),
-            Look::Blue(Shown::Hovered) => (40, 150, 255, 255),
-            Look::Blue(Shown::Idle) => (10, 132, 255, 255),
-            Look::Grey(Shown::Hovered) => (255, 255, 255, 64),
-            Look::Grey(_) => (255, 255, 255, 46),
+        let fill = match look {
+            Look::Blue(Shown::Off) | Look::Grey(Shown::Pressed) => crate::theme::ink(30),
+            Look::Blue(Shown::Pressed) => Color::from_rgba8(0, 100, 210, 255),
+            Look::Blue(Shown::Hovered) => Color::from_rgba8(40, 150, 255, 255),
+            Look::Blue(Shown::Idle) => Color::from_rgba8(10, 132, 255, 255),
+            Look::Grey(Shown::Hovered) => crate::theme::ink(64),
+            Look::Grey(_) => crate::theme::ink(46),
         };
-        crate::render::fill_rounded(canvas, x, y, w, h, 7.0 * s, Color::from_rgba8(r, g, b, a));
+        crate::render::fill_rounded(canvas, x, y, w, h, 7.0 * s, fill);
         let style = text::Style {
             size: BUTTON_TEXT * s,
             bold: false,
@@ -141,7 +141,9 @@ impl Dialog {
             } else {
                 1.0
             };
-            crate::render::blit(canvas, &text, tx, ty, opacity);
+            // White on blue, otherwise in ink.
+            let blue = matches!(look, Look::Blue(shown) if shown != Shown::Off);
+            crate::render::blit_text_on(canvas, &text, tx, ty, opacity, blue);
         }
     }
 }
@@ -256,7 +258,7 @@ pub fn centred(
     opacity: f32,
 ) {
     if let Some((text, used)) = text::render(line, style, room) {
-        crate::render::blit(canvas, &text, cx - used as f32 / 2.0, y, opacity);
+        crate::render::blit_text(canvas, &text, cx - used as f32 / 2.0, y, opacity);
     }
 }
 

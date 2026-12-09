@@ -72,7 +72,8 @@ pub fn draw(canvas: &mut Pixmap, x: f32, y: f32, scale: f32, look: Look) {
             };
         let pressed = look.pressed == Some(light);
         let (r, g, b) = match (light, lit, pressed) {
-            (_, false, _) => (77, 77, 80),
+            // A window in the background: grey lights, as macOS's.
+            (_, false, _) => crate::theme::pick((77, 77, 80), (206, 206, 210)),
             (Light::Close, _, false) => (255, 95, 87),
             (Light::Close, _, true) => (208, 67, 61),
             (Light::Minimize, _, false) => (254, 188, 46),

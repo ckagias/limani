@@ -436,6 +436,43 @@ pub struct Settings {
     pub corners: [Action; 4],
     /// How the Downloads stack opens.
     pub downloads_view: crate::stack::View,
+    /// Light or dark, for Limani's own Dock, menu bar and windows.
+    pub appearance: Appearance,
+}
+
+/// Whether Limani looks light or dark.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Appearance {
+    /// As Windows' own mode for the taskbar and Start, which Limani stands in for.
+    #[default]
+    Auto,
+    Light,
+    Dark,
+}
+
+impl Appearance {
+    pub const ALL: [Appearance; 3] = [Appearance::Auto, Appearance::Light, Appearance::Dark];
+
+    /// Its name in the settings file.
+    pub fn key(self) -> &'static str {
+        match self {
+            Appearance::Auto => "auto",
+            Appearance::Light => "light",
+            Appearance::Dark => "dark",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Appearance::Auto => "Follow Windows",
+            Appearance::Light => "Light",
+            Appearance::Dark => "Dark",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Appearance> {
+        Appearance::ALL.into_iter().find(|a| a.key() == key)
+    }
 }
 
 /// What a tap of the Windows key alone opens.
@@ -489,6 +526,7 @@ impl Default for Settings {
             features: Features::default(),
             corners: crate::corners::DEFAULT,
             downloads_view: crate::stack::View::Fan,
+            appearance: Appearance::Auto,
         }
     }
 }
@@ -548,6 +586,12 @@ impl Settings {
                 if let Some(tap) = WinTap::from_key(value.trim()) {
                     settings.win_key = tap;
                     win_key_given = true;
+                }
+                continue;
+            }
+            if key.trim() == "appearance" {
+                if let Some(appearance) = Appearance::from_key(value.trim()) {
+                    settings.appearance = appearance;
                 }
                 continue;
             }
@@ -642,6 +686,10 @@ impl Settings {
             "\n# How Downloads and added folders open: fan, grid or list.\ndownloads_view = {}\n",
             self.downloads_view.key()
         ));
+        text.push_str(&format!(
+            "\n# Light or dark: auto (as Windows' mode), light or dark.\nappearance = {}\n",
+            self.appearance.key()
+        ));
         text.push_str("\n# Features: 1 turns each on, 0 off.\n");
         for info in &FEATURES {
             text.push_str(&format!(
@@ -733,6 +781,7 @@ mod tests {
                 Action::Spotlight,
             ],
             downloads_view: crate::stack::View::Grid,
+            appearance: Appearance::Light,
         };
         assert_eq!(Settings::parse(&settings.to_text()), settings);
     }

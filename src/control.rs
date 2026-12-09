@@ -32,7 +32,7 @@ use windows::core::{PCWSTR, w};
 use crate::media::{self, NowPlaying};
 use crate::render::Canvas;
 use crate::render::rounded_rect;
-use crate::render::{blit, circle, fill_rounded, paint};
+use crate::render::{circle, fill_rounded, paint};
 use crate::status::{self, Network, Volume};
 use crate::surface::Surface;
 use crate::text;
@@ -509,7 +509,7 @@ impl State {
             w,
             h,
             16.0 * s,
-            Color::from_rgba8(34, 34, 38, 242),
+            crate::theme::rgba([34, 34, 38, 242], [246, 246, 248, 242]),
         );
         if let Some(edge) = rounded_rect(m + 0.5, m + 0.5, w - 1.0, h - 1.0, 16.0 * s) {
             crate::render::edge(canvas_ref, &edge, 40);
@@ -518,8 +518,8 @@ impl State {
         let pad = self.px(PAD);
         let half = (self.px(PANEL_W) - 3.0 * pad) / 2.0;
         let full = self.px(PANEL_W) - 2.0 * pad;
-        let tile = Color::from_rgba8(255, 255, 255, 20);
-        let tile_lit = Color::from_rgba8(255, 255, 255, 32);
+        let tile = crate::theme::ink(20);
+        let tile_lit = crate::theme::ink(32);
 
         // The network and Bluetooth tile.
         let (x, y) = (m + pad, m + pad);
@@ -584,17 +584,23 @@ impl State {
                     (row_area.right - row_area.left) as f32 - 8.0 * s,
                     (row_area.bottom - row_area.top) as f32 - 8.0 * s,
                     9.0 * s,
-                    Color::from_rgba8(255, 255, 255, 14),
+                    crate::theme::ink(14),
                 );
             }
             let colour = self.switch_colour(on, self.hovered == Some(switch));
             let (cx, cy) = centre(&area);
             let r = (area.right - area.left) as f32 / 2.0;
             circle(canvas_ref, cx, cy, r, colour);
+            // White on blue, otherwise in ink.
+            let ink = if on {
+                Color::WHITE
+            } else {
+                crate::theme::ink(255)
+            };
             match switch {
-                Target::WifiSwitch if wired => draw_wired(canvas_ref, cx, cy, s),
-                Target::WifiSwitch => draw_wifi(canvas_ref, cx, cy, s),
-                _ => draw_bluetooth(canvas_ref, cx, cy, s),
+                Target::WifiSwitch if wired => draw_wired(canvas_ref, cx, cy, s, ink),
+                Target::WifiSwitch => draw_wifi(canvas_ref, cx, cy, s, ink),
+                _ => draw_bluetooth(canvas_ref, cx, cy, s, ink),
             }
             let text_x = area.right as f32 + 10.0 * s;
             let room = row_area.right as f32 - text_x - 6.0 * s;
@@ -624,14 +630,14 @@ impl State {
             );
             let r = 13.0 * s;
             let (cx, cy) = (left + 10.0 * s + r, top + ah / 2.0);
-            let colour = Color::from_rgba8(255, 255, 255, 40);
+            let colour = crate::theme::ink(40);
             circle(canvas_ref, cx, cy, r, colour);
             // On two lines, as the tile is narrow.
             let title = if target == Target::DoNotDisturb {
-                draw_moon(canvas_ref, cx, cy, s, lit);
+                draw_moon(canvas_ref, cx, cy, s, lit, crate::theme::ink(255));
                 ["Do Not", "Disturb"]
             } else {
-                draw_tune(canvas_ref, cx, cy, s);
+                draw_tune(canvas_ref, cx, cy, s, crate::theme::ink(255));
                 ["Quick", "Settings"]
             };
             let text_x = cx + r + 8.0 * s;
@@ -722,13 +728,7 @@ impl State {
                 };
                 let (cx, cy) = centre(&area);
                 if self.hovered == Some(target) {
-                    circle(
-                        canvas_ref,
-                        cx,
-                        cy,
-                        14.0 * s,
-                        Color::from_rgba8(255, 255, 255, 30),
-                    );
+                    circle(canvas_ref, cx, cy, 14.0 * s, crate::theme::ink(30));
                 }
                 draw_media_button(canvas_ref, cx, cy, s, target, now.playing);
             }
@@ -741,8 +741,8 @@ impl State {
         match (on, lit) {
             (true, false) => Color::from_rgba8(BLUE.0, BLUE.1, BLUE.2, 255),
             (true, true) => Color::from_rgba8(60, 160, 255, 255),
-            (false, false) => Color::from_rgba8(255, 255, 255, 40),
-            (false, true) => Color::from_rgba8(255, 255, 255, 60),
+            (false, false) => crate::theme::ink(40),
+            (false, true) => crate::theme::ink(60),
         }
     }
 
@@ -765,7 +765,7 @@ impl State {
             bold,
         };
         if let Some((image, _)) = text::render(words, &style, room as u32) {
-            blit(canvas, &image, x, y, opacity);
+            crate::render::blit_text(canvas, &image, x, y, opacity);
         }
     }
 
@@ -778,15 +778,7 @@ impl State {
             (area.bottom - area.top) as f32,
         );
         let r = h / 2.0;
-        fill_rounded(
-            canvas,
-            left,
-            top,
-            w,
-            h,
-            r,
-            Color::from_rgba8(255, 255, 255, 38),
-        );
+        fill_rounded(canvas, left, top, w, h, r, crate::theme::ink(38));
         let knob_x = left + r + value * (w - h);
         fill_rounded(
             canvas,
@@ -797,13 +789,7 @@ impl State {
             r,
             Color::from_rgba8(255, 255, 255, 235),
         );
-        circle(
-            canvas,
-            knob_x,
-            top + r,
-            r,
-            Color::from_rgba8(255, 255, 255, 255),
-        );
+        circle(canvas, knob_x, top + r, r, Color::WHITE);
         if let Some(ring) = PathBuilder::from_circle(knob_x, top + r, r - 0.5) {
             canvas.stroke_shape(
                 &ring,
@@ -851,29 +837,29 @@ fn fill_with(canvas: &mut Pixmap, path: PathBuilder, colour: Color) {
     }
 }
 
-fn draw_wifi(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32) {
+fn draw_wifi(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, ink: Color) {
     let base = cy + 5.0 * s;
-    circle(canvas, cx, base - 1.0 * s, 1.6 * s, Color::WHITE);
+    circle(canvas, cx, base - 1.0 * s, 1.6 * s, ink);
     let mut path = PathBuilder::new();
     for radius in [4.5, 8.0, 11.5] {
         crate::render::arc(&mut path, cx, base - 1.0 * s, radius * s, 45.0, 135.0, 16);
     }
-    stroke_with(canvas, path, Color::WHITE, 1.8 * s);
+    stroke_with(canvas, path, ink, 1.8 * s);
 }
 
 /// A small screen on a stand, for a cable.
-fn draw_wired(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32) {
+fn draw_wired(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, ink: Color) {
     if let Some(screen) = rounded_rect(cx - 6.5 * s, cy - 6.0 * s, 13.0 * s, 9.0 * s, 1.5 * s) {
-        canvas.stroke_shape(&screen, &paint(Color::WHITE), &line(1.5 * s));
+        canvas.stroke_shape(&screen, &paint(ink), &line(1.5 * s));
     }
     let mut stand = PathBuilder::new();
     stand.move_to(cx - 3.5 * s, cy + 6.0 * s);
     stand.line_to(cx + 3.5 * s, cy + 6.0 * s);
-    stroke_with(canvas, stand, Color::WHITE, 1.5 * s);
+    stroke_with(canvas, stand, ink, 1.5 * s);
 }
 
 /// The Bluetooth rune.
-fn draw_bluetooth(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32) {
+fn draw_bluetooth(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, ink: Color) {
     let (a, b) = (4.0 * s, 8.0 * s);
     let mut path = PathBuilder::new();
     path.move_to(cx - a, cy - a);
@@ -882,14 +868,20 @@ fn draw_bluetooth(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32) {
     path.line_to(cx, cy - b);
     path.line_to(cx + a, cy - a);
     path.line_to(cx - a, cy + a);
-    stroke_with(canvas, path, Color::WHITE, 1.6 * s);
+    stroke_with(canvas, path, ink, 1.6 * s);
 }
 
 /// A crescent moon: a white disc with a bite of the round button's colour taken out of it.
 /// The button is see-through, so the bite is the colour it comes to over its tile.
-fn draw_moon(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, lit_tile: bool) {
-    circle(canvas, cx, cy, 6.5 * s, Color::WHITE);
-    let bite = if lit_tile { 92 } else { 83 };
+fn draw_moon(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, lit_tile: bool, ink: Color) {
+    circle(canvas, cx, cy, 6.5 * s, ink);
+    // The circle's own colour over its tile, so the bite looks cut out of the moon.
+    let bite = match (crate::theme::dark(), lit_tile) {
+        (true, true) => 92,
+        (true, false) => 83,
+        (false, true) => 182,
+        (false, false) => 192,
+    };
     circle(
         canvas,
         cx + 3.5 * s,
@@ -900,14 +892,14 @@ fn draw_moon(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, lit_tile: bool) {
 }
 
 /// Two sliders, for Windows' own quick settings.
-fn draw_tune(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32) {
+fn draw_tune(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, ink: Color) {
     let mut path = PathBuilder::new();
     for (dy, knob) in [(-3.5, 2.5), (3.5, -2.5)] {
         path.move_to(cx - 6.5 * s, cy + dy * s);
         path.line_to(cx + 6.5 * s, cy + dy * s);
-        circle(canvas, cx + knob * s, cy + dy * s, 2.6 * s, Color::WHITE);
+        circle(canvas, cx + knob * s, cy + dy * s, 2.6 * s, ink);
     }
-    stroke_with(canvas, path, Color::WHITE, 1.5 * s);
+    stroke_with(canvas, path, ink, 1.5 * s);
 }
 
 fn draw_sun(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, ink: Color) {
@@ -966,7 +958,7 @@ fn draw_media_button(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, target: Targ
             triangle(&mut path, cx - 9.0 * s, cx);
         }
     }
-    fill_with(canvas, path, Color::from_rgba8(255, 255, 255, 235));
+    fill_with(canvas, path, crate::theme::ink(235));
 }
 
 /// Hands `READINGS` to the panel at `hwnd`.
@@ -1319,6 +1311,7 @@ fn register_class() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::render::blit;
 
     fn panel(levels: &[f32], now: Option<NowPlaying>) -> State {
         let screens: Vec<(RECT, bool)> = (0..levels.len())

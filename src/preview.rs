@@ -4,7 +4,7 @@
 //! it shows or what's hovered changes.
 
 use tiny_skia::{
-    Color, FilterQuality, LineCap, Paint, PathBuilder, Pixmap, PixmapPaint, Rect, Stroke, Transform,
+    FilterQuality, LineCap, Paint, PathBuilder, Pixmap, PixmapPaint, Rect, Stroke, Transform,
 };
 use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Dwm::{
@@ -285,9 +285,9 @@ impl Preview {
         if let Some(panel) =
             rounded_rect(0.5, 0.5, width as f32 - 1.0, height as f32 - 1.0, m.radius)
         {
-            paint.set_color(Color::from_rgba8(30, 30, 34, 232));
+            paint.set_color(crate::theme::rgba([30, 30, 34, 232], [242, 242, 244, 232]));
             canvas.fill_shape(&panel, &paint);
-            paint.set_color(Color::from_rgba8(255, 255, 255, 40));
+            paint.set_color(crate::theme::ink(40));
             let stroke = Stroke {
                 width: 1.0,
                 ..Stroke::default()
@@ -306,7 +306,7 @@ impl Preview {
                     card.image.bottom() + inset - m.pad / 2.0,
                     m.radius * 0.7,
                 ) {
-                    paint.set_color(Color::from_rgba8(255, 255, 255, 28));
+                    paint.set_color(crate::theme::ink(28));
                     canvas.fill_shape(&highlight, &paint);
                 }
             }
@@ -319,7 +319,7 @@ impl Preview {
                 card.image.height(),
                 4.0 * self.scale,
             ) {
-                paint.set_color(Color::from_rgba8(255, 255, 255, 10));
+                paint.set_color(crate::theme::ink(10));
                 canvas.fill_shape(&backing, &paint);
             }
 
@@ -347,7 +347,7 @@ impl Preview {
 
             if let Some(title) = &card.title {
                 let y = m.pad + (m.title - title.height() as f32) / 2.0;
-                crate::render::blit(
+                crate::render::blit_text(
                     &mut canvas,
                     &title,
                     card.image.left(),
@@ -359,7 +359,7 @@ impl Preview {
             if hovered {
                 let (cx, cy) = card.close;
                 if let Some(circle) = PathBuilder::from_circle(cx, cy, m.close) {
-                    paint.set_color(Color::from_rgba8(255, 255, 255, 46));
+                    paint.set_color(crate::theme::ink(46));
                     canvas.fill_shape(&circle, &paint);
                 }
                 let arm = m.close * 0.42;
@@ -369,7 +369,7 @@ impl Preview {
                 cross.move_to(cx + arm, cy - arm);
                 cross.line_to(cx - arm, cy + arm);
                 if let Some(cross) = cross.finish() {
-                    paint.set_color(Color::from_rgba8(255, 255, 255, 220));
+                    paint.set_color(crate::theme::ink(220));
                     let stroke = Stroke {
                         width: 1.5 * self.scale,
                         line_cap: LineCap::Round,

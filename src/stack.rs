@@ -360,7 +360,7 @@ impl State {
                 let colour = if lit {
                     Color::from_rgba8(10, 132, 255, 240)
                 } else {
-                    Color::from_rgba8(30, 30, 34, 225)
+                    crate::theme::rgba([30, 30, 34, 225], [242, 242, 244, 225])
                 };
                 fill_rounded(
                     canvas,
@@ -371,12 +371,13 @@ impl State {
                     pill_h / 2.0,
                     colour,
                 );
-                blit(
+                crate::render::blit_text_on(
                     canvas,
                     &text,
                     pill_left + self.px(10.0),
                     mid - text.height() as f32 / 2.0,
                     1.0,
+                    lit,
                 );
             }
             match target {
@@ -399,10 +400,15 @@ impl State {
                     let colour = if lit {
                         Color::from_rgba8(10, 132, 255, 240)
                     } else {
-                        Color::from_rgba8(30, 30, 34, 225)
+                        crate::theme::rgba([30, 30, 34, 225], [242, 242, 244, 225])
                     };
                     fill_rounded(canvas, cx - r, mid - r, 2.0 * r, 2.0 * r, r, colour);
-                    arrow(canvas, cx, mid, 7.0 * s);
+                    let ink = if lit {
+                        Color::WHITE
+                    } else {
+                        crate::theme::ink(255)
+                    };
+                    arrow(canvas, cx, mid, 7.0 * s, ink);
                 }
             }
         }
@@ -434,7 +440,7 @@ impl State {
             w,
             h,
             14.0 * s,
-            Color::from_rgba8(36, 36, 40, 240),
+            crate::theme::rgba([36, 36, 40, 240], [248, 248, 250, 240]),
         );
         if let Some(panel) = rounded_rect(m + 0.5, m + 0.5, w - 1.0, h - 1.0, 14.0 * s) {
             crate::render::edge(canvas, &panel, 40);
@@ -444,7 +450,7 @@ impl State {
             bold: true,
         };
         if let Some((text, used)) = text::render(&self.title, &title, (w - 40.0 * s) as u32) {
-            blit(
+            crate::render::blit_text(
                 canvas,
                 &text,
                 m + (w - used as f32) / 2.0,
@@ -468,7 +474,7 @@ impl State {
                             cell_w - 8.0 * s,
                             (area.bottom - area.top) as f32 - 4.0 * s,
                             8.0 * s,
-                            Color::from_rgba8(255, 255, 255, 34),
+                            crate::theme::ink(34),
                         );
                     }
                     let entry = &self.entries[i];
@@ -484,7 +490,7 @@ impl State {
                     }
                     let room = (cell_w - 10.0 * s) as u32;
                     if let Some((text, used)) = text::render(&entry.name, &style, room) {
-                        blit(
+                        crate::render::blit_text(
                             canvas,
                             &text,
                             left + (cell_w - used as f32) / 2.0,
@@ -495,16 +501,16 @@ impl State {
                 }
                 Target::Folder => {
                     let colour = if lit {
-                        Color::from_rgba8(255, 255, 255, 46)
+                        crate::theme::ink(46)
                     } else {
-                        Color::from_rgba8(255, 255, 255, 22)
+                        crate::theme::ink(22)
                     };
                     let height = (area.bottom - area.top) as f32;
                     fill_rounded(canvas, left, top, cell_w, height, 7.0 * s, colour);
                     if let Some((text, used)) =
                         text::render("Open in File Explorer", &style, cell_w as u32)
                     {
-                        blit(
+                        crate::render::blit_text(
                             canvas,
                             &text,
                             left + (cell_w - used as f32) / 2.0,
@@ -519,7 +525,7 @@ impl State {
 }
 
 /// An arrow pointing up and right, for opening the folder.
-fn arrow(canvas: &mut Pixmap, cx: f32, cy: f32, size: f32) {
+fn arrow(canvas: &mut Pixmap, cx: f32, cy: f32, size: f32, colour: Color) {
     let mut path = tiny_skia::PathBuilder::new();
     path.move_to(cx - size * 0.6, cy + size * 0.6);
     path.line_to(cx + size * 0.6, cy - size * 0.6);
@@ -528,7 +534,7 @@ fn arrow(canvas: &mut Pixmap, cx: f32, cy: f32, size: f32) {
     path.line_to(cx + size * 0.6, cy + size * 0.2);
     let Some(path) = path.finish() else { return };
     let mut paint = Paint::default();
-    paint.set_color(Color::WHITE);
+    paint.set_color(colour);
     canvas.stroke_shape(
         &path,
         &paint,
