@@ -29,10 +29,11 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Shell::{IShellItem, SHCreateItemFromParsingName};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetForegroundWindow, PostMessageW, SW_HIDE,
-    SWP_SHOWWINDOW, SetForegroundWindow, ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CHAR,
-    WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONUP, WM_TIMER,
-    WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetForegroundWindow, IDC_ARROW, IDC_HAND,
+    IDC_IBEAM, PostMessageW, SW_HIDE, SWP_SHOWWINDOW, SetForegroundWindow, ShowWindow, WA_INACTIVE,
+    WM_ACTIVATE, WM_APP, WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_MOUSEWHEEL, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER, WS_EX_LAYERED, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::{HSTRING, w};
 
@@ -1956,6 +1957,16 @@ unsafe extern "system" fn apps_proc(
                 }
             });
             LRESULT(0)
+        }
+        // A hand over an app, a tag and the ⋯ button, the text pointer over the search field.
+        WM_SETCURSOR if crate::win::over_inside(lparam) => {
+            let (x, y) = crate::win::cursor_in(hwnd);
+            let shape = with(|p| match p.hit(x, y) {
+                Press::Cell(_) | Press::Tag(_) | Press::More => IDC_HAND,
+                Press::Panel if (y as f32) < p.margin() + p.px(FIELD_H) => IDC_IBEAM,
+                Press::Panel | Press::Outside => IDC_ARROW,
+            });
+            crate::win::show_pointer(shape.unwrap_or(IDC_ARROW))
         }
         WM_LBUTTONDOWN => {
             let (x, y) = point(lparam);

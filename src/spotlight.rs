@@ -25,10 +25,10 @@ use windows::Win32::UI::Shell::{
     SHGetIDListFromObject, ShellExecuteExW, ShellExecuteW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, GetForegroundWindow, PostMessageW, SW_HIDE, SW_SHOWNORMAL, SWP_SHOWWINDOW,
-    SetForegroundWindow, ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CHAR, WM_KEYDOWN,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONUP, WM_TIMER, WS_EX_LAYERED, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST,
+    DefWindowProcW, GetForegroundWindow, IDC_ARROW, IDC_HAND, IDC_IBEAM, PostMessageW, SW_HIDE,
+    SW_SHOWNORMAL, SWP_SHOWWINDOW, SetForegroundWindow, ShowWindow, WA_INACTIVE, WM_ACTIVATE,
+    WM_APP, WM_CHAR, WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER,
+    WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
@@ -880,6 +880,27 @@ unsafe extern "system" fn spotlight_proc(
                 open_selected(how_held());
             }
             LRESULT(0)
+        }
+        // A hand over a result, the text pointer over the search field.
+        WM_SETCURSOR if crate::win::over_inside(lparam) => {
+            let (x, y) = crate::win::cursor_in(hwnd);
+            let shape = with(|s| {
+                let m = s.px(MARGIN);
+                let (x, y) = (x as f32 - m, y as f32 - m);
+                if x < 0.0 || x > s.px(WIDTH) || y < 0.0 {
+                    IDC_ARROW
+                } else if y < s.px(FIELD) {
+                    IDC_IBEAM
+                } else if s
+                    .line_at(y)
+                    .is_some_and(|i| matches!(s.lines[i], Line::Hit(_)))
+                {
+                    IDC_HAND
+                } else {
+                    IDC_ARROW
+                }
+            });
+            crate::win::show_pointer(shape.unwrap_or(IDC_ARROW))
         }
         WM_RBUTTONUP => {
             let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;

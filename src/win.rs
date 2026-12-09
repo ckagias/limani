@@ -4,12 +4,13 @@
 use std::cell::Cell;
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DispatchMessageW, GetCursorPos, GetMessageW, HWND_TOPMOST, IDC_ARROW,
-    KillTimer, LoadCursorW, MSG, PostQuitMessage, RegisterClassExW, SET_WINDOW_POS_FLAGS,
-    SWP_NOMOVE, SWP_NOSIZE, SetTimer, SetWindowPos, TranslateMessage, WINDOW_EX_STYLE, WNDCLASSEXW,
-    WS_POPUP,
+    CreateWindowExW, DispatchMessageW, GetCursorPos, GetMessageW, HTCLIENT, HWND_TOPMOST,
+    IDC_ARROW, KillTimer, LoadCursorW, MSG, PostQuitMessage, RegisterClassExW,
+    SET_WINDOW_POS_FLAGS, SWP_NOMOVE, SWP_NOSIZE, SetCursor, SetTimer, SetWindowPos,
+    TranslateMessage, WINDOW_EX_STYLE, WNDCLASSEXW, WS_POPUP,
 };
 use windows::core::{PCWSTR, Result};
 
@@ -142,6 +143,31 @@ pub fn cursor() -> POINT {
         let _ = GetCursorPos(&mut point);
     }
     point
+}
+
+/// Where the pointer is in `hwnd`, in the window's own pixels.
+pub fn cursor_in(hwnd: HWND) -> (i32, i32) {
+    let mut point = cursor();
+    unsafe {
+        let _ = ScreenToClient(hwnd, &mut point);
+    }
+    (point.x, point.y)
+}
+
+/// Whether a WM_SETCURSOR's `lparam` says the pointer is inside the window, not on its frame.
+pub fn over_inside(lparam: LPARAM) -> bool {
+    (lparam.0 & 0xFFFF) as u32 == HTCLIENT
+}
+
+/// Shows pointer `shape`, one of Windows' `IDC_` pointers, in answer to WM_SETCURSOR, and
+/// returns what tells Windows it's done.
+pub fn show_pointer(shape: PCWSTR) -> LRESULT {
+    unsafe {
+        if let Ok(cursor) = LoadCursorW(None, shape) {
+            SetCursor(Some(cursor));
+        }
+    }
+    LRESULT(1)
 }
 
 thread_local! {

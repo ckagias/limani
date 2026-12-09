@@ -33,8 +33,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WNDCLASSEXW, WS_CAPTION, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    HTMAXBUTTON, IsZoomed, MINMAXINFO, WM_GETMINMAXINFO, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN,
-    WM_NCLBUTTONUP, WM_NCMOUSEMOVE, WS_MAXIMIZEBOX, WS_THICKFRAME,
+    HTMAXBUTTON, IDC_ARROW, IDC_HAND, IsZoomed, MINMAXINFO, WM_GETMINMAXINFO, WM_NCLBUTTONDBLCLK,
+    WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSEMOVE, WM_SETCURSOR, WS_MAXIMIZEBOX, WS_THICKFRAME,
 };
 use windows::Win32::UI::WindowsAndMessaging::{SM_CXICON, SM_CXSMICON};
 use windows::core::w;
@@ -522,6 +522,15 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 /// The same for the parts of the window Windows treats as its frame: here, the green light.
 const WM_NCMOUSELEAVE: u32 = 0x02A2;
 
+/// Whether `(x, y)` is on `target`, or close enough around it to count, at scale `s`.
+fn grabs(target: &Rect, x: f32, y: f32, s: f32) -> bool {
+    let grow = 6.0 * s;
+    x >= target.left() - grow
+        && x <= target.right() + grow
+        && y >= target.top() - grow
+        && y <= target.bottom() + grow
+}
+
 /// The page's background.
 fn content() -> (u8, u8, u8) {
     crate::theme::pick((30, 30, 32), (242, 242, 247))
@@ -1003,6 +1012,24 @@ impl Window {
         }
     }
 
+    /// Whether a press at `(x, y)` would do something there: a traffic light, a page in the
+    /// sidebar, or a switch, slider, button or choice that's turned on.
+    fn clickable_at(&self, x: f32, y: f32) -> bool {
+        if self.light_at(x, y).is_some() || self.page_at(x, y).is_some() {
+            return true;
+        }
+        let s = self.scale;
+        if x < SIDEBAR * s || y < HEADER * s {
+            return false;
+        }
+        let y = y - HEADER * s + self.scroll;
+        self.layout()
+            .rows
+            .iter()
+            .find(|p| grabs(&p.target, x, y, s))
+            .is_some_and(|p| self.enabled(p.control))
+    }
+
     /// The pointer went down at `(x, y)` in the window.
     fn press(&mut self, x: f32, y: f32) -> After {
         if let Some(light) = self.light_at(x, y) {
@@ -1023,13 +1050,7 @@ impl Window {
         }
         let y = y - HEADER * s + self.scroll;
         let laid = self.layout();
-        let Some(hit) = laid.rows.iter().find(|p| {
-            let grow = 6.0 * s;
-            x >= p.target.left() - grow
-                && x <= p.target.right() + grow
-                && y >= p.target.top() - grow
-                && y <= p.target.bottom() + grow
-        }) else {
+        let Some(hit) = laid.rows.iter().find(|p| grabs(&p.target, x, y, s)) else {
             return After::Nothing;
         };
         if !self.enabled(hit.control) {
@@ -1954,6 +1975,23 @@ unsafe extern "system" fn settings_proc(
                 })
             });
             LRESULT(hit.unwrap_or(HTCLIENT) as isize)
+        }
+        // A hand over anything a click does something on. The green light counts as frame
+        // for Windows' snap layouts, but it's a button all the same.
+        WM_SETCURSOR
+            if crate::win::over_inside(lparam) || (lparam.0 & 0xFFFF) as u32 == HTMAXBUTTON =>
+        {
+            let (x, y) = crate::win::cursor_in(hwnd);
+            let hand = WINDOW.with(|w| {
+                w.try_borrow()
+                    .ok()
+                    .and_then(|w| w.as_ref().map(|w| w.clickable_at(x as f32, y as f32)))
+            });
+            crate::win::show_pointer(if hand == Some(true) {
+                IDC_HAND
+            } else {
+                IDC_ARROW
+            })
         }
         // Keeps Windows from drawing its own title bar as the window comes and goes from the
         // front.

@@ -70,7 +70,7 @@ use surface::Surface;
 use tiny_skia::{Color, Pixmap};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WAIT_OBJECT_0, WPARAM};
 use windows::Win32::Graphics::Dwm::DwmFlush;
-use windows::Win32::Graphics::Gdi::{BLACK_BRUSH, GetStockObject, HBRUSH, ScreenToClient};
+use windows::Win32::Graphics::Gdi::{BLACK_BRUSH, GetStockObject, HBRUSH};
 use windows::Win32::System::Com::IDataObject;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Ole::{OleInitialize, RegisterDragDrop, RevokeDragDrop};
@@ -83,16 +83,15 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, Tr
 use windows::Win32::UI::Shell::{ABN_FULLSCREENAPP, ABN_STATECHANGE};
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_DBLCLKS, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GA_ROOTOWNER,
-    GetAncestor, GetWindowRect, HTCLIENT, IDC_ARROW, IDC_HAND, IDC_SIZENS, LoadCursorW,
-    MA_NOACTIVATE, MSG, MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, PostMessageW,
-    PostQuitMessage, QS_ALLINPUT, RegisterShellHookWindow, RegisterWindowMessageW, SC_MONITORPOWER,
-    SW_HIDE, SW_SHOWNOACTIVATE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SetCursor, SetWindowPos, ShowWindow, TranslateMessage, WM_APP, WM_CAPTURECHANGED, WM_DESTROY,
-    WM_DISPLAYCHANGE, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP,
-    WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN,
-    WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE, WM_SYSCOMMAND, WM_TIMER, WNDCLASSEXW, WS_CHILD,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_EX_TRANSPARENT, WindowFromPoint,
+    GetAncestor, GetWindowRect, IDC_ARROW, IDC_HAND, IDC_SIZENS, MA_NOACTIVATE, MSG,
+    MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, PostMessageW, PostQuitMessage, QS_ALLINPUT,
+    RegisterShellHookWindow, RegisterWindowMessageW, SC_MONITORPOWER, SW_HIDE, SW_SHOWNOACTIVATE,
+    SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos, ShowWindow,
+    TranslateMessage, WM_APP, WM_CAPTURECHANGED, WM_DESTROY, WM_DISPLAYCHANGE, WM_LBUTTONDBLCLK,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_QUIT, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE,
+    WM_SYSCOMMAND, WM_TIMER, WNDCLASSEXW, WS_CHILD, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WindowFromPoint,
 };
 use windows::core::{PCWSTR, w};
 
@@ -749,6 +748,17 @@ impl Dock {
             icon_size: size,
             ..self.settings
         })
+    }
+
+    /// Whether window point `(x, y)` is on an icon that does something when clicked: any but
+    /// a spacer.
+    fn clickable_at(&self, x: i32, y: i32) -> bool {
+        self.shown()
+            && self
+                .layout
+                .hit(&self.frame, x, y)
+                .and_then(|i| self.apps.get(i))
+                .is_some_and(|app| app.kind != apps::Kind::Spacer)
     }
 
     /// The left button went down at window point `(x, y)`. Returns whether it's on an icon,
@@ -3689,21 +3699,20 @@ unsafe extern "system" fn window_proc(
         // thread, it would hand the front to the dock, and a click on Limani's icon would
         // bring Settings back instead of minimizing it.
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
-        // An up-and-down arrow over a divider, which resizes the dock.
-        WM_SETCURSOR if (lparam.0 & 0xFFFF) as u32 == HTCLIENT as u32 => {
-            let mut point = crate::win::cursor();
-            unsafe {
-                let _ = ScreenToClient(hwnd, &mut point);
-            }
-            let resize = with_dock(|d| d.resizing.is_some() || d.on_divider(point.x, point.y))
-                .unwrap_or(false);
-            let shape = if resize { IDC_SIZENS } else { IDC_ARROW };
-            unsafe {
-                if let Ok(cursor) = LoadCursorW(None, shape) {
-                    SetCursor(Some(cursor));
+        // An up-and-down arrow over a divider, which resizes the dock, and a hand over an
+        // icon.
+        WM_SETCURSOR if win::over_inside(lparam) => {
+            let (x, y) = win::cursor_in(hwnd);
+            let shape = with_dock(|d| {
+                if d.resizing.is_some() || d.on_divider(x, y) {
+                    IDC_SIZENS
+                } else if d.clickable_at(x, y) {
+                    IDC_HAND
+                } else {
+                    IDC_ARROW
                 }
-            }
-            LRESULT(1)
+            });
+            win::show_pointer(shape.unwrap_or(IDC_ARROW))
         }
         WM_HOT_CORNER => {
             hot_corner(hwnd, wparam.0);
@@ -4153,6 +4162,12 @@ unsafe extern "system" fn preview_proc(
             }
             LRESULT(0)
         }
+        // A hand over a window and its close button.
+        WM_SETCURSOR if win::over_inside(lparam) => {
+            let (x, y) = win::cursor_in(hwnd);
+            let over = with_dock(|d| d.preview.hit(x, y).is_some()).unwrap_or(false);
+            win::show_pointer(if over { IDC_HAND } else { IDC_ARROW })
+        }
         WM_LBUTTONUP => {
             let (x, y) = win::point(lparam);
             let hit = with_dock(|d| d.preview.hit(x, y)).flatten();
@@ -4230,18 +4245,9 @@ unsafe extern "system" fn menubar_proc(
         }
         // A hand over anything that can be clicked, the arrow elsewhere.
         WM_SETCURSOR => {
-            let mut point = crate::win::cursor();
-            let over_item = unsafe {
-                let _ = ScreenToClient(hwnd, &mut point);
-                with_dock(|d| d.menubar.hit(point.x).is_some()).unwrap_or(false)
-            };
-            let shape = if over_item { IDC_HAND } else { IDC_ARROW };
-            unsafe {
-                if let Ok(cursor) = LoadCursorW(None, shape) {
-                    SetCursor(Some(cursor));
-                }
-            }
-            LRESULT(1)
+            let (x, _) = win::cursor_in(hwnd);
+            let over_item = with_dock(|d| d.menubar.hit(x).is_some()).unwrap_or(false);
+            win::show_pointer(if over_item { IDC_HAND } else { IDC_ARROW })
         }
         WM_MOUSELEAVE => {
             let handled = with_dock(|d| {
