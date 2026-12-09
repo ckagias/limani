@@ -11,6 +11,7 @@ mod badges;
 mod clipboard;
 mod control;
 mod corners;
+mod custom_icons;
 mod dialog;
 mod dock_list;
 mod drag;
@@ -1384,13 +1385,14 @@ impl Dock {
         }
 
         self.icon_cache.retain(|key, _| keys.contains(key));
+        let custom = self.settings.has(Feature::CustomIcons);
         self.icons = apps
             .iter()
             .map(|app| {
                 let (layout, cache) = (&self.layout, &mut self.icon_cache);
                 cache
                     .entry(app.key())
-                    .or_insert_with(|| Rc::new(load_icon(app, layout)))
+                    .or_insert_with(|| Rc::new(load_icon(app, layout, custom)))
                     .clone()
             })
             .collect();
@@ -1475,9 +1477,24 @@ impl Dock {
         else {
             return;
         };
-        let icon = Rc::new(load_icon(&self.apps[index], &self.layout));
+        let custom = self.settings.has(Feature::CustomIcons);
+        let icon = Rc::new(load_icon(&self.apps[index], &self.layout, custom));
         self.icon_cache.insert(self.apps[index].key(), icon.clone());
         self.icons[index] = icon;
+        self.redraw();
+    }
+
+    /// Loads the icon of the app with `key` again, after it was given a picture or lost one.
+    fn reload_icon(&mut self, key: &str) {
+        self.icon_cache.remove(key);
+        let custom = self.settings.has(Feature::CustomIcons);
+        for i in 0..self.apps.len() {
+            if self.apps[i].key() == key {
+                let icon = Rc::new(load_icon(&self.apps[i], &self.layout, custom));
+                self.icon_cache.insert(key.to_string(), icon.clone());
+                self.icons[i] = icon;
+            }
+        }
         self.redraw();
     }
 
@@ -1568,11 +1585,12 @@ impl Dock {
         // Icons are drawn from pictures loaded at the old size.
         self.icon_cache.clear();
         let layout = &self.layout;
+        let custom = self.settings.has(Feature::CustomIcons);
         self.icons = self
             .apps
             .iter()
             .map(|app| {
-                let icon = Rc::new(load_icon(app, layout));
+                let icon = Rc::new(load_icon(app, layout, custom));
                 self.icon_cache.insert(app.key(), icon.clone());
                 icon
             })
@@ -1967,7 +1985,8 @@ fn section_breaks(pinned: usize, running_end: usize) -> Vec<usize> {
     breaks
 }
 
-fn load_icon(app: &apps::App, layout: &render::Layout) -> render::Icon {
+/// `custom`: an app the user gave its own icon shows that one.
+fn load_icon(app: &apps::App, layout: &render::Layout, custom: bool) -> render::Icon {
     // A spacer is only room.
     if app.kind == apps::Kind::Spacer {
         return render::Icon {
@@ -1993,6 +2012,18 @@ fn load_icon(app: &apps::App, layout: &render::Layout) -> render::Icon {
             small: slot(layout.icon as u32),
             large: slot(layout.big as u32),
         };
+    }
+    if custom && app.kind == apps::Kind::App {
+        let key = app.key();
+        if let (Some(small), Some(large)) = (
+            custom_icons::load(&key, layout.icon),
+            custom_icons::load(&key, layout.big),
+        ) {
+            return render::Icon {
+                small: Some(small),
+                large: Some(large),
+            };
+        }
     }
     let item = app.shell_item();
     render::Icon {
@@ -2953,6 +2984,8 @@ const ICON_ADD_SMALL_SPACER: usize = 30;
 const ICON_ADD_FOLDER: usize = 10;
 const ICON_REMOVE_FOLDER: usize = 11;
 const ICON_REMOVE_ALL_APPS: usize = 12;
+const ICON_CHANGE_ICON: usize = 13;
+const ICON_DEFAULT_ICON: usize = 14;
 /// Menu ids of the app's windows, in the order listed.
 const ICON_WINDOW: usize = 100;
 /// Menu ids of the newest downloads, in the order listed.
@@ -3156,6 +3189,13 @@ fn icon_menu(hwnd: HWND, index: usize) {
             options
                 .add(ICON_SHOW_FILE, "Show in File Explorer")
                 .enabled(app.file().is_some());
+            if with_dock(|d| d.settings.has(Feature::CustomIcons)).unwrap_or(false) {
+                options.separator();
+                options.add(ICON_CHANGE_ICON, "Change Icon…");
+                options
+                    .add(ICON_DEFAULT_ICON, "Use Default Icon")
+                    .enabled(custom_icons::has(&app.key()));
+            }
             menu.submenu("Options", options);
             if !windows.is_empty() {
                 menu.separator();
@@ -3252,6 +3292,17 @@ fn icon_menu(hwnd: HWND, index: usize) {
             if let apps::Target::Parsing(folder) = &app.target {
                 set_stack(hwnd, folder, false);
             }
+        }
+        ICON_CHANGE_ICON => {
+            if let Some(picture) = shell::pick_icon(hwnd)
+                && custom_icons::set(&app.key(), std::path::Path::new(&picture))
+            {
+                with_dock(|d| d.reload_icon(&app.key()));
+            }
+        }
+        ICON_DEFAULT_ICON => {
+            custom_icons::clear(&app.key());
+            with_dock(|d| d.reload_icon(&app.key()));
         }
         ICON_SHOW_FILE => {
             if let Some(file) = app.file() {

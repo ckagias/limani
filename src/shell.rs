@@ -582,6 +582,42 @@ pub fn log_out() {
 }
 
 /// Asks for a folder with Windows' own folder picker; None if cancelled.
+/// Asks for a picture, an icon or a program to take a Dock icon from.
+pub fn pick_icon(owner: HWND) -> Option<String> {
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
+    use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+    use windows::Win32::UI::Shell::{
+        FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH,
+    };
+    let kinds = HSTRING::from(crate::custom_icons::PICKABLE);
+    let filters = [
+        COMDLG_FILTERSPEC {
+            pszName: w!("Pictures, icons and programs"),
+            pszSpec: PCWSTR(kinds.as_ptr()),
+        },
+        COMDLG_FILTERSPEC {
+            pszName: w!("All files"),
+            pszSpec: w!("*.*"),
+        },
+    ];
+    unsafe {
+        let dialog: IFileOpenDialog =
+            CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let options = dialog.GetOptions().ok()?;
+        dialog
+            .SetOptions(options | FOS_FILEMUSTEXIST | FOS_FORCEFILESYSTEM)
+            .ok()?;
+        let _ = dialog.SetFileTypes(&filters);
+        let _ = dialog.SetTitle(w!("Change Icon"));
+        dialog.Show(Some(owner)).ok()?;
+        let item = dialog.GetResult().ok()?;
+        let path = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let text = path.to_string().ok();
+        CoTaskMemFree(Some(path.0 as *const _));
+        text
+    }
+}
+
 pub fn pick_folder(owner: HWND) -> Option<String> {
     use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
     use windows::Win32::UI::Shell::{

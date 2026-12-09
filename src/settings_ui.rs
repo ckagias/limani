@@ -161,6 +161,8 @@ const GROUPS: [(&str, &[Row]); 7] = [
                 .note("Such as a download's. An app that's open may need a restart."),
             switch(Feature::JumpLists, "Show jump lists in icon menus")
                 .note("Recent files and the app's own tasks, as on the taskbar."),
+            switch(Feature::CustomIcons, "Show custom icons")
+                .note("Pick one from an app's menu: Options, Change Icon."),
             switch(Feature::ShowNames, "Show app names on hover"),
             switch(Feature::ShowPreviews, "Show window previews on hover"),
             switch(

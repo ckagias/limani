@@ -81,6 +81,7 @@ pub enum Feature {
     Progress,
     ShakePointer,
     JumpLists,
+    CustomIcons,
 }
 
 /// Each feature's key in the settings file, whether it starts on, and the file's comment.
@@ -109,7 +110,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 53] = [
+pub const FEATURES: [FeatureInfo; 54] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -375,6 +376,11 @@ pub const FEATURES: [FeatureInfo; 53] = [
         Feature::JumpLists,
         "jump_lists",
         "right-clicking an app in the Dock shows its jump list as on the taskbar: pinned and recent items and the app's tasks",
+    ),
+    on(
+        Feature::CustomIcons,
+        "custom_icons",
+        "apps given their own icon with Options, Change Icon… in their Dock menu show it instead of the app's",
     ),
 ];
 

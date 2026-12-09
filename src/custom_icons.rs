@@ -1,0 +1,184 @@
+//! Icons the user picked for Dock apps in place of their own, as macOS lets you paste one over
+//! an app's icon. Each picture is copied into `%APPDATA%\Limani\icons`, so moving or deleting
+//! the original changes nothing, and `icons.txt` there names the copy for each app key.
+
+use std::path::{Path, PathBuf};
+
+use tiny_skia::{FilterQuality, Pixmap, PixmapPaint, Transform};
+
+/// The kinds of file the picker offers: pictures, icons, and programs to take the icon of.
+pub const PICKABLE: &str = "*.png;*.ico;*.jpg;*.jpeg;*.bmp;*.gif;*.webp;*.exe;*.dll";
+
+fn dir() -> Option<PathBuf> {
+    let appdata = std::env::var_os("APPDATA")?;
+    Some(PathBuf::from(appdata).join("Limani").join("icons"))
+}
+
+fn list_path() -> Option<PathBuf> {
+    dir().map(|dir| dir.join("icons.txt"))
+}
+
+/// `key<TAB>file name` lines, the file inside the icons folder.
+fn parse(text: &str) -> Vec<(String, String)> {
+    text.lines()
+        .filter_map(|line| line.split_once('\t'))
+        .filter(|(key, file)| !key.is_empty() && !file.is_empty())
+        .map(|(key, file)| (key.to_string(), file.to_string()))
+        .collect()
+}
+
+fn to_text(list: &[(String, String)]) -> String {
+    list.iter()
+        .map(|(key, file)| format!("{key}\t{file}\n"))
+        .collect()
+}
+
+fn read() -> Vec<(String, String)> {
+    list_path()
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .map(|text| parse(&text))
+        .unwrap_or_default()
+}
+
+fn write(list: &[(String, String)]) {
+    let Some(path) = list_path() else { return };
+    let _ = std::fs::write(path, to_text(list));
+}
+
+/// The picture chosen for the app with `key`, if there is one and it's still there.
+pub fn file(key: &str) -> Option<PathBuf> {
+    let name = read().into_iter().find(|(k, _)| k == key)?.1;
+    let path = dir()?.join(name);
+    path.is_file().then_some(path)
+}
+
+pub fn has(key: &str) -> bool {
+    file(key).is_some()
+}
+
+/// A file name for `key`'s picture that no other app's uses: the key's hash and a count,
+/// so picking a new picture never overwrites one being drawn.
+fn file_name(key: &str, extension: &str, taken: &[(String, String)]) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    key.hash(&mut hasher);
+    let stem = format!("{:016x}", hasher.finish());
+    (0u32..)
+        .map(|n| format!("{stem}-{n}.{extension}"))
+        .find(|name| taken.iter().all(|(_, file)| file != name))
+        .unwrap_or_default()
+}
+
+/// Copies `picture` in and uses it for the app with `key` from now on. Returns whether it worked.
+pub fn set(key: &str, picture: &Path) -> bool {
+    let Some(dir) = dir() else { return false };
+    if std::fs::create_dir_all(&dir).is_err() {
+        return false;
+    }
+    let extension = picture
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_else(|| "png".into());
+    let mut list = read();
+    let name = file_name(key, &extension, &list);
+    if std::fs::copy(picture, dir.join(&name)).is_err() {
+        return false;
+    }
+    let old = list
+        .iter()
+        .position(|(k, _)| k == key)
+        .map(|at| list.remove(at).1);
+    list.push((key.to_string(), name));
+    write(&list);
+    if let Some(old) = old {
+        let _ = std::fs::remove_file(dir.join(old));
+    }
+    true
+}
+
+/// Goes back to the app's own icon.
+pub fn clear(key: &str) {
+    let Some(dir) = dir() else { return };
+    let mut list = read();
+    let Some(at) = list.iter().position(|(k, _)| k == key) else {
+        return;
+    };
+    let (_, name) = list.remove(at);
+    write(&list);
+    let _ = std::fs::remove_file(dir.join(name));
+}
+
+/// The app's chosen picture at `size` by `size`, scaled to fit and centred.
+pub fn load(key: &str, size: u32) -> Option<Pixmap> {
+    let path = file(key)?;
+    let item: windows::Win32::UI::Shell::IShellItem = unsafe {
+        windows::Win32::UI::Shell::SHCreateItemFromParsingName(
+            &windows::core::HSTRING::from(path.as_os_str()),
+            None,
+        )
+        .ok()?
+    };
+    // A program's own icon; for a picture, the picture itself.
+    let picture = crate::icons::thumbnail(&item, size)?;
+    fit(&picture, size)
+}
+
+/// `picture` scaled to fit a `size`-pixel square, keeping its shape.
+fn fit(picture: &Pixmap, size: u32) -> Option<Pixmap> {
+    let (w, h) = (picture.width() as f32, picture.height() as f32);
+    if picture.width() == size && picture.height() == size {
+        return Some(picture.clone());
+    }
+    let mut square = Pixmap::new(size.max(1), size.max(1))?;
+    let scale = size as f32 / w.max(h);
+    let (x, y) = (
+        (size as f32 - w * scale) / 2.0,
+        (size as f32 - h * scale) / 2.0,
+    );
+    square.draw_pixmap(
+        0,
+        0,
+        picture.as_ref(),
+        &PixmapPaint {
+            quality: FilterQuality::Bicubic,
+            ..PixmapPaint::default()
+        },
+        Transform::from_scale(scale, scale).post_translate(x, y),
+        None,
+    );
+    Some(square)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn list_round_trips() {
+        let list = vec![
+            (
+                "Microsoft.Windows.Explorer".to_string(),
+                "a-0.png".to_string(),
+            ),
+            (r"c:\apps\tool.exe".to_string(), "b-0.ico".to_string()),
+        ];
+        assert_eq!(parse(&to_text(&list)), list);
+        assert!(parse("no tab here\n\tempty key\n").is_empty());
+    }
+
+    #[test]
+    fn new_names_never_clash() {
+        let first = file_name("app", "png", &[]);
+        let taken = vec![("app".to_string(), first.clone())];
+        let second = file_name("app", "png", &taken);
+        assert_ne!(first, second);
+        assert!(second.ends_with(".png"));
+    }
+
+    #[test]
+    fn fits_any_shape_into_a_square() {
+        let wide = Pixmap::new(40, 20).unwrap();
+        let fitted = fit(&wide, 32).unwrap();
+        assert_eq!((fitted.width(), fitted.height()), (32, 32));
+    }
+}
