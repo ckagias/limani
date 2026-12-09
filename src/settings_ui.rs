@@ -17,8 +17,7 @@ use windows::Win32::Graphics::Dwm::{
 };
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, ClientToScreen, DIB_RGB_COLORS, EndPaint,
-    GetMonitorInfoW, InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
-    PAINTSTRUCT, ScreenToClient, SetDIBitsToDevice,
+    InvalidateRect, PAINTSTRUCT, ScreenToClient, SetDIBitsToDevice,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
@@ -34,11 +33,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WNDCLASSEXW, WS_CAPTION, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetSystemMetrics, GetWindowRect, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTLEFT, HTMAXBUTTON,
-    HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_TOP, IsZoomed, MINMAXINFO, NCCALCSIZE_PARAMS,
-    SM_CXFRAME, SM_CXPADDEDBORDER, SM_CYFRAME, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER,
-    SetWindowPos, WM_GETMINMAXINFO, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP,
-    WM_NCMOUSEMOVE, WS_MAXIMIZEBOX, WS_THICKFRAME,
+    HTMAXBUTTON, IsZoomed, MINMAXINFO, WM_GETMINMAXINFO, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN,
+    WM_NCLBUTTONUP, WM_NCMOUSEMOVE, WS_MAXIMIZEBOX, WS_THICKFRAME,
 };
 use windows::Win32::UI::WindowsAndMessaging::{SM_CXICON, SM_CXSMICON};
 use windows::core::w;
@@ -485,8 +481,6 @@ const WIDTH: f32 = 860.0;
 const MIN_SIZE: (f32, f32) = (680.0, 480.0);
 /// The widest the cards grow in a wide window; past it they stay centred.
 const MAX_COLUMN: f32 = 760.0;
-/// How near an edge the pointer can resize the window.
-const EDGE: f32 = 6.0;
 const HEIGHT: f32 = 640.0;
 /// The sidebar's width.
 const SIDEBAR: f32 = 200.0;
@@ -888,21 +882,8 @@ impl Window {
     /// there, as for a maximize button), or the inside.
     fn hit_test(&self, x: f32, y: f32, resizable: bool) -> u32 {
         let s = self.scale;
-        if resizable {
-            let edge = EDGE * s;
-            let (l, r) = (x < edge, x >= self.width - edge);
-            let (t, b) = (y < edge, y >= self.height - edge);
-            match (l, r, t, b) {
-                (true, _, true, _) => return HTTOPLEFT,
-                (_, true, true, _) => return HTTOPRIGHT,
-                (true, _, _, true) => return HTBOTTOMLEFT,
-                (_, true, _, true) => return HTBOTTOMRIGHT,
-                (true, ..) => return HTLEFT,
-                (_, true, ..) => return HTRIGHT,
-                (_, _, true, _) => return HTTOP,
-                (_, _, _, true) => return HTBOTTOM,
-                _ => {}
-            }
+        if resizable && let Some(edge) = traffic::edge_at(x, y, self.width, self.height, s) {
+            return edge;
         }
         match self.light_at(x, y) {
             Some(Light::Zoom) => HTMAXBUTTON,
@@ -1228,6 +1209,7 @@ impl Window {
                 hovered: self.hover == Hover::Lights,
                 pressed: self.pressed,
                 zoom: true,
+                minimize: true,
             },
         );
         for (i, page) in PAGES.iter().enumerate() {
@@ -1837,29 +1819,13 @@ unsafe extern "system" fn settings_proc(
         Some(After::Minimize) => unsafe {
             let _ = ShowWindow(hwnd, SW_MINIMIZE);
         },
-        Some(After::FullScreen) => toggle_full_screen(hwnd),
+        Some(After::FullScreen) => FULL.set(traffic::full_screen(hwnd, FULL.take())),
         _ => {}
     };
     match message {
         // The whole window is Limani's to draw: no title bar or frame from Windows.
         WM_NCCALCSIZE => {
-            // Maximized, Windows hangs the frame past the screen's edges: keep the inside on
-            // the screen.
-            if wparam.0 != 0 && unsafe { IsZoomed(hwnd) }.as_bool() {
-                let params = lparam.0 as *mut NCCALCSIZE_PARAMS;
-                unsafe {
-                    let pad = GetSystemMetrics(SM_CXPADDEDBORDER);
-                    let (fx, fy) = (
-                        GetSystemMetrics(SM_CXFRAME) + pad,
-                        GetSystemMetrics(SM_CYFRAME) + pad,
-                    );
-                    let rect = &mut (*params).rgrc[0];
-                    rect.left += fx;
-                    rect.right -= fx;
-                    rect.top += fy;
-                    rect.bottom -= fy;
-                }
-            }
+            unsafe { traffic::fit_maximized(hwnd, wparam, lparam) };
             LRESULT(0)
         }
         WM_GETMINMAXINFO => {
@@ -2096,50 +2062,6 @@ unsafe extern "system" fn settings_proc(
     }
 }
 
-/// Puts the window over its whole screen, as macOS's full screen does, or back where it was.
-fn toggle_full_screen(hwnd: HWND) {
-    unsafe {
-        if let Some(back) = FULL.take() {
-            let _ = SetWindowPos(
-                hwnd,
-                None,
-                back.left,
-                back.top,
-                back.right - back.left,
-                back.bottom - back.top,
-                SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
-            );
-            return;
-        }
-        if IsZoomed(hwnd).as_bool() {
-            let _ = ShowWindow(hwnd, SW_RESTORE);
-        }
-        let mut now = RECT::default();
-        if GetWindowRect(hwnd, &mut now).is_err() {
-            return;
-        }
-        let mut info = MONITORINFO {
-            cbSize: size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
-        if !GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut info).as_bool()
-        {
-            return;
-        }
-        FULL.set(Some(now));
-        let screen = info.rcMonitor;
-        let _ = SetWindowPos(
-            hwnd,
-            Some(HWND_TOP),
-            screen.left,
-            screen.top,
-            screen.right - screen.left,
-            screen.bottom - screen.top,
-            SWP_FRAMECHANGED,
-        );
-    }
-}
-
 /// The setting slider `control` moves, its range, and how many steps a unit it snaps to:
 /// whole pixels, twentieths of a second, hundredths of magnification.
 fn slider(settings: &mut Settings, control: Control) -> (&mut f32, (f32, f32), f32) {
@@ -2316,6 +2238,7 @@ mod tests {
 
     #[test]
     fn pages_lights_and_the_title_strip_are_where_they_are_drawn() {
+        use windows::Win32::UI::WindowsAndMessaging::{HTBOTTOMRIGHT, HTLEFT};
         let w = window();
         let (x, y) = (LIGHTS.0 + 6.0, LIGHTS.1 + 6.0);
         assert_eq!(w.light_at(x, y), Some(Light::Close));

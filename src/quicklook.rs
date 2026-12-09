@@ -6,21 +6,29 @@
 //! pane uses (pictures, PDFs, text, Office files...), always run in Windows' preview host
 //! process so a faulty one can't take Limani down. Files with none show Windows' large
 //! thumbnail of them, or their icon.
+//!
+//! The window draws its own title bar, as macOS's does: the traffic lights at the left (close,
+//! and full screen with Windows 11's snap layouts while the pointer rests on it) and the
+//! file's name in the middle. Quick Look has no minimize, as on macOS.
 
 use std::cell::RefCell;
 
 use tiny_skia::{Color, Pixmap, PixmapPaint, Transform};
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, DIB_RGB_COLORS, EndPaint, InvalidateRect,
-    PAINTSTRUCT, SetDIBitsToDevice,
+    PAINTSTRUCT, ScreenToClient, SetDIBitsToDevice,
 };
 use windows::Win32::System::Com::{
     CLSCTX_ALL, CLSCTX_LOCAL_SERVER, CLSIDFromString, CoCreateInstance, IServiceProvider,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Variant::VARIANT;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    ReleaseCapture, SetCapture, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, TrackMouseEvent,
+};
 use windows::Win32::UI::Shell::PropertiesSystem::{IInitializeWithFile, IInitializeWithStream};
 use windows::Win32::UI::Shell::{
     ASSOCF_INIT_DEFAULTTOSTAR, ASSOCSTR_SHELLEXTENSION, AssocQueryStringW, IFolderView2,
@@ -36,7 +44,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_SIZE, WM_TIMER, WS_CAPTION, WS_CLIPCHILDREN, WS_EX_NOACTIVATE, WS_EX_TOPMOST,
     WS_MAXIMIZEBOX, WS_SYSMENU, WS_THICKFRAME,
 };
+use windows::Win32::UI::WindowsAndMessaging::{
+    HTCAPTION, HTCLIENT, HTMAXBUTTON, IsZoomed, MINMAXINFO, WM_GETMINMAXINFO, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDBLCLK,
+    WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSEMOVE,
+};
 use windows::core::{GUID, HSTRING, Interface, PCWSTR, w};
+
+use crate::traffic::{self, Light};
 
 /// Follows the selection and the front window this often.
 const FOLLOW_TIMER: usize = 1;
@@ -53,6 +68,19 @@ const WM_PAGES: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 1;
 const MOST_PAGES: u32 = 60;
 /// Space around and between a PDF's pages, in pixels.
 const PAGE_GAP: f32 = 12.0;
+/// The title bar's height, at 100%.
+const BAR: f32 = 40.0;
+/// The margin left around the preview at the sides and bottom, at 100%, where the pointer
+/// can still reach the window's edges to resize it.
+const MARGIN: f32 = 6.0;
+/// Where the traffic lights' top left is, at 100%.
+const LIGHTS: (f32, f32) = (14.0, 14.0);
+/// The smallest the window can be made, at 100%.
+const MIN_SIZE: (f32, f32) = (320.0, 240.0);
+/// Sent when the pointer leaves, once asked for with `TrackMouseEvent`; and the same for the
+/// part Windows treats as the frame, here the green light.
+const WM_MOUSELEAVE: u32 = 0x02A3;
+const WM_NCMOUSELEAVE: u32 = 0x02A2;
 
 /// A PDF's drawn pages, by the key of the item they're of, until the window takes them.
 static PAGES: std::sync::Mutex<Option<(String, Vec<Pixmap>)>> = std::sync::Mutex::new(None);
@@ -194,6 +222,17 @@ struct Look {
     pages: Vec<Pixmap>,
     /// How far down the pages are scrolled, in pixels.
     scroll: f32,
+    /// The file's name, shown in the title bar.
+    title: String,
+    /// The pointer is over the traffic lights, so they show their signs.
+    over_lights: bool,
+    /// The traffic light being pressed.
+    pressed: Option<Light>,
+    /// Whether Windows will say when the pointer leaves the inside, and the green light.
+    tracking: bool,
+    frame_tracking: bool,
+    /// Where the window was before it went full screen, while it is.
+    full: Option<RECT>,
 }
 
 thread_local! {
@@ -202,6 +241,54 @@ thread_local! {
 
 fn with<R>(f: impl FnOnce(&mut Look) -> R) -> Option<R> {
     LOOK.with(|l| l.try_borrow_mut().ok()?.as_mut().map(f))
+}
+
+/// The window's display scale.
+fn scale_of(hwnd: HWND) -> f32 {
+    (unsafe { GetDpiForWindow(hwnd) }.max(96)) as f32 / 96.0
+}
+
+/// Where the preview goes: below the title bar, inside a thin margin.
+fn content_rect(hwnd: HWND) -> RECT {
+    let s = scale_of(hwnd);
+    let mut client = RECT::default();
+    unsafe {
+        let _ = GetClientRect(hwnd, &mut client);
+    }
+    let margin = (MARGIN * s).round() as i32;
+    RECT {
+        left: margin,
+        top: (BAR * s).round() as i32,
+        right: (client.right - margin).max(margin + 1),
+        bottom: (client.bottom - margin).max((BAR * s).round() as i32 + 1),
+    }
+}
+
+/// What `(x, y)` in the window is to Windows: an edge that resizes it, the title bar that
+/// drags it, the green light (where Windows 11 offers its snap layouts), or the inside.
+fn hit_test(hwnd: HWND, x: f32, y: f32, resizable: bool) -> u32 {
+    let s = scale_of(hwnd);
+    let mut client = RECT::default();
+    unsafe {
+        let _ = GetClientRect(hwnd, &mut client);
+    }
+    if resizable
+        && let Some(edge) = traffic::edge_at(x, y, client.right as f32, client.bottom as f32, s)
+    {
+        return edge;
+    }
+    match traffic::hit(LIGHTS.0 * s, LIGHTS.1 * s, s, x, y) {
+        Some(Light::Zoom) => HTMAXBUTTON,
+        Some(_) => HTCLIENT,
+        None if y < BAR * s => HTCAPTION,
+        None => HTCLIENT,
+    }
+}
+
+fn redraw(hwnd: HWND) {
+    unsafe {
+        let _ = InvalidateRect(Some(hwnd), None, false);
+    }
 }
 
 fn class_of(hwnd: HWND) -> String {
@@ -267,6 +354,12 @@ pub fn toggle() {
             busy: false,
             pages: Vec::new(),
             scroll: 0.0,
+            title: String::new(),
+            over_lights: false,
+            pressed: None,
+            tracking: false,
+            frame_tracking: false,
+            full: None,
         })
     });
     crate::hotkeys::set_quick_look_open(true);
@@ -432,8 +525,9 @@ fn show(item: &IShellItem) {
     }
     let title = name(item, SIGDN_NORMALDISPLAY).unwrap_or_default();
     unsafe {
-        let _ = SetWindowTextW(hwnd, &HSTRING::from(title));
+        let _ = SetWindowTextW(hwnd, &HSTRING::from(title.as_str()));
     }
+    with(|l| l.title = title);
     let path = name(item, SIGDN_FILESYSPATH);
     let handler = path.as_deref().and_then(|path| preview(item, path, hwnd));
     // Without a previewer (none comes with Windows), a PDF's pages are drawn by Windows' own
@@ -443,23 +537,18 @@ fn show(item: &IShellItem) {
             .as_deref()
             .is_some_and(|p| p.to_lowercase().ends_with(".pdf"));
     if pdf && let Some(path) = path.clone() {
-        let mut client = RECT::default();
-        unsafe {
-            let _ = GetClientRect(hwnd, &mut client);
-        }
+        let area = content_rect(hwnd);
         render_pdf(
             path,
             key.clone(),
-            client.right.clamp(600, 1600) as u32,
+            (area.right - area.left).clamp(600, 1600) as u32,
             hwnd,
         );
     }
     let picture = if handler.is_none() && !pdf {
-        let mut client = RECT::default();
-        unsafe {
-            let _ = GetClientRect(hwnd, &mut client);
-        }
-        let side = (client.right.min(client.bottom) as f32 * 0.8).clamp(64.0, 1024.0) as u32;
+        let area = content_rect(hwnd);
+        let side = ((area.right - area.left).min(area.bottom - area.top) as f32 * 0.8)
+            .clamp(64.0, 1024.0) as u32;
         crate::icons::thumbnail(item, side)
     } else {
         None
@@ -530,9 +619,7 @@ fn preview(item: &IShellItem, path: &str, host: HWND) -> Option<IPreviewHandler>
                 visuals.SetBackgroundColor(COLORREF(r as u32 | (g as u32) << 8 | (b as u32) << 16));
             let _ = visuals.SetTextColor(COLORREF(0x00F0F0F0));
         }
-        let mut client = RECT::default();
-        let _ = GetClientRect(host, &mut client);
-        handler.SetWindow(host, &client).ok()?;
+        handler.SetWindow(host, &content_rect(host)).ok()?;
         if handler.DoPreview().is_err() {
             let _ = handler.Unload();
             return None;
@@ -576,22 +663,31 @@ fn paint(hwnd: HWND) {
     unsafe {
         let _ = GetClientRect(hwnd, &mut client);
     }
+    let s = scale_of(hwnd);
     let (w, h) = (client.right.max(1) as u32, client.bottom.max(1) as u32);
-    if let Some(mut canvas) = Pixmap::new(w, h) {
+    let area = content_rect(hwnd);
+    let (cw, ch) = (
+        (area.right - area.left).max(1) as u32,
+        (area.bottom - area.top).max(1) as u32,
+    );
+    if let Some(mut canvas) = Pixmap::new(w, h)
+        && let Some(mut content) = Pixmap::new(cw, ch)
+    {
         let (r, g, b) = BACKGROUND;
         canvas.fill(Color::from_rgba8(r, g, b, 255));
-        with(|l| {
-            draw_pages(&mut canvas, &l.pages, l.scroll);
+        content.fill(Color::from_rgba8(r, g, b, 255));
+        let bar = with(|l| {
+            draw_pages(&mut content, &l.pages, l.scroll);
             if let Some(picture) = &l.picture {
                 // Fitted inside, never enlarged past its own size.
-                let scale = (w as f32 * 0.9 / picture.width() as f32)
-                    .min(h as f32 * 0.9 / picture.height() as f32)
+                let scale = (cw as f32 * 0.9 / picture.width() as f32)
+                    .min(ch as f32 * 0.9 / picture.height() as f32)
                     .min(1.0);
                 let (pw, ph) = (
                     picture.width() as f32 * scale,
                     picture.height() as f32 * scale,
                 );
-                canvas.draw_pixmap(
+                content.draw_pixmap(
                     0,
                     0,
                     picture.as_ref(),
@@ -600,11 +696,49 @@ fn paint(hwnd: HWND) {
                         ..PixmapPaint::default()
                     },
                     Transform::from_scale(scale, scale)
-                        .post_translate((w as f32 - pw) / 2.0, (h as f32 - ph) / 2.0),
+                        .post_translate((cw as f32 - pw) / 2.0, (ch as f32 - ph) / 2.0),
                     None,
                 );
             }
+            (l.title.clone(), l.over_lights, l.pressed)
         });
+        crate::render::blit(
+            &mut canvas,
+            &content,
+            area.left as f32,
+            area.top as f32,
+            1.0,
+        );
+        let (title, over_lights, pressed) = bar.unwrap_or_default();
+        // The title bar: the file's name in the middle, clear of the lights.
+        let style = crate::text::Style {
+            size: 13.0 * s,
+            bold: true,
+        };
+        let room = (w as f32 - 2.0 * (LIGHTS.0 * s + 60.0 * s)).max(1.0) as u32;
+        if let Some((glyphs, used)) = crate::text::render(&title, &style, room) {
+            crate::render::blit(
+                &mut canvas,
+                &glyphs,
+                ((w as f32 - used as f32) / 2.0).max(LIGHTS.0 * s + 60.0 * s),
+                (BAR * s - glyphs.height() as f32) / 2.0,
+                0.85,
+            );
+        }
+        traffic::draw(
+            &mut canvas,
+            LIGHTS.0 * s,
+            LIGHTS.1 * s,
+            s,
+            traffic::Look {
+                // Quick Look never takes the front from File Explorer, but is in use.
+                active: true,
+                hovered: over_lights,
+                pressed,
+                zoom: true,
+                minimize: false,
+            },
+        );
         let mut bits = canvas.data().to_vec();
         for pixel in bits.chunks_exact_mut(4) {
             pixel.swap(0, 2);
@@ -643,6 +777,54 @@ fn paint(hwnd: HWND) {
     }
 }
 
+/// The pointer moved over the window: the lights show their signs while it's on them.
+fn track(hwnd: HWND, frame: bool) {
+    let flags = if frame {
+        TME_LEAVE | TME_NONCLIENT
+    } else {
+        TME_LEAVE
+    };
+    let mut request = TRACKMOUSEEVENT {
+        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+        dwFlags: flags,
+        hwndTrack: hwnd,
+        dwHoverTime: 0,
+    };
+    let _ = unsafe { TrackMouseEvent(&mut request) };
+}
+
+fn set_over_lights(hwnd: HWND, over: bool) {
+    let changed = with(|l| {
+        let changed = l.over_lights != over;
+        l.over_lights = over;
+        changed
+    });
+    if changed == Some(true) {
+        redraw(hwnd);
+    }
+}
+
+fn point(lparam: LPARAM) -> (f32, f32) {
+    (
+        (lparam.0 & 0xFFFF) as u16 as i16 as f32,
+        ((lparam.0 >> 16) & 0xFFFF) as u16 as i16 as f32,
+    )
+}
+
+fn light_at(hwnd: HWND, lparam: LPARAM) -> Option<Light> {
+    let s = scale_of(hwnd);
+    let (x, y) = point(lparam);
+    traffic::hit(LIGHTS.0 * s, LIGHTS.1 * s, s, x, y)
+}
+
+fn toggle_full_screen(hwnd: HWND) {
+    let Some(saved) = with(|l| l.full.take()) else {
+        return;
+    };
+    let full = traffic::full_screen(hwnd, saved);
+    with(|l| l.full = full);
+}
+
 unsafe extern "system" fn quick_look_proc(
     hwnd: HWND,
     message: u32,
@@ -657,11 +839,9 @@ unsafe extern "system" fn quick_look_proc(
         WM_ERASEBKGND => LRESULT(1),
         WM_SIZE => {
             let handler = with(|l| l.handler.clone()).flatten();
-            let mut client = RECT::default();
             unsafe {
-                let _ = GetClientRect(hwnd, &mut client);
                 if let Some(handler) = handler {
-                    let _ = handler.SetRect(&client);
+                    let _ = handler.SetRect(&content_rect(hwnd));
                 }
                 let _ = InvalidateRect(Some(hwnd), None, false);
             }
@@ -683,13 +863,13 @@ unsafe extern "system" fn quick_look_proc(
         }
         WM_MOUSEWHEEL => {
             let notches = (wparam.0 >> 16) as i16 as f32 / 120.0;
-            let mut client = RECT::default();
-            unsafe {
-                let _ = GetClientRect(hwnd, &mut client);
-            }
+            let area = content_rect(hwnd);
+            let (cw, ch) = (
+                (area.right - area.left) as f32,
+                (area.bottom - area.top) as f32,
+            );
             let moved = with(|l| {
-                let most =
-                    (pages_height(&l.pages, client.right as f32) - client.bottom as f32).max(0.0);
+                let most = (pages_height(&l.pages, cw) - ch).max(0.0);
                 let before = l.scroll;
                 l.scroll = (l.scroll - notches * 120.0).clamp(0.0, most);
                 l.scroll != before
@@ -707,6 +887,110 @@ unsafe extern "system" fn quick_look_proc(
         }
         WM_CLOSE => {
             close();
+            LRESULT(0)
+        }
+        // The whole window is Limani's to draw: no title bar or frame from Windows.
+        WM_NCCALCSIZE => {
+            unsafe { traffic::fit_maximized(hwnd, wparam, lparam) };
+            LRESULT(0)
+        }
+        WM_NCACTIVATE => unsafe { DefWindowProcW(hwnd, message, wparam, LPARAM(-1)) },
+        WM_NCHITTEST => {
+            let (x, y) = point(lparam);
+            let mut at = POINT {
+                x: x as i32,
+                y: y as i32,
+            };
+            unsafe {
+                let _ = ScreenToClient(hwnd, &mut at);
+            }
+            let full = with(|l| l.full.is_some()).unwrap_or(false);
+            let resizable = !full && !unsafe { IsZoomed(hwnd) }.as_bool();
+            LRESULT(hit_test(hwnd, at.x as f32, at.y as f32, resizable) as isize)
+        }
+        WM_GETMINMAXINFO => {
+            let s = scale_of(hwnd);
+            let info = lparam.0 as *mut MINMAXINFO;
+            unsafe {
+                (*info).ptMinTrackSize = POINT {
+                    x: (MIN_SIZE.0 * s) as i32,
+                    y: (MIN_SIZE.1 * s) as i32,
+                };
+            }
+            LRESULT(0)
+        }
+        WM_MOUSEMOVE => {
+            let over = light_at(hwnd, lparam).is_some();
+            set_over_lights(hwnd, over || with(|l| l.pressed.is_some()).unwrap_or(false));
+            let start = with(|l| !std::mem::replace(&mut l.tracking, true)).unwrap_or(false);
+            if start {
+                track(hwnd, false);
+            }
+            LRESULT(0)
+        }
+        WM_MOUSELEAVE => {
+            with(|l| l.tracking = false);
+            if with(|l| l.pressed.is_none()).unwrap_or(true) {
+                set_over_lights(hwnd, false);
+            }
+            LRESULT(0)
+        }
+        WM_LBUTTONDOWN => {
+            if light_at(hwnd, lparam) == Some(Light::Close) {
+                with(|l| l.pressed = Some(Light::Close));
+                unsafe { SetCapture(hwnd) };
+                redraw(hwnd);
+            }
+            LRESULT(0)
+        }
+        WM_LBUTTONUP => {
+            let pressed = with(|l| l.pressed.take()).flatten();
+            if pressed.is_some() {
+                unsafe {
+                    let _ = ReleaseCapture();
+                }
+                redraw(hwnd);
+            }
+            if pressed == Some(Light::Close) && light_at(hwnd, lparam) == Some(Light::Close) {
+                close();
+            }
+            LRESULT(0)
+        }
+        // The green light: Windows offers its snap layouts while the pointer rests on it; a
+        // click goes full screen, so Windows mustn't maximize the window itself.
+        WM_NCMOUSEMOVE => {
+            if wparam.0 as u32 == HTMAXBUTTON {
+                set_over_lights(hwnd, true);
+                let start =
+                    with(|l| !std::mem::replace(&mut l.frame_tracking, true)).unwrap_or(false);
+                if start {
+                    track(hwnd, true);
+                }
+            }
+            unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+        }
+        WM_NCMOUSELEAVE => {
+            with(|l| {
+                l.frame_tracking = false;
+                if l.pressed == Some(Light::Zoom) {
+                    l.pressed = None;
+                }
+            });
+            set_over_lights(hwnd, false);
+            redraw(hwnd);
+            unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+        }
+        WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK if wparam.0 as u32 == HTMAXBUTTON => {
+            with(|l| l.pressed = Some(Light::Zoom));
+            redraw(hwnd);
+            LRESULT(0)
+        }
+        WM_NCLBUTTONUP if wparam.0 as u32 == HTMAXBUTTON => {
+            let pressed = with(|l| l.pressed.take()).flatten();
+            redraw(hwnd);
+            if pressed == Some(Light::Zoom) {
+                toggle_full_screen(hwnd);
+            }
             LRESULT(0)
         }
         _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },

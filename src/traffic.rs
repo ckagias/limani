@@ -1,7 +1,20 @@
 //! macOS's traffic-light buttons, for Limani's own windows: close, minimize and zoom, as three
 //! small coloured circles at the top left that show their signs while the pointer is over them.
+//!
+//! Also what a window drawn edge to edge by Limani needs from its frame: edges that resize it,
+//! full screen, and staying on the screen when maximized.
 
 use tiny_skia::{Color, LineCap, Paint, PathBuilder, Pixmap, Stroke, Transform};
+use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetSystemMetrics, GetWindowRect, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTLEFT, HTRIGHT, HTTOP,
+    HTTOPLEFT, HTTOPRIGHT, HWND_TOP, IsZoomed, NCCALCSIZE_PARAMS, SM_CXFRAME, SM_CXPADDEDBORDER,
+    SM_CYFRAME, SW_RESTORE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos,
+    ShowWindow,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Light {
@@ -27,6 +40,8 @@ pub struct Look {
     pub pressed: Option<Light>,
     /// Whether the window can be zoomed; when it can't, the green light stays grey.
     pub zoom: bool,
+    /// The same for minimizing and the yellow light.
+    pub minimize: bool,
 }
 
 fn centre(light: Light, x: f32, y: f32, scale: f32) -> (f32, f32) {
@@ -49,7 +64,12 @@ pub fn draw(canvas: &mut Pixmap, x: f32, y: f32, scale: f32, look: Look) {
     let s = scale;
     for light in ALL {
         let (cx, cy) = centre(light, x, y, s);
-        let lit = look.active && (light != Light::Zoom || look.zoom);
+        let lit = look.active
+            && match light {
+                Light::Close => true,
+                Light::Minimize => look.minimize,
+                Light::Zoom => look.zoom,
+            };
         let pressed = look.pressed == Some(light);
         let (r, g, b) = match (light, lit, pressed) {
             (_, false, _) => (77, 77, 80),
@@ -129,6 +149,94 @@ fn stroke(canvas: &mut Pixmap, path: PathBuilder, paint: &Paint, width: f32) {
             ..Stroke::default()
         };
         canvas.stroke_path(&path, paint, &stroke, Transform::identity(), None);
+    }
+}
+
+/// How near an edge the pointer can resize a window, at 100%.
+const EDGE: f32 = 6.0;
+
+/// The edge or corner of a `width` by `height` window that `(x, y)` resizes, if any.
+pub fn edge_at(x: f32, y: f32, width: f32, height: f32, scale: f32) -> Option<u32> {
+    let edge = EDGE * scale;
+    let (l, r) = (x < edge, x >= width - edge);
+    let (t, b) = (y < edge, y >= height - edge);
+    Some(match (l, r, t, b) {
+        (true, _, true, _) => HTTOPLEFT,
+        (_, true, true, _) => HTTOPRIGHT,
+        (true, _, _, true) => HTBOTTOMLEFT,
+        (_, true, _, true) => HTBOTTOMRIGHT,
+        (true, ..) => HTLEFT,
+        (_, true, ..) => HTRIGHT,
+        (_, _, true, _) => HTTOP,
+        (_, _, _, true) => HTBOTTOM,
+        _ => return None,
+    })
+}
+
+/// For `WM_NCCALCSIZE` in a window drawn edge to edge: maximized, Windows hangs the frame
+/// past the screen's edges, so the inside is kept on the screen.
+///
+/// # Safety
+/// `wparam` and `lparam` must be those of a `WM_NCCALCSIZE` sent to `hwnd`.
+pub unsafe fn fit_maximized(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) {
+    if wparam.0 == 0 || !unsafe { IsZoomed(hwnd) }.as_bool() {
+        return;
+    }
+    let params = lparam.0 as *mut NCCALCSIZE_PARAMS;
+    unsafe {
+        let pad = GetSystemMetrics(SM_CXPADDEDBORDER);
+        let (fx, fy) = (
+            GetSystemMetrics(SM_CXFRAME) + pad,
+            GetSystemMetrics(SM_CYFRAME) + pad,
+        );
+        let rect = &mut (*params).rgrc[0];
+        rect.left += fx;
+        rect.right -= fx;
+        rect.top += fy;
+        rect.bottom -= fy;
+    }
+}
+
+/// Puts `hwnd` over its whole screen, as macOS's full screen does, or, given where it was
+/// before (`saved`), back there. Returns where to go back to while it's full screen.
+pub fn full_screen(hwnd: HWND, saved: Option<RECT>) -> Option<RECT> {
+    unsafe {
+        if let Some(back) = saved {
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                back.left,
+                back.top,
+                back.right - back.left,
+                back.bottom - back.top,
+                SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
+            return None;
+        }
+        if IsZoomed(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+        }
+        let mut now = RECT::default();
+        GetWindowRect(hwnd, &mut now).ok()?;
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if !GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut info).as_bool()
+        {
+            return None;
+        }
+        let screen = info.rcMonitor;
+        let _ = SetWindowPos(
+            hwnd,
+            Some(HWND_TOP),
+            screen.left,
+            screen.top,
+            screen.right - screen.left,
+            screen.bottom - screen.top,
+            SWP_FRAMECHANGED | SWP_NOACTIVATE,
+        );
+        Some(now)
     }
 }
 
