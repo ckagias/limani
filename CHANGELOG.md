@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- Jump lists: right-clicking an app in the Dock shows what the taskbar shows there, the app's pinned and recent files and its own tasks, such as Brave's New private window or Steam's Library. A file opens in the app whose list it's in. Settings → Dock can turn them off.
+
 ## [0.9.5] - 2026-12-09
 
 ### Added

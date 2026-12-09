@@ -80,6 +80,7 @@ pub enum Feature {
     Badges,
     Progress,
     ShakePointer,
+    JumpLists,
 }
 
 /// Each feature's key in the settings file, whether it starts on, and the file's comment.
@@ -108,7 +109,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 52] = [
+pub const FEATURES: [FeatureInfo; 53] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -369,6 +370,11 @@ pub const FEATURES: [FeatureInfo; 52] = [
         Feature::ShakePointer,
         "shake_to_find_pointer",
         "shaking the mouse makes the pointer big for a moment, as on macOS; never over full-screen games",
+    ),
+    on(
+        Feature::JumpLists,
+        "jump_lists",
+        "right-clicking an app in the Dock shows its jump list as on the taskbar: pinned and recent items and the app's tasks",
     ),
 ];
 

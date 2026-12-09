@@ -34,6 +34,8 @@ pub struct Menu {
 enum Entry {
     Item(Item),
     Separator,
+    /// A small grey title over the items after it, as in a jump list ("Recent", "Tasks").
+    Heading(String),
 }
 
 pub struct Item {
@@ -42,6 +44,8 @@ pub struct Item {
     enabled: bool,
     checked: bool,
     icon: Option<Icon>,
+    /// A picture in the icon's place, such as a file's own icon, [`icon_size`] pixels square.
+    picture: Option<Pixmap>,
     submenu: Option<Menu>,
 }
 
@@ -74,6 +78,12 @@ impl Item {
         self
     }
 
+    /// Draws `picture` where the icon goes. Make it [`icon_size`] pixels square.
+    pub fn picture(&mut self, picture: Pixmap) -> &mut Self {
+        self.picture = Some(picture);
+        self
+    }
+
     pub fn checked(&mut self, checked: bool) -> &mut Self {
         self.checked = checked;
         self
@@ -102,12 +112,17 @@ impl Menu {
             enabled: true,
             checked: false,
             icon: None,
+            picture: None,
             submenu: None,
         })
     }
 
     pub fn separator(&mut self) {
         self.entries.push(Entry::Separator);
+    }
+
+    pub fn heading(&mut self, text: impl Into<String>) {
+        self.entries.push(Entry::Heading(text.into()));
     }
 
     pub fn submenu(&mut self, text: impl Into<String>, menu: Menu) -> &mut Item {
@@ -117,6 +132,7 @@ impl Menu {
             enabled: !menu.is_empty(),
             checked: false,
             icon: None,
+            picture: None,
             submenu: Some(menu),
         })
     }
@@ -180,6 +196,11 @@ pub enum Edge {
     Top,
     /// The menu sits above the point.
     Bottom,
+}
+
+/// The side, in pixels, of the pictures [`Item::picture`] takes: 16 points at the display's scale.
+pub fn icon_size() -> u32 {
+    (16.0 * unsafe { GetDpiForSystem() } as f32 / 96.0).round() as u32
 }
 
 /// Shows `menu` for `owner` until something is chosen or it's dismissed. Returns the chosen
@@ -462,6 +483,19 @@ impl<'a> Level<'a> {
                     rows.push((y, px(9.0)));
                     y += px(9.0);
                 }
+                Entry::Heading(title) => {
+                    let heading = text::Style {
+                        size: 11.0 * scale,
+                        bold: true,
+                    };
+                    let rendered = text::render(title, &heading, px(420.0) as u32);
+                    widest = widest.max(rendered.as_ref().map_or(0, |(_, used)| *used as i32));
+                    texts.push(rendered.map(|(pixmap, _)| pixmap));
+                    // A little air above it, as it starts a new part of the menu.
+                    let h = if y > px(5.0) { px(24.0) } else { px(20.0) };
+                    rows.push((y, h));
+                    y += h;
+                }
             }
         }
         let has_submenu = menu
@@ -631,6 +665,22 @@ impl<'a> Level<'a> {
                         canvas.fill_rect(rule, &paint, id, None);
                     }
                 }
+                Entry::Heading(_) => {
+                    if let Some(glyphs) = &self.texts[row] {
+                        // Its text sits low in its row, close to the items it names.
+                        canvas.draw_pixmap(
+                            (m + pad + 8.0 * s) as i32,
+                            (top + h - 4.0 * s - glyphs.height() as f32).round() as i32,
+                            glyphs.as_ref(),
+                            &PixmapPaint {
+                                opacity: 0.5,
+                                ..PixmapPaint::default()
+                            },
+                            id,
+                            None,
+                        );
+                    }
+                }
                 Entry::Item(item) => {
                     let lit = self.hovered == Some(row) && item.enabled;
                     if lit {
@@ -654,7 +704,16 @@ impl<'a> Level<'a> {
                             1.7 * s,
                         );
                     }
-                    if let Some(icon) = item.icon
+                    if let Some(picture) = &item.picture {
+                        let half = picture.width() as f32 / 2.0;
+                        crate::render::blit(
+                            &mut canvas,
+                            picture,
+                            (x + 12.0 * s - half).round(),
+                            (mid - half).round(),
+                            opacity,
+                        );
+                    } else if let Some(icon) = item.icon
                         && let Some(picture) = icon_picture(icon, s)
                     {
                         let half = picture.width() as f32 / 2.0;

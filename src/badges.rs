@@ -7,8 +7,7 @@
 //!
 //! An app asks only once, so the badges of one that did before Limani started go to Explorer
 //! only. Discord's are read off Explorer's taskbar then, as a dot (see `watch_explorer`); other
-//! apps have to be restarted. The messages, which Windows doesn't document, are as Muelle found them
-//! (github.com/crafter-station/Muelle, MIT).
+//! apps have to be restarted. The messages are ones Windows doesn't document.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

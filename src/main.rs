@@ -21,6 +21,7 @@ mod genie;
 mod guard;
 mod hotkeys;
 mod icons;
+mod jumplist;
 mod label;
 mod language;
 mod media;
@@ -2956,6 +2957,8 @@ const ICON_REMOVE_ALL_APPS: usize = 12;
 const ICON_WINDOW: usize = 100;
 /// Menu ids of the newest downloads, in the order listed.
 const ICON_FILE: usize = 200;
+/// Jump list entries: `ICON_JUMP + i` is the i-th entry, counted through the groups.
+const ICON_JUMP: usize = 300;
 /// How many windows or downloads a dock menu lists.
 const MENU_ITEMS: usize = 12;
 
@@ -3090,9 +3093,37 @@ fn icon_menu(hwnd: HWND, index: usize) {
         _ => Vec::new(),
     };
 
+    // The app's jump list, as the taskbar shows it, read with nothing borrowed.
+    let jump = if app.kind == apps::Kind::App
+        && with_dock(|d| d.settings.has(Feature::JumpLists)).unwrap_or(false)
+    {
+        jumplist::for_app(&app, &windows, menu::icon_size())
+    } else {
+        Vec::new()
+    };
+    let mut jump_opens = Vec::new();
+
     let mut menu = menu::Menu::new();
     match app.kind {
         apps::Kind::App => {
+            for group in &jump {
+                menu.heading(group.title.as_str());
+                for entry in &group.entries {
+                    match entry {
+                        jumplist::Entry::Item { label, icon, opens } => {
+                            let item = menu.add(ICON_JUMP + jump_opens.len(), label.as_str());
+                            if let Some(icon) = icon {
+                                item.picture(icon.clone());
+                            }
+                            jump_opens.push(opens);
+                        }
+                        jumplist::Entry::Separator => menu.separator(),
+                    }
+                }
+            }
+            if !jump.is_empty() {
+                menu.separator();
+            }
             let front = running::foreground_window();
             for (i, &window) in windows.iter().take(MENU_ITEMS).enumerate() {
                 let title = preview::window_title(window);
@@ -3240,6 +3271,11 @@ fn icon_menu(hwnd: HWND, index: usize) {
         id if (ICON_FILE..ICON_FILE + MENU_ITEMS).contains(&id) => {
             if let Some(file) = files.get(id - ICON_FILE) {
                 shell::open_path(&file);
+            }
+        }
+        id if id >= ICON_JUMP => {
+            if let Some(opens) = jump_opens.get(id - ICON_JUMP) {
+                jumplist::open(opens, app.exe.as_deref());
             }
         }
         _ => {}

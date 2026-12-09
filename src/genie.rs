@@ -6,9 +6,6 @@
 //! starts them. The picture is copied from the screen, which takes a few frames; meanwhile the
 //! window's live thumbnail stands where the window was. A smaller copy is kept while the
 //! window is minimized, as a minimized window can't be copied, to pour it out again.
-//!
-//! The way it works, its curves and the expressions the strips follow are from Muelle's genie
-//! (github.com/crafter-station/Muelle), MIT License, Copyright (c) 2026 Muelle contributors.
 
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
