@@ -1,0 +1,218 @@
+//! The status symbols the menu bar and Control Center share, drawn as macOS draws its own.
+//! `s` is the screen's scale, and each is sized for a menu bar at 100%.
+
+use tiny_skia::{
+    BlendMode, Color, FillRule, LineCap, LineJoin, Paint, PathBuilder, Pixmap, PixmapPaint, Stroke,
+    Transform,
+};
+
+use crate::render::{circle, rounded_rect};
+
+fn paint(ink: Color) -> Paint<'static> {
+    let mut paint = Paint {
+        anti_alias: true,
+        ..Paint::default()
+    };
+    paint.set_color(ink);
+    paint
+}
+
+fn fill(canvas: &mut Pixmap, path: PathBuilder, ink: Color) {
+    if let Some(path) = path.finish() {
+        canvas.fill_path(
+            &path,
+            &paint(ink),
+            FillRule::Winding,
+            Transform::identity(),
+            None,
+        );
+    }
+}
+
+fn stroke(canvas: &mut Pixmap, path: PathBuilder, ink: Color, width: f32) {
+    let line = Stroke {
+        width,
+        line_cap: LineCap::Round,
+        line_join: LineJoin::Round,
+        ..Stroke::default()
+    };
+    if let Some(path) = path.finish() {
+        canvas.stroke_path(&path, &paint(ink), &line, Transform::identity(), None);
+    }
+}
+
+/// Wi-Fi as a solid fan: a wedge and two thick arcs above it, `bars` of the three lit from the
+/// bottom up and the rest dim. 17.5 wide and 12.5 tall around `(cx, cy)`.
+pub fn wifi(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, bars: usize, lit: Color, dim: Color) {
+    let apex = cy + 6.25 * s;
+    let shade = |part: usize| if part < bars { lit } else { dim };
+
+    let mut wedge = PathBuilder::new();
+    wedge.move_to(cx, apex);
+    for i in 0..=12 {
+        let angle = (47.0 + 86.0 * i as f32 / 12.0f32).to_radians();
+        let r = 4.2 * s;
+        wedge.line_to(cx + r * angle.cos(), apex - r * angle.sin());
+    }
+    wedge.close();
+    fill(canvas, wedge, shade(0));
+
+    for (part, radius) in [(1, 7.1), (2, 11.2)] {
+        let mut arc = PathBuilder::new();
+        crate::render::arc(&mut arc, cx, apex, radius * s, 49.0, 131.0, 24);
+        stroke(canvas, arc, shade(part), 2.4 * s);
+    }
+}
+
+/// A cable, as macOS marks Ethernet: three dots between two chevrons.
+pub fn wired(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, ink: Color) {
+    let mut chevrons = PathBuilder::new();
+    for side in [-1.0, 1.0] {
+        chevrons.move_to(cx + side * 5.0 * s, cy - 4.5 * s);
+        chevrons.line_to(cx + side * 8.5 * s, cy);
+        chevrons.line_to(cx + side * 5.0 * s, cy + 4.5 * s);
+    }
+    stroke(canvas, chevrons, ink, 1.5 * s);
+    for dx in [-2.9, 0.0, 2.9] {
+        circle(canvas, cx + dx * s, cy, 1.1 * s, ink);
+    }
+}
+
+/// A speaker with its left edge at `left`: 8.5 wide on its own, 17.5 with three waves, and
+/// struck through when `muted`.
+pub fn speaker(
+    canvas: &mut Pixmap,
+    left: f32,
+    cy: f32,
+    s: f32,
+    ink: Color,
+    waves: usize,
+    muted: bool,
+) {
+    let mut body = PathBuilder::new();
+    body.move_to(left + 0.5 * s, cy - 2.8 * s);
+    body.line_to(left + 3.4 * s, cy - 2.8 * s);
+    body.line_to(left + 8.0 * s, cy - 6.0 * s);
+    body.line_to(left + 8.0 * s, cy + 6.0 * s);
+    body.line_to(left + 3.4 * s, cy + 2.8 * s);
+    body.line_to(left + 0.5 * s, cy + 2.8 * s);
+    body.close();
+    // Filled, then edged, which rounds its corners.
+    fill(canvas, body.clone(), ink);
+    stroke(canvas, body, ink, 1.0 * s);
+
+    if muted {
+        let mut slash = PathBuilder::new();
+        slash.move_to(left + 0.5 * s, cy - 7.0 * s);
+        slash.line_to(left + 13.0 * s, cy + 7.0 * s);
+        stroke(canvas, slash, ink, 1.5 * s);
+        return;
+    }
+    for radius in [3.4, 6.3, 9.2].into_iter().take(waves) {
+        let mut arc = PathBuilder::new();
+        crate::render::arc(&mut arc, left + 8.0 * s, cy, radius * s, -47.0, 47.0, 20);
+        stroke(canvas, arc, ink, 1.35 * s);
+    }
+}
+
+/// A scratch picture `width` by `height` for a symbol with a hole in it, so that cutting the
+/// hole takes nothing from what's under the symbol, and where it goes to centre on
+/// `(cx, cy)`.
+fn scratch(width: f32, height: f32, cx: f32, cy: f32) -> Option<(Pixmap, f32, f32)> {
+    let picture = Pixmap::new(width.ceil() as u32 + 2, height.ceil() as u32 + 2)?;
+    let x = (cx - picture.width() as f32 / 2.0).round();
+    let y = (cy - picture.height() as f32 / 2.0).round();
+    Some((picture, x, y))
+}
+
+fn place(canvas: &mut Pixmap, picture: &Pixmap, x: f32, y: f32) {
+    crate::render::blit(canvas, picture, x, y, 1.0);
+}
+
+/// Control Center's two switches: the top one off, an outline with its knob on the left, and
+/// the bottom one on, solid with its knob cut out on the right.
+pub fn switches(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, ink: Color) {
+    let (w, h, gap) = (15.0 * s, 6.6 * s, 1.2 * s);
+    let Some((mut picture, x, y)) = scratch(w, 2.0 * h + gap, cx, cy) else {
+        return;
+    };
+    let left = cx - x - w / 2.0;
+    let top = cy - y - h - gap / 2.0;
+    let line = 1.3 * s;
+    if let Some(ring) = rounded_rect(
+        left + line / 2.0,
+        top + line / 2.0,
+        w - line,
+        h - line,
+        (h - line) / 2.0,
+    ) {
+        let width = Stroke {
+            width: line,
+            ..Stroke::default()
+        };
+        picture.stroke_path(&ring, &paint(ink), &width, Transform::identity(), None);
+    }
+    circle(&mut picture, left + h / 2.0, top + h / 2.0, 1.7 * s, ink);
+
+    let low = top + h + gap;
+    if let Some(pill) = rounded_rect(left, low, w, h, h / 2.0) {
+        picture.fill_path(
+            &pill,
+            &paint(ink),
+            FillRule::Winding,
+            Transform::identity(),
+            None,
+        );
+    }
+    if let Some(hole) = PathBuilder::from_circle(left + w - h / 2.0, low + h / 2.0, 1.9 * s) {
+        let mut clear = paint(ink);
+        clear.blend_mode = BlendMode::Clear;
+        picture.fill_path(
+            &hole,
+            &clear,
+            FillRule::Winding,
+            Transform::identity(),
+            None,
+        );
+    }
+    place(canvas, &picture, x, y);
+}
+
+/// How wide the language's box is: 21, or wider for a code of three letters or more.
+pub fn input_box_width(used: f32, s: f32) -> f32 {
+    (used + 5.0 * s).max(21.0 * s)
+}
+
+/// The keyboard language as macOS shows it: `letter`, a mask of the text, cut out of a solid
+/// rounded box whose left edge is at `left`. `used` is how wide the letter is within its mask.
+pub fn input_box(canvas: &mut Pixmap, left: f32, s: f32, ink: Color, letter: &Pixmap, used: f32) {
+    let (w, h) = (input_box_width(used, s), 16.0 * s);
+    let middle = canvas.height() as f32 / 2.0;
+    let Some((mut picture, x, y)) = scratch(w, h, left + w / 2.0, middle) else {
+        return;
+    };
+    if let Some(shape) = rounded_rect(left - x, middle - y - h / 2.0, w, h, 4.0 * s) {
+        picture.fill_path(
+            &shape,
+            &paint(ink),
+            FillRule::Winding,
+            Transform::identity(),
+            None,
+        );
+    }
+    // Where the menu bar's other words sit, so the letter lines up with the clock.
+    let text_x = (left + (w - used) / 2.0).round() - x;
+    let text_y = ((canvas.height() as f32 - letter.height() as f32) / 2.0).floor() - y;
+    picture.draw_pixmap(
+        text_x as i32,
+        text_y as i32,
+        letter.as_ref(),
+        &PixmapPaint {
+            blend_mode: BlendMode::DestinationOut,
+            ..PixmapPaint::default()
+        },
+        Transform::identity(),
+        None,
+    );
+    place(canvas, &picture, x, y);
+}

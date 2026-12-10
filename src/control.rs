@@ -914,8 +914,9 @@ impl State {
             self.label(canvas, title, true, name_x, name_y, right - name_x, 1.0);
             let ink = crate::theme::ink(220);
             if slider == Target::Volume {
-                draw_speaker(canvas, left + 22.0 * s, cy, s, ink, 0);
-                draw_speaker(canvas, right - 54.0 * s, cy, s, ink, 2);
+                let speaker = crate::glyphs::speaker;
+                speaker(canvas, left + 17.75 * s, cy, s, ink, 0, false);
+                speaker(canvas, right - 62.8 * s, cy, s, ink, 3, false);
                 if let Some(output) = self.area(Target::SoundOutput) {
                     let lit = self.hovered == Some(Target::SoundOutput);
                     let ink = self.disc(canvas, &output, false, lit);
@@ -1006,13 +1007,11 @@ fn fill_with(canvas: &mut Pixmap, path: PathBuilder, colour: Color) {
 }
 
 fn draw_wifi(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, ink: Color) {
-    let base = cy + 5.0 * s;
-    circle(canvas, cx, base - 1.0 * s, 1.6 * s, ink);
-    let mut path = PathBuilder::new();
-    for radius in [4.5, 8.0, 11.5] {
-        crate::render::arc(&mut path, cx, base - 1.0 * s, radius * s, 45.0, 135.0, 16);
-    }
-    stroke_with(canvas, path, ink, 1.8 * s);
+    crate::glyphs::wifi(canvas, cx, cy, s, 3, ink, ink);
+}
+
+fn draw_wired(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, ink: Color) {
+    crate::glyphs::wired(canvas, cx, cy, s, ink);
 }
 
 /// A screen in front of another, for mirroring to one.
@@ -1038,17 +1037,6 @@ fn draw_dark_mode(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, ink: Color) {
     crate::render::arc(&mut half, cx, cy, 5.0 * s, 90.0, 270.0, 24);
     half.close();
     fill_with(canvas, half, ink);
-}
-
-/// A small screen on a stand, for a cable.
-fn draw_wired(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, ink: Color) {
-    if let Some(screen) = rounded_rect(cx - 6.5 * s, cy - 6.0 * s, 13.0 * s, 9.0 * s, 1.5 * s) {
-        canvas.stroke_shape(&screen, &paint(ink), &line(1.5 * s));
-    }
-    let mut stand = PathBuilder::new();
-    stand.move_to(cx - 3.5 * s, cy + 6.0 * s);
-    stand.line_to(cx + 3.5 * s, cy + 6.0 * s);
-    stroke_with(canvas, stand, ink, 1.5 * s);
 }
 
 /// The Bluetooth rune.
@@ -1106,26 +1094,6 @@ fn draw_sun(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, ink: Color) {
         rays.line_to(cx + dx * 7.5 * s, cy + dy * 7.5 * s);
     }
     stroke_with(canvas, rays, ink, 1.4 * s);
-}
-
-fn draw_speaker(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, ink: Color, waves: usize) {
-    let left = cx - 6.0 * s;
-    let mut body = PathBuilder::new();
-    body.move_to(left, cy - 2.2 * s);
-    body.line_to(left + 3.0 * s, cy - 2.2 * s);
-    body.line_to(left + 6.5 * s, cy - 5.5 * s);
-    body.line_to(left + 6.5 * s, cy + 5.5 * s);
-    body.line_to(left + 3.0 * s, cy + 2.2 * s);
-    body.line_to(left, cy + 2.2 * s);
-    body.close();
-    fill_with(canvas, body, ink);
-    let mut path = PathBuilder::new();
-    for radius in [3.5, 6.5].into_iter().take(waves) {
-        crate::render::arc(&mut path, left + 6.5 * s, cy, radius * s, -50.0, 50.0, 16);
-    }
-    if waves > 0 {
-        stroke_with(canvas, path, ink, 1.4 * s);
-    }
 }
 
 /// Rings open at the bottom round a dot, for sharing and for sound sent elsewhere.

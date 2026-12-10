@@ -21,6 +21,7 @@ mod field;
 mod forcequit;
 mod genie;
 mod glass;
+mod glyphs;
 mod guard;
 mod hotkeys;
 mod icon_helper;
