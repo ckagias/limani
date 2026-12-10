@@ -3,6 +3,8 @@
 //! submenus. `show` works like Windows' own TrackPopupMenu: it runs until an item is chosen or
 //! the menu is dismissed, keeping the rest of the app running meanwhile.
 
+use std::cell::Cell;
+
 use tiny_skia::{Color, LineCap, LineJoin, Paint, PathBuilder, Pixmap, Stroke, Transform};
 use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
@@ -34,6 +36,17 @@ enum Entry {
     Separator,
     /// A small grey title over the items after it, as in a jump list ("Recent", "Tasks").
     Heading(String),
+    /// The menu's own name in bold, as macOS's status menus have.
+    Title(String),
+    /// A volume slider between a quiet speaker and a loud one.
+    Slider(Slider),
+}
+
+struct Slider {
+    /// From 0 to 1.
+    level: Cell<f32>,
+    /// Told each new level as it's dragged.
+    change: Box<dyn Fn(f32)>,
 }
 
 pub struct Item {
@@ -45,6 +58,8 @@ pub struct Item {
     /// A picture in the icon's place, such as a file's own icon, [`icon_size`] pixels square.
     picture: Option<Pixmap>,
     submenu: Option<Menu>,
+    /// The icon sits in a disc, blue when checked, in place of a check mark.
+    badge: bool,
 }
 
 /// A small line drawing to the left of an item's name, as macOS's menus have.
@@ -70,12 +85,20 @@ pub enum Icon {
     Clock,
     /// A cross in a circle, for Force Quit.
     ForceQuit,
+    Speaker,
+    Headphones,
 }
 
 impl Item {
     pub fn icon(&mut self, icon: Icon) -> &mut Self {
         self.icon = Some(icon);
         self
+    }
+
+    /// `icon` in a disc that turns blue when the item is checked, as macOS lists devices.
+    pub fn badge(&mut self, icon: Icon) -> &mut Self {
+        self.badge = true;
+        self.icon(icon)
     }
 
     /// Draws `picture` where the icon goes. Make it [`icon_size`] pixels square.
@@ -104,6 +127,24 @@ impl Menu {
         self.entries.is_empty()
     }
 
+    pub fn title(&mut self, text: impl Into<String>) {
+        self.entries.push(Entry::Title(text.into()));
+    }
+
+    pub fn slider(&mut self, level: f32, change: impl Fn(f32) + 'static) {
+        self.entries.push(Entry::Slider(Slider {
+            level: Cell::new(level.clamp(0.0, 1.0)),
+            change: Box::new(change),
+        }));
+    }
+
+    fn slider_at(&self, row: usize) -> Option<&Slider> {
+        match self.entries.get(row) {
+            Some(Entry::Slider(slider)) => Some(slider),
+            _ => None,
+        }
+    }
+
     /// Adds an item that gives back `id` when chosen.
     pub fn add(&mut self, id: usize, text: impl Into<String>) -> &mut Item {
         self.push(Item {
@@ -114,6 +155,7 @@ impl Menu {
             icon: None,
             picture: None,
             submenu: None,
+            badge: false,
         })
     }
 
@@ -134,6 +176,7 @@ impl Menu {
             icon: None,
             picture: None,
             submenu: Some(menu),
+            badge: false,
         })
     }
 
@@ -217,6 +260,7 @@ pub fn show(owner: HWND, menu: &Menu, anchor: Anchor) -> usize {
     let mut menus = Menus {
         levels: vec![first],
         scale,
+        dragging: None,
     };
     menus.levels[0].place_at(&anchor);
 
@@ -242,6 +286,8 @@ struct Menus<'a> {
     /// The open menu and its open submenus, outermost first.
     levels: Vec<Level<'a>>,
     scale: f32,
+    /// The menu and row of the slider being dragged.
+    dragging: Option<(usize, usize)>,
 }
 
 impl Menus<'_> {
@@ -256,20 +302,34 @@ impl Menus<'_> {
             }
             let pt = msg.pt;
             match msg.message {
-                WM_MOUSEMOVE => self.hover(pt),
+                WM_MOUSEMOVE => match self.dragging {
+                    Some((level, row)) => self.levels[level].slide(row, pt),
+                    None => self.hover(pt),
+                },
                 WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN => {
-                    if self.hit(pt).is_none() {
+                    let Some((level, row)) = self.hit(pt) else {
                         if msg.message == WM_LBUTTONDOWN {
                             crate::win::pressed_outside(pt);
                         }
                         return 0;
+                    };
+                    if msg.message == WM_LBUTTONDOWN
+                        && let Some(row) = row
+                        && self.levels[level].on_track(row, pt)
+                    {
+                        self.dragging = Some((level, row));
+                        self.levels[level].slide(row, pt);
                     }
                 }
+                // Only the left button ends a drag, and the right one does nothing meanwhile.
+                WM_RBUTTONUP if self.dragging.is_some() => {}
                 WM_LBUTTONUP | WM_RBUTTONUP => {
-                    if let Some((level, Some(row))) = self.hit(pt) {
-                        if let Some(id) = self.choose(level, row) {
-                            return id;
-                        }
+                    // Letting go of the slider leaves the menu open.
+                    if self.dragging.take().is_none()
+                        && let Some((level, Some(row))) = self.hit(pt)
+                        && let Some(id) = self.choose(level, row)
+                    {
+                        return id;
                     }
                 }
                 WM_MOUSEWHEEL | WM_MOUSEHWHEEL | WM_KEYUP | WM_SYSKEYUP | WM_CHAR | WM_SYSCHAR => {}
@@ -403,6 +463,9 @@ impl Menus<'_> {
     /// Closes every menu inside menu `level`.
     fn close_after(&mut self, level: usize) {
         self.levels.truncate(level + 1);
+        if self.dragging.is_some_and(|(l, _)| l > level) {
+            self.dragging = None;
+        }
     }
 
     fn open_submenu(&mut self, level: usize, row: usize) {
@@ -424,7 +487,7 @@ impl Menus<'_> {
         let width = sub.panel_width();
         let gap = (2.0 * self.scale).round() as i32;
         let mut left = parent.panel.right + gap;
-        if left + width > screen.right {
+        if left + width + sub.px(8.0) > screen.right {
             left = parent.panel.left - gap - width;
         }
         let top = row_top - sub.pad();
@@ -475,11 +538,36 @@ impl<'a> Level<'a> {
         for entry in &menu.entries {
             match entry {
                 Entry::Item(item) => {
-                    let rendered = text::render(&item.text, &style, px(420.0) as u32);
+                    // Devices have long names; cut short, as the menu would grow too wide.
+                    let room = if item.badge { 230.0 } else { 420.0 };
+                    let rendered = text::render(&item.text, &style, px(room) as u32);
+                    // A disc takes more room than a check mark, across and down.
+                    let (indent, h) = if item.badge {
+                        (px(10.0), px(30.0))
+                    } else {
+                        (0, px(22.0))
+                    };
+                    widest =
+                        widest.max(indent + rendered.as_ref().map_or(0, |(_, used)| *used as i32));
+                    texts.push(rendered.map(|(pixmap, _)| pixmap));
+                    rows.push((y, h));
+                    y += h;
+                }
+                Entry::Title(title) => {
+                    let bold = text::Style {
+                        bold: true,
+                        ..style
+                    };
+                    let rendered = text::render(title, &bold, px(420.0) as u32);
                     widest = widest.max(rendered.as_ref().map_or(0, |(_, used)| *used as i32));
                     texts.push(rendered.map(|(pixmap, _)| pixmap));
-                    rows.push((y, px(22.0)));
-                    y += px(22.0);
+                    rows.push((y, px(24.0)));
+                    y += px(24.0);
+                }
+                Entry::Slider(_) => {
+                    texts.push(None);
+                    rows.push((y, px(28.0)));
+                    y += px(28.0);
                 }
                 Entry::Separator => {
                     texts.push(None);
@@ -508,6 +596,8 @@ impl<'a> Level<'a> {
         let width =
             (px(5.0) * 2 + px(24.0) + widest + px(16.0) + if has_submenu { px(14.0) } else { 0 })
                 .max(px(150.0));
+        let slides = menu.entries.iter().any(|e| matches!(e, Entry::Slider(_)));
+        let width = if slides { width.max(px(260.0)) } else { width };
         let height = y + px(5.0);
         let hwnd = crate::win::popup(
             WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
@@ -566,7 +656,9 @@ impl<'a> Level<'a> {
     /// Puts the panel's corner at `(left, top)`, kept on `screen`, and shows it.
     fn place(&mut self, left: i32, top: i32, screen: &RECT) {
         let (width, height) = self.size;
-        let left = left.min(screen.right - width).max(screen.left);
+        // A small gap from the screen's sides, as macOS keeps.
+        let gap = self.px(8.0);
+        let left = left.min(screen.right - width - gap).max(screen.left + gap);
         let top = top.min(screen.bottom - height).max(screen.top);
         self.panel = RECT {
             left,
@@ -595,6 +687,35 @@ impl<'a> Level<'a> {
         self.glass.borrow().restack(self.hwnd);
     }
 
+    /// The slider's track from left to right, in pixels from the panel's left edge.
+    fn track(&self) -> (f32, f32) {
+        let s = self.scale;
+        (36.0 * s, self.size.0 as f32 - 42.0 * s)
+    }
+
+    /// Whether screen point `pt` is on the slider in `row`: its track, or the knob hanging
+    /// over either end. The speakers beside it aren't buttons.
+    fn on_track(&self, row: usize, pt: POINT) -> bool {
+        let (left, right) = self.track();
+        let x = (pt.x - self.panel.left) as f32;
+        let knob = 7.0 * self.scale;
+        self.menu.slider_at(row).is_some() && x >= left - knob && x <= right + knob
+    }
+
+    /// Moves the slider in `row` to screen point `pt`.
+    fn slide(&self, row: usize, pt: POINT) {
+        let Some(slider) = self.menu.slider_at(row) else {
+            return;
+        };
+        let (left, right) = self.track();
+        let level = (((pt.x - self.panel.left) as f32 - left) / (right - left)).clamp(0.0, 1.0);
+        if level != slider.level.get() {
+            slider.level.set(level);
+            (slider.change)(level);
+            self.draw();
+        }
+    }
+
     /// The row at screen point `pt`: Some(None) over the panel but not on an item.
     fn hit(&self, pt: POINT) -> Option<Option<usize>> {
         let p = self.panel;
@@ -619,9 +740,38 @@ impl<'a> Level<'a> {
     fn draw(&self) {
         let Some(surface) = &self.surface else { return };
         let (sw, sh) = surface.size();
-        let Some(mut canvas) = Pixmap::new(sw, sh) else {
+        let Some(mut canvas) = self.paint(sw, sh) else {
             return;
         };
+        let s = self.scale;
+        let margin = self.margin();
+        let position = POINT {
+            x: self.panel.left - margin,
+            y: self.panel.top - margin,
+        };
+        let bar = crate::glass::Bar {
+            left: margin as f32,
+            top: margin as f32,
+            width: self.size.0 as f32,
+            height: self.size.1 as f32,
+            radius: 10.0 * s,
+        };
+        if let Some(behind) = &self.behind {
+            let style = crate::lens::MENU;
+            crate::lens::paint(&mut canvas, behind, position, &bar, style, s);
+        }
+        surface.present(self.hwnd, &canvas, position);
+        self.glass.borrow_mut().sync_panel(
+            self.hwnd,
+            position,
+            (canvas.width(), canvas.height()),
+            bar,
+        );
+    }
+
+    /// The menu's picture, its shadow's room around the panel included.
+    fn paint(&self, sw: u32, sh: u32) -> Option<Pixmap> {
+        let mut canvas = Pixmap::new(sw, sh)?;
         let s = self.scale;
         let m = self.margin() as f32;
         let (width, height) = (self.size.0 as f32, self.size.1 as f32);
@@ -647,10 +797,7 @@ impl<'a> Level<'a> {
                 },
             );
         }
-        let Some(panel) = rounded_rect(m + 0.5, m + 0.5, width - 1.0, height - 1.0, 10.0 * s)
-        else {
-            return;
-        };
+        let panel = rounded_rect(m + 0.5, m + 0.5, width - 1.0, height - 1.0, 10.0 * s)?;
         if glass {
             paint.set_color(Color::from_rgba8(0, 0, 0, 1));
             canvas.fill_shape(&panel, &paint);
@@ -707,6 +854,54 @@ impl<'a> Level<'a> {
                         );
                     }
                 }
+                Entry::Title(_) => {
+                    if let Some(glyphs) = &self.texts[row] {
+                        crate::render::blit_text(
+                            &mut canvas,
+                            glyphs,
+                            m + pad + 8.0 * s,
+                            (mid - glyphs.height() as f32 / 2.0).round(),
+                            1.0,
+                        );
+                    }
+                }
+                Entry::Slider(slider) => {
+                    let ink = crate::theme::ink(220);
+                    let speaker = crate::glyphs::speaker;
+                    speaker(&mut canvas, m + 13.0 * s, mid, s, ink, 0, false);
+                    speaker(&mut canvas, m + width - 31.0 * s, mid, s, ink, 3, false);
+                    let (left, right) = self.track();
+                    let (left, w) = (m + left, right - left);
+                    let h = 4.0 * s;
+                    let level = slider.level.get();
+                    let mut bar = |w: f32, colour: Color| {
+                        if let Some(shape) = rounded_rect(left, mid - h / 2.0, w, h, h / 2.0) {
+                            paint.set_color(colour);
+                            canvas.fill_shape(&shape, &paint);
+                        }
+                    };
+                    bar(w, crate::theme::ink(50));
+                    if level > 0.0 {
+                        let filled = (level * w).max(h);
+                        bar(
+                            filled,
+                            crate::theme::rgba([255, 255, 255, 240], [28, 28, 30, 220]),
+                        );
+                    }
+                    let (x, r) = (left + level * w, 7.0 * s);
+                    if let Some(knob) = PathBuilder::from_circle(x, mid, r) {
+                        paint.set_color(Color::WHITE);
+                        canvas.fill_shape(&knob, &paint);
+                    }
+                    if let Some(ring) = PathBuilder::from_circle(x, mid, r - 0.5) {
+                        paint.set_color(Color::from_rgba8(0, 0, 0, 50));
+                        let thin = Stroke {
+                            width: 1.0,
+                            ..Stroke::default()
+                        };
+                        canvas.stroke_shape(&ring, &paint, &thin);
+                    }
+                }
                 Entry::Item(item) => {
                     let lit = self.hovered == Some(row) && item.enabled;
                     if lit {
@@ -725,7 +920,28 @@ impl<'a> Level<'a> {
                     } else {
                         crate::theme::ink(255)
                     };
-                    if item.checked {
+                    if item.badge {
+                        let disc = if item.checked {
+                            Color::from_rgba8(10, 98, 230, 255)
+                        } else {
+                            crate::theme::ink(if lit { 70 } else { 36 })
+                        };
+                        if let Some(shape) = PathBuilder::from_circle(x + 18.0 * s, mid, 12.0 * s) {
+                            paint.set_color(disc);
+                            canvas.fill_shape(&shape, &paint);
+                        }
+                        if let Some(picture) = item.icon.and_then(|icon| icon_picture(icon, s)) {
+                            let half = picture.width() as f32 / 2.0;
+                            crate::render::blit_text_on(
+                                &mut canvas,
+                                &picture,
+                                x + 18.0 * s - half,
+                                mid - half,
+                                opacity,
+                                lit || item.checked,
+                            );
+                        }
+                    } else if item.checked {
                         line(
                             &mut canvas,
                             &[
@@ -747,6 +963,7 @@ impl<'a> Level<'a> {
                             opacity,
                         );
                     } else if let Some(icon) = item.icon
+                        && !item.badge
                         && let Some(picture) = icon_picture(icon, s)
                     {
                         let half = picture.width() as f32 / 2.0;
@@ -761,7 +978,9 @@ impl<'a> Level<'a> {
                         );
                     }
                     if let Some(glyphs) = &self.texts[row] {
-                        let (tx, ty) = (x + 24.0 * s, (mid - glyphs.height() as f32 / 2.0).round());
+                        let indent = if item.badge { 36.0 } else { 24.0 };
+                        let (tx, ty) =
+                            (x + indent * s, (mid - glyphs.height() as f32 / 2.0).round());
                         crate::render::blit_text_on(
                             &mut canvas,
                             glyphs,
@@ -787,29 +1006,7 @@ impl<'a> Level<'a> {
                 }
             }
         }
-        let margin = self.margin();
-        let position = POINT {
-            x: self.panel.left - margin,
-            y: self.panel.top - margin,
-        };
-        let bar = crate::glass::Bar {
-            left: m,
-            top: m,
-            width,
-            height,
-            radius: 10.0 * s,
-        };
-        if let Some(behind) = &self.behind {
-            let style = crate::lens::MENU;
-            crate::lens::paint(&mut canvas, behind, position, &bar, style, s);
-        }
-        surface.present(self.hwnd, &canvas, position);
-        self.glass.borrow_mut().sync_panel(
-            self.hwnd,
-            position,
-            (canvas.width(), canvas.height()),
-            bar,
-        );
+        Some(canvas)
     }
 }
 
@@ -976,6 +1173,26 @@ fn icon_picture(icon: Icon, s: f32) -> Option<Pixmap> {
             stroke.line_to(cx - r, cy + r);
             width = 1.3;
         }
+        Icon::Speaker => {
+            fill.move_to(cx - 6.0 * s, cy - 2.2 * s);
+            fill.line_to(cx - 3.5 * s, cy - 2.2 * s);
+            fill.line_to(cx - 0.2 * s, cy - 5.2 * s);
+            fill.line_to(cx - 0.2 * s, cy + 5.2 * s);
+            fill.line_to(cx - 3.5 * s, cy + 2.2 * s);
+            fill.line_to(cx - 6.0 * s, cy + 2.2 * s);
+            fill.close();
+            crate::render::arc(&mut stroke, cx - 0.2 * s, cy, 3.2 * s, -50.0, 50.0, 12);
+            crate::render::arc(&mut stroke, cx - 0.2 * s, cy, 5.8 * s, -50.0, 50.0, 16);
+            width = 1.3;
+        }
+        Icon::Headphones => {
+            crate::render::arc(&mut stroke, cx, cy + 0.5 * s, 5.8 * s, 0.0, 180.0, 24);
+            for left in [cx - 6.6 * s, cx + 3.6 * s] {
+                if let Some(cup) = rounded_rect(left, cy, 3.0 * s, 5.5 * s, 1.4 * s) {
+                    fill.push_path(&cup);
+                }
+            }
+        }
     }
     if let Some(path) = fill.finish() {
         canvas.fill_shape(&path, &white);
@@ -1063,6 +1280,27 @@ mod tests {
             );
         }
         sheet.save_png("menu-icons.png").unwrap();
+    }
+
+    #[test]
+    #[ignore = "writes limani-sound-menu.png to the temp folder"]
+    fn preview_sound() {
+        let mut menu = Menu::new();
+        menu.title("Sound");
+        menu.slider(0.45, |_| {});
+        menu.separator();
+        menu.heading("Output");
+        menu.add(1, "Speakers").badge(Icon::Speaker).checked(true);
+        menu.add(2, "A headset whose name goes on and on, far past the menu")
+            .badge(Icon::Headphones);
+        menu.add(3, "1 - F27G3xTF").badge(Icon::Computer);
+        menu.separator();
+        menu.add(4, "Sound Settings…");
+        register_class();
+        let level = Level::open(&menu, 1.5, None).unwrap();
+        let (w, h) = (level.size.0 as u32 + 48, level.size.1 as u32 + 48);
+        let path = std::env::temp_dir().join("limani-sound-menu.png");
+        level.paint(w, h).unwrap().save_png(path).unwrap();
     }
 
     #[test]

@@ -176,6 +176,7 @@ The menu at the top left has About This PC, System Settings, Limani Settings, Ta
 - **Force Quit** (also Ctrl+Alt+Esc) lists the running apps and marks any that stopped responding. It asks before it quits one, and it works over full-screen games too.
 - **About This PC** shows the PC's name and model, processor, graphics, memory, startup disk and Windows version.
 - **The keyboard language** (like EN) opens a menu of your keyboard languages, the one in use ticked: choosing one switches the app you're typing in to it, as macOS's input menu does. Language & Region Settings… is at the bottom.
+- **The speaker** opens the Sound menu: a volume slider and the speakers and headphones sound can play on, the one in use highlighted; click another to switch to it. Sound Settings… is at the bottom. The network and battery icons beside it open Control Center.
 - **Control Center**, the switches icon left of the clock, turns Wi-Fi and Bluetooth on and off, opens Windows' notifications (for Do Not Disturb) and Quick Settings, and has a volume slider, Now Playing, and a brightness slider for each display that supports it (over DDC/CI).
 - **Now Playing** shows the song or video playing in any app that reports to Windows' media controls, such as Spotify or a browser; click it to play, pause or skip.
 - **An orange dot** shows while an app uses the microphone, and a green one for the camera; click a dot to see which app.
@@ -357,6 +358,7 @@ Limani runs entirely on your PC. It goes online only when you click **Check for 
 
 - An app that was already open when Limani started may have to be restarted before its badge or progress bar shows in the Dock. Discord shows a plain dot until then.
 - Limani can't turn on Do Not Disturb: Windows offers no way to.
+- Windows has no official way for a program to switch the sound output, so the Sound menu uses an undocumented one. If a Windows update breaks it, choosing a device opens Windows' Sound settings instead.
 - While the genie plays for windows minimized from their title bar, Windows' own minimize animation is turned off, so windows restored some other way (such as with Alt+Tab) appear without one.
 - Quick Look takes Space in File Explorer's file list, so a name with a space in it can't be typed there to jump to a file.
 - Office won't preview a file downloaded from the internet, in Quick Look or in File Explorer's preview pane. If you trust the file, tick **Unblock** in its Properties.

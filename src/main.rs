@@ -51,6 +51,7 @@ mod settings_ui;
 mod setup;
 mod shake;
 mod shell;
+mod sound;
 mod spotlight;
 mod stack;
 mod status;
@@ -176,6 +177,8 @@ const MENU_LANGUAGE_FIRST: usize = 100;
 const MENU_LANGUAGE_SETTINGS: usize = 99;
 const MENU_MIC_SETTINGS: usize = 1;
 const MENU_CAMERA_SETTINGS: usize = 2;
+const MENU_SOUND_SETTINGS: usize = 99;
+const MENU_OUTPUT_FIRST: usize = 100;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 /// The shell's app bar notifications arrive as this message.
 const WM_APPBAR: u32 = WM_APP + 1;
@@ -4565,7 +4568,12 @@ fn menubar_click(hwnd: HWND, item: menubar::Item) {
         menubar::Item::App => app_menu(hwnd),
         // Windows' own panels, as the taskbar's clock and status icons open them, unless
         // Control Center is on.
-        menubar::Item::Status => {
+        menubar::Item::Sound
+            if with_dock(|d| d.settings.has(Feature::SoundMenu)).unwrap_or(false) =>
+        {
+            sound_menu(hwnd);
+        }
+        menubar::Item::Battery | menubar::Item::Network | menubar::Item::Sound => {
             if with_dock(|d| d.menubar.control_center()).unwrap_or(false) {
                 control_center(item);
             } else {
@@ -4622,7 +4630,7 @@ fn control_center(item: menubar::Item) {
             network: d.status.read().network,
             wifi_name: d.status.wifi_name(),
         };
-        (d.menubar.menu_point_right(item), info)
+        (d.menubar.control_point(item), info)
     }) else {
         return;
     };
@@ -4735,11 +4743,68 @@ fn menubar_menu(hwnd: HWND, item: menubar::Item, menu: menu::Menu) -> usize {
     choice
 }
 
+/// Whether clicking `item` opens Control Center, while that's on.
+fn opens_control_center(item: menubar::Item, sound_menu: bool) -> bool {
+    use menubar::Item::{Battery, ControlCenter, Network, Sound};
+    match item {
+        Battery | Network | ControlCenter => true,
+        Sound => !sound_menu,
+        _ => false,
+    }
+}
+
+/// The volume and which speakers sound plays on, as macOS's Sound menu.
+fn sound_menu(hwnd: HWND) {
+    let mut menu = menu::Menu::new();
+    menu.title("Sound");
+    if let Some(speaker) = status::speaker() {
+        let level = status::volume_of(&speaker)
+            .filter(|v| !v.muted)
+            .map_or(0.0, |v| v.level);
+        // The menu bar's speaker follows, as on macOS.
+        menu.slider(level, move |level| {
+            status::set_level(&speaker, level);
+            let volume = status::volume_of(&speaker);
+            with_dock(|d| d.menubar.set_volume(volume));
+        });
+    }
+    let outputs = sound::outputs();
+    if !outputs.is_empty() {
+        menu.separator();
+        menu.heading("Output");
+        for (i, output) in outputs.iter().enumerate() {
+            let icon = match output.kind {
+                sound::Kind::Speakers => menu::Icon::Speaker,
+                sound::Kind::Headphones => menu::Icon::Headphones,
+                sound::Kind::Display => menu::Icon::Computer,
+            };
+            menu.add(MENU_OUTPUT_FIRST + i, menu_text(&output.name))
+                .badge(icon)
+                .checked(output.current);
+        }
+    }
+    menu.separator();
+    menu.add(MENU_SOUND_SETTINGS, "Sound Settings…");
+    match menubar_menu(hwnd, menubar::Item::Sound, menu) {
+        MENU_SOUND_SETTINGS => shell::open(w!("ms-settings:sound")),
+        choice if choice >= MENU_OUTPUT_FIRST => {
+            if let Some(output) = outputs.get(choice - MENU_OUTPUT_FIRST) {
+                // Where Windows won't have it, its own page can still do it.
+                if !sound::set_default(output) {
+                    shell::open(w!("ms-settings:sound"));
+                }
+            }
+        }
+        _ => {}
+    }
+    let volume = status::volume();
+    with_dock(|d| d.menubar.set_volume(volume));
+}
+
 /// A press that closed the menu or panel of menu bar `from` lands on the bar again, so
 /// clicking another item opens it straight away, as on macOS, instead of only closing the
 /// first. A press on `from` itself only closed it.
 fn pass_press_to_bar(from: menubar::Item) {
-    use menubar::Item::{ControlCenter, Status};
     use windows::Win32::System::SystemServices::MK_LBUTTON;
     use windows::Win32::UI::WindowsAndMessaging::IsWindowVisible;
     let Some(at) = win::take_pressed_outside() else {
@@ -4761,12 +4826,15 @@ fn pass_press_to_bar(from: menubar::Item) {
     let Some(item) = with_dock(|d| d.menubar.hit(x)).flatten() else {
         return;
     };
-    // The status icons and the Control Center item open the same panel.
+    // Some of the status icons and the Control Center item open the same panel.
     let same = item == from
-        || matches!(
-            (item, from),
-            (Status | ControlCenter, Status | ControlCenter)
-        ) && with_dock(|d| d.menubar.control_center()).unwrap_or(false);
+        || with_dock(|d| {
+            let sound_menu = d.settings.has(Feature::SoundMenu);
+            d.menubar.control_center()
+                && opens_control_center(item, sound_menu)
+                && opens_control_center(from, sound_menu)
+        })
+        .unwrap_or(false);
     if !same {
         let lparam = ((y & 0xFFFF) << 16 | (x & 0xFFFF)) as isize;
         unsafe {
