@@ -221,6 +221,8 @@ struct State {
     /// Each card's place in the window, as last drawn, and the glass under each.
     cards: Vec<[f32; 4]>,
     glasses: Vec<crate::glass::Glass>,
+    /// It opened over an app: every card's glass is flat.
+    flat: bool,
     /// What was on the screen where the panel opened, which its cards bend.
     behind: Option<crate::lens::Picture>,
 }
@@ -272,18 +274,30 @@ pub fn show(anchor: POINT) {
         after: None,
         cards: Vec::new(),
         glasses: Vec::new(),
+        flat: false,
         behind: None,
     };
     // Before anything of the panel shows: the whole column the cards may stand in.
     if crate::lens::on() {
         let right = monitor.right - (8.0 * scale) as i32;
+        let top = anchor.y + (8.0 * scale) as i32;
+        state.flat = crate::lens::over_app(RECT {
+            left: right - (WIDTH * scale) as i32,
+            top,
+            right,
+            bottom: top + state.fit().0 as i32,
+        });
         let area = crate::lens::widened(RECT {
             left: right - (WIDTH * scale) as i32,
             top: anchor.y,
             right,
             bottom: monitor.bottom,
         });
-        state.behind = crate::lens::behind(area, crate::lens::CARD);
+        state.behind = if state.flat {
+            None
+        } else {
+            crate::lens::behind(area, crate::lens::CARD)
+        };
     }
     state.draw();
     crate::win::raise(hwnd, SWP_SHOWWINDOW);
@@ -442,6 +456,7 @@ impl State {
                         height,
                         radius,
                     };
+                    glass.set_flat(self.flat);
                     glass.sync_panel(self.hwnd, self.position, (sw, sh), bar);
                 }
                 None => glass.hide(),
@@ -1020,6 +1035,7 @@ mod tests {
             after: None,
             cards: Vec::new(),
             glasses: Vec::new(),
+            flat: false,
             behind: None,
         };
         let (height, fits) = state.fit();

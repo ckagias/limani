@@ -401,6 +401,14 @@ impl State {
         // Before it shows. A list of windows makes it wider and taller, so the picture takes
         // the room for one, over the whole height of the screen.
         if crate::lens::on() {
+            let m = self.px(MARGIN) as i32;
+            let flat = crate::lens::over_app(RECT {
+                left: self.position.x + m,
+                top: self.position.y + m,
+                right: self.position.x + self.size.0 as i32 - m,
+                bottom: self.position.y + self.size.1 as i32 - m,
+            });
+            GLASS.with_borrow_mut(|glass| glass.set_flat(flat));
             let width = self.size.0.max(self.px(LIST_W + 2.0 * MARGIN) as i32);
             let left = (self.screen.left + self.screen.right - width) / 2;
             let area = crate::lens::widened(RECT {
@@ -409,7 +417,11 @@ impl State {
                 right: left + width,
                 bottom: self.screen.bottom,
             });
-            self.behind = crate::lens::behind(area, crate::lens::PANEL);
+            self.behind = if flat {
+                None
+            } else {
+                crate::lens::behind(area, crate::lens::PANEL)
+            };
         }
         self.draw();
         crate::win::raise(self.hwnd, SWP_NOACTIVATE | SWP_SHOWWINDOW);

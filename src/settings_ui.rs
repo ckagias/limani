@@ -469,7 +469,7 @@ const PAGES: [Page; 7] = [
                 Row::new(Control::Appearance, "Appearance")
                     .note("Follow Windows takes the mode of the taskbar and Start."),
                 switch(Feature::Glass, "Glass")
-                    .note("What's behind the Dock, the menu bar and Limani's panels shows through, bent at the edges as on macOS. Needs Windows' Transparency effects."),
+                    .note("What's behind the Dock, the menu bar and Limani's panels shows through, bent at the edges as on macOS. Over apps, as on macOS, panels stay flat and the Dock and menu bar turn solid. Needs Windows' Transparency effects."),
                 Row::new(Control::Login, "Open Limani at login"),
                 switch(Feature::ShakePointer, "Shake the mouse to find the pointer")
                     .note("It grows for a moment. Never over full-screen games."),

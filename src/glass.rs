@@ -4,7 +4,7 @@
 //! area, and the compositor draws the glass there: the blurred backdrop under a thin tint, lit
 //! from above with a sheen and a bright edge, over a soft shadow, cut to the panel's rounded
 //! shape, which follows the panel as it changes size and slides. The pointer passes straight
-//! through it.
+//! through it. A panel that opens over an app gets flat glass, as macOS's looks there.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use windows::Foundation::{IPropertyValue, PropertyValue};
@@ -110,6 +110,11 @@ pub const LABEL: Look = Look {
     ..PANEL
 };
 
+/// A panel's glass over an app, as macOS's: its tint in dark and in light, nearly solid, and
+/// a plain fine edge, brightest along the top, with no sheen or thickness.
+const FLAT_TINT: ([u8; 4], [u8; 4]) = ([46, 46, 46, 205], [246, 246, 248, 215]);
+const FLAT_RIM: ([u8; 4], [u8; 4]) = ([95, 60, 60, 75], [170, 120, 120, 150]);
+
 /// The Glass setting is on. Off until Limani reads its settings, and so in tests' pictures.
 static ON: AtomicBool = AtomicBool::new(false);
 /// Windows' "Transparency effects" is on. Without it Windows hands out a solid colour in place
@@ -147,6 +152,10 @@ pub struct Glass {
     bar: Option<Bar>,
     /// The `GENERATION` the scene was made in.
     generation: u32,
+    /// It opened over an app.
+    flat: bool,
+    /// What its panel found as it opened, for glass that doesn't look for itself.
+    told: Option<bool>,
     /// The compositor couldn't make it: the panel draws its own background.
     failed: bool,
 }
@@ -169,6 +178,8 @@ struct Scene {
     bands: Vec<(CompositionRoundedRectangleGeometry, f32)>,
     /// Whether it was made for the dark look.
     dark: bool,
+    /// Whether it was made for opening over an app.
+    flat: bool,
 }
 
 impl Glass {
@@ -180,6 +191,8 @@ impl Glass {
             placed: None,
             bar: None,
             generation: 0,
+            flat: false,
+            told: None,
             failed: false,
         }
     }
@@ -188,6 +201,16 @@ impl Glass {
     /// keeping it clickable.
     pub fn shows(&self) -> bool {
         on() && !self.failed
+    }
+
+    /// Says whether its panel opens over an app, so that all of a panel's glass looks alike.
+    pub fn set_flat(&mut self, flat: bool) {
+        self.told = Some(flat);
+    }
+
+    /// Whether the glass is on the screen.
+    pub fn placed(&self) -> bool {
+        self.placed.is_some()
     }
 
     /// Hides the glass until it's next put somewhere.
@@ -284,10 +307,26 @@ impl Glass {
             return;
         };
         self.window = Some(window);
+        // Looked at as it opens, unless the panel has said. The Dock and the menu bar go
+        // solid over apps instead.
+        if let Some(flat) = self.told {
+            self.flat = flat;
+        } else if self.placed.is_none() && self.look != DOCK && self.look != MENU_BAR {
+            let at = |from: i32, by: f32| from + by.round() as i32;
+            self.flat = crate::lens::over_app(RECT {
+                left: at(area.left, bar.left),
+                top: at(area.top, bar.top),
+                right: at(area.left, bar.left + bar.width),
+                bottom: at(area.top, bar.top + bar.height),
+            });
+        }
         let dark = crate::theme::dark();
         let generation = GENERATION.load(Ordering::Relaxed);
         if self.generation != generation
-            || self.scene.as_ref().is_none_or(|scene| scene.dark != dark)
+            || self
+                .scene
+                .as_ref()
+                .is_none_or(|scene| scene.dark != dark || scene.flat != self.flat)
         {
             self.drop_scene();
             self.generation = generation;
@@ -301,7 +340,7 @@ impl Glass {
                     size_of::<BOOL>() as u32,
                 );
             }
-            self.scene = Scene::new(window, dark, self.look).ok();
+            self.scene = Scene::new(window, dark, self.flat, self.look).ok();
             if self.scene.is_none() {
                 self.failed = true;
                 self.hide();
@@ -361,7 +400,7 @@ fn make_window() -> windows::core::Result<HWND> {
 }
 
 impl Scene {
-    fn new(window: HWND, dark: bool, look: Look) -> windows::core::Result<Self> {
+    fn new(window: HWND, dark: bool, flat: bool, look: Look) -> windows::core::Result<Self> {
         let pick = |(on_dark, on_light): ([u8; 4], [u8; 4])| {
             let [r, g, b, a] = if dark { on_dark } else { on_light };
             rgba(r, g, b, a)
@@ -404,7 +443,8 @@ impl Scene {
         glass.SetClip(&c.CreateGeometricClipWithGeometry(&outline)?)?;
         let fills: [CompositionBrush; 2] = [
             saturated_backdrop(&c, look.saturation)?.cast()?,
-            c.CreateColorBrushWithColor(pick(look.tint))?.cast()?,
+            c.CreateColorBrushWithColor(pick(if flat { FLAT_TINT } else { look.tint }))?
+                .cast()?,
         ];
         for brush in fills {
             let fill = c.CreateSpriteVisual()?;
@@ -413,10 +453,11 @@ impl Scene {
             glass.Children()?.InsertAtTop(&fill)?;
         }
         // The sheen: white along the top, gone a little way down.
-        let (sheen_light, rim_light) = if dark {
-            (60, [220, 70, 20, 185])
-        } else {
-            (76, [245, 95, 25, 220])
+        let (sheen_light, rim_light) = match (flat, dark) {
+            (true, true) => (0, FLAT_RIM.0),
+            (true, false) => (0, FLAT_RIM.1),
+            (false, true) => (60, [220, 70, 20, 185]),
+            (false, false) => (76, [245, 95, 25, 220]),
         };
         let sheen = white_gradient(&c, v2(0.0, 1.0), &[(0.0, sheen_light), (1.0, 0)])?;
         let fill = c.CreateSpriteVisual()?;
@@ -437,7 +478,7 @@ impl Scene {
         rim.Shapes()?.Append(&rim_shape)?;
         // Thickness: wider, fainter lines inside the lit edge.
         let mut bands = Vec::new();
-        if look.rim && look.bevel {
+        if look.rim && look.bevel && !flat {
             for (inset, share) in [(2.0, 0.34), (4.0, 0.16), (6.0, 0.07)] {
                 let outline = c.CreateRoundedRectangleGeometry()?;
                 let shape = c.CreateSpriteShapeWithGeometry(&outline)?;
@@ -468,6 +509,7 @@ impl Scene {
             sheen,
             bands,
             dark,
+            flat,
         })
     }
 

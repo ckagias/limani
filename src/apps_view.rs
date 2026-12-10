@@ -951,13 +951,19 @@ fn open() {
     };
     // Before the panel shows.
     if crate::lens::on() {
-        let area = crate::lens::widened(windows::Win32::Foundation::RECT {
+        let panel = windows::Win32::Foundation::RECT {
             left: origin.x + m as i32,
             top: origin.y + m as i32,
             right: origin.x + (m + pw) as i32,
             bottom: origin.y + (m + ph) as i32,
-        });
-        pad.behind = crate::lens::behind(area, crate::lens::PANEL);
+        };
+        let flat = crate::lens::over_app(panel);
+        pad.glass.set_flat(flat);
+        pad.behind = if flat {
+            None
+        } else {
+            crate::lens::behind(crate::lens::widened(panel), crate::lens::PANEL)
+        };
     }
     pad.refilter();
     PAD.with_borrow_mut(|p| *p = Some(pad));

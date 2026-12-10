@@ -153,6 +153,8 @@ struct State {
     after: Option<After>,
     /// A glass under each tile, as macOS's Control Center has no panel behind them.
     glasses: Vec<crate::glass::Glass>,
+    /// It opened over an app: every tile's glass is flat.
+    flat: bool,
     /// What was on the screen where the panel opened, which its tiles bend.
     behind: Option<crate::lens::Picture>,
 }
@@ -220,19 +222,31 @@ pub fn show(anchor: POINT, info: Info) {
         done: false,
         after: None,
         glasses: Vec::new(),
+        flat: false,
         behind: None,
     };
     state.lay_out();
     // Before anything of the panel shows. It grows downwards as readings come in, so the
     // picture reaches the bottom of the screen.
     if crate::lens::on() {
+        let m = state.px(MARGIN) as i32;
+        state.flat = crate::lens::over_app(RECT {
+            left: state.position.x + m,
+            top: state.position.y + m,
+            right: state.position.x + state.size.0 - m,
+            bottom: state.position.y + state.size.1 - m,
+        });
         let area = crate::lens::widened(RECT {
             left: state.position.x,
             top: state.position.y,
             right: state.position.x + state.size.0,
             bottom: crate::shell::screen_at(anchor).monitor.bottom,
         });
-        state.behind = crate::lens::behind(area, crate::lens::TILE);
+        state.behind = if state.flat {
+            None
+        } else {
+            crate::lens::behind(area, crate::lens::TILE)
+        };
     }
     state.draw();
     crate::win::raise(hwnd, SWP_SHOWWINDOW);
@@ -608,6 +622,7 @@ impl State {
                             height,
                             radius: tile.radius,
                         };
+                        glass.set_flat(self.flat);
                         glass.sync_panel(self.hwnd, self.position, size, bar);
                     }
                     None => glass.hide(),
@@ -1627,6 +1642,7 @@ mod tests {
             done: false,
             after: None,
             glasses: Vec::new(),
+            flat: false,
             behind: None,
         };
         state.lay_out();

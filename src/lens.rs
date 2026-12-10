@@ -5,9 +5,10 @@
 //! from it on the panel's own canvas, over the plain glass.
 //!
 //! The Dock and the menu bar stay up all day, so they take the wallpaper, read from the
-//! desktop's own window: while a window is over them, or while the wallpaper moves, the plain
-//! glass shows instead. A panel that opens and closes takes the screen as it is just before it
-//! shows, windows and all.
+//! desktop's own window: while a window is over them they're solid, as with glass off, and
+//! while the wallpaper moves the plain glass shows instead. A panel that opens and closes takes
+//! the screen as it is just before it shows. One that opens over an app takes none: as on macOS,
+//! its glass is flat there and bends nothing.
 
 use std::sync::OnceLock;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -239,6 +240,8 @@ pub struct Lens {
     /// A window is over the glass, where the wallpaper isn't what's behind: an app's, or one of
     /// Limani's moving under the Dock.
     covered: bool,
+    /// An app's window lies over the glass.
+    window_over: bool,
     front: isize,
     check_again: bool,
     wait: Duration,
@@ -253,6 +256,7 @@ impl Lens {
             last: None,
             still: false,
             covered: false,
+            window_over: false,
             front: 0,
             check_again: false,
             wait: Duration::ZERO,
@@ -306,8 +310,20 @@ impl Lens {
     /// Notices whether a window lies over `bar` on the screen, or `busy` says one of Limani's
     /// is moving under it. Returns whether that changed.
     pub fn look(&mut self, bar: RECT, busy: bool) -> bool {
-        let covered = busy || covered(bar);
-        std::mem::replace(&mut self.covered, covered) != covered
+        self.note(covered(bar), busy)
+    }
+
+    fn note(&mut self, window_over: bool, busy: bool) -> bool {
+        let covered = busy || window_over;
+        let was = (self.covered, self.window_over);
+        (self.covered, self.window_over) = (covered, window_over);
+        was != (covered, window_over)
+    }
+
+    /// An app's window is over the bar, which then draws its own solid background rather
+    /// than glass.
+    pub fn solid(&self) -> bool {
+        on() && self.window_over
     }
 
     /// Takes what was read, if it has been. Returns whether it needs drawing again.
@@ -360,6 +376,13 @@ impl Lens {
             paint(canvas, picture, origin, bar, self.style, scale);
         }
     }
+}
+
+/// Whether a panel about to open at `panel` on the screen has an app under it. Its glass is
+/// then flat, and no picture is taken for it. Asked of the panel's own outline, so one answer
+/// serves both.
+pub fn over_app(panel: RECT) -> bool {
+    on() && covered(panel)
 }
 
 /// `area` with room round it for the edge to look out to.
@@ -814,7 +837,12 @@ fn covered(bar: RECT) -> bool {
         if through
             || !crate::running::is_taskbar_window(hwnd)
             || crate::running::is_minimized(hwnd)
-            || crate::running::is_own(hwnd)
+            || (crate::running::is_own(hwnd)
+                // Limani's own windows that are used as apps are.
+                && !matches!(
+                    crate::running::class_name(hwnd).as_str(),
+                    "LimaniSettings" | "LimaniQuickLook"
+                ))
         {
             return true.into();
         }
@@ -850,6 +878,23 @@ fn covered(bar: RECT) -> bool {
 mod tests {
     use super::*;
     use windows::Win32::Foundation::LRESULT;
+
+    #[test]
+    fn only_a_window_over_the_bar_makes_it_solid() {
+        let mut lens = Lens::new(DOCK);
+        lens.note(false, true);
+        assert!(
+            lens.covered && !lens.window_over,
+            "a minimizing window keeps the glass"
+        );
+        assert!(
+            lens.note(true, false),
+            "a window arriving needs drawing again"
+        );
+        assert!(lens.window_over);
+        assert!(lens.note(false, false));
+        assert!(!lens.covered && !lens.window_over);
+    }
 
     /// A picture whose red grows to the right and green downwards.
     fn gradient(area: RECT) -> Picture {

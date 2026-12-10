@@ -574,12 +574,18 @@ impl<'a> Level<'a> {
         };
         // Before the menu shows.
         if crate::lens::on() {
+            let flat = crate::lens::over_app(self.panel);
+            self.glass.borrow_mut().set_flat(flat);
             let area = crate::lens::widened(self.panel);
             let from = POINT {
                 x: self.panel.left,
                 y: self.panel.top,
             };
-            self.behind = crate::lens::behind_menu(area, from);
+            self.behind = if flat {
+                None
+            } else {
+                crate::lens::behind_menu(area, from)
+            };
         }
         self.draw();
         // Above every window, even ones that also stay on top (Task Manager).
