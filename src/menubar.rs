@@ -18,6 +18,9 @@ use crate::text;
 
 /// Bar height at 100% display scaling.
 const HEIGHT: f32 = 28.0;
+/// The room between what one item at the bar's right draws and what the next does, as even
+/// as on macOS. Every item there takes its place through `slot`, which keeps it so.
+const SPACING: f32 = 16.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Item {
@@ -581,11 +584,11 @@ impl MenuBar {
 
         // Right: the clock, then the status icons to its left.
         let mut right = width - edge;
+        let mid = height / 2.0;
+        let spacing = SPACING * s;
         if let Some((text, used)) = self.text(&self.clock.clone(), false) {
-            let left = right - used - 2.0 * pad;
-            self.add_item(canvas, Item::Clock, left, right);
-            draw_text(canvas, &text, left + pad, height);
-            right = left;
+            let x = self.slot(canvas, Item::Clock, &mut right, used);
+            draw_text(canvas, &text, x, height);
         }
         // An orange dot while an app uses the microphone, a green one for the camera.
         let (mic, camera) = (
@@ -599,104 +602,62 @@ impl MenuBar {
                 .filter(|(on, _)| *on)
                 .map(|(_, colour)| colour)
                 .collect();
-            let width = dots.len() as f32 * (2.0 * r) + (dots.len() as f32 - 1.0) * 4.0 * s;
-            let inset = 4.0 * s;
-            let left = right - width - 2.0 * inset;
-            self.add_item(canvas, Item::Privacy, left, right);
-            let mut x = left + inset + r;
+            let wide = dots.len() as f32 * (2.0 * r) + (dots.len() as f32 - 1.0) * 4.0 * s;
+            let mut x = self.slot(canvas, Item::Privacy, &mut right, wide) + r;
             for (red, green, blue) in dots {
-                if let Some(dot) = PathBuilder::from_circle(x, height / 2.0, r) {
+                if let Some(dot) = PathBuilder::from_circle(x, mid, r) {
                     let mut paint = ink(255);
                     paint.set_color(Color::from_rgba8(red, green, blue, 255));
                     canvas.fill_shape(&dot, &paint);
                 }
                 x += 2.0 * r + 4.0 * s;
             }
-            right = left;
         }
         // Control Center, left of the clock and its dots as on macOS.
         if self.parts.control_center {
-            let icon = 16.0 * s;
-            let left = right - icon - 2.0 * pad;
-            self.add_item(canvas, Item::ControlCenter, left, right);
-            crate::glyphs::switches(
-                canvas,
-                left + pad + icon / 2.0,
-                height / 2.0,
-                s,
-                crate::theme::ink(235),
-            );
-            right = left;
+            let wide = crate::glyphs::SWITCHES * s;
+            let x = self.slot(canvas, Item::ControlCenter, &mut right, wide);
+            let ink = crate::theme::ink(235);
+            crate::glyphs::switches(canvas, x + wide / 2.0, mid, s, ink);
         }
         if let Some(status) = self.status.filter(|_| self.parts.status) {
-            let gap = 12.0 * s;
-            let icon = 18.0 * s;
-            let battery_text = status
-                .battery
-                .and_then(|b| self.text(&format!("{}%", b.percent), false));
-            let battery_width = battery_text
-                .as_ref()
-                .map_or(0.0, |(_, used)| used + 6.0 * s + 24.0 * s + gap);
+            if let Some(volume) = status.volume {
+                let wide = crate::glyphs::SPEAKER * s;
+                let x = self.slot(canvas, Item::Sound, &mut right, wide);
+                draw_volume(canvas, x, mid, s, volume);
+            }
             // Wi-Fi has its own icon, and the cable's shows beside it while one's plugged in.
             let wifi = self.wifi_icon(&status);
-            let mut icons = Vec::new();
-            if wifi {
-                icons.push(Item::Wifi);
-            }
+            let mut networks = Vec::new();
             if !wifi || status.wired {
-                icons.push(Item::Network);
-            }
-            if status.volume.is_some() {
-                icons.push(Item::Sound);
-            }
-            // The battery's width ends with its gap.
-            let count = icons.len() as f32;
-            let total = battery_width + count * icon + (count - 1.0) * gap + 2.0 * pad;
-            let left = right - total;
-            // Each icon is its own item, as on macOS: they meet halfway across the gaps.
-            let mid = height / 2.0;
-            let mut x = left + pad;
-            let mut from = left;
-            // The patch behind each is centred on what's drawn, whatever room is beside it.
-            if battery_text.is_some() {
-                from = left + pad + battery_width - gap / 2.0;
-                self.items.push((Item::Battery, left, from));
-                self.light(canvas, Item::Battery, left + pad - gap / 2.0, from);
-            }
-            for (i, &item) in icons.iter().enumerate() {
-                let at = left + pad + battery_width + i as f32 * (icon + gap);
-                let to = if i + 1 == icons.len() {
-                    right
-                } else {
-                    at + icon + gap / 2.0
-                };
-                self.items.push((item, from, to));
-                self.light(canvas, item, at - gap / 2.0, at + icon + gap / 2.0);
-                from = to;
-            }
-            if let (Some(battery), Some((text, used))) = (status.battery, battery_text) {
-                draw_text(canvas, &text, x, height);
-                x += used + 6.0 * s;
-                draw_battery(canvas, x, mid, s, battery);
-                x += 24.0 * s + gap;
+                let shown = if wifi { Network::Wired } else { status.network };
+                networks.push((Item::Network, shown));
             }
             if wifi {
                 let shown = match status.wifi {
                     Some(Some(quality)) => Network::WiFi(quality),
                     _ => Network::Offline,
                 };
-                draw_network(canvas, x + icon / 2.0, mid, s, shown);
-                x += icon + gap;
+                networks.push((Item::Wifi, shown));
             }
-            if !wifi || status.wired {
-                let shown = if wifi { Network::Wired } else { status.network };
-                draw_network(canvas, x + icon / 2.0, mid, s, shown);
-                x += icon + gap;
+            for (item, shown) in networks {
+                let wide = s * match shown {
+                    Network::Wired => crate::glyphs::WIRED,
+                    _ => crate::glyphs::WIFI,
+                };
+                let x = self.slot(canvas, item, &mut right, wide);
+                draw_network(canvas, x + wide / 2.0, mid, s, shown);
             }
-            if let Some(volume) = status.volume {
-                draw_volume(canvas, x + icon / 2.0, mid, s, volume);
+            let battery = status.battery.and_then(|b| {
+                let (text, used) = self.text(&format!("{}%", b.percent), false)?;
+                Some((b, text, used))
+            });
+            if let Some((battery, text, used)) = battery {
+                let wide = used + 6.0 * s + 24.0 * s;
+                let x = self.slot(canvas, Item::Battery, &mut right, wide);
+                draw_text(canvas, &text, x, height);
+                draw_battery(canvas, x + used + 6.0 * s, mid, s, battery);
             }
-            right = left;
         }
 
         // The keyboard language, as macOS's input menu: a letter cut out of a box.
@@ -704,46 +665,35 @@ impl MenuBar {
             && !self.language.is_empty()
             && let Some((letter, used)) = self.text(input_letter(&self.language.clone()), true)
         {
-            let left = right - crate::glyphs::input_box_width(used, s) - 2.0 * pad;
-            self.add_item(canvas, Item::Language, left, right);
+            let wide = crate::glyphs::input_box_width(used, s);
+            let x = self.slot(canvas, Item::Language, &mut right, wide);
             let ink = crate::theme::ink(235);
-            crate::glyphs::input_box(canvas, left + pad, s, ink, &letter, used);
-            right = left;
+            crate::glyphs::input_box(canvas, x, s, ink, &letter, used);
         }
         // What's playing: a play or pause mark, then the title, cut short if it's long.
         if let Some(now) = self.now_playing.clone().filter(|_| self.parts.now_playing) {
             let title = shorten(&now.title, 32);
             if let Some((text, used)) = self.text(&title, false) {
                 let mark = 9.0 * s;
-                let left = right - used - mark - 6.0 * s - 2.0 * pad;
-                if left > width / 2.0 {
-                    self.add_item(canvas, Item::NowPlaying, left, right);
-                    draw_play_mark(canvas, left + pad, height / 2.0, mark, now.playing);
-                    draw_text(canvas, &text, left + pad + mark + 6.0 * s, height);
-                    right = left;
+                let wide = mark + 6.0 * s + used;
+                if right - wide - spacing > width / 2.0 {
+                    let x = self.slot(canvas, Item::NowPlaying, &mut right, wide);
+                    draw_play_mark(canvas, x, mid, mark, now.playing);
+                    draw_text(canvas, &text, x + mark + 6.0 * s, height);
                 }
             }
         }
 
         // The apps' tray icons, right to left so the first added sits nearest the status.
         let size = self.tray_icon_size() as f32;
-        let slot = size + 10.0 * s;
         let tray = std::mem::take(&mut self.tray);
         let shown = if self.parts.tray { tray.len() } else { 0 };
         for (i, picture) in tray.iter().take(shown).enumerate() {
-            let left = right - slot;
-            if left < width / 2.0 {
+            if right - size - spacing < width / 2.0 {
                 break;
             }
-            self.add_item(canvas, Item::Tray(i), left, right);
-            crate::render::blit(
-                canvas,
-                &picture,
-                left + (slot - size) / 2.0,
-                (height - size) / 2.0,
-                1.0,
-            );
-            right = left;
+            let x = self.slot(canvas, Item::Tray(i), &mut right, size);
+            crate::render::blit(canvas, picture, x, (height - size) / 2.0, 1.0);
         }
         self.tray = tray;
     }
@@ -751,11 +701,6 @@ impl MenuBar {
     /// Records `item`'s place and highlights it if its menu is open.
     fn add_item(&mut self, canvas: &mut Pixmap, item: Item, left: f32, right: f32) {
         self.items.push((item, left, right));
-        self.light(canvas, item, left, right);
-    }
-
-    /// The patch behind `item` while it's open or under the pointer, from `left` to `right`.
-    fn light(&mut self, canvas: &mut Pixmap, item: Item, left: f32, right: f32) {
         let alpha = if self.open == Some(item) {
             50
         } else if self.hovered == Some(item) {
@@ -776,6 +721,17 @@ impl MenuBar {
             paint.set_color(crate::theme::ink(crate::theme::pick(alpha, alpha * 3 / 4)));
             canvas.fill_shape(&shape, &paint);
         }
+    }
+
+    /// Takes room left of `right` for an item at the bar's right that draws `width` pixels
+    /// wide, with half the spacing on either side, and moves `right` past it. Returns where to
+    /// draw it from.
+    fn slot(&mut self, canvas: &mut Pixmap, item: Item, right: &mut f32, width: f32) -> f32 {
+        let half = SPACING * self.scale / 2.0;
+        let left = *right - width - 2.0 * half;
+        self.add_item(canvas, item, left, *right);
+        *right = left;
+        left + half
     }
 
     fn text(&self, text: &str, bold: bool) -> Option<(Pixmap, f32)> {
@@ -894,8 +850,9 @@ fn draw_network(canvas: &mut Pixmap, cx: f32, mid: f32, s: f32, network: Network
     crate::glyphs::wifi(canvas, cx, mid, s, bars, lit, dim);
 }
 
-/// A speaker with more waves the louder it is, struck through when silent.
-fn draw_volume(canvas: &mut Pixmap, cx: f32, mid: f32, s: f32, volume: Volume) {
+/// A speaker with more of its waves lit the louder it is, the rest dim as Wi-Fi's bars are,
+/// so it stays as wide; struck through when silent.
+fn draw_volume(canvas: &mut Pixmap, left: f32, mid: f32, s: f32, volume: Volume) {
     let waves = match volume.level {
         l if l > 0.66 => 3,
         l if l > 0.33 => 2,
@@ -903,7 +860,13 @@ fn draw_volume(canvas: &mut Pixmap, cx: f32, mid: f32, s: f32, volume: Volume) {
     };
     let silent = volume.muted || volume.level <= 0.001;
     let ink = crate::theme::ink(235);
-    crate::glyphs::speaker(canvas, cx - 8.8 * s, mid, s, ink, waves, silent);
+    if silent {
+        // The struck speaker is narrower: in the middle of the same room.
+        crate::glyphs::speaker(canvas, left + 2.0 * s, mid, s, ink, 0, true);
+        return;
+    }
+    crate::glyphs::speaker(canvas, left, mid, s, crate::theme::ink(70), 3, false);
+    crate::glyphs::speaker(canvas, left, mid, s, ink, waves, false);
 }
 
 /// A battery outline filled to the charge: green while charging, red when nearly empty.
@@ -1060,6 +1023,54 @@ fn format_with(format: impl FnOnce(Option<&mut [u16]>) -> i32) -> String {
 mod hiding_tests {
     use super::*;
     use tiny_skia::PixmapPaint;
+
+    #[test]
+    fn every_item_at_the_right_stands_the_same_distance_from_its_neighbours() {
+        let scale = 2.0;
+        let mut bar = MenuBar::new(HWND::default(), scale);
+        bar.status = Some(Status {
+            network: Network::WiFi(90),
+            wifi: Some(Some(90)),
+            wired: true,
+            volume: Some(Volume {
+                level: 0.5,
+                muted: false,
+            }),
+            battery: Some(Battery {
+                percent: 50,
+                charging: false,
+            }),
+        });
+        bar.language = "EN".to_owned();
+        bar.clock = "Fri 4 Dec 23:45".to_owned();
+        bar.privacy.microphone = vec!["App".to_owned()];
+        let size = bar.tray_icon_size();
+        let mut icon = Pixmap::new(size, size).unwrap();
+        icon.fill(Color::WHITE);
+        bar.tray = vec![icon.clone(), icon];
+        let mut canvas = Pixmap::new(2400, (HEIGHT * scale) as u32).unwrap();
+        bar.paint(&mut canvas);
+
+        let background = canvas.pixel(1200, 0).unwrap();
+        let drawn = |x: u32| (0..canvas.height()).any(|y| canvas.pixel(x, y) != Some(background));
+        let half = SPACING * scale / 2.0;
+        let right_of_app: Vec<_> = bar
+            .items
+            .iter()
+            .filter(|(item, ..)| !matches!(item, Item::System | Item::App))
+            .collect();
+        assert_eq!(right_of_app.len(), 10);
+        for &&(item, left, right) in &right_of_app {
+            let columns = left.ceil() as u32..right.floor() as u32;
+            let first = columns.clone().find(|&x| drawn(x)).unwrap();
+            let last = columns.rev().find(|&x| drawn(x)).unwrap();
+            let (before, after) = (first as f32 - left, right - (last + 1) as f32);
+            assert!(
+                (before - half).abs() <= 3.0 && (after - half).abs() <= 3.0,
+                "{item:?}: {before} before and {after} after, for {half}"
+            );
+        }
+    }
 
     /// Draws the bar's right end four times, with nothing, the status icons, the language and
     /// Control Center hovered, one under the other, to check each item's background.
