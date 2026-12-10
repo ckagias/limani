@@ -53,6 +53,8 @@ pub enum Icon {
     /// A screen on a stand.
     Computer,
     Gear,
+    /// A shopping bag, for Microsoft Store.
+    Store,
     /// Limani's mark: four rounded squares.
     Limani,
     /// A pulse line, for Task Manager.
@@ -864,6 +866,13 @@ fn icon_picture(icon: Icon, s: f32) -> Option<Pixmap> {
             }
             crate::render::arc(&mut stroke, cx, cy, 3.6 * s, 0.0, 360.0, 24);
             width = 2.6;
+        }
+        Icon::Store => {
+            if let Some(bag) = rounded_rect(cx - 5.5 * s, cy - 2.5 * s, 11.0 * s, 9.0 * s, 2.0 * s)
+            {
+                stroke.push_path(&bag);
+            }
+            crate::render::arc(&mut stroke, cx, cy - 2.5 * s, 3.0 * s, 0.0, 180.0, 16);
         }
         Icon::Limani => {
             let gap = 1.6 * s;

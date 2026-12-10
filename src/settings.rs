@@ -59,6 +59,7 @@ pub enum Feature {
     MenuBarLanguage,
     ControlCenter,
     MenuIcons,
+    StoreInMenu,
     SpotlightWinS,
     SpotlightRunAsAdmin,
     AppSwitcher,
@@ -113,7 +114,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 55] = [
+pub const FEATURES: [FeatureInfo; 56] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -259,6 +260,11 @@ pub const FEATURES: [FeatureInfo; 55] = [
         Feature::MenuIcons,
         "menu_bar_menu_icons",
         "small icons beside the items of the menu bar's system menu",
+    ),
+    on(
+        Feature::StoreInMenu,
+        "menu_bar_store",
+        "Microsoft Store in the menu bar's system menu",
     ),
     on(
         Feature::SpotlightWinS,
