@@ -2,13 +2,20 @@
 //! Windows' media controls (the ones the volume flyout shows), and buttons to control it.
 //! A background thread listens for changes, so nothing is polled.
 
-use std::sync::Mutex;
 use std::sync::mpsc::{Sender, channel};
+use std::sync::{Arc, Mutex};
+
+use tiny_skia::Pixmap;
 
 use windows::Foundation::TypedEventHandler;
+use windows::Graphics::Imaging::{
+    BitmapAlphaMode, BitmapBounds, BitmapDecoder, BitmapPixelFormat, BitmapTransform,
+    ColorManagementMode, ExifOrientationMode,
+};
 use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSession as Session,
     GlobalSystemMediaTransportControlsSessionManager as Manager,
+    GlobalSystemMediaTransportControlsSessionMediaProperties as Properties,
     GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
 };
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
@@ -22,7 +29,12 @@ pub struct NowPlaying {
     /// The app playing it, by its app ID.
     pub app: String,
     pub playing: bool,
+    /// The track's picture, `ART` pixels square, if the app gives one.
+    pub art: Option<Arc<Pixmap>>,
 }
+
+/// The side of a track's picture, in pixels.
+const ART: u32 = 80;
 
 /// What a click in the Now Playing menu asks for.
 #[derive(Clone, Copy)]
@@ -131,6 +143,47 @@ fn read(session: &Session) -> Option<NowPlaying> {
             .map(|a| a.to_string_lossy())
             .unwrap_or_default(),
         playing,
+        art: art(&properties),
+    })
+}
+
+/// The picture the app gives for the track, cut to a square from its middle.
+fn art(properties: &Properties) -> Option<Arc<Pixmap>> {
+    let stream = properties.Thumbnail().ok()?.OpenReadAsync().ok()?;
+    let stream = stream.join().ok()?;
+    let decoder = BitmapDecoder::CreateAsync(&stream).ok()?.join().ok()?;
+    let (width, height) = (decoder.PixelWidth().ok()?, decoder.PixelHeight().ok()?);
+    let scale = ART as f32 / width.min(height).max(1) as f32;
+    let width = ((width as f32 * scale).round() as u32).max(ART);
+    let height = ((height as f32 * scale).round() as u32).max(ART);
+    let transform = BitmapTransform::new().ok()?;
+    transform.SetScaledWidth(width).ok()?;
+    transform.SetScaledHeight(height).ok()?;
+    transform
+        .SetBounds(BitmapBounds {
+            X: (width - ART) / 2,
+            Y: (height - ART) / 2,
+            Width: ART,
+            Height: ART,
+        })
+        .ok()?;
+    let pixels = decoder
+        .GetPixelDataTransformedAsync(
+            BitmapPixelFormat::Rgba8,
+            BitmapAlphaMode::Premultiplied,
+            &transform,
+            ExifOrientationMode::IgnoreExifOrientation,
+            ColorManagementMode::DoNotColorManage,
+        )
+        .ok()?
+        .join()
+        .ok()?
+        .DetachPixelData()
+        .ok()?;
+    let mut picture = Pixmap::new(ART, ART)?;
+    (pixels.len() == picture.data().len()).then(|| {
+        picture.data_mut().copy_from_slice(&pixels);
+        Arc::new(picture)
     })
 }
 

@@ -43,7 +43,7 @@ pub fn set_dark(dark: bool) {
 
 /// Whether Windows' taskbar and Start are dark. Dark if it can't be read, as before there was
 /// a choice.
-fn windows_dark() -> bool {
+pub fn windows_dark() -> bool {
     let mut light = 0u32;
     let mut size = size_of::<u32>() as u32;
     let read = unsafe {
