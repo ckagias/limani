@@ -1171,21 +1171,49 @@ fn read_radios(hwnd: HWND) {
     });
 }
 
+/// Whether the Wi-Fi radio is on; None on a computer without one.
+pub fn wifi_on() -> Option<bool> {
+    // Windows answers on a thread of the multithreaded kind. It isn't waited on for long: a
+    // stuck radio service mustn't hold up the menu bar.
+    let (answer, answered) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let _ = answer.send(radios().wifi);
+    });
+    answered
+        .recv_timeout(std::time::Duration::from_millis(700))
+        .ok()
+        .flatten()
+}
+
+/// Turns the Wi-Fi radio on or off, without waiting for it.
+pub fn set_wifi(on: bool) {
+    std::thread::spawn(move || {
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        switch_radios(RadioKind::WiFi, on);
+    });
+}
+
+/// Turns every radio of `kind` on or off.
+fn switch_radios(kind: RadioKind, on: bool) {
+    let _ = Radio::RequestAccessAsync().and_then(|op| op.join());
+    if let Ok(list) = Radio::GetRadiosAsync().and_then(|op| op.join()) {
+        let state = if on { RadioState::On } else { RadioState::Off };
+        for i in 0..list.Size().unwrap_or(0) {
+            let Ok(radio) = list.GetAt(i) else { continue };
+            if radio.Kind().is_ok_and(|k| k == kind) {
+                let _ = radio.SetStateAsync(state).and_then(|op| op.join());
+            }
+        }
+    }
+}
+
 /// Turns every radio of `kind` on or off, then reads them all again for the panel at `hwnd`.
 fn set_radio(hwnd: HWND, kind: RadioKind, on: bool) {
     let hwnd = hwnd.0 as usize;
     std::thread::spawn(move || {
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-        let _ = Radio::RequestAccessAsync().and_then(|op| op.join());
-        if let Ok(list) = Radio::GetRadiosAsync().and_then(|op| op.join()) {
-            let state = if on { RadioState::On } else { RadioState::Off };
-            for i in 0..list.Size().unwrap_or(0) {
-                let Ok(radio) = list.GetAt(i) else { continue };
-                if radio.Kind().is_ok_and(|k| k == kind) {
-                    let _ = radio.SetStateAsync(state).and_then(|op| op.join());
-                }
-            }
-        }
+        switch_radios(kind, on);
         let found = radios();
         if let Ok(mut readings) = READINGS.lock() {
             readings.radios = Some(found);

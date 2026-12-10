@@ -354,6 +354,9 @@ const PAGES: [Page; 7] = [
                     switch(Feature::EthernetMenu, "On a cable, open the Ethernet menu")
                         .note("Click the network icon for the connection and IP address.")
                         .sub(),
+                    switch(Feature::WifiMenu, "Show Wi-Fi and its menu")
+                        .note("Its own icon, as on macOS, on a PC with Wi-Fi.")
+                        .sub(),
                     switch(Feature::MenuBarTray, "Show apps' tray icons"),
                     switch(Feature::MenuBarLanguage, "Show the keyboard language")
                         .note("Click it to switch languages, as the input menu on macOS."),
@@ -800,7 +803,7 @@ impl Window {
                 | Feature::NotificationCenter,
             ) => bar,
             Control::Feature(Feature::ClockWeekday) => bar && features.has(Feature::MenuBarDate),
-            Control::Feature(Feature::SoundMenu | Feature::EthernetMenu) => {
+            Control::Feature(Feature::SoundMenu | Feature::EthernetMenu | Feature::WifiMenu) => {
                 bar && features.has(Feature::MenuBarStatus)
             }
             Control::Feature(Feature::Widgets) => bar && features.has(Feature::NotificationCenter),

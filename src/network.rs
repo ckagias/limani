@@ -2,13 +2,161 @@
 
 use std::net::Ipv4Addr;
 
+use windows::Win32::Foundation::HANDLE;
 use windows::Win32::NetworkManagement::IpHelper::{
     GAA_FLAG_INCLUDE_GATEWAYS, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER,
     GAA_FLAG_SKIP_MULTICAST, GetAdaptersAddresses, GetBestInterface, IF_TYPE_ETHERNET_CSMACD,
     IP_ADAPTER_ADDRESSES_LH,
 };
 use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
+use windows::Win32::NetworkManagement::WiFi::{
+    WLAN_AVAILABLE_NETWORK_CONNECTED, WLAN_AVAILABLE_NETWORK_HAS_PROFILE,
+    WLAN_AVAILABLE_NETWORK_LIST, WLAN_CONNECTION_PARAMETERS, WLAN_INTERFACE_INFO_LIST,
+    WLAN_PROFILE_INFO_LIST, WlanConnect, WlanEnumInterfaces, WlanFreeMemory,
+    WlanGetAvailableNetworkList, WlanGetProfileList, WlanScan, dot11_BSS_type_any,
+    wlan_connection_mode_profile, wlan_interface_state_connected,
+};
 use windows::Win32::Networking::WinSock::{AF_INET, SOCKADDR_IN};
+use windows::core::{GUID, HSTRING, PCWSTR};
+
+/// The most networks the menu lists.
+const MOST: usize = 12;
+
+/// A Wi-Fi adapter.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Adapter {
+    pub id: GUID,
+    pub connected: bool,
+}
+
+/// A network in range.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Station {
+    pub name: String,
+    /// From 0 to 100.
+    pub signal: u32,
+    pub secured: bool,
+    /// The saved profile that joins it, for one used before.
+    pub profile: Option<String>,
+    pub connected: bool,
+}
+
+/// What can be known of the networks around.
+#[derive(Debug, PartialEq)]
+pub enum Nearby {
+    /// The connected network first, then those used before, then the rest, strongest first.
+    Listed(Vec<Station>),
+    /// Windows wouldn't say: the saved networks, by their profiles, and whether that's
+    /// because Location is off, which it needs to name those around.
+    Saved(Vec<String>, bool),
+}
+
+/// The first Wi-Fi adapter, a connected one if any.
+pub fn adapter(wlan: HANDLE) -> Option<Adapter> {
+    let mut list: *mut WLAN_INTERFACE_INFO_LIST = std::ptr::null_mut();
+    if unsafe { WlanEnumInterfaces(wlan, None, &mut list) } != 0 || list.is_null() {
+        return None;
+    }
+    let all = unsafe {
+        let count = (*list).dwNumberOfItems as usize;
+        std::slice::from_raw_parts((*list).InterfaceInfo.as_ptr(), count)
+    };
+    let adapters: Vec<Adapter> = all
+        .iter()
+        .map(|i| Adapter {
+            id: i.InterfaceGuid,
+            connected: i.isState == wlan_interface_state_connected,
+        })
+        .collect();
+    unsafe { WlanFreeMemory(list as *const _) };
+    adapters
+        .iter()
+        .find(|a| a.connected)
+        .or(adapters.first())
+        .copied()
+}
+
+/// A name Windows keeps in a fixed run of characters.
+fn fixed(text: &[u16]) -> String {
+    let end = text.iter().position(|&c| c == 0).unwrap_or(text.len());
+    String::from_utf16_lossy(&text[..end])
+}
+
+/// The names of the networks saved on this PC.
+fn profiles(wlan: HANDLE, id: GUID) -> Vec<String> {
+    let mut list: *mut WLAN_PROFILE_INFO_LIST = std::ptr::null_mut();
+    if unsafe { WlanGetProfileList(wlan, &id, None, &mut list) } != 0 || list.is_null() {
+        return Vec::new();
+    }
+    let names = unsafe {
+        let count = (*list).dwNumberOfItems as usize;
+        std::slice::from_raw_parts((*list).ProfileInfo.as_ptr(), count)
+    }
+    .iter()
+    .map(|p| fixed(&p.strProfileName))
+    .take(MOST)
+    .collect();
+    unsafe { WlanFreeMemory(list as *const _) };
+    names
+}
+
+/// The networks around, from Windows' last look, which is quick.
+pub fn nearby(wlan: HANDLE, id: GUID) -> Nearby {
+    let mut list: *mut WLAN_AVAILABLE_NETWORK_LIST = std::ptr::null_mut();
+    let read = unsafe { WlanGetAvailableNetworkList(wlan, &id, 0, None, &mut list) };
+    if read != 0 || list.is_null() {
+        // ERROR_ACCESS_DENIED
+        return Nearby::Saved(profiles(wlan, id), read == 5);
+    }
+    let found = unsafe {
+        let count = (*list).dwNumberOfItems as usize;
+        std::slice::from_raw_parts((*list).Network.as_ptr(), count)
+    }
+    .iter()
+    .map(|n| {
+        let length = (n.dot11Ssid.uSSIDLength as usize).min(n.dot11Ssid.ucSSID.len());
+        let known = n.dwFlags & WLAN_AVAILABLE_NETWORK_HAS_PROFILE != 0;
+        Station {
+            name: String::from_utf8_lossy(&n.dot11Ssid.ucSSID[..length]).into_owned(),
+            signal: n.wlanSignalQuality,
+            secured: n.bSecurityEnabled.as_bool(),
+            profile: known.then(|| fixed(&n.strProfileName)),
+            connected: n.dwFlags & WLAN_AVAILABLE_NETWORK_CONNECTED != 0,
+        }
+    })
+    .collect();
+    unsafe { WlanFreeMemory(list as *const _) };
+    Nearby::Listed(tidy(found))
+}
+
+/// One entry a name, leaving out unnamed networks, in the order the menu lists them.
+fn tidy(mut found: Vec<Station>) -> Vec<Station> {
+    found.retain(|s| !s.name.trim().is_empty());
+    // Windows lists a network once for its profile and again without: keep the better entry.
+    let rank = |s: &Station| (s.connected, s.profile.is_some(), s.signal);
+    found.sort_by(|a, b| rank(b).cmp(&rank(a)).then_with(|| a.name.cmp(&b.name)));
+    let mut seen = std::collections::HashSet::new();
+    found.retain(|s| seen.insert(s.name.clone()));
+    found.truncate(MOST);
+    found
+}
+
+/// Asks Windows to look around again, for the next opening; it doesn't wait.
+pub fn scan(wlan: HANDLE, id: GUID) {
+    unsafe { WlanScan(wlan, &id, None, None, None) };
+}
+
+/// Joins the network saved as `profile`. Returns whether Windows set about it.
+pub fn connect(wlan: HANDLE, id: GUID, profile: &str) -> bool {
+    let profile = HSTRING::from(profile);
+    let parameters = WLAN_CONNECTION_PARAMETERS {
+        wlanConnectionMode: wlan_connection_mode_profile,
+        strProfile: PCWSTR(profile.as_ptr()),
+        dot11BssType: dot11_BSS_type_any,
+        ..Default::default()
+    };
+    unsafe { WlanConnect(wlan, &id, &parameters, None) == 0 }
+}
 
 /// A cable that's plugged in and leads somewhere.
 #[derive(Clone, Debug, PartialEq)]
@@ -112,6 +260,36 @@ mod tests {
         assert_eq!(speed_text(2_500_000_000), "2.5 Gbps");
         assert_eq!(speed_text(100_000_000), "100 Mbps");
         assert_eq!(speed_text(866_700_000), "867 Mbps");
+    }
+
+    #[test]
+    fn each_network_is_listed_once_the_ones_that_matter_first() {
+        let station = |name: &str, signal, known: bool, connected| Station {
+            name: name.to_owned(),
+            signal,
+            secured: true,
+            profile: known.then(|| name.to_owned()),
+            connected,
+        };
+        let found = vec![
+            station("Library", 40, false, false),
+            station("", 90, false, false),
+            station("Home", 55, false, false),
+            station("Cafe", 80, false, false),
+            station("Home", 55, true, true),
+            station("Office", 30, true, false),
+        ];
+        let names: Vec<(String, bool)> = tidy(found)
+            .into_iter()
+            .map(|s| (s.name, s.profile.is_some()))
+            .collect();
+        let expected = [
+            ("Home", true),
+            ("Office", true),
+            ("Cafe", false),
+            ("Library", false),
+        ];
+        assert_eq!(names, expected.map(|(n, k)| (n.to_owned(), k)));
     }
 
     #[test]
