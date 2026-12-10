@@ -479,15 +479,6 @@ pub fn give_screen_back() {
 /// Presses Windows+`key`, as if typed: Windows+A opens Quick Settings, Windows+N the
 /// notifications and calendar.
 pub fn press_win_key(key: u8) {
-    press_with_win(false, key);
-}
-
-/// Presses Win, Ctrl and `key` together, as for Windows' own sound output list (V).
-pub fn press_win_ctrl_key(key: u8) {
-    press_with_win(true, key);
-}
-
-fn press_with_win(ctrl: bool, key: u8) {
     let input = |vk: VIRTUAL_KEY, up: bool| INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
@@ -505,18 +496,10 @@ fn press_with_win(ctrl: bool, key: u8) {
     let key = VIRTUAL_KEY(key as u16);
     let inputs = [
         input(VK_LWIN, false),
-        input(VK_CONTROL, false),
         input(key, false),
         input(key, true),
-        input(VK_CONTROL, true),
         input(VK_LWIN, true),
     ];
-    let inputs: Vec<INPUT> = inputs
-        .into_iter()
-        .enumerate()
-        .filter(|(i, _)| ctrl || !matches!(i, 1 | 4))
-        .map(|(_, input)| input)
-        .collect();
     unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
 }
 

@@ -107,8 +107,6 @@ enum Target {
     /// The brightness slider of the display at this place in `State::displays`.
     Brightness(usize),
     Volume,
-    /// Windows' list of sound outputs, at the end of the volume slider.
-    SoundOutput,
     Previous,
     PlayPause,
     Next,
@@ -119,7 +117,6 @@ enum Target {
 enum After {
     Open(PCWSTR),
     WinKey(u8),
-    WinCtrlKey(u8),
 }
 
 struct State {
@@ -279,7 +276,6 @@ pub fn show(anchor: POINT, info: Info) {
     match after {
         Some(After::Open(target)) => crate::shell::open(target),
         Some(After::WinKey(key)) => crate::shell::press_win_key(key),
-        Some(After::WinCtrlKey(key)) => crate::shell::press_win_ctrl_key(key),
         None => {}
     }
 }
@@ -386,29 +382,15 @@ impl State {
         for slider in sliders {
             let tile_h = self.px(SLIDER_TILE_H);
             let (left, cy) = (column(0), top + self.px(42.0));
-            // The volume's tile also holds the button for the sound outputs.
-            let after = if slider == Target::Volume { 72.0 } else { 36.0 };
             self.targets.push((
                 slider,
                 rect(
                     left + self.px(36.0),
                     cy - self.px(11.0),
-                    full - self.px(36.0) - self.px(after),
+                    full - self.px(72.0),
                     self.px(22.0),
                 ),
             ));
-            if slider == Target::Volume {
-                let side = self.px(26.0);
-                self.targets.push((
-                    Target::SoundOutput,
-                    rect(
-                        left + full - self.px(24.0) - side / 2.0,
-                        cy - side / 2.0,
-                        side,
-                        side,
-                    ),
-                ));
-            }
             tile([left, top, full, tile_h], self.px(TILE_RADIUS), None);
             top += tile_h + pad;
         }
@@ -524,7 +506,6 @@ impl State {
             Target::NearbySharing => self.close_then(After::Open(w!("ms-settings:crossdevice"))),
             // Win+Tab.
             Target::TaskView => self.close_then(After::WinKey(0x09)),
-            Target::SoundOutput => self.close_then(After::WinCtrlKey(b'V')),
             // Windows' own Cast panel.
             Target::ScreenMirroring => self.close_then(After::WinKey(b'K')),
             Target::DarkMode => {
@@ -916,13 +897,7 @@ impl State {
             if slider == Target::Volume {
                 let speaker = crate::glyphs::speaker;
                 speaker(canvas, left + 17.75 * s, cy, s, ink, 0, false);
-                speaker(canvas, right - 62.8 * s, cy, s, ink, 3, false);
-                if let Some(output) = self.area(Target::SoundOutput) {
-                    let lit = self.hovered == Some(Target::SoundOutput);
-                    let ink = self.disc(canvas, &output, false, lit);
-                    let (cx, cy) = centre(&output);
-                    draw_sharing(canvas, cx, cy, 0.85 * s, ink);
-                }
+                speaker(canvas, right - 26.8 * s, cy, s, ink, 3, false);
             } else {
                 draw_sun(canvas, left + 22.0 * s, cy, 0.75 * s, ink);
                 draw_sun(canvas, right - 20.0 * s, cy, 1.05 * s, ink);
@@ -1666,7 +1641,6 @@ mod tests {
         // Nothing playing: the tile is there, its buttons aren't.
         assert_eq!(state.music[0] as i32, task_view.left);
         assert!(state.area(Target::PlayPause).is_none());
-        assert!(at(Target::Volume).right < at(Target::SoundOutput).left);
     }
 
     #[test]
