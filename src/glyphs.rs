@@ -41,6 +41,12 @@ fn stroke(canvas: &mut Pixmap, path: PathBuilder, ink: Color, width: f32) {
     }
 }
 
+/// How wide each symbol draws at 100%, which the menu bar spaces them by.
+pub const WIFI: f32 = 17.0;
+pub const WIRED: f32 = 18.5;
+pub const SPEAKER: f32 = 17.9;
+pub const SWITCHES: f32 = 15.0;
+
 /// Wi-Fi as a solid fan: a wedge and two thick arcs above it, `bars` of the three lit from the
 /// bottom up and the rest dim. 17.5 wide and 12.5 tall around `(cx, cy)`.
 pub fn wifi(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, bars: usize, lit: Color, dim: Color) {

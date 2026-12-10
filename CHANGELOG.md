@@ -13,6 +13,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Ethernet menu: on a cable, clicking the network icon shows the connection, its speed and your IPv4 address. A switch in Settings → Menu Bar turns it off.
 - Widgets in Notification Center: processor and memory, storage, the month's calendar and a clock. A switch in Settings → Menu Bar shows the calendar alone instead.
 
+### Changed
+
+- Everything at the right of the menu bar stands the same distance apart, and the speaker's waves that aren't lit are drawn faint, so it stays as wide.
+
 ### Removed
 
 - Notification Center no longer shows or reads Windows' notifications, so Limani no longer needs access to them. Clicking the calendar still opens Windows' own calendar and notifications.
