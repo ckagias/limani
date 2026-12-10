@@ -798,6 +798,9 @@ struct Pad {
     labels: HashMap<(String, u32, u32, bool), text::Rendered>,
     /// The window in front before Apps opened, given the front back when nothing was started.
     previous: Option<HWND>,
+    glass: crate::glass::Glass,
+    /// What was on the screen where Apps opened, which its edge bends.
+    behind: Option<crate::lens::Picture>,
 }
 
 thread_local! {
@@ -943,12 +946,25 @@ fn open() {
         focus_tries: 0,
         labels: HashMap::new(),
         previous: (!front.is_invalid() && front != hwnd).then_some(front),
+        glass: crate::glass::Glass::new(crate::glass::PANEL),
+        behind: None,
     };
+    // Before the panel shows.
+    if crate::lens::on() {
+        let area = crate::lens::widened(windows::Win32::Foundation::RECT {
+            left: origin.x + m as i32,
+            top: origin.y + m as i32,
+            right: origin.x + (m + pw) as i32,
+            bottom: origin.y + (m + ph) as i32,
+        });
+        pad.behind = crate::lens::behind(area, crate::lens::PANEL);
+    }
     pad.refilter();
     PAD.with_borrow_mut(|p| *p = Some(pad));
     listen(hwnd, true);
     gather(icon_size());
     crate::win::raise(hwnd, SWP_SHOWWINDOW);
+    with(|p| p.glass.restack(hwnd));
     crate::win::start_timer(hwnd, FRAME_TIMER, FRAME_MS);
     crate::win::start_timer(hwnd, CARET_TIMER, 530);
     // Typing goes to the search field.
@@ -1064,11 +1080,12 @@ impl Pad {
     fn step(&mut self) -> bool {
         let fading = self.closing.is_some()
             || self.opened.elapsed().as_secs_f32() * 1000.0 < OPEN_MS + FRAME_MS as f32;
-        if fading {
-            if let Some(surface) = &self.surface {
-                surface.fade(self.hwnd, self.origin, (self.opacity() * 255.0) as u8);
-            }
+        // The last frame too, in case the timer came late: the panel and its glass together.
+        let opacity = self.opacity();
+        if let Some(surface) = &self.surface {
+            surface.fade(self.hwnd, self.origin, (opacity * 255.0) as u8);
         }
+        self.glass.fade(opacity);
         !fading
     }
 
@@ -1266,32 +1283,40 @@ impl Pad {
     }
 
     fn draw(&mut self) {
-        let Some(canvas) = self.render() else {
+        let Some(mut canvas) = self.render() else {
             return;
         };
+        let m = self.margin();
+        let (pw, ph) = self.panel();
+        let bar = crate::glass::Bar {
+            left: m,
+            top: m,
+            width: pw,
+            height: ph,
+            radius: self.px(RADIUS),
+        };
+        if let Some(behind) = &self.behind {
+            let style = crate::lens::PANEL;
+            crate::lens::paint(&mut canvas, behind, self.origin, &bar, style, self.scale);
+        }
         if let Some(surface) = &self.surface {
-            surface.present_faded(
-                self.hwnd,
-                &canvas,
-                self.origin,
-                (self.opacity() * 255.0) as u8,
-            );
+            let opacity = self.opacity();
+            surface.present_faded(self.hwnd, &canvas, self.origin, (opacity * 255.0) as u8);
+            self.glass
+                .sync_panel(self.hwnd, self.origin, self.size, bar);
+            self.glass.fade(opacity);
         }
     }
 
-    /// The whole window, shadow and all.
-    fn render(&mut self) -> Option<Pixmap> {
-        let mut canvas = Pixmap::new(self.size.0, self.size.1)?;
+    /// The panel without glass: a soft shadow, a dark gradient and a fine light edge.
+    fn draw_panel(&self, canvas: &mut Pixmap, panel: &tiny_skia::Path) {
         let s = self.scale;
         let m = self.margin();
         let (pw, ph) = self.panel();
         let id = Transform::identity();
-        let mut paint = Paint::default();
         let radius = self.px(RADIUS);
-
-        // A soft shadow, then the panel: dark glass with a fine light edge.
         crate::render::shadow(
-            &mut canvas,
+            canvas,
             m,
             m,
             pw,
@@ -1304,7 +1329,6 @@ impl Pad {
                 alpha: 7,
             },
         );
-        let panel = rounded_rect(m + 0.5, m + 0.5, pw - 1.0, ph - 1.0, radius)?;
         let glass = LinearGradient::new(
             Point::from_xy(0.0, m),
             Point::from_xy(0.0, m + ph),
@@ -1323,14 +1347,34 @@ impl Pad {
         );
         if let Some(shader) = glass {
             canvas.fill_shape(
-                &panel,
+                panel,
                 &Paint {
                     shader,
                     ..Paint::default()
                 },
             );
         }
-        crate::render::edge(&mut canvas, &panel, 46);
+        crate::render::edge(canvas, panel, 46);
+    }
+
+    /// The whole window, shadow and all.
+    fn render(&mut self) -> Option<Pixmap> {
+        let mut canvas = Pixmap::new(self.size.0, self.size.1)?;
+        let m = self.margin();
+        let (pw, ph) = self.panel();
+        let id = Transform::identity();
+        let mut paint = Paint::default();
+        let radius = self.px(RADIUS);
+
+        // A soft shadow, then the panel: dark glass with a fine light edge. Over real glass,
+        // which draws all of that, the panel is only kept clickable.
+        let panel = rounded_rect(m + 0.5, m + 0.5, pw - 1.0, ph - 1.0, radius)?;
+        if self.glass.shows() {
+            paint.set_color(Color::from_rgba8(0, 0, 0, 1));
+            canvas.fill_shape(&panel, &paint);
+        } else {
+            self.draw_panel(&mut canvas, &panel);
+        }
 
         self.draw_field(&mut canvas);
         self.draw_tags(&mut canvas);
@@ -2296,6 +2340,7 @@ mod tests {
             .collect();
         let pad = |view, query: &str, category| {
             let mut p = Pad {
+                behind: None,
                 hwnd: HWND::default(),
                 scale: 1.0,
                 origin: POINT::default(),
@@ -2323,6 +2368,7 @@ mod tests {
                 focus_tries: 0,
                 labels: HashMap::new(),
                 previous: None,
+                glass: crate::glass::Glass::new(crate::glass::PANEL),
             };
             p.refilter();
             if p.selected.is_none() {

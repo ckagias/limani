@@ -25,10 +25,10 @@ use windows::Win32::UI::Shell::{
     SHGetIDListFromObject, ShellExecuteExW, ShellExecuteW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, GetForegroundWindow, IDC_ARROW, IDC_HAND, IDC_IBEAM, PostMessageW, SW_HIDE,
-    SW_SHOWNORMAL, SWP_SHOWWINDOW, SetForegroundWindow, ShowWindow, WA_INACTIVE, WM_ACTIVATE,
-    WM_APP, WM_CHAR, WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER,
-    WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    DefWindowProcW, GetForegroundWindow, IDC_ARROW, IDC_HAND, IDC_IBEAM, IsWindowVisible,
+    PostMessageW, SW_HIDE, SW_SHOWNORMAL, SWP_SHOWWINDOW, SetForegroundWindow, ShowWindow,
+    WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CHAR, WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
@@ -93,6 +93,9 @@ struct Spot {
     texts: HashMap<(String, u32, bool, bool), text::Rendered>,
     /// Searching the clipboard history (Ctrl+4) rather than everything.
     clipboard: bool,
+    glass: crate::glass::Glass,
+    /// What was on the screen where Spotlight opened, which its edge bends.
+    behind: Option<crate::lens::Picture>,
 }
 
 /// Opens Spotlight, or puts it away if it's open, as Cmd+Space does.
@@ -131,6 +134,8 @@ fn show(host: Host) {
             icons: HashMap::new(),
             texts: HashMap::new(),
             clipboard: false,
+            glass: crate::glass::Glass::new(crate::glass::PANEL),
+            behind: None,
         }));
     }
     let front = unsafe { GetForegroundWindow() };
@@ -142,6 +147,7 @@ fn show(host: Host) {
         // The last search stays, marked so typing replaces it, as on macOS.
         s.field.select_all();
         s.place();
+        s.look_behind();
         s.search();
         s.hwnd
     }) else {
@@ -153,6 +159,7 @@ fn show(host: Host) {
         let _ = PostMessageW(Some(HWND(raw as _)), WM_GATHERED, WPARAM(0), LPARAM(0));
     });
     crate::win::raise(hwnd, SWP_SHOWWINDOW);
+    with(|s| s.glass.restack(hwnd));
     crate::win::start_timer(hwnd, CARET_TIMER, 530);
     // Spotlight is opened from the keyboard, while another app has it: bring it forward.
     crate::running::activate(hwnd);
@@ -173,6 +180,8 @@ fn hide() {
     let hwnd = with(|s| {
         s.visible = false;
         s.previous = None;
+        s.glass.hide();
+        s.behind = None;
         s.hwnd
     });
     if let Some(hwnd) = hwnd {
@@ -213,6 +222,22 @@ impl Spot {
             x: (screen.left + screen.right - width) / 2,
             y: screen.top + (screen.bottom - screen.top) / 5,
         };
+    }
+
+    /// Takes the picture of what's behind, before Spotlight shows. It grows downwards with
+    /// its results, so the picture reaches the bottom of the screen.
+    fn look_behind(&mut self) {
+        if !crate::lens::on() || unsafe { IsWindowVisible(self.hwnd) }.as_bool() {
+            return;
+        }
+        let screen = crate::shell::screen_at(crate::win::cursor()).monitor;
+        let area = crate::lens::widened(windows::Win32::Foundation::RECT {
+            left: self.origin.x,
+            top: self.origin.y,
+            right: self.origin.x + self.px(WIDTH) as i32,
+            bottom: screen.bottom,
+        });
+        self.behind = crate::lens::behind(area, crate::lens::PANEL);
     }
 
     fn search(&mut self) {
@@ -341,7 +366,9 @@ impl Spot {
         if !self.visible {
             return;
         }
-        let Some(canvas) = self.paint() else { return };
+        let Some(mut canvas) = self.paint() else {
+            return;
+        };
         let size = (canvas.width(), canvas.height());
         if self.surface.as_ref().map(Surface::size) != Some(size) {
             self.surface = Surface::new(size.0, size.1);
@@ -352,7 +379,19 @@ impl Spot {
             y: self.origin.y - m as i32,
         };
         if let Some(surface) = &self.surface {
+            let bar = crate::glass::Bar {
+                left: m,
+                top: m,
+                width: self.px(WIDTH),
+                height: self.panel_height(),
+                radius: 14.0 * self.scale,
+            };
+            if let Some(behind) = &self.behind {
+                let style = crate::lens::PANEL;
+                crate::lens::paint(&mut canvas, behind, origin, &bar, style, self.scale);
+            }
             surface.present(self.hwnd, &canvas, origin);
+            self.glass.sync_panel(self.hwnd, origin, size, bar);
         }
     }
 
@@ -368,25 +407,31 @@ impl Spot {
         let mut paint = Paint::default();
         let radius = 14.0 * s;
 
-        // A soft shadow, then the panel: dark and slightly see-through, with a fine edge.
-        crate::render::shadow(
-            &mut canvas,
-            m,
-            m,
-            width,
-            height,
-            radius,
-            crate::render::Shadow {
-                steps: 10,
-                spread: 2.0 * s,
-                drop: 6.0 * s,
-                alpha: 8,
-            },
-        );
+        // A soft shadow, then the panel: dark and slightly see-through, with a fine edge. Over
+        // glass, which draws all three, the panel is only kept clickable.
         let panel = rounded_rect(m + 0.5, m + 0.5, width - 1.0, height - 1.0, radius)?;
-        paint.set_color(crate::theme::rgba([32, 32, 36, 253], [244, 244, 246, 253]));
-        canvas.fill_shape(&panel, &paint);
-        crate::render::edge(&mut canvas, &panel, 46);
+        if self.glass.shows() {
+            paint.set_color(Color::from_rgba8(0, 0, 0, 1));
+            canvas.fill_shape(&panel, &paint);
+        } else {
+            crate::render::shadow(
+                &mut canvas,
+                m,
+                m,
+                width,
+                height,
+                radius,
+                crate::render::Shadow {
+                    steps: 10,
+                    spread: 2.0 * s,
+                    drop: 6.0 * s,
+                    alpha: 8,
+                },
+            );
+            paint.set_color(crate::theme::rgba([32, 32, 36, 253], [244, 244, 246, 253]));
+            canvas.fill_shape(&panel, &paint);
+            crate::render::edge(&mut canvas, &panel, 46);
+        }
 
         // The magnifying glass.
         let field_mid = m + self.px(FIELD) / 2.0;
@@ -944,6 +989,7 @@ unsafe extern "system" fn spotlight_proc(
             crate::win::stop_timer(hwnd, TRIM_TIMER);
             let hidden = with(|s| {
                 if !s.visible {
+                    s.glass.put_away();
                     s.surface = None;
                     s.icons = HashMap::new();
                     s.texts = HashMap::new();
@@ -999,6 +1045,7 @@ mod tests {
             ),
         ] {
             let mut spot = Spot {
+                behind: None,
                 hwnd: HWND::default(),
                 host: Host { settings: || {} },
                 scale: 1.0,
@@ -1014,6 +1061,7 @@ mod tests {
                 icons: HashMap::new(),
                 texts: HashMap::new(),
                 clipboard: false,
+                glass: crate::glass::Glass::new(crate::glass::PANEL),
             };
             spot.field.all_selected = all_selected;
             spot.field.caret_on = caret_on;

@@ -102,6 +102,10 @@ struct State {
     targets: Vec<(Target, RECT)>,
     hovered: Option<Target>,
     answer: Option<Option<Choice>>,
+    /// Under the grid's panel.
+    glass: RefCell<crate::glass::Glass>,
+    /// What was on the screen where the grid opened, which its edge bends.
+    behind: Option<crate::lens::Picture>,
 }
 
 thread_local! {
@@ -163,13 +167,26 @@ pub fn show(files: &[PathBuf], title: &str, view: View, anchor: POINT) -> Option
         targets: Vec::new(),
         hovered: None,
         answer: None,
+        glass: RefCell::new(crate::glass::Glass::new(crate::glass::PANEL)),
+        behind: None,
     };
     state.lay_out(anchor);
     state.surface = Surface::new(state.size.0 as u32, state.size.1 as u32);
+    // Before the grid shows; a fan or a list has no panel to bend.
+    if view == View::Grid && crate::lens::on() {
+        let area = crate::lens::widened(rect(
+            state.position.x as f32,
+            state.position.y as f32,
+            state.size.0 as f32,
+            state.size.1 as f32,
+        ));
+        state.behind = crate::lens::behind(area, crate::lens::PANEL);
+    }
     state.draw();
+    crate::win::raise(hwnd, SWP_SHOWWINDOW);
+    state.glass.borrow().restack(hwnd);
     STATE.with_borrow_mut(|s| *s = Some(state));
     unsafe {
-        crate::win::raise(hwnd, SWP_SHOWWINDOW);
         let _ = SetForegroundWindow(hwnd);
         // Every click comes here, so one outside the stack puts it away.
         SetCapture(hwnd);
@@ -322,8 +339,34 @@ impl State {
 
     fn draw(&self) {
         let Some(surface) = &self.surface else { return };
-        if let Some(canvas) = self.render() {
+        if let Some(mut canvas) = self.render() {
+            if let Some(behind) = &self.behind {
+                let m = self.px(MARGIN);
+                let bar = crate::glass::Bar {
+                    left: m,
+                    top: m,
+                    width: self.size.0 as f32 - 2.0 * m,
+                    height: self.size.1 as f32 - 2.0 * m,
+                    radius: 14.0 * self.scale,
+                };
+                let style = crate::lens::PANEL;
+                crate::lens::paint(&mut canvas, behind, self.position, &bar, style, self.scale);
+            }
             surface.present(self.hwnd, &canvas, self.position);
+            if self.view == View::Grid {
+                let m = self.px(MARGIN);
+                let bar = crate::glass::Bar {
+                    left: m,
+                    top: m,
+                    width: self.size.0 as f32 - 2.0 * m,
+                    height: self.size.1 as f32 - 2.0 * m,
+                    radius: 14.0 * self.scale,
+                };
+                let size = (canvas.width(), canvas.height());
+                self.glass
+                    .borrow_mut()
+                    .sync_panel(self.hwnd, self.position, size, bar);
+            }
         }
     }
 
@@ -418,32 +461,37 @@ impl State {
         let s = self.scale;
         let m = self.px(MARGIN);
         let (w, h) = (self.size.0 as f32 - 2.0 * m, self.size.1 as f32 - 2.0 * m);
-        // A soft shadow, then the panel.
-        crate::render::shadow(
-            canvas,
-            m,
-            m,
-            w,
-            h,
-            14.0 * s,
-            crate::render::Shadow {
-                steps: 8,
-                spread: 1.5 * s,
-                drop: 4.0 * s,
-                alpha: 9,
-            },
-        );
-        fill_rounded(
-            canvas,
-            m,
-            m,
-            w,
-            h,
-            14.0 * s,
-            crate::theme::rgba([36, 36, 40, 240], [248, 248, 250, 240]),
-        );
-        if let Some(panel) = rounded_rect(m + 0.5, m + 0.5, w - 1.0, h - 1.0, 14.0 * s) {
-            crate::render::edge(canvas, &panel, 40);
+        // A soft shadow, then the panel; over glass, which draws both, it's only kept
+        // clickable.
+        if self.glass.borrow().shows() {
+            fill_rounded(canvas, m, m, w, h, 14.0 * s, Color::from_rgba8(0, 0, 0, 1));
+        } else {
+            crate::render::shadow(
+                canvas,
+                m,
+                m,
+                w,
+                h,
+                14.0 * s,
+                crate::render::Shadow {
+                    steps: 8,
+                    spread: 1.5 * s,
+                    drop: 4.0 * s,
+                    alpha: 9,
+                },
+            );
+            fill_rounded(
+                canvas,
+                m,
+                m,
+                w,
+                h,
+                14.0 * s,
+                crate::theme::rgba([36, 36, 40, 240], [248, 248, 250, 240]),
+            );
+            if let Some(panel) = rounded_rect(m + 0.5, m + 0.5, w - 1.0, h - 1.0, 14.0 * s) {
+                crate::render::edge(canvas, &panel, 40);
+            }
         }
         let title = text::Style {
             size: 14.0 * s,
@@ -643,6 +691,7 @@ mod tests {
                 _ => FAN_ICON,
             };
             let mut state = State {
+                behind: None,
                 hwnd: HWND::default(),
                 view,
                 title: "Downloads".into(),
@@ -661,6 +710,7 @@ mod tests {
                 targets: Vec::new(),
                 hovered: Some(Target::File(1)),
                 answer: None,
+                glass: RefCell::new(crate::glass::Glass::new(crate::glass::PANEL)),
             };
             state.lay_out(POINT { x: 960, y: 1020 });
             let stack = state.render().unwrap();

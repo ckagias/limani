@@ -118,11 +118,16 @@ struct State {
     /// Where the row of icons starts, centring it when the window list is wider.
     icons_left: f32,
     list: Option<WindowList>,
+    /// What was on the screen as the switcher showed, which its edge bends.
+    behind: Option<crate::lens::Picture>,
 }
 
 thread_local! {
     static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
     static WINDOW: RefCell<Option<HWND>> = const { RefCell::new(None) };
+    /// Kept from one opening to the next, as the switcher opens often.
+    static GLASS: RefCell<crate::glass::Glass> =
+        const { RefCell::new(crate::glass::Glass::new(crate::glass::PANEL)) };
 }
 
 fn with<R>(f: impl FnOnce(&mut State) -> R) -> Option<R> {
@@ -161,6 +166,7 @@ pub fn start(entries: Vec<Entry>, backwards: bool) {
         size: (0, 0),
         icons_left: 0.0,
         list: None,
+        behind: None,
     };
     state.lay_out();
     STATE.with_borrow_mut(|s| *s = Some(state));
@@ -251,6 +257,7 @@ fn close() {
         crate::win::stop_timer(state.hwnd, SHOW_TIMER);
         let _ = ShowWindow(state.hwnd, SW_HIDE);
     }
+    GLASS.with_borrow_mut(|glass| glass.hide());
 }
 
 impl State {
@@ -391,18 +398,46 @@ impl State {
             return;
         }
         self.shown = true;
+        // Before it shows. A list of windows makes it wider and taller, so the picture takes
+        // the room for one, over the whole height of the screen.
+        if crate::lens::on() {
+            let width = self.size.0.max(self.px(LIST_W + 2.0 * MARGIN) as i32);
+            let left = (self.screen.left + self.screen.right - width) / 2;
+            let area = crate::lens::widened(RECT {
+                left,
+                top: self.screen.top,
+                right: left + width,
+                bottom: self.screen.bottom,
+            });
+            self.behind = crate::lens::behind(area, crate::lens::PANEL);
+        }
         self.draw();
         crate::win::raise(self.hwnd, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        GLASS.with_borrow(|glass| glass.restack(self.hwnd));
     }
 
     fn draw(&self) {
         if !self.shown {
             return;
         }
-        let (Some(surface), Some(canvas)) = (&self.surface, self.render()) else {
+        let (Some(surface), Some(mut canvas)) = (&self.surface, self.render()) else {
             return;
         };
+        let m = self.px(MARGIN);
+        let bar = crate::glass::Bar {
+            left: m,
+            top: m,
+            width: self.size.0 as f32 - 2.0 * m,
+            height: self.size.1 as f32 - 2.0 * m,
+            radius: 18.0 * self.scale,
+        };
+        if let Some(behind) = &self.behind {
+            let style = crate::lens::PANEL;
+            crate::lens::paint(&mut canvas, behind, self.position, &bar, style, self.scale);
+        }
         surface.present(self.hwnd, &canvas, self.position);
+        let size = (canvas.width(), canvas.height());
+        GLASS.with_borrow_mut(|glass| glass.sync_panel(self.hwnd, self.position, size, bar));
     }
 
     fn render(&self) -> Option<Pixmap> {
@@ -411,31 +446,44 @@ impl State {
         let m = self.px(MARGIN);
         let (w, h) = (self.size.0 as f32 - 2.0 * m, self.size.1 as f32 - 2.0 * m);
         let radius = 18.0 * s;
-        crate::render::shadow(
-            &mut canvas,
-            m,
-            m,
-            w,
-            h,
-            radius,
-            crate::render::Shadow {
-                steps: 10,
-                spread: 1.8 * s,
-                drop: 6.0 * s,
-                alpha: 9,
-            },
-        );
-        fill_rounded(
-            &mut canvas,
-            m,
-            m,
-            w,
-            h,
-            radius,
-            crate::theme::rgba([34, 34, 38, 232], [246, 246, 248, 232]),
-        );
-        if let Some(edge) = rounded_rect(m + 0.5, m + 0.5, w - 1.0, h - 1.0, radius) {
-            crate::render::edge(&mut canvas, &edge, 40);
+        // Over glass, which draws the shadow, the panel and its edge, it's only kept clickable.
+        if crate::glass::on() {
+            fill_rounded(
+                &mut canvas,
+                m,
+                m,
+                w,
+                h,
+                radius,
+                Color::from_rgba8(0, 0, 0, 1),
+            );
+        } else {
+            crate::render::shadow(
+                &mut canvas,
+                m,
+                m,
+                w,
+                h,
+                radius,
+                crate::render::Shadow {
+                    steps: 10,
+                    spread: 1.8 * s,
+                    drop: 6.0 * s,
+                    alpha: 9,
+                },
+            );
+            fill_rounded(
+                &mut canvas,
+                m,
+                m,
+                w,
+                h,
+                radius,
+                crate::theme::rgba([34, 34, 38, 232], [246, 246, 248, 232]),
+            );
+            if let Some(edge) = rounded_rect(m + 0.5, m + 0.5, w - 1.0, h - 1.0, radius) {
+                crate::render::edge(&mut canvas, &edge, 40);
+            }
         }
         for (i, entry) in self.entries.iter().enumerate() {
             let r = self.icon_rect(i);
@@ -589,6 +637,7 @@ mod tests {
 
     fn state(count: usize, screen_width: i32) -> State {
         let mut state = State {
+            behind: None,
             hwnd: HWND::default(),
             entries: (0..count)
                 .map(|i| Entry {

@@ -32,6 +32,7 @@ pub const SLIDE_RANGE: (f32, f32) = (0.1, 0.8);
 pub enum Feature {
     ShowNames,
     ShowPreviews,
+    Glass,
     ShowIndicators,
     FadeMinimized,
     LaunchBounce,
@@ -112,7 +113,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 54] = [
+pub const FEATURES: [FeatureInfo; 55] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -122,6 +123,11 @@ pub const FEATURES: [FeatureInfo; 54] = [
         Feature::ShowPreviews,
         "show_previews",
         "resting on a running app shows previews of its windows",
+    ),
+    on(
+        Feature::Glass,
+        "glass",
+        "what's behind the Dock, the menu bar and Limani's panels shows through blurred and bent at the edges; needs Windows' Transparency effects",
     ),
     on(
         Feature::ShowIndicators,

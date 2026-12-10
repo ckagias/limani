@@ -754,6 +754,12 @@ fn draw_info(canvas: &mut Pixmap, icon: Option<&Pixmap>, name: &str, info: &Info
     }
 }
 
+thread_local! {
+    /// The window, and whether Windows' acrylic is behind it and for dark, as last set.
+    static BACKDROP: std::cell::Cell<Option<(HWND, bool, bool)>> =
+        const { std::cell::Cell::new(None) };
+}
+
 fn paint(hwnd: HWND) {
     let mut ps = PAINTSTRUCT::default();
     let dc = unsafe { BeginPaint(hwnd, &mut ps) };
@@ -772,8 +778,20 @@ fn paint(hwnd: HWND) {
         && let Some(mut content) = Pixmap::new(cw, ch)
     {
         let (r, g, b) = background();
-        canvas.fill(Color::from_rgba8(r, g, b, 255));
-        content.fill(Color::from_rgba8(r, g, b, 255));
+        // With glass, Windows' acrylic shows through the title bar and around a picture or a
+        // file's details, as macOS's Quick Look is see-through; pages and text stay solid.
+        let glass = crate::glass::on();
+        if BACKDROP.get() != Some((hwnd, glass, crate::theme::dark())) {
+            BACKDROP.set(Some((hwnd, glass, crate::theme::dark())));
+            crate::glass::backdrop(hwnd, glass);
+        }
+        let see_through = glass
+            && with(|l| matches!(l.shown, Shown::Picture(..) | Shown::Info(..))).unwrap_or(false);
+        canvas.fill(Color::from_rgba8(r, g, b, if glass { 150 } else { 255 }));
+        // See-through content leaves the window's own fill to show, not one over another.
+        if !see_through {
+            content.fill(Color::from_rgba8(r, g, b, 255));
+        }
         let bar = with(|l| {
             match &l.shown {
                 Shown::Nothing => {}

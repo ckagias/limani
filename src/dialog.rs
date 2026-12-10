@@ -24,6 +24,9 @@ pub struct Dialog {
     pub scale: f32,
     surface: Option<Surface>,
     position: POINT,
+    /// The glass under the panel, and where the panel was last drawn.
+    glass: std::cell::RefCell<crate::glass::Glass>,
+    shape: std::cell::Cell<Option<crate::glass::Bar>>,
 }
 
 impl Dialog {
@@ -40,6 +43,8 @@ impl Dialog {
             scale: unsafe { GetDpiForSystem() } as f32 / 96.0,
             surface: None,
             position: POINT::default(),
+            glass: std::cell::RefCell::new(crate::glass::Glass::new(crate::glass::PANEL)),
+            shape: std::cell::Cell::new(None),
         })
     }
 
@@ -51,6 +56,8 @@ impl Dialog {
             scale: 1.0,
             surface: None,
             position: POINT::default(),
+            glass: std::cell::RefCell::new(crate::glass::Glass::new(crate::glass::PANEL)),
+            shape: std::cell::Cell::new(None),
         }
     }
 
@@ -83,6 +90,11 @@ impl Dialog {
         let (sw, sh) = surface.size();
         if let Some(canvas) = paint(sw, sh) {
             surface.present(self.hwnd, &canvas, self.position);
+            if let Some(shape) = self.shape.get() {
+                self.glass
+                    .borrow_mut()
+                    .sync_panel(self.hwnd, self.position, (sw, sh), shape);
+            }
         }
     }
 
@@ -93,6 +105,22 @@ impl Dialog {
         let s = self.scale;
         let m = self.px(MARGIN) as f32;
         let (width, height) = (size.0 as f32, size.1 as f32);
+        self.shape.set(Some(crate::glass::Bar {
+            left: m,
+            top: m,
+            width,
+            height,
+            radius: radius * s,
+        }));
+        let panel =
+            crate::render::rounded_rect(m + 0.5, m + 0.5, width - 1.0, height - 1.0, radius * s)?;
+        let mut paint = tiny_skia::Paint::default();
+        // Over glass, which draws the shadow, the panel and its edge, it's only kept clickable.
+        if self.glass.borrow().shows() {
+            paint.set_color(Color::from_rgba8(0, 0, 0, 1));
+            crate::render::Canvas::fill_shape(&mut canvas, &panel, &paint);
+            return Some(canvas);
+        }
         crate::render::shadow(
             &mut canvas,
             m,
@@ -107,9 +135,6 @@ impl Dialog {
                 alpha: 10,
             },
         );
-        let panel =
-            crate::render::rounded_rect(m + 0.5, m + 0.5, width - 1.0, height - 1.0, radius * s)?;
-        let mut paint = tiny_skia::Paint::default();
         paint.set_color(crate::theme::rgba([40, 40, 44, 245], [252, 252, 254, 245]));
         crate::render::Canvas::fill_shape(&mut canvas, &panel, &paint);
         crate::render::edge(&mut canvas, &panel, 40);

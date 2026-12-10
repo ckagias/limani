@@ -9,6 +9,7 @@ mod apps;
 mod apps_view;
 mod badges;
 mod clipboard;
+mod compositor;
 mod control;
 mod corners;
 mod custom_icons;
@@ -19,6 +20,7 @@ mod drop;
 mod field;
 mod forcequit;
 mod genie;
+mod glass;
 mod guard;
 mod hotkeys;
 mod icon_helper;
@@ -26,6 +28,7 @@ mod icons;
 mod jumplist;
 mod label;
 mod language;
+mod lens;
 mod media;
 mod menu;
 mod menubar;
@@ -74,7 +77,7 @@ use windows::Win32::Graphics::Gdi::{BLACK_BRUSH, GetStockObject, HBRUSH};
 use windows::Win32::System::Com::IDataObject;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Ole::{OleInitialize, RegisterDragDrop, RevokeDragDrop};
-use windows::Win32::System::Threading::INFINITE;
+use windows::Win32::System::Threading::{GetCurrentProcess, INFINITE, TerminateProcess};
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForSystem, SetProcessDpiAwarenessContext,
 };
@@ -184,6 +187,11 @@ const WM_BADGES: u32 = WM_APP + 19;
 const WM_UPDATE: u32 = WM_APP + 20;
 /// Keeps the progress bars of busy apps moving.
 const BUSY_TIMER: usize = 60;
+/// While the Dock's glass bends the wallpaper, it looks this often for windows over the bar.
+const LENS_TIMER: usize = 61;
+const LENS_MS: u32 = 250;
+/// The wallpaper behind the Dock has been read.
+const WM_LENS: u32 = WM_APP + 21;
 const BUSY_MS: u32 = 40;
 /// How long a busy app's progress bar takes to sweep across.
 const SWEEP_MS: u128 = 1400;
@@ -339,6 +347,10 @@ struct Dock {
     genie: genie::Genie,
     /// The minimized windows' tiles.
     tiles: tiles::Tiles,
+    /// The blurred glass under the bar.
+    glass: glass::Glass,
+    /// The glass bent at its edge, over a wallpaper that holds still.
+    lens: lens::Lens,
     /// Minimized windows in the order they were minimized, for their tiles.
     minimized_order: Vec<HWND>,
     /// Windows whose own animations are off while the dock's zoom stands in for them.
@@ -690,6 +702,7 @@ impl Dock {
         if started {
             self.quiet(window);
             self.start_animating();
+            self.clear_for_effect();
         }
     }
 
@@ -714,6 +727,7 @@ impl Dock {
         if started {
             self.quiet(window);
             self.start_animating();
+            self.clear_for_effect();
         }
         started
     }
@@ -1050,6 +1064,7 @@ impl Dock {
         };
         if self.genie.start(window, icon, place, self.hwnd, false) {
             self.start_animating();
+            self.clear_for_effect();
         }
     }
 
@@ -1108,12 +1123,116 @@ impl Dock {
             drop,
             edge_strip: self.hiding,
             hidden: self.drag.as_ref().map(|drag| drag.index),
+            glass: self.glass.shows(),
         };
         render::draw(&mut self.canvas, &self.layout, &self.frame, &scene);
+        if scene.glass {
+            // Coming into view, or leaving: what's under the bar is looked at right away.
+            if drop > 0.0 && lens::on() {
+                self.look_under_bar();
+            }
+            let bar = self.bar(drop);
+            let scale = bar.radius / 18.0;
+            self.lens
+                .paint(&mut self.canvas, self.position, &bar, scale);
+        }
         self.surface.present(self.hwnd, &self.canvas, self.position);
         self.lifts = lifts;
         self.sync_tiles();
+        self.sync_glass(drop);
         self.update_label();
+    }
+
+    /// Puts the glass under the bar where it's drawn now, `drop` pixels down as it hides.
+    fn sync_glass(&mut self, drop: f32) {
+        let shown = unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(self.hwnd) }
+            .as_bool();
+        let area = shown.then(|| RECT {
+            left: self.position.x,
+            top: self.position.y,
+            right: self.position.x + self.canvas.width() as i32,
+            bottom: self.position.y + self.canvas.height() as i32,
+        });
+        let bar = self.bar(drop);
+        self.glass.sync(self.hwnd, area, bar);
+    }
+
+    /// Where `render::draw` puts the bar's shape, `drop` pixels down as it hides.
+    fn bar(&self, drop: f32) -> glass::Bar {
+        let (left, top, right, bottom) = self.layout.bar_bounds(&self.frame);
+        let inset = 0.5;
+        glass::Bar {
+            left: left + inset,
+            top: top + drop + inset,
+            width: right - left - 2.0 * inset,
+            height: bottom - top - 2.0 * inset,
+            radius: self.layout.radius(),
+        }
+    }
+
+    /// The bar's place on the screen while the Dock is fully shown.
+    fn bar_on_screen(&self) -> RECT {
+        let bar = self.bar(0.0);
+        let at = |x: f32, y: f32| (self.position.x + x as i32, self.position.y + y as i32);
+        let (left, top) = at(bar.left, bar.top);
+        let (right, bottom) = at(bar.left + bar.width, bar.top + bar.height);
+        RECT {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    }
+
+    /// A minimizing window is drawn right under the Dock, where the bent glass would hide it.
+    fn under_bar_busy(&self) -> bool {
+        self.genie.active() || self.zoom.active()
+    }
+
+    /// Notices what's under the bar now. Returns whether that changed.
+    fn look_under_bar(&mut self) -> bool {
+        let (bar, busy) = (self.bar_on_screen(), self.under_bar_busy());
+        self.lens.look(bar, busy)
+    }
+
+    /// A window started pouring into its icon, or out of it: the bar turns to plain glass
+    /// at once.
+    fn clear_for_effect(&mut self) {
+        if lens::on() && self.look_under_bar() {
+            self.redraw();
+        }
+    }
+
+    /// Whether glass should bend what's behind it, and the timer that goes with the Dock's and
+    /// the menu bar's.
+    fn apply_lens(&mut self) {
+        let s = &self.settings;
+        if s.has(Feature::Glass) {
+            crate::win::start_timer(self.hwnd, LENS_TIMER, LENS_MS);
+        } else {
+            crate::win::stop_timer(self.hwnd, LENS_TIMER);
+            self.lens.stop();
+            self.menubar.lens.stop();
+        }
+        self.dirty = true;
+    }
+
+    fn watch_lens(&mut self) {
+        self.menubar.watch_lens(self.hwnd, WM_LENS);
+        // Nothing to look at while the Dock is hidden, or behind a game's glass-less one.
+        if !self.shown() || !self.glass.shows() {
+            return;
+        }
+        let window = RECT {
+            left: self.position.x,
+            top: self.position.y,
+            right: self.position.x + self.canvas.width() as i32,
+            bottom: self.position.y + self.canvas.height() as i32,
+        };
+        let (bar, busy) = (self.bar_on_screen(), self.under_bar_busy());
+        if self.lens.watch(self.hwnd, WM_LENS, window, bar, busy) {
+            self.redraw();
+        }
     }
 
     /// Shows the keyboard language of the app in front in the menu bar.
@@ -1569,6 +1688,10 @@ impl Dock {
         let next_tick = self.menubar.ms_to_next_tick();
         crate::win::start_timer(self.menubar.hwnd, CLOCK_TIMER, next_tick);
         self.menubar.set_off(!s.has(Feature::ShowMenuBar));
+        glass::set_on(s.has(Feature::Glass));
+        self.apply_lens();
+        let s = &self.settings;
+        self.menubar.draw();
         if !s.has(Feature::AttentionBounce) {
             self.attention.clear();
         }
@@ -1826,6 +1949,10 @@ impl Dock {
         let bottom = self.position.y + icon_top as i32 - gap;
         let screen = self.screen().monitor;
         let icon = self.icons.get(index).and_then(|icon| icon.large.clone());
+        // The app's name goes before the panel takes its picture of what's behind.
+        if !self.preview.visible() {
+            self.label.hide();
+        }
         self.preview
             .show(index, &windows, icon.as_ref(), anchor_x, bottom, &screen);
         self.update_label();
@@ -2185,6 +2312,8 @@ fn main() -> windows::core::Result<()> {
         let menubar_window = create(w!("LimaniMenuBar"))?;
         let settings = settings::Settings::load();
         theme::apply(settings.appearance);
+        glass::set_on(settings.has(Feature::Glass));
+        glass::changed();
         // Ready before the window below, which apps ask where their badges go.
         badges::set_on(
             settings.has(Feature::Badges),
@@ -2283,6 +2412,8 @@ fn main() -> windows::core::Result<()> {
                 zoom: zoom::Zoom::new(zoom_window),
                 genie: genie::Genie::new(genie_window),
                 tiles: tiles::Tiles::new(tiles_window),
+                glass: glass::Glass::new(glass::DOCK),
+                lens: lens::Lens::new(lens::DOCK),
                 minimized_order: Vec::new(),
                 quiet_windows: Vec::new(),
                 animation_was_on: false,
@@ -2328,6 +2459,7 @@ fn main() -> windows::core::Result<()> {
         fit_to_screen(hwnd);
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         with_dock(|d| {
+            d.sync_glass((1.0 - d.reveal.eased()) * d.layout.hidden_drop());
             let status = d.status.read();
             d.menubar.set_status(status);
         });
@@ -2363,6 +2495,10 @@ fn main() -> windows::core::Result<()> {
             }),
         );
         run_message_loop(hwnd);
+        // `shut_down` has given everything back. Taking apart what the compositor holds as the
+        // process ends can crash inside Windows' CoreMessaging, so it ends here instead, with
+        // the exit code the guard reads as quitting.
+        let _ = TerminateProcess(GetCurrentProcess(), 0);
     }
     Ok(())
 }
@@ -2663,6 +2799,7 @@ fn show_for_fullscreen(hwnd: HWND) {
     unsafe {
         let _ = ShowWindow(hwnd, if hidden { SW_HIDE } else { SW_SHOWNOACTIVATE });
     }
+    with_dock(|d| d.sync_glass((1.0 - d.reveal.eased()) * d.layout.hidden_drop()));
 }
 
 /// Moves the dock to the screen holding `point`, rising into place there.
@@ -3956,9 +4093,21 @@ unsafe extern "system" fn window_proc(
         // every settings change gets a look; when nothing differs this does nothing.
         WM_SETTINGCHANGE => {
             check_soon(hwnd);
-            // Windows' light or dark mode may have changed.
+            // Windows' light or dark mode may have changed, or its transparency.
             if let Some(appearance) = with_dock(|d| d.settings.appearance) {
                 apply_theme(appearance);
+            }
+            // Sent as "ImmersiveColorSet" when transparency or light and dark change.
+            let colours = lparam.0 != 0
+                && unsafe { PCWSTR(lparam.0 as *const u16).to_string() }
+                    .is_ok_and(|area| area == "ImmersiveColorSet");
+            if colours {
+                glass::changed();
+                with_dock(|d| {
+                    d.menubar.draw();
+                    d.dirty = true;
+                    d.start_animating();
+                });
             }
             LRESULT(0)
         }
@@ -3977,6 +4126,19 @@ unsafe extern "system" fn window_proc(
                     crate::win::start_timer(hwnd, BUSY_TIMER, BUSY_MS);
                 }
             }
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == LENS_TIMER => {
+            with_dock(|d| d.watch_lens());
+            LRESULT(0)
+        }
+        WM_LENS => {
+            with_dock(|d| {
+                if d.lens.receive() {
+                    d.redraw();
+                }
+                d.menubar.lens_received();
+            });
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == BUSY_TIMER => {
