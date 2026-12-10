@@ -95,7 +95,7 @@ pub const PANEL: Look = Look {
     ..DOCK
 };
 
-/// Cards that stand in a column, such as notifications: the panel glass with a shorter
+/// Cards that stand in a column, such as Notification Center's: the panel glass with a shorter
 /// shadow, which would otherwise fall on the card below.
 pub const CARD: Look = Look {
     shadow: Some((12.0, 3.0, 48)),

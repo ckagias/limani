@@ -3,7 +3,9 @@
 
 use tiny_skia::{Color, LineCap, Paint, PathBuilder, Pixmap, Rect, Stroke, Transform};
 use windows::Win32::Foundation::{HWND, POINT, RECT, SYSTEMTIME};
-use windows::Win32::Globalization::{GetDateFormatEx, GetTimeFormatEx, TIME_NOSECONDS};
+use windows::Win32::Globalization::{
+    GetDateFormatEx, GetTimeFormatEx, TIME_NOSECONDS, TIME_NOTIMEMARKER,
+};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNOACTIVATE, ShowWindow};
 use windows::core::{PCWSTR, w};
@@ -906,6 +908,18 @@ impl Default for ClockFormat {
             hour24: false,
         }
     }
+}
+
+/// The figures of the time, to the minute, as the bar writes them but without a 12-hour
+/// clock's AM or PM.
+pub fn time_text(hour24: bool) -> String {
+    let now = unsafe { GetLocalTime() };
+    let format = if hour24 { w!("HH:mm") } else { PCWSTR::null() };
+    let flags = TIME_NOSECONDS | TIME_NOTIMEMARKER;
+    let time = format_with(|buffer| unsafe {
+        GetTimeFormatEx(PCWSTR::null(), flags, Some(&now), format, buffer)
+    });
+    time.trim().to_owned()
 }
 
 /// The date and time in the user's own format, like "Wed 2 Dec  18:49".

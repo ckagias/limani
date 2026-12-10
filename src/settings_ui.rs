@@ -371,7 +371,10 @@ const PAGES: [Page; 7] = [
                         Feature::NotificationCenter,
                         "Clicking the clock opens Notification Center",
                     )
-                    .note("Notifications and a calendar, as on macOS. Off: Windows' own."),
+                    .note("Widgets and a calendar, as on macOS. Off: Windows' own."),
+                    switch(Feature::Widgets, "Show widgets in Notification Center")
+                        .note("System, storage, calendar and clock. Off: a calendar.")
+                        .sub(),
                 ],
             ),
             card(
@@ -791,6 +794,7 @@ impl Window {
                 | Feature::NotificationCenter,
             ) => bar,
             Control::Feature(Feature::ClockWeekday) => bar && features.has(Feature::MenuBarDate),
+            Control::Feature(Feature::Widgets) => bar && features.has(Feature::NotificationCenter),
             Control::RevealDelay | Control::RevealSpeed => {
                 self.values.dock_hides || self.values.settings.hide_over_maximized
             }
