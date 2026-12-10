@@ -36,8 +36,9 @@ enum Entry {
     Separator,
     /// A small grey title over the items after it, as in a jump list ("Recent", "Tasks").
     Heading(String),
-    /// The menu's own name in bold, as macOS's status menus have.
-    Title(String),
+    /// The menu's own name in bold, as macOS's status menus have, and a grey word at the
+    /// right.
+    Title(String, Option<String>),
     /// A volume slider between a quiet speaker and a loud one.
     Slider(Slider),
 }
@@ -60,6 +61,8 @@ pub struct Item {
     submenu: Option<Menu>,
     /// The icon sits in a disc, blue when checked, in place of a check mark.
     badge: bool,
+    /// Only says something: it can't be chosen, and isn't greyed.
+    info: bool,
 }
 
 /// A small line drawing to the left of an item's name, as macOS's menus have.
@@ -87,12 +90,22 @@ pub enum Icon {
     ForceQuit,
     Speaker,
     Headphones,
+    Globe,
+    /// A box with a cable under it, for a network address.
+    Address,
+    Trophy,
 }
 
 impl Item {
     pub fn icon(&mut self, icon: Icon) -> &mut Self {
         self.icon = Some(icon);
         self
+    }
+
+    /// A row to read rather than choose.
+    pub fn info(&mut self) -> &mut Self {
+        self.info = true;
+        self.enabled(false)
     }
 
     /// `icon` in a disc that turns blue when the item is checked, as macOS lists devices.
@@ -128,7 +141,11 @@ impl Menu {
     }
 
     pub fn title(&mut self, text: impl Into<String>) {
-        self.entries.push(Entry::Title(text.into()));
+        self.title_with(text, None);
+    }
+
+    pub fn title_with(&mut self, text: impl Into<String>, detail: Option<String>) {
+        self.entries.push(Entry::Title(text.into(), detail));
     }
 
     pub fn slider(&mut self, level: f32, change: impl Fn(f32) + 'static) {
@@ -156,6 +173,7 @@ impl Menu {
             picture: None,
             submenu: None,
             badge: false,
+            info: false,
         })
     }
 
@@ -177,6 +195,7 @@ impl Menu {
             picture: None,
             submenu: Some(menu),
             badge: false,
+            info: false,
         })
     }
 
@@ -553,13 +572,18 @@ impl<'a> Level<'a> {
                     rows.push((y, h));
                     y += h;
                 }
-                Entry::Title(title) => {
+                Entry::Title(title, detail) => {
                     let bold = text::Style {
                         bold: true,
                         ..style
                     };
                     let rendered = text::render(title, &bold, px(420.0) as u32);
-                    widest = widest.max(rendered.as_ref().map_or(0, |(_, used)| *used as i32));
+                    let aside = detail
+                        .as_ref()
+                        .and_then(|d| text::render(d, &detail_style(scale), px(420.0) as u32))
+                        .map_or(0, |(_, used)| px(24.0) + used as i32);
+                    widest =
+                        widest.max(aside + rendered.as_ref().map_or(0, |(_, used)| *used as i32));
                     texts.push(rendered.map(|(pixmap, _)| pixmap));
                     rows.push((y, px(24.0)));
                     y += px(24.0);
@@ -854,7 +878,19 @@ impl<'a> Level<'a> {
                         );
                     }
                 }
-                Entry::Title(_) => {
+                Entry::Title(_, detail) => {
+                    if let Some((glyphs, used)) = detail
+                        .as_ref()
+                        .and_then(|d| text::render(d, &detail_style(s), width as u32))
+                    {
+                        crate::render::blit_text(
+                            &mut canvas,
+                            &glyphs,
+                            (m + width - pad - 8.0 * s - used as f32).floor(),
+                            (mid - glyphs.height() as f32 / 2.0).round(),
+                            0.5,
+                        );
+                    }
                     if let Some(glyphs) = &self.texts[row] {
                         crate::render::blit_text(
                             &mut canvas,
@@ -912,7 +948,7 @@ impl<'a> Level<'a> {
                             canvas.fill_shape(&shape, &paint);
                         }
                     }
-                    let opacity = if item.enabled { 1.0 } else { 0.32 };
+                    let opacity = if item.enabled || item.info { 1.0 } else { 0.32 };
                     let x = m + pad;
                     // White on the blue of the row under the pointer, otherwise in ink.
                     let ink = if lit {
@@ -1015,6 +1051,14 @@ impl Drop for Level<'_> {
         unsafe {
             let _ = DestroyWindow(self.hwnd);
         }
+    }
+}
+
+/// The grey word beside a menu's title.
+fn detail_style(scale: f32) -> text::Style {
+    text::Style {
+        size: 11.0 * scale,
+        bold: false,
     }
 }
 
@@ -1173,6 +1217,68 @@ fn icon_picture(icon: Icon, s: f32) -> Option<Pixmap> {
             stroke.line_to(cx - r, cy + r);
             width = 1.3;
         }
+        Icon::Globe => {
+            crate::render::arc(&mut stroke, cx, cy, 6.2 * s, 0.0, 360.0, 32);
+            if let Some(middle) =
+                tiny_skia::Rect::from_xywh(cx - 2.8 * s, cy - 6.2 * s, 5.6 * s, 12.4 * s)
+                    .and_then(PathBuilder::from_oval)
+            {
+                stroke.push_path(&middle);
+            }
+            stroke.move_to(cx - 6.2 * s, cy);
+            stroke.line_to(cx + 6.2 * s, cy);
+            width = 1.1;
+        }
+        Icon::Address => {
+            if let Some(device) =
+                rounded_rect(cx - 5.5 * s, cy - 6.0 * s, 11.0 * s, 7.5 * s, 2.0 * s)
+            {
+                stroke.push_path(&device);
+            }
+            stroke.move_to(cx, cy + 1.5 * s);
+            stroke.line_to(cx, cy + 5.0 * s);
+            stroke.move_to(cx - 6.0 * s, cy + 5.0 * s);
+            stroke.line_to(cx + 6.0 * s, cy + 5.0 * s);
+            width = 1.3;
+        }
+        Icon::Trophy => {
+            // The cup, its two handles, the stem and the foot.
+            fill.move_to(cx - 3.5 * s, cy - 6.0 * s);
+            fill.line_to(cx + 3.5 * s, cy - 6.0 * s);
+            fill.line_to(cx + 3.5 * s, cy - 2.0 * s);
+            fill.cubic_to(
+                cx + 3.5 * s,
+                cy + 2.5 * s,
+                cx - 3.5 * s,
+                cy + 2.5 * s,
+                cx - 3.5 * s,
+                cy - 2.0 * s,
+            );
+            fill.close();
+            crate::render::arc(
+                &mut stroke,
+                cx - 3.5 * s,
+                cy - 2.8 * s,
+                2.3 * s,
+                90.0,
+                270.0,
+                12,
+            );
+            crate::render::arc(
+                &mut stroke,
+                cx + 3.5 * s,
+                cy - 2.8 * s,
+                2.3 * s,
+                -90.0,
+                90.0,
+                12,
+            );
+            stroke.move_to(cx, cy + 1.0 * s);
+            stroke.line_to(cx, cy + 4.5 * s);
+            stroke.move_to(cx - 3.0 * s, cy + 5.5 * s);
+            stroke.line_to(cx + 3.0 * s, cy + 5.5 * s);
+            width = 1.2;
+        }
         Icon::Speaker => {
             fill.move_to(cx - 6.0 * s, cy - 2.2 * s);
             fill.line_to(cx - 3.5 * s, cy - 2.2 * s);
@@ -1283,8 +1389,28 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "writes limani-sound-menu.png to the temp folder"]
+    #[ignore = "writes pictures of the sound and Ethernet menus to the temp folder"]
     fn preview_sound() {
+        let mut menu = Menu::new();
+        menu.title_with("Ethernet", Some("1 Gbps".to_owned()));
+        menu.add(0, "Connected")
+            .badge(Icon::Globe)
+            .checked(true)
+            .info();
+        menu.separator();
+        menu.heading("Information");
+        menu.add(0, "IPv4: 192.168.1.20")
+            .badge(Icon::Address)
+            .checked(true)
+            .info();
+        menu.add(0, "Preferred connection")
+            .badge(Icon::Trophy)
+            .checked(true)
+            .info();
+        menu.separator();
+        menu.add(4, "Network Settings…");
+        save(&menu, "limani-ethernet-menu.png");
+
         let mut menu = Menu::new();
         menu.title("Sound");
         menu.slider(0.45, |_| {});
@@ -1296,10 +1422,15 @@ mod tests {
         menu.add(3, "1 - F27G3xTF").badge(Icon::Computer);
         menu.separator();
         menu.add(4, "Sound Settings…");
+        save(&menu, "limani-sound-menu.png");
+    }
+
+    /// Draws `menu` into the temp folder, for a look.
+    fn save(menu: &Menu, name: &str) {
         register_class();
-        let level = Level::open(&menu, 1.5, None).unwrap();
+        let level = Level::open(menu, 1.5, None).unwrap();
         let (w, h) = (level.size.0 as u32 + 48, level.size.1 as u32 + 48);
-        let path = std::env::temp_dir().join("limani-sound-menu.png");
+        let path = std::env::temp_dir().join(name);
         level.paint(w, h).unwrap().save_png(path).unwrap();
     }
 

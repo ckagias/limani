@@ -87,10 +87,11 @@ impl Reader {
 
     /// The name of the Wi-Fi network the computer is on, if any.
     pub fn wifi_name(&self) -> Option<String> {
-        self.wifi().map(|(_, name)| name)
+        self.wifi().map(|(_, name)| name).filter(|n| !n.is_empty())
     }
 
-    /// The signal quality and network name of the first connected Wi-Fi adapter, if any.
+    /// The signal quality and network name of the first connected Wi-Fi adapter, if any. With
+    /// Location off, Windows keeps both to itself: full signal and no name stand in.
     fn wifi(&self) -> Option<(u32, String)> {
         let wlan = self.wlan?;
         unsafe {
@@ -126,6 +127,7 @@ impl Reader {
                     WlanFreeMemory(data);
                     break;
                 }
+                quality = Some((100, String::new()));
             }
             WlanFreeMemory(list as *const _);
             quality

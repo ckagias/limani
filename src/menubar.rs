@@ -360,6 +360,11 @@ impl MenuBar {
         }
     }
 
+    /// The connection the network icon shows.
+    pub fn network(&self) -> Option<Network> {
+        self.status.map(|status| status.network)
+    }
+
     /// The speaker's volume changed.
     pub fn set_volume(&mut self, volume: Option<Volume>) {
         if let Some(status) = self.status {
@@ -642,12 +647,18 @@ impl MenuBar {
                 Some(_) => right - pad - icon - gap / 2.0,
                 None => right,
             };
+            // The patch behind each is centred on what's drawn, whatever room is beside it.
+            let network_at = left + pad + battery_width;
             if battery_text.is_some() {
-                self.add_item(canvas, Item::Battery, left, network_left);
+                self.items.push((Item::Battery, left, network_left));
+                self.light(canvas, Item::Battery, left + pad - gap / 2.0, network_left);
             }
-            self.add_item(canvas, Item::Network, network_left, network_right);
+            self.items.push((Item::Network, network_left, network_right));
+            let network_end = network_at + icon + gap / 2.0;
+            self.light(canvas, Item::Network, network_at - gap / 2.0, network_end);
             if status.volume.is_some() {
-                self.add_item(canvas, Item::Sound, network_right, right);
+                self.items.push((Item::Sound, network_right, right));
+                self.light(canvas, Item::Sound, network_end, right - pad + gap / 2.0);
             }
             if let (Some(battery), Some((text, used))) = (status.battery, battery_text) {
                 draw_text(canvas, &text, x, height);
@@ -715,6 +726,11 @@ impl MenuBar {
     /// Records `item`'s place and highlights it if its menu is open.
     fn add_item(&mut self, canvas: &mut Pixmap, item: Item, left: f32, right: f32) {
         self.items.push((item, left, right));
+        self.light(canvas, item, left, right);
+    }
+
+    /// The patch behind `item` while it's open or under the pointer, from `left` to `right`.
+    fn light(&mut self, canvas: &mut Pixmap, item: Item, left: f32, right: f32) {
         let alpha = if self.open == Some(item) {
             50
         } else if self.hovered == Some(item) {
