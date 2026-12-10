@@ -30,6 +30,7 @@ Replacing the taskbar takes more access than most apps need. This is what Limani
 | Text you copy | Clipboard history (Ctrl+4 in Spotlight) | Memory only, until Limani quits. Text that apps mark as private is left out |
 | Your open windows | The Dock, window previews and the app switcher | Stays in Limani |
 | Pictures of windows you minimize | The genie effect, if you turn it on | Memory only, until Limani quits at the latest |
+| Your IP address on the cable | The Ethernet menu, while it is open | Stays in Limani |
 | Tray icons | The menu bar, by standing in for the taskbar | Passed on to Windows unchanged |
 
 Limani goes online only when you click **Check for Updates…** in Settings, and then only to GitHub, over HTTPS. Before it runs an update, it checks that the file's SHA-256 is the one GitHub lists. Limani runs without administrator rights, and doesn't inject code into other programs. The [README](README.md#privacy) lists what it saves on your PC.

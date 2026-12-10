@@ -176,7 +176,8 @@ The menu at the top left has About This PC, System Settings, Limani Settings, Ta
 - **Force Quit** (also Ctrl+Alt+Esc) lists the running apps and marks any that stopped responding. It asks before it quits one, and it works over full-screen games too.
 - **About This PC** shows the PC's name and model, processor, graphics, memory, startup disk and Windows version.
 - **The keyboard language** (like EN) opens a menu of your keyboard languages, the one in use ticked: choosing one switches the app you're typing in to it, as macOS's input menu does. Language & Region Settings… is at the bottom.
-- **The speaker** opens the Sound menu: a volume slider and the speakers and headphones sound can play on, the one in use highlighted; click another to switch to it. Sound Settings… is at the bottom. The network and battery icons beside it open Control Center.
+- **The speaker** opens the Sound menu: a volume slider and the speakers and headphones sound can play on, the one in use highlighted; click another to switch to it. Sound Settings… is at the bottom. The battery icon beside it opens Control Center.
+- **The network icon**, on a cable, opens the Ethernet menu: whether you're connected, the link's speed, your IPv4 address and Network Settings….
 - **Control Center**, the switches icon left of the clock, turns Wi-Fi and Bluetooth on and off, opens Windows' notifications (for Do Not Disturb) and Quick Settings, and has a volume slider, Now Playing, and a brightness slider for each display that supports it (over DDC/CI).
 - **Now Playing** shows the song or video playing in any app that reports to Windows' media controls, such as Spotify or a browser; click it to play, pause or skip.
 - **An orange dot** shows while an app uses the microphone, and a green one for the camera; click a dot to see which app.

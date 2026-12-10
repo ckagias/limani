@@ -351,6 +351,9 @@ const PAGES: [Page; 7] = [
                     switch(Feature::SoundMenu, "Clicking the speaker opens the Sound menu")
                         .note("Volume and where sound plays, as on macOS.")
                         .sub(),
+                    switch(Feature::EthernetMenu, "On a cable, open the Ethernet menu")
+                        .note("Click the network icon for the connection and IP address.")
+                        .sub(),
                     switch(Feature::MenuBarTray, "Show apps' tray icons"),
                     switch(Feature::MenuBarLanguage, "Show the keyboard language")
                         .note("Click it to switch languages, as the input menu on macOS."),
@@ -797,7 +800,9 @@ impl Window {
                 | Feature::NotificationCenter,
             ) => bar,
             Control::Feature(Feature::ClockWeekday) => bar && features.has(Feature::MenuBarDate),
-            Control::Feature(Feature::SoundMenu) => bar && features.has(Feature::MenuBarStatus),
+            Control::Feature(Feature::SoundMenu | Feature::EthernetMenu) => {
+                bar && features.has(Feature::MenuBarStatus)
+            }
             Control::Feature(Feature::Widgets) => bar && features.has(Feature::NotificationCenter),
             Control::RevealDelay | Control::RevealSpeed => {
                 self.values.dock_hides || self.values.settings.hide_over_maximized

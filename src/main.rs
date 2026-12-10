@@ -33,6 +33,7 @@ mod lens;
 mod media;
 mod menu;
 mod menubar;
+mod network;
 mod notifications;
 mod preview;
 mod privacy;
@@ -46,7 +47,7 @@ mod screenshot;
 mod search;
 mod search_sources;
 mod settings;
-use settings::Feature;
+use settings::{Feature, Settings};
 mod settings_ui;
 mod setup;
 mod shake;
@@ -178,6 +179,7 @@ const MENU_LANGUAGE_SETTINGS: usize = 99;
 const MENU_MIC_SETTINGS: usize = 1;
 const MENU_CAMERA_SETTINGS: usize = 2;
 const MENU_SOUND_SETTINGS: usize = 99;
+const MENU_NETWORK_SETTINGS: usize = 1;
 const MENU_OUTPUT_FIRST: usize = 100;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 /// The shell's app bar notifications arrive as this message.
@@ -4573,6 +4575,12 @@ fn menubar_click(hwnd: HWND, item: menubar::Item) {
         {
             sound_menu(hwnd);
         }
+        menubar::Item::Network
+            if with_dock(|d| opens_ethernet_menu(&d.settings, d.menubar.network()))
+                .unwrap_or(false) =>
+        {
+            ethernet_menu(hwnd);
+        }
         menubar::Item::Battery | menubar::Item::Network | menubar::Item::Sound => {
             if with_dock(|d| d.menubar.control_center()).unwrap_or(false) {
                 control_center(item);
@@ -4744,12 +4752,60 @@ fn menubar_menu(hwnd: HWND, item: menubar::Item, menu: menu::Menu) -> usize {
 }
 
 /// Whether clicking `item` opens Control Center, while that's on.
-fn opens_control_center(item: menubar::Item, sound_menu: bool) -> bool {
+fn opens_control_center(
+    item: menubar::Item,
+    settings: &Settings,
+    network: Option<status::Network>,
+) -> bool {
     use menubar::Item::{Battery, ControlCenter, Network, Sound};
     match item {
-        Battery | Network | ControlCenter => true,
-        Sound => !sound_menu,
+        Battery | ControlCenter => true,
+        Network => !opens_ethernet_menu(settings, network),
+        Sound => !settings.has(Feature::SoundMenu),
         _ => false,
+    }
+}
+
+/// On a cable, the network icon is the Ethernet one.
+fn opens_ethernet_menu(settings: &Settings, network: Option<status::Network>) -> bool {
+    settings.has(Feature::EthernetMenu) && network == Some(status::Network::Wired)
+}
+
+/// The wired connection and its address, as the Ethernet menu on macOS.
+fn ethernet_menu(hwnd: HWND) {
+    let wired = network::wired();
+    let mut menu = menu::Menu::new();
+    let speed = wired.as_ref().and_then(|w| w.speed);
+    menu.title_with("Ethernet", speed.map(network::speed_text));
+    let state = if wired.is_some() {
+        "Connected"
+    } else {
+        "Not Connected"
+    };
+    menu.add(0, state)
+        .badge(menu::Icon::Globe)
+        .checked(wired.is_some())
+        .info();
+    if let Some(wired) = &wired {
+        menu.separator();
+        menu.heading("Information");
+        if let Some(address) = wired.ipv4 {
+            menu.add(0, format!("IPv4: {address}"))
+                .badge(menu::Icon::Address)
+                .checked(true)
+                .info();
+        }
+        if wired.preferred {
+            menu.add(0, "Preferred connection")
+                .badge(menu::Icon::Trophy)
+                .checked(true)
+                .info();
+        }
+    }
+    menu.separator();
+    menu.add(MENU_NETWORK_SETTINGS, "Network Settings…");
+    if menubar_menu(hwnd, menubar::Item::Network, menu) == MENU_NETWORK_SETTINGS {
+        shell::open(w!("ms-settings:network-ethernet"));
     }
 }
 
@@ -4829,10 +4885,10 @@ fn pass_press_to_bar(from: menubar::Item) {
     // Some of the status icons and the Control Center item open the same panel.
     let same = item == from
         || with_dock(|d| {
-            let sound_menu = d.settings.has(Feature::SoundMenu);
+            let network = d.menubar.network();
             d.menubar.control_center()
-                && opens_control_center(item, sound_menu)
-                && opens_control_center(from, sound_menu)
+                && opens_control_center(item, &d.settings, network)
+                && opens_control_center(from, &d.settings, network)
         })
         .unwrap_or(false);
     if !same {

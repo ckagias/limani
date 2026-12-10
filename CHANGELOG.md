@@ -9,11 +9,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 
 - Sound menu: clicking the menu bar's speaker shows a volume slider and the speakers and headphones sound can play on, and switches between them. The network, speaker and battery icons are now clicked one by one. A switch in Settings → Menu Bar turns the menu off. Menus keep a small gap from the sides of the screen.
+- Ethernet menu: on a cable, clicking the network icon shows the connection, its speed and your IPv4 address. A switch in Settings → Menu Bar turns it off.
 - Widgets in Notification Center: processor and memory, storage, the month's calendar and a clock. A switch in Settings → Menu Bar shows the calendar alone instead.
 
 ### Removed
 
 - Notification Center no longer shows or reads Windows' notifications, so Limani no longer needs access to them. Clicking the calendar still opens Windows' own calendar and notifications.
+
+### Fixed
+
+- On Wi-Fi with Windows' Location off, the menu bar showed the cable icon instead of Wi-Fi.
 
 ## [0.9.7] - 2026-12-09
 
