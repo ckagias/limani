@@ -174,13 +174,25 @@ pub fn show(files: &[PathBuf], title: &str, view: View, anchor: POINT) -> Option
     state.surface = Surface::new(state.size.0 as u32, state.size.1 as u32);
     // Before the grid shows; a fan or a list has no panel to bend.
     if view == View::Grid && crate::lens::on() {
+        let m = state.px(MARGIN);
+        let flat = crate::lens::over_app(rect(
+            state.position.x as f32 + m,
+            state.position.y as f32 + m,
+            state.size.0 as f32 - 2.0 * m,
+            state.size.1 as f32 - 2.0 * m,
+        ));
+        state.glass.borrow_mut().set_flat(flat);
         let area = crate::lens::widened(rect(
             state.position.x as f32,
             state.position.y as f32,
             state.size.0 as f32,
             state.size.1 as f32,
         ));
-        state.behind = crate::lens::behind(area, crate::lens::PANEL);
+        state.behind = if flat {
+            None
+        } else {
+            crate::lens::behind(area, crate::lens::PANEL)
+        };
     }
     state.draw();
     crate::win::raise(hwnd, SWP_SHOWWINDOW);

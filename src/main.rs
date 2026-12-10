@@ -1107,6 +1107,10 @@ impl Dock {
             .iter()
             .map(|app| badges::progress(|w| app.kind == apps::Kind::App && app.owns(w)))
             .collect();
+        // Coming into view, or leaving: what's under the bar is looked at right away.
+        if self.glass.shows() && drop > 0.0 && lens::on() {
+            self.look_under_bar();
+        }
         let scene = render::Scene {
             icons: &self.icons,
             running: if indicators {
@@ -1123,18 +1127,18 @@ impl Dock {
             drop,
             edge_strip: self.hiding,
             hidden: self.drag.as_ref().map(|drag| drag.index),
-            glass: self.glass.shows(),
+            glass: self.glass.shows() && !self.lens.solid(),
         };
         render::draw(&mut self.canvas, &self.layout, &self.frame, &scene);
         if scene.glass {
-            // Coming into view, or leaving: what's under the bar is looked at right away.
-            if drop > 0.0 && lens::on() {
-                self.look_under_bar();
-            }
             let bar = self.bar(drop);
             let scale = bar.radius / 18.0;
             self.lens
                 .paint(&mut self.canvas, self.position, &bar, scale);
+        }
+        // Coming back from solid: the glass is there before the bar turns see-through.
+        if scene.glass && !self.glass.placed() {
+            self.sync_glass(drop);
         }
         self.surface.present(self.hwnd, &self.canvas, self.position);
         self.lifts = lifts;
@@ -1147,7 +1151,7 @@ impl Dock {
     fn sync_glass(&mut self, drop: f32) {
         let shown = unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(self.hwnd) }
             .as_bool();
-        let area = shown.then(|| RECT {
+        let area = (shown && !self.lens.solid()).then(|| RECT {
             left: self.position.x,
             top: self.position.y,
             right: self.position.x + self.canvas.width() as i32,
@@ -4104,6 +4108,8 @@ unsafe extern "system" fn window_proc(
             if colours {
                 glass::changed();
                 with_dock(|d| {
+                    d.look_under_bar();
+                    d.menubar.look_under_bar();
                     d.menubar.draw();
                     d.dirty = true;
                     d.start_animating();

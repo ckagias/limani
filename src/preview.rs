@@ -142,6 +142,13 @@ impl Preview {
         // As the panel opens, before anything of it shows. It then slides from icon to icon,
         // so the picture takes the screen's whole width, and the height of full-size cards.
         if self.app.is_none() && crate::lens::on() {
+            let flat = crate::lens::over_app(windows::Win32::Foundation::RECT {
+                left,
+                top: self.position.y,
+                right: left + width as i32,
+                bottom,
+            });
+            self.glass.borrow_mut().set_flat(flat);
             let full = Metrics::new(self.scale);
             let tallest = (2.0 * full.pad + full.title + full.title_gap + full.height).ceil();
             let area = crate::lens::widened(windows::Win32::Foundation::RECT {
@@ -150,7 +157,11 @@ impl Preview {
                 right: screen.right,
                 bottom,
             });
-            self.behind = crate::lens::behind(area, crate::lens::PANEL);
+            self.behind = if flat {
+                None
+            } else {
+                crate::lens::behind(area, crate::lens::PANEL)
+            };
         }
         self.app = Some(app);
         self.hovered = None;

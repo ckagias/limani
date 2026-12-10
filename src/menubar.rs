@@ -140,6 +140,13 @@ impl MenuBar {
         }
     }
 
+    /// Looks again at what's under the bar, when the last look may be out of date: none is
+    /// taken while there's no glass.
+    pub fn look_under_bar(&mut self) {
+        let place = self.place_on_screen();
+        self.lens.look(place, false);
+    }
+
     pub fn lens_received(&mut self) {
         if self.lens.receive() {
             self.draw();
@@ -457,6 +464,12 @@ impl MenuBar {
         let Some((mut pixmap, surface)) = self.canvas.take() else {
             return;
         };
+        // Sliding in or out: what's over the bar is looked at right away.
+        if self.glass.shows() && crate::lens::on() && self.shown < 1.0 {
+            let place = self.place_on_screen();
+            self.lens.look(place, false);
+        }
+        let glass = self.glass.shows() && !self.lens.solid();
         self.paint(&mut pixmap);
         // Sliding in from above: fast at first, gentle at the end.
         let eased = 1.0 - (1.0 - self.shown).powi(3);
@@ -464,12 +477,7 @@ impl MenuBar {
             x: self.monitor.left,
             y: self.monitor.top - ((1.0 - eased) * height as f32).round() as i32,
         };
-        if self.glass.shows() && crate::lens::on() {
-            // Sliding in or out: what's over the bar is looked at right away.
-            if self.shown < 1.0 {
-                let place = self.place_on_screen();
-                self.lens.look(place, false);
-            }
+        if glass && crate::lens::on() {
             // Past the screen on three sides, so only the lower edge bends.
             let past = crate::lens::MARGIN as f32;
             let bar = crate::glass::Bar {
@@ -481,23 +489,25 @@ impl MenuBar {
             };
             self.lens.paint(&mut pixmap, position, &bar, self.scale);
         }
-        surface.present(self.hwnd, &pixmap, position);
-        {
-            let area = RECT {
-                left: position.x,
-                top: position.y,
-                right: position.x + width as i32,
-                bottom: position.y + height as i32,
-            };
-            let bar = crate::glass::Bar {
-                left: 0.0,
-                top: 0.0,
-                width: width as f32,
-                height: height as f32,
-                radius: 0.0,
-            };
-            self.glass.sync(self.hwnd, Some(area), bar);
+        let area = RECT {
+            left: position.x,
+            top: position.y,
+            right: position.x + width as i32,
+            bottom: position.y + height as i32,
+        };
+        let under = crate::glass::Bar {
+            left: 0.0,
+            top: 0.0,
+            width: width as f32,
+            height: height as f32,
+            radius: 0.0,
+        };
+        // Coming back from solid: the glass is there before the bar turns see-through.
+        if glass && !self.glass.placed() {
+            self.glass.sync(self.hwnd, Some(area), under);
         }
+        surface.present(self.hwnd, &pixmap, position);
+        self.glass.sync(self.hwnd, glass.then_some(area), under);
         self.canvas = Some((pixmap, surface));
     }
 
@@ -507,7 +517,7 @@ impl MenuBar {
         canvas.fill(Color::TRANSPARENT);
         let mut paint = Paint::default();
         // Over glass the bar is only kept clickable; the glass under it is its background.
-        if self.glass.shows() {
+        if self.glass.shows() && !self.lens.solid() {
             paint.set_color(Color::from_rgba8(0, 0, 0, 1));
         } else {
             paint.set_color(crate::theme::rgba([22, 22, 26, 200], [246, 246, 248, 205]));

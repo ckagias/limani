@@ -231,13 +231,24 @@ impl Spot {
             return;
         }
         let screen = crate::shell::screen_at(crate::win::cursor()).monitor;
+        let flat = crate::lens::over_app(windows::Win32::Foundation::RECT {
+            left: self.origin.x,
+            top: self.origin.y,
+            right: self.origin.x + self.px(WIDTH) as i32,
+            bottom: self.origin.y + self.panel_height() as i32,
+        });
+        self.glass.set_flat(flat);
         let area = crate::lens::widened(windows::Win32::Foundation::RECT {
             left: self.origin.x,
             top: self.origin.y,
             right: self.origin.x + self.px(WIDTH) as i32,
             bottom: screen.bottom,
         });
-        self.behind = crate::lens::behind(area, crate::lens::PANEL);
+        self.behind = if flat {
+            None
+        } else {
+            crate::lens::behind(area, crate::lens::PANEL)
+        };
     }
 
     fn search(&mut self) {
