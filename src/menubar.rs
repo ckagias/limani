@@ -549,14 +549,6 @@ impl MenuBar {
             draw_text(canvas, &text, left + pad, height);
             right = left;
         }
-        // Control Center, just left of the clock as on macOS.
-        if self.parts.control_center {
-            let icon = 16.0 * s;
-            let left = right - icon - 2.0 * pad;
-            self.add_item(canvas, Item::ControlCenter, left, right);
-            draw_switches(canvas, left + pad + icon / 2.0, height / 2.0, s);
-            right = left;
-        }
         // An orange dot while an app uses the microphone, a green one for the camera.
         let (mic, camera) = (
             !self.privacy.microphone.is_empty(),
@@ -570,9 +562,10 @@ impl MenuBar {
                 .map(|(_, colour)| colour)
                 .collect();
             let width = dots.len() as f32 * (2.0 * r) + (dots.len() as f32 - 1.0) * 4.0 * s;
-            let left = right - width - 2.0 * pad;
+            let inset = 4.0 * s;
+            let left = right - width - 2.0 * inset;
             self.add_item(canvas, Item::Privacy, left, right);
-            let mut x = left + pad + r;
+            let mut x = left + inset + r;
             for (red, green, blue) in dots {
                 if let Some(dot) = PathBuilder::from_circle(x, height / 2.0, r) {
                     let mut paint = ink(255);
@@ -583,13 +576,18 @@ impl MenuBar {
             }
             right = left;
         }
-        // The keyboard language, as plain text on the same line as the clock.
-        if self.parts.language
-            && let Some((text, used)) = self.text(&self.language.clone(), false)
-        {
-            let left = right - used - 2.0 * pad;
-            self.add_item(canvas, Item::Language, left, right);
-            draw_text(canvas, &text, left + pad, height);
+        // Control Center, left of the clock and its dots as on macOS.
+        if self.parts.control_center {
+            let icon = 16.0 * s;
+            let left = right - icon - 2.0 * pad;
+            self.add_item(canvas, Item::ControlCenter, left, right);
+            crate::glyphs::switches(
+                canvas,
+                left + pad + icon / 2.0,
+                height / 2.0,
+                s,
+                crate::theme::ink(235),
+            );
             right = left;
         }
         if let Some(status) = self.status.filter(|_| self.parts.status) {
@@ -626,6 +624,17 @@ impl MenuBar {
             right = left;
         }
 
+        // The keyboard language, as macOS's input menu: a letter cut out of a box.
+        if self.parts.language
+            && !self.language.is_empty()
+            && let Some((letter, used)) = self.text(input_letter(&self.language.clone()), true)
+        {
+            let left = right - crate::glyphs::input_box_width(used, s) - 2.0 * pad;
+            self.add_item(canvas, Item::Language, left, right);
+            let ink = crate::theme::ink(235);
+            crate::glyphs::input_box(canvas, left + pad, s, ink, &letter, used);
+            right = left;
+        }
         // What's playing: a play or pause mark, then the title, cut short if it's long.
         if let Some(now) = self.now_playing.clone().filter(|_| self.parts.now_playing) {
             let title = shorten(&now.title, 32);
@@ -767,14 +776,6 @@ fn draw_mark(canvas: &mut Pixmap, x: f32, y: f32, size: f32) {
     }
 }
 
-/// An arc around `(cx, cy)` from angle `from` to `to`, in degrees counter-clockwise from the
-/// right, with y pointing down on screen.
-fn arc(cx: f32, cy: f32, radius: f32, from: f32, to: f32) -> Option<tiny_skia::Path> {
-    let mut path = PathBuilder::new();
-    crate::render::arc(&mut path, cx, cy, radius, from, to, 16);
-    path.finish()
-}
-
 fn stroke(width: f32) -> Stroke {
     Stroke {
         width,
@@ -783,97 +784,39 @@ fn stroke(width: f32) -> Stroke {
     }
 }
 
-/// Wi-Fi as a dot and three arcs, lit by signal strength; a small screen for a cable; all
-/// dimmed when offline.
-fn draw_network(canvas: &mut Pixmap, cx: f32, mid: f32, s: f32, network: Network) {
-    let lit = ink(235);
-    let dim = ink(70);
-    if network == Network::Wired {
-        if let Some(screen) = rounded_rect(cx - 7.0 * s, mid - 6.0 * s, 14.0 * s, 9.5 * s, 1.5 * s)
-        {
-            canvas.stroke_shape(&screen, &lit, &stroke(1.5 * s));
-        }
-        let mut stand = PathBuilder::new();
-        stand.move_to(cx - 3.5 * s, mid + 6.0 * s);
-        stand.line_to(cx + 3.5 * s, mid + 6.0 * s);
-        if let Some(stand) = stand.finish() {
-            canvas.stroke_shape(&stand, &lit, &stroke(1.5 * s));
-        }
-        return;
+/// What stands for a keyboard language in its box: macOS's own letter for English and Greek,
+/// and the language's code for the rest.
+fn input_letter(code: &str) -> &str {
+    match code {
+        "EN" => "A",
+        "EL" => "\u{3bb}",
+        other => other,
     }
+}
+
+/// Wi-Fi lit by signal strength, or the mark for a cable; all dimmed when offline.
+fn draw_network(canvas: &mut Pixmap, cx: f32, mid: f32, s: f32, network: Network) {
+    let (lit, dim) = (crate::theme::ink(235), crate::theme::ink(70));
     let bars = match network {
+        Network::Wired => return crate::glyphs::wired(canvas, cx, mid, s, lit),
         Network::WiFi(q) if q >= 67 => 3,
         Network::WiFi(q) if q >= 34 => 2,
         Network::WiFi(_) => 1,
         _ => 0,
     };
-    let base = mid + 6.0 * s;
-    let dot_paint = if bars > 0 { &lit } else { &dim };
-    if let Some(dot) = PathBuilder::from_circle(cx, base - 1.0 * s, 1.6 * s) {
-        canvas.fill_shape(&dot, dot_paint);
-    }
-    for (i, radius) in [5.0, 8.5, 12.0].into_iter().enumerate() {
-        let paint = if i < bars { &lit } else { &dim };
-        if let Some(path) = arc(cx, base - 1.0 * s, radius * s, 45.0, 135.0) {
-            canvas.stroke_shape(&path, paint, &stroke(1.8 * s));
-        }
-    }
+    crate::glyphs::wifi(canvas, cx, mid, s, bars, lit, dim);
 }
 
-/// Two small switches, one on and one off, for Control Center.
-fn draw_switches(canvas: &mut Pixmap, cx: f32, mid: f32, s: f32) {
-    let (w, h) = (15.0 * s, 6.5 * s);
-    for (dy, knob_right) in [(-4.0 * s, true), (4.0 * s, false)] {
-        let top = mid + dy - h / 2.0;
-        if let Some(pill) = rounded_rect(cx - w / 2.0, top, w, h, h / 2.0) {
-            canvas.stroke_shape(&pill, &ink(235), &stroke(1.3 * s));
-        }
-        let r = h / 2.0 - 1.3 * s;
-        let x = if knob_right {
-            cx + w / 2.0 - h / 2.0
-        } else {
-            cx - w / 2.0 + h / 2.0
-        };
-        if let Some(knob) = PathBuilder::from_circle(x, mid + dy, r) {
-            canvas.fill_shape(&knob, &ink(235));
-        }
-    }
-}
-
-/// A speaker with up to two sound waves, or a cross when muted.
+/// A speaker with more waves the louder it is, struck through when silent.
 fn draw_volume(canvas: &mut Pixmap, cx: f32, mid: f32, s: f32, volume: Volume) {
-    let lit = ink(235);
-    let left = cx - 7.0 * s;
-    let mut body = PathBuilder::new();
-    body.move_to(left, mid - 2.5 * s);
-    body.line_to(left + 3.5 * s, mid - 2.5 * s);
-    body.line_to(left + 7.5 * s, mid - 6.0 * s);
-    body.line_to(left + 7.5 * s, mid + 6.0 * s);
-    body.line_to(left + 3.5 * s, mid + 2.5 * s);
-    body.line_to(left, mid + 2.5 * s);
-    body.close();
-    if let Some(body) = body.finish() {
-        canvas.fill_shape(&body, &lit);
-    }
-    let wave_x = left + 7.5 * s;
-    if volume.muted || volume.level <= 0.001 {
-        let (x, r) = (wave_x + 5.0 * s, 2.5 * s);
-        let mut cross = PathBuilder::new();
-        cross.move_to(x - r, mid - r);
-        cross.line_to(x + r, mid + r);
-        cross.move_to(x + r, mid - r);
-        cross.line_to(x - r, mid + r);
-        if let Some(cross) = cross.finish() {
-            canvas.stroke_shape(&cross, &lit, &stroke(1.5 * s));
-        }
-        return;
-    }
-    let waves = if volume.level > 0.5 { 2 } else { 1 };
-    for radius in [3.5, 7.0].into_iter().take(waves) {
-        if let Some(path) = arc(wave_x, mid, radius * s, -50.0, 50.0) {
-            canvas.stroke_shape(&path, &lit, &stroke(1.5 * s));
-        }
-    }
+    let waves = match volume.level {
+        l if l > 0.66 => 3,
+        l if l > 0.33 => 2,
+        _ => 1,
+    };
+    let silent = volume.muted || volume.level <= 0.001;
+    let ink = crate::theme::ink(235);
+    crate::glyphs::speaker(canvas, cx - 8.8 * s, mid, s, ink, waves, silent);
 }
 
 /// A battery outline filled to the charge: green while charging, red when nearly empty.
@@ -1033,15 +976,22 @@ mod hiding_tests {
         .enumerate()
         {
             let mut bar = MenuBar::new(HWND::default(), 1.0);
+            use crate::status::Network;
+            let network = [
+                Network::Wired,
+                Network::WiFi(90),
+                Network::WiFi(40),
+                Network::Offline,
+            ];
             bar.status = Some(Status {
-                network: crate::status::Network::Wired,
+                network: network[row],
                 volume: Some(crate::status::Volume {
-                    level: 0.6,
-                    muted: false,
+                    level: [1.0, 0.6, 0.2, 0.5][row],
+                    muted: row == 3,
                 }),
                 battery: None,
             });
-            bar.language = "EN".to_owned();
+            bar.language = ["EN", "EL", "FIL", "EN"][row].to_owned();
             bar.clock = "Fri 4 Dec 23:45".to_owned();
             bar.hovered = hovered;
             let mut canvas = Pixmap::new(width, height).unwrap();
