@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- Widgets in Notification Center: processor and memory, storage, the month's calendar and a clock. A switch in Settings → Menu Bar shows the calendar alone instead.
+
+### Removed
+
+- Notification Center no longer shows or reads Windows' notifications, so Limani no longer needs access to them. Clicking the calendar still opens Windows' own calendar and notifications.
+
 ## [0.9.7] - 2026-12-09
 
 ### Added

@@ -62,6 +62,7 @@ mod tiles;
 mod traffic;
 mod tray;
 mod update;
+mod widgets;
 mod win;
 mod zoom;
 
@@ -4646,7 +4647,12 @@ fn notification_center() {
         return;
     };
     // Runs its own message loop, so nothing may be borrowed meanwhile.
-    notifications::show(anchor);
+    let options = with_dock(|d| notifications::Options {
+        widgets: d.settings.has(Feature::Widgets),
+        hour24: d.settings.has(Feature::Clock24Hour),
+    })
+    .unwrap_or_default();
+    notifications::show(anchor, options);
     with_dock(|d| {
         d.menubar.set_open(None);
         d.keep_bar_stepping();

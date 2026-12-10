@@ -60,6 +60,7 @@ pub enum Feature {
     ControlCenter,
     MenuIcons,
     StoreInMenu,
+    Widgets,
     SpotlightWinS,
     SpotlightRunAsAdmin,
     AppSwitcher,
@@ -114,7 +115,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 56] = [
+pub const FEATURES: [FeatureInfo; 57] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -267,6 +268,11 @@ pub const FEATURES: [FeatureInfo; 56] = [
         "Microsoft Store in the menu bar's system menu",
     ),
     on(
+        Feature::Widgets,
+        "notification_widgets",
+        "widgets in Notification Center: system, storage, calendar and clock",
+    ),
+    on(
         Feature::SpotlightWinS,
         "spotlight_win_s",
         "Win+S opens Spotlight",
@@ -354,7 +360,7 @@ pub const FEATURES: [FeatureInfo; 56] = [
     on(
         Feature::NotificationCenter,
         "notification_center",
-        "clicking the clock opens Limani's Notification Center with a calendar, as on macOS; off, it opens Windows' own",
+        "clicking the clock opens Limani's Notification Center, with widgets and a calendar; off, it opens Windows' own",
     ),
     on(
         Feature::QuickLook,

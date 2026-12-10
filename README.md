@@ -103,7 +103,7 @@ Wi-Fi, Bluetooth, brightness, volume and what's playing.
 <td width="50%" valign="top" align="center">
 <img src="docs/notification-center.png" alt="Notification Center" width="82%">
 <br><b>Notification Center</b><br>
-Click the clock for your notifications and a calendar.
+Click the clock for widgets: system, storage, calendar and clock.
 </td>
 </tr>
 <tr>
@@ -202,9 +202,7 @@ The menu at the top left has About This PC, System Settings, Limani Settings, Ta
 <summary><b>Notification Center</b></summary>
 <br>
 
-Clicking the clock opens Notification Center: the notifications waiting in Windows as cards, newest first, and the month's calendar below them. Hover a card for its ✕ to clear it, or clear them all with Clear All. Clicking a card brings its app forward, and clicking the calendar opens Windows' own calendar and notifications.
-
-Limani reads notifications only with your permission, under Windows Settings → Privacy & security → Notifications; until then, Notification Center shows how to allow it. Windows doesn't let other programs press a notification's own buttons, so a click can only bring its app forward.
+Clicking the clock opens Notification Center, with four widgets as on macOS: the processor and memory, the system drive's free space, the month's calendar and a clock. Click one to open Task Manager, Storage settings, Windows' own calendar and notifications, or Date & time settings. With widgets off in Settings, it shows the calendar alone. Limani doesn't read your notifications; Windows keeps showing them as before.
 
 ![Notification Center](docs/notification-center.png)
 
@@ -353,12 +351,12 @@ No. It uses about 20 MB of memory and close to 0% of the processor while idle.
 
 ## Privacy
 
-Limani runs entirely on your PC. It goes online only when you click **Check for Updates…** in Settings, to ask GitHub for the latest release and, if you agree, download it. Web searches from Spotlight open in your browser. What it keeps is in `%APPDATA%\Limani`: your settings, the Dock's order, Spotlight's most-used results, Recent Items, the Apps view's layout, and your own "Show my taskbar on all displays" choice while Limani has it off, so it can be put back. The clipboard history stays in memory and is never written to disk. Notifications are read only if you allow it in Windows Settings, and only to show them in Notification Center.
+Limani runs entirely on your PC. It goes online only when you click **Check for Updates…** in Settings, to ask GitHub for the latest release and, if you agree, download it. Web searches from Spotlight open in your browser. What it keeps is in `%APPDATA%\Limani`: your settings, the Dock's order, Spotlight's most-used results, Recent Items, the Apps view's layout, and your own "Show my taskbar on all displays" choice while Limani has it off, so it can be put back. The clipboard history stays in memory and is never written to disk.
 
 ## Known limitations
 
 - An app that was already open when Limani started may have to be restarted before its badge or progress bar shows in the Dock. Discord shows a plain dot until then.
-- Notification Center can't press a notification's buttons or turn on Do Not Disturb: Windows offers no way to.
+- Limani can't turn on Do Not Disturb: Windows offers no way to.
 - While the genie plays for windows minimized from their title bar, Windows' own minimize animation is turned off, so windows restored some other way (such as with Alt+Tab) appear without one.
 - Quick Look takes Space in File Explorer's file list, so a name with a space in it can't be typed there to jump to a file.
 - Office won't preview a file downloaded from the internet, in Quick Look or in File Explorer's preview pane. If you trust the file, tick **Unblock** in its Properties.

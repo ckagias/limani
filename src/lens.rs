@@ -97,7 +97,7 @@ pub const MENU: Style = Style {
     ..TILE
 };
 
-/// Notification cards, full of words.
+/// Notification Center's cards, full of words.
 pub const CARD: Style = Style {
     tint: ([40, 40, 44, 88], [246, 246, 248, 112]),
     blur: 10,
