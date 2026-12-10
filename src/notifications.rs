@@ -218,6 +218,11 @@ struct State {
     done: bool,
     /// What to do once the panel is gone.
     after: Option<After>,
+    /// Each card's place in the window, as last drawn, and the glass under each.
+    cards: Vec<[f32; 4]>,
+    glasses: Vec<crate::glass::Glass>,
+    /// What was on the screen where the panel opened, which its cards bend.
+    behind: Option<crate::lens::Picture>,
 }
 
 enum After {
@@ -265,12 +270,29 @@ pub fn show(anchor: POINT) {
         monitor,
         done: false,
         after: None,
+        cards: Vec::new(),
+        glasses: Vec::new(),
+        behind: None,
     };
+    // Before anything of the panel shows: the whole column the cards may stand in.
+    if crate::lens::on() {
+        let right = monitor.right - (8.0 * scale) as i32;
+        let area = crate::lens::widened(RECT {
+            left: right - (WIDTH * scale) as i32,
+            top: anchor.y,
+            right,
+            bottom: monitor.bottom,
+        });
+        state.behind = crate::lens::behind(area, crate::lens::CARD);
+    }
     state.draw();
+    crate::win::raise(hwnd, SWP_SHOWWINDOW);
+    for glass in &state.glasses {
+        glass.restack(hwnd);
+    }
     STATE.with_borrow_mut(|s| *s = Some(state));
     run(Job::Read, hwnd);
     unsafe {
-        crate::win::raise(hwnd, SWP_SHOWWINDOW);
         let _ = SetForegroundWindow(hwnd);
         // Every click comes here, so one outside the panel puts it away.
         SetCapture(hwnd);
@@ -385,11 +407,45 @@ impl State {
             y: self.anchor.y + self.px(8.0) as i32 - m as i32,
         };
         self.skip = self.skip.min(self.notes.len().saturating_sub(fits));
-        let Some(canvas) = self.paint(sw, sh, fits) else {
+        let Some(mut canvas) = self.paint(sw, sh, fits) else {
             return;
         };
+        if let Some(behind) = &self.behind {
+            for &[left, top, width, height] in &self.cards {
+                let bar = crate::glass::Bar {
+                    left,
+                    top,
+                    width,
+                    height,
+                    radius: 18.0 * self.scale,
+                };
+                let style = crate::lens::CARD;
+                crate::lens::paint(&mut canvas, behind, self.position, &bar, style, self.scale);
+            }
+        }
         if let Some(surface) = &self.surface {
             surface.present(self.hwnd, &canvas, self.position);
+        }
+        // A glass under each card; those left over hide.
+        let radius = 18.0 * self.scale;
+        while self.glasses.len() < self.cards.len() {
+            self.glasses
+                .push(crate::glass::Glass::new(crate::glass::CARD));
+        }
+        for (i, glass) in self.glasses.iter_mut().enumerate() {
+            match self.cards.get(i) {
+                Some(&[left, top, width, height]) => {
+                    let bar = crate::glass::Bar {
+                        left,
+                        top,
+                        width,
+                        height,
+                        radius,
+                    };
+                    glass.sync_panel(self.hwnd, self.position, (sw, sh), bar);
+                }
+                None => glass.hide(),
+            }
         }
     }
 
@@ -400,8 +456,20 @@ impl State {
         let width = self.px(WIDTH);
         let id = Transform::identity();
         self.targets.clear();
+        // Over glass, which draws each card's shadow, background and edge, a card is only
+        // kept clickable, and lit a little while the pointer is on it.
+        let glass = crate::glass::on();
+        let cards = RefCell::new(Vec::new());
         let card = |canvas: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, lit: bool| {
             let mut paint = Paint::default();
+            if glass {
+                cards.borrow_mut().push([x, y, w, h]);
+                if let Some(shape) = rounded_rect(x, y, w, h, 18.0 * s) {
+                    paint.set_color(crate::theme::ink(if lit { 18 } else { 1 }));
+                    canvas.fill_shape(&shape, &paint);
+                }
+                return;
+            }
             crate::render::shadow(
                 canvas,
                 x,
@@ -760,6 +828,7 @@ impl State {
                 );
             }
         }
+        self.cards = cards.into_inner();
         Some(canvas)
     }
 
@@ -949,6 +1018,9 @@ mod tests {
             },
             done: false,
             after: None,
+            cards: Vec::new(),
+            glasses: Vec::new(),
+            behind: None,
         };
         let (height, fits) = state.fit();
         let m = state.px(MARGIN);

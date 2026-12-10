@@ -25,6 +25,9 @@ pub struct Label {
     picture: Option<(Pixmap, Surface)>,
     /// Where the label is on screen, if it's showing.
     shown_at: Option<POINT>,
+    glass: crate::glass::Glass,
+    /// Whether the current picture was drawn for glass.
+    drawn_for_glass: bool,
 }
 
 impl Label {
@@ -35,6 +38,8 @@ impl Label {
             text: String::new(),
             picture: None,
             shown_at: None,
+            glass: crate::glass::Glass::new(crate::glass::LABEL),
+            drawn_for_glass: false,
         }
     }
 
@@ -53,10 +58,12 @@ impl Label {
             self.hide();
             return;
         }
-        let redrawn = text != self.text || self.picture.is_none();
+        let glass = self.glass.shows();
+        let redrawn = text != self.text || self.picture.is_none() || glass != self.drawn_for_glass;
         if redrawn {
             self.text = text.to_owned();
-            self.picture = self.draw(text);
+            self.drawn_for_glass = glass;
+            self.picture = self.draw(text, glass);
         }
         let Some((pixmap, surface)) = &self.picture else {
             self.hide();
@@ -76,6 +83,15 @@ impl Label {
         };
         if redrawn || self.shown_at != Some(at) {
             surface.present(self.hwnd, pixmap, at);
+            let bar = crate::glass::Bar {
+                left: 0.5,
+                top: 0.5,
+                width: width as f32 - 1.0,
+                height: height as f32 - 1.0,
+                radius: 7.0 * self.scale,
+            };
+            let size = (width as u32, height as u32);
+            self.glass.sync_panel(self.hwnd, at, size, bar);
         }
         if self.shown_at.is_none() {
             unsafe {
@@ -91,9 +107,11 @@ impl Label {
                 let _ = ShowWindow(self.hwnd, SW_HIDE);
             }
         }
+        self.glass.hide();
     }
 
-    fn draw(&self, text: &str) -> Option<(Pixmap, Surface)> {
+    /// The label's picture: over `glass`, which draws its background, only the text.
+    fn draw(&self, text: &str, glass: bool) -> Option<(Pixmap, Surface)> {
         let px = |v: f32| v * self.scale;
         let style = text::Style {
             size: px(13.0),
@@ -115,14 +133,16 @@ impl Label {
             px(7.0),
         )?;
         // The same look as the bar, a little more solid so the text reads over anything.
-        paint.set_color(crate::theme::rgba([28, 28, 32, 215], [240, 240, 242, 215]));
-        pixmap.fill_shape(&shape, &paint);
-        paint.set_color(crate::theme::ink(40));
-        let stroke = Stroke {
-            width: 1.0,
-            ..Stroke::default()
-        };
-        pixmap.stroke_shape(&shape, &paint, &stroke);
+        if !glass {
+            paint.set_color(crate::theme::rgba([28, 28, 32, 215], [240, 240, 242, 215]));
+            pixmap.fill_shape(&shape, &paint);
+            paint.set_color(crate::theme::ink(40));
+            let stroke = Stroke {
+                width: 1.0,
+                ..Stroke::default()
+            };
+            pixmap.stroke_shape(&shape, &paint, &stroke);
+        }
         crate::render::blit_text(&mut pixmap, &glyphs, pad_x, pad_y, 1.0);
 
         let surface = Surface::new(pixmap.width(), pixmap.height())?;

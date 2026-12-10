@@ -31,6 +31,9 @@ pub struct Preview {
     position: POINT,
     size: (u32, u32),
     surface: Option<Surface>,
+    glass: std::cell::RefCell<crate::glass::Glass>,
+    /// The strip of screen above the Dock as the panel opened, which its edge bends.
+    behind: Option<crate::lens::Picture>,
 }
 
 /// One window in the panel.
@@ -87,6 +90,8 @@ impl Preview {
             position: POINT::default(),
             size: (0, 0),
             surface: None,
+            behind: None,
+            glass: std::cell::RefCell::new(crate::glass::Glass::new(crate::glass::PANEL)),
         }
     }
 
@@ -134,6 +139,19 @@ impl Preview {
             y: bottom - height as i32,
         };
         self.size = (width, height);
+        // As the panel opens, before anything of it shows. It then slides from icon to icon,
+        // so the picture takes the screen's whole width, and the height of full-size cards.
+        if self.app.is_none() && crate::lens::on() {
+            let full = Metrics::new(self.scale);
+            let tallest = (2.0 * full.pad + full.title + full.title_gap + full.height).ceil();
+            let area = crate::lens::widened(windows::Win32::Foundation::RECT {
+                left: screen.left,
+                top: bottom - tallest as i32,
+                right: screen.right,
+                bottom,
+            });
+            self.behind = crate::lens::behind(area, crate::lens::PANEL);
+        }
         self.app = Some(app);
         self.hovered = None;
 
@@ -179,9 +197,11 @@ impl Preview {
         self.cards.clear();
         self.app = None;
         self.hovered = None;
+        self.behind = None;
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_HIDE);
         }
+        self.glass.borrow_mut().hide();
     }
 
     /// Highlights the card under the pointer.
@@ -282,7 +302,15 @@ impl Preview {
         let m = Metrics::new(self.scale);
         let mut paint = Paint::default();
 
+        let glass = self.glass.borrow().shows();
         if let Some(panel) =
+            rounded_rect(0.5, 0.5, width as f32 - 1.0, height as f32 - 1.0, m.radius)
+            && glass
+        {
+            // Over glass, which draws the panel and its edge, it's only kept clickable.
+            paint.set_color(tiny_skia::Color::from_rgba8(0, 0, 0, 1));
+            canvas.fill_shape(&panel, &paint);
+        } else if let Some(panel) =
             rounded_rect(0.5, 0.5, width as f32 - 1.0, height as f32 - 1.0, m.radius)
         {
             paint.set_color(crate::theme::rgba([30, 30, 34, 232], [242, 242, 244, 232]));
@@ -379,7 +407,21 @@ impl Preview {
                 }
             }
         }
+        let bar = crate::glass::Bar {
+            left: 0.0,
+            top: 0.0,
+            width: width as f32,
+            height: height as f32,
+            radius: m.radius,
+        };
+        if let Some(behind) = &self.behind {
+            let style = crate::lens::PANEL;
+            crate::lens::paint(&mut canvas, behind, self.position, &bar, style, self.scale);
+        }
         surface.present(self.hwnd, &canvas, self.position);
+        self.glass
+            .borrow_mut()
+            .sync_panel(self.hwnd, self.position, (width, height), bar);
     }
 }
 

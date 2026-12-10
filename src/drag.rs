@@ -5,7 +5,9 @@ use std::time::Instant;
 
 use tiny_skia::{Pixmap, PixmapPaint, Transform};
 use windows::Win32::Foundation::{HWND, POINT};
-use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNOACTIVATE, ShowWindow};
+use windows::Win32::UI::WindowsAndMessaging::{
+    SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, ShowWindow,
+};
 
 use crate::surface::Surface;
 
@@ -44,6 +46,8 @@ impl Floating {
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
         }
+        // Over the Dock, whose bar would hide it.
+        crate::win::raise(self.hwnd, SWP_NOACTIVATE);
     }
 
     pub fn move_to(&mut self, at: POINT) {

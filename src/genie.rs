@@ -12,7 +12,6 @@ use std::time::{Duration, Instant};
 
 use windows::Foundation::{Size, TimeSpan};
 use windows::Graphics::DirectX::{DirectXAlphaMode, DirectXPixelFormat};
-use windows::System::DispatcherQueueController;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::{
     CompositionDrawingSurface, CompositionGraphicsDevice, CompositionPropertySet,
@@ -35,9 +34,6 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::WinRT::Composition::{
     ICompositionDrawingSurfaceInterop, ICompositorDesktopInterop, ICompositorInterop,
-};
-use windows::Win32::System::WinRT::{
-    CreateDispatcherQueueController, DQTAT_COM_NONE, DQTYPE_THREAD_CURRENT, DispatcherQueueOptions,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     DestroyWindow, IsIconic, SW_HIDE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetWindowDisplayAffinity,
@@ -374,19 +370,12 @@ struct Stage {
     context: ID3D11DeviceContext,
     root: ContainerVisual,
     _target: DesktopWindowTarget,
-    /// The compositor needs one on its thread.
-    _queue: DispatcherQueueController,
 }
 
 impl Stage {
     fn new() -> windows::core::Result<Self> {
         unsafe {
-            let queue = CreateDispatcherQueueController(DispatcherQueueOptions {
-                dwSize: size_of::<DispatcherQueueOptions>() as u32,
-                threadType: DQTYPE_THREAD_CURRENT,
-                apartmentType: DQTAT_COM_NONE,
-            })?;
-            let compositor = Compositor::new()?;
+            let compositor = crate::compositor::get()?;
             // Only to hand pictures over, so Windows' own software device does, at a fraction
             // of the memory the graphics card's driver would take.
             let (mut device, mut context) = (None, None);
@@ -424,7 +413,6 @@ impl Stage {
                 context: context.ok_or_else(missing)?,
                 root,
                 _target: target,
-                _queue: queue,
             })
         }
     }

@@ -383,7 +383,7 @@ fn process_app_id(pid: u32) -> Option<String> {
 
 /// Roughly the rule the taskbar uses: visible, not cloaked, not a tool window, and either
 /// unowned or explicitly marked as an app window. Untitled windows are helpers, not apps.
-fn is_taskbar_window(hwnd: HWND) -> bool {
+pub fn is_taskbar_window(hwnd: HWND) -> bool {
     unsafe {
         if !IsWindowVisible(hwnd).as_bool() || GetWindowTextLengthW(hwnd) == 0 {
             return false;

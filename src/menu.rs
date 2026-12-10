@@ -454,6 +454,9 @@ struct Level<'a> {
     /// The parent's row this submenu opened from.
     from: Option<usize>,
     surface: Option<Surface>,
+    glass: std::cell::RefCell<crate::glass::Glass>,
+    /// What was on the screen where the menu opened, which its edge bends.
+    behind: Option<crate::lens::Picture>,
 }
 
 impl<'a> Level<'a> {
@@ -523,6 +526,8 @@ impl<'a> Level<'a> {
             hovered: None,
             from,
             surface,
+            glass: std::cell::RefCell::new(crate::glass::Glass::new(crate::glass::PANEL)),
+            behind: None,
         })
     }
 
@@ -567,9 +572,19 @@ impl<'a> Level<'a> {
             right: left + width,
             bottom: top + height,
         };
+        // Before the menu shows.
+        if crate::lens::on() {
+            let area = crate::lens::widened(self.panel);
+            let from = POINT {
+                x: self.panel.left,
+                y: self.panel.top,
+            };
+            self.behind = crate::lens::behind_menu(area, from);
+        }
         self.draw();
         // Above every window, even ones that also stay on top (Task Manager).
         crate::win::raise(self.hwnd, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        self.glass.borrow().restack(self.hwnd);
     }
 
     /// The row at screen point `pt`: Some(None) over the panel but not on an item.
@@ -605,28 +620,37 @@ impl<'a> Level<'a> {
         let mut paint = Paint::default();
         let id = Transform::identity();
 
-        // A soft shadow, a little below the panel.
-        crate::render::shadow(
-            &mut canvas,
-            m,
-            m,
-            width,
-            height,
-            10.0 * s,
-            crate::render::Shadow {
-                steps: 8,
-                spread: 1.5 * s,
-                drop: 4.0 * s,
-                alpha: 9,
-            },
-        );
+        // A soft shadow, a little below the panel; over glass, which draws the shadow, the
+        // panel and its edge, the panel is only kept clickable.
+        let glass = self.glass.borrow().shows();
+        if !glass {
+            crate::render::shadow(
+                &mut canvas,
+                m,
+                m,
+                width,
+                height,
+                10.0 * s,
+                crate::render::Shadow {
+                    steps: 8,
+                    spread: 1.5 * s,
+                    drop: 4.0 * s,
+                    alpha: 9,
+                },
+            );
+        }
         let Some(panel) = rounded_rect(m + 0.5, m + 0.5, width - 1.0, height - 1.0, 10.0 * s)
         else {
             return;
         };
-        paint.set_color(crate::theme::rgba([34, 34, 38, 236], [246, 246, 248, 236]));
-        canvas.fill_shape(&panel, &paint);
-        crate::render::edge(&mut canvas, &panel, 44);
+        if glass {
+            paint.set_color(Color::from_rgba8(0, 0, 0, 1));
+            canvas.fill_shape(&panel, &paint);
+        } else {
+            paint.set_color(crate::theme::rgba([34, 34, 38, 236], [246, 246, 248, 236]));
+            canvas.fill_shape(&panel, &paint);
+            crate::render::edge(&mut canvas, &panel, 44);
+        }
 
         let pad = self.pad() as f32;
         let line = |canvas: &mut Pixmap, points: &[(f32, f32)], width: f32, colour: Color| {
@@ -756,13 +780,27 @@ impl<'a> Level<'a> {
             }
         }
         let margin = self.margin();
-        surface.present(
+        let position = POINT {
+            x: self.panel.left - margin,
+            y: self.panel.top - margin,
+        };
+        let bar = crate::glass::Bar {
+            left: m,
+            top: m,
+            width,
+            height,
+            radius: 10.0 * s,
+        };
+        if let Some(behind) = &self.behind {
+            let style = crate::lens::MENU;
+            crate::lens::paint(&mut canvas, behind, position, &bar, style, s);
+        }
+        surface.present(self.hwnd, &canvas, position);
+        self.glass.borrow_mut().sync_panel(
             self.hwnd,
-            &canvas,
-            POINT {
-                x: self.panel.left - margin,
-                y: self.panel.top - margin,
-            },
+            position,
+            (canvas.width(), canvas.height()),
+            bar,
         );
     }
 }

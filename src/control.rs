@@ -151,6 +151,10 @@ struct State {
     anchor: POINT,
     done: bool,
     after: Option<After>,
+    /// A glass under each tile, as macOS's Control Center has no panel behind them.
+    glasses: Vec<crate::glass::Glass>,
+    /// What was on the screen where the panel opened, which its tiles bend.
+    behind: Option<crate::lens::Picture>,
 }
 
 #[derive(Clone, Copy)]
@@ -215,14 +219,30 @@ pub fn show(anchor: POINT, info: Info) {
         anchor,
         done: false,
         after: None,
+        glasses: Vec::new(),
+        behind: None,
     };
     state.lay_out();
+    // Before anything of the panel shows. It grows downwards as readings come in, so the
+    // picture reaches the bottom of the screen.
+    if crate::lens::on() {
+        let area = crate::lens::widened(RECT {
+            left: state.position.x,
+            top: state.position.y,
+            right: state.position.x + state.size.0,
+            bottom: crate::shell::screen_at(anchor).monitor.bottom,
+        });
+        state.behind = crate::lens::behind(area, crate::lens::TILE);
+    }
     state.draw();
+    crate::win::raise(hwnd, SWP_SHOWWINDOW);
+    for glass in &state.glasses {
+        glass.restack(hwnd);
+    }
     STATE.with_borrow_mut(|s| *s = Some(state));
     read_radios(hwnd);
     read_brightness(hwnd);
     unsafe {
-        crate::win::raise(hwnd, SWP_SHOWWINDOW);
         let _ = SetForegroundWindow(hwnd);
         // Every click comes here, so one outside the panel puts it away.
         SetCapture(hwnd);
@@ -554,10 +574,45 @@ impl State {
         }
     }
 
-    fn draw(&self) {
+    fn draw(&mut self) {
         let Some(surface) = &self.surface else { return };
-        if let Some(canvas) = self.render() {
+        if let Some(mut canvas) = self.render() {
+            if let Some(behind) = &self.behind {
+                for tile in &self.tiles {
+                    let [left, top, width, height] = tile.area;
+                    let bar = crate::glass::Bar {
+                        left,
+                        top,
+                        width,
+                        height,
+                        radius: tile.radius,
+                    };
+                    let style = crate::lens::TILE;
+                    crate::lens::paint(&mut canvas, behind, self.position, &bar, style, self.scale);
+                }
+            }
             surface.present(self.hwnd, &canvas, self.position);
+            let size = (canvas.width(), canvas.height());
+            while self.glasses.len() < self.tiles.len() {
+                self.glasses
+                    .push(crate::glass::Glass::new(crate::glass::TILE));
+            }
+            for (i, glass) in self.glasses.iter_mut().enumerate() {
+                match self.tiles.get(i) {
+                    Some(tile) => {
+                        let [left, top, width, height] = tile.area;
+                        let bar = crate::glass::Bar {
+                            left,
+                            top,
+                            width,
+                            height,
+                            radius: tile.radius,
+                        };
+                        glass.sync_panel(self.hwnd, self.position, size, bar);
+                    }
+                    None => glass.hide(),
+                }
+            }
         }
     }
 
@@ -568,39 +623,49 @@ impl State {
         let (w, h) = (self.size.0 as f32 - 2.0 * m, self.size.1 as f32 - 2.0 * m);
         let canvas_ref = &mut canvas;
 
-        // A soft shadow, the panel, and a thin light edge.
-        crate::render::shadow(
-            canvas_ref,
-            m,
-            m,
-            w,
-            h,
-            16.0 * s,
-            crate::render::Shadow {
-                steps: 8,
-                spread: 1.5 * s,
-                drop: 4.0 * s,
-                alpha: 9,
-            },
-        );
-        fill_rounded(
-            canvas_ref,
-            m,
-            m,
-            w,
-            h,
-            16.0 * s,
-            crate::theme::rgba([34, 34, 38, 242], [246, 246, 248, 242]),
-        );
-        if let Some(edge) = rounded_rect(m + 0.5, m + 0.5, w - 1.0, h - 1.0, 16.0 * s) {
-            crate::render::edge(canvas_ref, &edge, 40);
+        // A soft shadow, the panel, and a thin light edge. With glass there's no panel: each
+        // tile is a piece of glass of its own, as in macOS's Control Center.
+        if !crate::glass::on() {
+            crate::render::shadow(
+                canvas_ref,
+                m,
+                m,
+                w,
+                h,
+                16.0 * s,
+                crate::render::Shadow {
+                    steps: 8,
+                    spread: 1.5 * s,
+                    drop: 4.0 * s,
+                    alpha: 9,
+                },
+            );
+            fill_rounded(
+                canvas_ref,
+                m,
+                m,
+                w,
+                h,
+                16.0 * s,
+                crate::theme::rgba([34, 34, 38, 242], [246, 246, 248, 242]),
+            );
+            if let Some(edge) = rounded_rect(m + 0.5, m + 0.5, w - 1.0, h - 1.0, 16.0 * s) {
+                crate::render::edge(canvas_ref, &edge, 40);
+            }
         }
 
-        // Each tile is a faint fill, which lights up a little while the pointer is on it.
+        // Each tile: over glass, which draws its background, only kept clickable; otherwise a
+        // faint fill. A tile lights up a little while the pointer is on it.
+        let glass = crate::glass::on();
         for tile in &self.tiles {
             let [x, y, w, h] = tile.area;
             let lit = tile.lit_by.is_some() && tile.lit_by == self.hovered;
-            let fill = crate::theme::ink(if lit { 32 } else { 20 });
+            let fill = match (glass, lit) {
+                (true, false) => Color::from_rgba8(0, 0, 0, 1),
+                (true, true) => crate::theme::ink(18),
+                (false, false) => crate::theme::ink(20),
+                (false, true) => crate::theme::ink(32),
+            };
             fill_rounded(canvas_ref, x, y, w, h, tile.radius, fill);
         }
 
@@ -985,7 +1050,7 @@ fn draw_bluetooth(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, ink: Color) {
 }
 
 /// A crescent moon: a disc with a bite cleared out of it. Drawn on its own first, so the bite
-/// takes nothing from the button under it, which is see-through.
+/// takes nothing from the button under it, which glass shows through.
 fn draw_moon(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, ink: Color) {
     let side = (18.0 * s).ceil() as u32;
     let Some(mut moon) = Pixmap::new(side, side) else {
@@ -1561,6 +1626,8 @@ mod tests {
             anchor: POINT { x: 1900, y: 28 },
             done: false,
             after: None,
+            glasses: Vec::new(),
+            behind: None,
         };
         state.lay_out();
         state

@@ -264,6 +264,11 @@ impl Layout {
         }
     }
 
+    /// The radius of the bar's corners.
+    pub fn radius(&self) -> f32 {
+        self.pad as f32 * 1.6
+    }
+
     /// The bar's left, top, right and bottom edges in window coordinates, when fully shown.
     pub fn bar_bounds(&self, frame: &Frame) -> (f32, f32, f32, f32) {
         let pad = self.pad as f32;
@@ -319,6 +324,8 @@ pub struct Scene<'a> {
     pub edge_strip: bool,
     /// The icon being dragged, whose place is left empty.
     pub hidden: Option<usize>,
+    /// The bar's glass is drawn under the Dock, so the bar itself is only kept clickable.
+    pub glass: bool,
 }
 
 /// How solid the icon of an app with every window minimized is drawn.
@@ -341,6 +348,7 @@ pub fn draw(canvas: &mut Pixmap, layout: &Layout, frame: &Frame, scene: &Scene) 
         drop,
         edge_strip,
         hidden,
+        glass,
     } = *scene;
     canvas.fill(Color::TRANSPARENT);
     let height = layout.height() as f32 + drop;
@@ -376,16 +384,21 @@ pub fn draw(canvas: &mut Pixmap, layout: &Layout, frame: &Frame, scene: &Scene) 
         bar_top + inset,
         bar_right - bar_left - 2.0 * inset,
         height - bar_top - 2.0 * inset,
-        pad * 1.6,
+        layout.radius(),
     ) {
-        paint.set_color(crate::theme::rgba([28, 28, 32, 170], [246, 246, 248, 180]));
-        canvas.fill_shape(&shape, &paint);
-        paint.set_color(crate::theme::rgba([255, 255, 255, 40], [0, 0, 0, 30]));
-        let stroke = Stroke {
-            width: 1.0,
-            ..Stroke::default()
-        };
-        canvas.stroke_shape(&shape, &paint, &stroke);
+        if glass {
+            paint.set_color(Color::from_rgba8(0, 0, 0, 1));
+            canvas.fill_shape(&shape, &paint);
+        } else {
+            paint.set_color(crate::theme::rgba([28, 28, 32, 170], [246, 246, 248, 180]));
+            canvas.fill_shape(&shape, &paint);
+            paint.set_color(crate::theme::rgba([255, 255, 255, 40], [0, 0, 0, 30]));
+            let stroke = Stroke {
+                width: 1.0,
+                ..Stroke::default()
+            };
+            canvas.stroke_shape(&shape, &paint, &stroke);
+        }
     }
 
     // A thin line between the dock's sections.
@@ -598,6 +611,13 @@ pub fn blit(canvas: &mut Pixmap, image: &Pixmap, x: f32, y: f32, opacity: f32) {
 /// in the colour of text for the look: as it is in dark, a near-black in light.
 pub fn blit_text(canvas: &mut Pixmap, text: &Pixmap, x: f32, y: f32, opacity: f32) {
     if crate::theme::dark() {
+        // A faint shadow, so white words still read on clear glass over something white.
+        if crate::glass::on() {
+            let shade = tinted(text, (0, 0, 0));
+            for dx in [-1.0, 0.0, 1.0] {
+                blit(canvas, &shade, x + dx, y + 1.0, 0.18 * opacity);
+            }
+        }
         blit(canvas, text, x, y, opacity);
     } else {
         blit(
@@ -766,6 +786,7 @@ mod tests {
             drop: 0.0,
             edge_strip: false,
             hidden: None,
+            glass: false,
         };
         let mut canvas = Pixmap::new(layout.width(), layout.window_height()).unwrap();
         let frames = 300;

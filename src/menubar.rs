@@ -78,6 +78,10 @@ pub struct MenuBar {
     shown: f32,
     last_step: std::time::Instant,
     window_visible: bool,
+    /// The glass under the bar.
+    glass: crate::glass::Glass,
+    /// That glass bent at its lower edge, over a wallpaper that holds still.
+    pub lens: crate::lens::Lens,
 }
 
 impl MenuBar {
@@ -108,6 +112,37 @@ impl MenuBar {
             shown: 1.0,
             last_step: std::time::Instant::now(),
             window_visible: true,
+            glass: crate::glass::Glass::new(crate::glass::MENU_BAR),
+            lens: crate::lens::Lens::new(crate::lens::MENU_BAR),
+        }
+    }
+
+    /// Where the bar is on the screen when fully shown.
+    fn place_on_screen(&self) -> RECT {
+        RECT {
+            bottom: self.monitor.top + self.height(),
+            ..self.monitor
+        }
+    }
+
+    /// Notices windows over the bar and reads the wallpaper behind it when it's time, while
+    /// there's bent glass to show. `message` is posted to `notify` once it's read.
+    pub fn watch_lens(&mut self, notify: HWND, message: u32) {
+        if !self.window_visible {
+            return;
+        }
+        if !self.glass.shows() || !crate::lens::on() {
+            return;
+        }
+        let place = self.place_on_screen();
+        if self.lens.watch(notify, message, place, place, false) {
+            self.draw();
+        }
+    }
+
+    pub fn lens_received(&mut self) {
+        if self.lens.receive() {
+            self.draw();
         }
     }
 
@@ -255,6 +290,9 @@ impl MenuBar {
     /// Shows the bar's window when there's something of it to see.
     fn update_window(&mut self) {
         let visible = !self.hidden && !self.off && self.shown > 0.0;
+        if !visible {
+            self.glass.hide();
+        }
         if visible != self.window_visible {
             self.window_visible = visible;
             unsafe {
@@ -426,7 +464,40 @@ impl MenuBar {
             x: self.monitor.left,
             y: self.monitor.top - ((1.0 - eased) * height as f32).round() as i32,
         };
+        if self.glass.shows() && crate::lens::on() {
+            // Sliding in or out: what's over the bar is looked at right away.
+            if self.shown < 1.0 {
+                let place = self.place_on_screen();
+                self.lens.look(place, false);
+            }
+            // Past the screen on three sides, so only the lower edge bends.
+            let past = crate::lens::MARGIN as f32;
+            let bar = crate::glass::Bar {
+                left: -past,
+                top: -past,
+                width: width as f32 + 2.0 * past,
+                height: height as f32 + past,
+                radius: 0.0,
+            };
+            self.lens.paint(&mut pixmap, position, &bar, self.scale);
+        }
         surface.present(self.hwnd, &pixmap, position);
+        {
+            let area = RECT {
+                left: position.x,
+                top: position.y,
+                right: position.x + width as i32,
+                bottom: position.y + height as i32,
+            };
+            let bar = crate::glass::Bar {
+                left: 0.0,
+                top: 0.0,
+                width: width as f32,
+                height: height as f32,
+                radius: 0.0,
+            };
+            self.glass.sync(self.hwnd, Some(area), bar);
+        }
         self.canvas = Some((pixmap, surface));
     }
 
@@ -435,7 +506,12 @@ impl MenuBar {
         let (width, height) = (canvas.width() as f32, canvas.height() as f32);
         canvas.fill(Color::TRANSPARENT);
         let mut paint = Paint::default();
-        paint.set_color(crate::theme::rgba([22, 22, 26, 200], [246, 246, 248, 205]));
+        // Over glass the bar is only kept clickable; the glass under it is its background.
+        if self.glass.shows() {
+            paint.set_color(Color::from_rgba8(0, 0, 0, 1));
+        } else {
+            paint.set_color(crate::theme::rgba([22, 22, 26, 200], [246, 246, 248, 205]));
+        }
         if let Some(bar) = Rect::from_xywh(0.0, 0.0, width, height) {
             canvas.fill_rect(bar, &paint, Transform::identity(), None);
         }
