@@ -40,6 +40,10 @@ pub struct Battery {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Status {
     pub network: Network,
+    /// The Wi-Fi adapter, if the PC has one: its signal while connected.
+    pub wifi: Option<Option<u32>>,
+    /// A cable is plugged in; only looked for where there's Wi-Fi too.
+    pub wired: bool,
     /// None when there's no speaker to show.
     pub volume: Option<Volume>,
     /// None on a computer without a battery.
@@ -62,8 +66,18 @@ impl Reader {
     }
 
     pub fn read(&self) -> Status {
+        let network = self.network();
+        let wifi = self
+            .wlan
+            .and_then(crate::network::adapter)
+            .map(|a| match network {
+                Network::WiFi(quality) if a.connected => Some(quality),
+                _ => None,
+            });
         Status {
-            network: self.network(),
+            network,
+            wifi,
+            wired: wifi.is_some() && crate::network::wired().is_some(),
             volume: volume(),
             battery: battery(),
         }
@@ -83,6 +97,11 @@ impl Reader {
         } else {
             Network::Offline
         }
+    }
+
+    /// The connection to Windows' Wi-Fi service, where there is one.
+    pub fn wlan(&self) -> Option<HANDLE> {
+        self.wlan
     }
 
     /// The name of the Wi-Fi network the computer is on, if any.

@@ -9,6 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 
 - Sound menu: clicking the menu bar's speaker shows a volume slider and the speakers and headphones sound can play on, and switches between them. The network, speaker and battery icons are now clicked one by one. A switch in Settings → Menu Bar turns the menu off. Menus keep a small gap from the sides of the screen.
+- Wi-Fi menu: on a PC with Wi-Fi, its own menu bar icon turns Wi-Fi on or off and joins saved networks. A switch in Settings → Menu Bar hides it.
 - Ethernet menu: on a cable, clicking the network icon shows the connection, its speed and your IPv4 address. A switch in Settings → Menu Bar turns it off.
 - Widgets in Notification Center: processor and memory, storage, the month's calendar and a clock. A switch in Settings → Menu Bar shows the calendar alone instead.
 

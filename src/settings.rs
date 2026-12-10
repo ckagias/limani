@@ -63,6 +63,7 @@ pub enum Feature {
     Widgets,
     SoundMenu,
     EthernetMenu,
+    WifiMenu,
     SpotlightWinS,
     SpotlightRunAsAdmin,
     AppSwitcher,
@@ -117,7 +118,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 59] = [
+pub const FEATURES: [FeatureInfo; 60] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -283,6 +284,11 @@ pub const FEATURES: [FeatureInfo; 59] = [
         Feature::EthernetMenu,
         "menu_bar_ethernet_menu",
         "on a cable, clicking the menu bar's network icon opens the Ethernet menu: connection, IP address and settings; off, it does what the battery beside it does",
+    ),
+    on(
+        Feature::WifiMenu,
+        "menu_bar_wifi_menu",
+        "a Wi-Fi icon in the menu bar, on a PC with Wi-Fi, opening the Wi-Fi menu: on or off, and networks to join",
     ),
     on(
         Feature::SpotlightWinS,

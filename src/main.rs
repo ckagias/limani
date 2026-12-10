@@ -180,6 +180,9 @@ const MENU_MIC_SETTINGS: usize = 1;
 const MENU_CAMERA_SETTINGS: usize = 2;
 const MENU_SOUND_SETTINGS: usize = 99;
 const MENU_NETWORK_SETTINGS: usize = 1;
+const MENU_NETWORK_OTHER: usize = 2;
+const MENU_LOCATION_SETTINGS: usize = 3;
+const MENU_NETWORK_FIRST: usize = 100;
 const MENU_OUTPUT_FIRST: usize = 100;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 /// The shell's app bar notifications arrive as this message.
@@ -1684,6 +1687,7 @@ impl Dock {
         spotlight::set_run_as_admin(s.has(Feature::SpotlightRunAsAdmin));
         self.menubar.set_parts(menubar::Parts {
             status: s.has(Feature::MenuBarStatus),
+            wifi: s.has(Feature::WifiMenu),
             tray: s.has(Feature::MenuBarTray),
             date: s.has(Feature::MenuBarDate),
             clock: menubar::ClockFormat {
@@ -4575,8 +4579,9 @@ fn menubar_click(hwnd: HWND, item: menubar::Item) {
         {
             sound_menu(hwnd);
         }
+        menubar::Item::Wifi => wifi_menu(hwnd),
         menubar::Item::Network
-            if with_dock(|d| opens_ethernet_menu(&d.settings, d.menubar.network()))
+            if with_dock(|d| opens_ethernet_menu(&d.settings, d.menubar.shows_cable()))
                 .unwrap_or(false) =>
         {
             ethernet_menu(hwnd);
@@ -4752,23 +4757,106 @@ fn menubar_menu(hwnd: HWND, item: menubar::Item, menu: menu::Menu) -> usize {
 }
 
 /// Whether clicking `item` opens Control Center, while that's on.
-fn opens_control_center(
-    item: menubar::Item,
-    settings: &Settings,
-    network: Option<status::Network>,
-) -> bool {
+fn opens_control_center(item: menubar::Item, settings: &Settings, cable: bool) -> bool {
     use menubar::Item::{Battery, ControlCenter, Network, Sound};
     match item {
         Battery | ControlCenter => true,
-        Network => !opens_ethernet_menu(settings, network),
+        Network => !opens_ethernet_menu(settings, cable),
         Sound => !settings.has(Feature::SoundMenu),
         _ => false,
     }
 }
 
-/// On a cable, the network icon is the Ethernet one.
-fn opens_ethernet_menu(settings: &Settings, network: Option<status::Network>) -> bool {
-    settings.has(Feature::EthernetMenu) && network == Some(status::Network::Wired)
+/// The network icon opens the Ethernet menu while it stands for a cable.
+fn opens_ethernet_menu(settings: &Settings, cable: bool) -> bool {
+    settings.has(Feature::EthernetMenu) && cable
+}
+
+/// Wi-Fi on or off and the networks to join, as macOS's Wi-Fi menu.
+fn wifi_menu(hwnd: HWND) {
+    let Some((wlan, adapter)) = with_dock(|d| d.status.wlan())
+        .flatten()
+        .and_then(|wlan| Some((wlan, network::adapter(wlan)?)))
+    else {
+        return;
+    };
+    // Connected means on, whatever the radio's own service says.
+    let on = adapter.connected || control::wifi_on().unwrap_or(false);
+    let mut menu = menu::Menu::new();
+    menu.switch("Wi-Fi", on, control::set_wifi);
+    // The networks clicking a row joins, by the row's id: a saved profile, or none.
+    let mut joins: Vec<Option<String>> = Vec::new();
+    let mut joined_already = None;
+    let mut hidden = false;
+    if on {
+        let mut row = |menu: &mut menu::Menu, name: &str, bars, secured, connected, join| {
+            let item = menu
+                .add(MENU_NETWORK_FIRST + joins.len(), menu_text(name))
+                .badge(menu::Icon::Wifi(bars))
+                .checked(connected);
+            if secured {
+                item.lock();
+            }
+            if connected {
+                joined_already = Some(MENU_NETWORK_FIRST + joins.len());
+            }
+            joins.push(join);
+        };
+        match network::nearby(wlan, adapter.id) {
+            network::Nearby::Listed(list) => {
+                let (known, others): (Vec<_>, Vec<_>) =
+                    list.into_iter().partition(|s| s.profile.is_some());
+                for (heading, stations) in [("Known Networks", known), ("Other Networks", others)] {
+                    if stations.is_empty() {
+                        continue;
+                    }
+                    menu.separator();
+                    menu.heading(heading);
+                    for s in stations {
+                        let bars = menubar::wifi_bars(s.signal);
+                        row(&mut menu, &s.name, bars, s.secured, s.connected, s.profile);
+                    }
+                }
+                menu.add(MENU_NETWORK_OTHER, "Other…");
+            }
+            network::Nearby::Saved(saved, location_off) => {
+                hidden = location_off;
+                if !saved.is_empty() {
+                    menu.separator();
+                    menu.heading("Known Networks");
+                    for name in saved {
+                        row(&mut menu, &name, 3, false, false, Some(name.clone()));
+                    }
+                }
+                if location_off {
+                    menu.separator();
+                    menu.heading("Turn on Location to see networks");
+                    menu.add(MENU_LOCATION_SETTINGS, "Location Settings…");
+                }
+            }
+        }
+        network::scan(wlan, adapter.id);
+    }
+    menu.separator();
+    menu.add(MENU_NETWORK_SETTINGS, "Wi-Fi Settings…");
+    match menubar_menu(hwnd, menubar::Item::Wifi, menu) {
+        MENU_NETWORK_SETTINGS => shell::open(w!("ms-settings:network-wifi")),
+        MENU_NETWORK_OTHER => shell::open(w!("ms-availablenetworks:")),
+        MENU_LOCATION_SETTINGS if hidden => shell::open(w!("ms-settings:privacy-location")),
+        // Joining the network in use again would drop it first.
+        choice if Some(choice) == joined_already => {}
+        choice if choice >= MENU_NETWORK_FIRST => {
+            // A new network may want a password, which is Windows' to ask for.
+            let joined = joins
+                .get(choice - MENU_NETWORK_FIRST)
+                .and_then(Option::as_deref)
+                .is_some_and(|profile| network::connect(wlan, adapter.id, profile));
+            if !joined {
+                shell::open(w!("ms-availablenetworks:"));
+            }
+        }
+        _ => {}
+    }
 }
 
 /// The wired connection and its address, as the Ethernet menu on macOS.
@@ -4885,10 +4973,10 @@ fn pass_press_to_bar(from: menubar::Item) {
     // Some of the status icons and the Control Center item open the same panel.
     let same = item == from
         || with_dock(|d| {
-            let network = d.menubar.network();
+            let cable = d.menubar.shows_cable();
             d.menubar.control_center()
-                && opens_control_center(item, &d.settings, network)
-                && opens_control_center(from, &d.settings, network)
+                && opens_control_center(item, &d.settings, cable)
+                && opens_control_center(from, &d.settings, cable)
         })
         .unwrap_or(false);
     if !same {

@@ -41,6 +41,14 @@ enum Entry {
     Title(String, Option<String>),
     /// A volume slider between a quiet speaker and a loud one.
     Slider(Slider),
+    /// The menu's name with an on/off switch at the right.
+    Switch(String, Switch),
+}
+
+struct Switch {
+    on: Cell<bool>,
+    /// Told the new state when it's clicked.
+    change: Box<dyn Fn(bool)>,
 }
 
 struct Slider {
@@ -63,6 +71,8 @@ pub struct Item {
     badge: bool,
     /// Only says something: it can't be chosen, and isn't greyed.
     info: bool,
+    /// A padlock at the right, for a network with a password.
+    lock: bool,
 }
 
 /// A small line drawing to the left of an item's name, as macOS's menus have.
@@ -94,11 +104,18 @@ pub enum Icon {
     /// A box with a cable under it, for a network address.
     Address,
     Trophy,
+    /// The Wi-Fi mark with this many of its three bars lit.
+    Wifi(usize),
 }
 
 impl Item {
     pub fn icon(&mut self, icon: Icon) -> &mut Self {
         self.icon = Some(icon);
+        self
+    }
+
+    pub fn lock(&mut self) -> &mut Self {
+        self.lock = true;
         self
     }
 
@@ -148,6 +165,15 @@ impl Menu {
         self.entries.push(Entry::Title(text.into(), detail));
     }
 
+    /// The menu's name with a switch, which stays open when clicked.
+    pub fn switch(&mut self, text: impl Into<String>, on: bool, change: impl Fn(bool) + 'static) {
+        let switch = Switch {
+            on: Cell::new(on),
+            change: Box::new(change),
+        };
+        self.entries.push(Entry::Switch(text.into(), switch));
+    }
+
     pub fn slider(&mut self, level: f32, change: impl Fn(f32) + 'static) {
         self.entries.push(Entry::Slider(Slider {
             level: Cell::new(level.clamp(0.0, 1.0)),
@@ -174,6 +200,7 @@ impl Menu {
             submenu: None,
             badge: false,
             info: false,
+            lock: false,
         })
     }
 
@@ -196,6 +223,7 @@ impl Menu {
             submenu: Some(menu),
             badge: false,
             info: false,
+            lock: false,
         })
     }
 
@@ -346,6 +374,7 @@ impl Menus<'_> {
                     // Letting go of the slider leaves the menu open.
                     if self.dragging.take().is_none()
                         && let Some((level, Some(row))) = self.hit(pt)
+                        && !(msg.message == WM_LBUTTONUP && self.levels[level].toggle(row, pt))
                         && let Some(id) = self.choose(level, row)
                     {
                         return id;
@@ -566,6 +595,7 @@ impl<'a> Level<'a> {
                     } else {
                         (0, px(22.0))
                     };
+                    let indent = indent + if item.lock { px(20.0) } else { 0 };
                     widest =
                         widest.max(indent + rendered.as_ref().map_or(0, |(_, used)| *used as i32));
                     texts.push(rendered.map(|(pixmap, _)| pixmap));
@@ -587,6 +617,18 @@ impl<'a> Level<'a> {
                     texts.push(rendered.map(|(pixmap, _)| pixmap));
                     rows.push((y, px(24.0)));
                     y += px(24.0);
+                }
+                Entry::Switch(title, _) => {
+                    let bold = text::Style {
+                        bold: true,
+                        ..style
+                    };
+                    let rendered = text::render(title, &bold, px(420.0) as u32);
+                    widest = widest
+                        .max(px(60.0) + rendered.as_ref().map_or(0, |(_, used)| *used as i32));
+                    texts.push(rendered.map(|(pixmap, _)| pixmap));
+                    rows.push((y, px(28.0)));
+                    y += px(28.0);
                 }
                 Entry::Slider(_) => {
                     texts.push(None);
@@ -622,6 +664,13 @@ impl<'a> Level<'a> {
                 .max(px(150.0));
         let slides = menu.entries.iter().any(|e| matches!(e, Entry::Slider(_)));
         let width = if slides { width.max(px(260.0)) } else { width };
+        // A menu with a switch is a status menu: not a sliver while it has little to list.
+        let switches = menu.entries.iter().any(|e| matches!(e, Entry::Switch(..)));
+        let width = if switches {
+            width.max(px(230.0))
+        } else {
+            width
+        };
         let height = y + px(5.0);
         let hwnd = crate::win::popup(
             WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
@@ -709,6 +758,29 @@ impl<'a> Level<'a> {
         // Above every window, even ones that also stay on top (Task Manager).
         crate::win::raise(self.hwnd, SWP_NOACTIVATE | SWP_SHOWWINDOW);
         self.glass.borrow().restack(self.hwnd);
+    }
+
+    /// Where the switch in a title row stands, from the panel's left edge, and its size.
+    fn switch_place(&self) -> (f32, f32, f32) {
+        let s = self.scale;
+        let (width, height) = (34.0 * s, 18.0 * s);
+        (self.size.0 as f32 - width - 13.0 * s, width, height)
+    }
+
+    /// Flips the switch in `row` if screen point `pt` is on it.
+    fn toggle(&self, row: usize, pt: POINT) -> bool {
+        let Some(Entry::Switch(_, switch)) = self.menu.entries.get(row) else {
+            return false;
+        };
+        let (left, width, _) = self.switch_place();
+        let x = (pt.x - self.panel.left) as f32;
+        if x < left || x > left + width {
+            return false;
+        }
+        switch.on.set(!switch.on.get());
+        (switch.change)(switch.on.get());
+        self.draw();
+        true
     }
 
     /// The slider's track from left to right, in pixels from the panel's left edge.
@@ -901,6 +973,34 @@ impl<'a> Level<'a> {
                         );
                     }
                 }
+                Entry::Switch(_, switch) => {
+                    if let Some(glyphs) = &self.texts[row] {
+                        crate::render::blit_text(
+                            &mut canvas,
+                            glyphs,
+                            m + pad + 8.0 * s,
+                            (mid - glyphs.height() as f32 / 2.0).round(),
+                            1.0,
+                        );
+                    }
+                    let (left, w, h) = self.switch_place();
+                    let on = switch.on.get();
+                    if let Some(track) = rounded_rect(m + left, mid - h / 2.0, w, h, h / 2.0) {
+                        paint.set_color(if on {
+                            Color::from_rgba8(10, 98, 230, 255)
+                        } else {
+                            crate::theme::ink(60)
+                        });
+                        canvas.fill_shape(&track, &paint);
+                    }
+                    // The knob: a pill, as macOS's switches have.
+                    let (kw, kh) = (20.0 * s, h - 4.0 * s);
+                    let kx = m + left + if on { w - kw - 2.0 * s } else { 2.0 * s };
+                    if let Some(knob) = rounded_rect(kx, mid - kh / 2.0, kw, kh, kh / 2.0) {
+                        paint.set_color(Color::WHITE);
+                        canvas.fill_shape(&knob, &paint);
+                    }
+                }
                 Entry::Slider(slider) => {
                     let ink = crate::theme::ink(220);
                     let speaker = crate::glyphs::speaker;
@@ -1023,6 +1123,19 @@ impl<'a> Level<'a> {
                             tx.floor(),
                             ty,
                             opacity,
+                            lit,
+                        );
+                    }
+                    if item.lock
+                        && let Some(picture) = icon_picture(Icon::Lock, s * 0.85)
+                    {
+                        let half = picture.width() as f32 / 2.0;
+                        crate::render::blit_text_on(
+                            &mut canvas,
+                            &picture,
+                            m + width - pad - 11.0 * s - half,
+                            mid - half,
+                            0.55,
                             lit,
                         );
                     }
@@ -1279,6 +1392,11 @@ fn icon_picture(icon: Icon, s: f32) -> Option<Pixmap> {
             stroke.line_to(cx + 3.0 * s, cy + 5.5 * s);
             width = 1.2;
         }
+        Icon::Wifi(bars) => {
+            let solid = Color::WHITE;
+            let faint = Color::from_rgba8(255, 255, 255, 90);
+            crate::glyphs::wifi(&mut canvas, cx, cy, s * 0.85, bars, solid, faint);
+        }
         Icon::Speaker => {
             fill.move_to(cx - 6.0 * s, cy - 2.2 * s);
             fill.line_to(cx - 3.5 * s, cy - 2.2 * s);
@@ -1389,7 +1507,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "writes pictures of the sound and Ethernet menus to the temp folder"]
+    #[ignore = "writes pictures of the sound and network menus to the temp folder"]
     fn preview_sound() {
         let mut menu = Menu::new();
         menu.title_with("Ethernet", Some("1 Gbps".to_owned()));
@@ -1410,6 +1528,36 @@ mod tests {
         menu.separator();
         menu.add(4, "Network Settings…");
         save(&menu, "limani-ethernet-menu.png");
+
+        // Invented networks: a look never shows real ones.
+        let mut menu = Menu::new();
+        menu.switch("Wi-Fi", true, |_| {});
+        menu.separator();
+        menu.heading("Known Networks");
+        menu.add(1, "Home Network")
+            .badge(Icon::Wifi(3))
+            .checked(true)
+            .lock();
+        menu.separator();
+        menu.heading("Other Networks");
+        menu.add(2, "Cafe Guest").badge(Icon::Wifi(2));
+        menu.add(3, "Library").badge(Icon::Wifi(1)).lock();
+        menu.add(4, "Other…");
+        menu.separator();
+        menu.add(5, "Wi-Fi Settings…");
+        save(&menu, "limani-wifi-menu.png");
+
+        let mut menu = Menu::new();
+        menu.switch("Wi-Fi", true, |_| {});
+        menu.separator();
+        menu.heading("Known Networks");
+        menu.add(1, "Home Network").badge(Icon::Wifi(3));
+        menu.separator();
+        menu.heading("Turn on Location to see networks");
+        menu.add(2, "Location Settings…");
+        menu.separator();
+        menu.add(3, "Wi-Fi Settings…");
+        save(&menu, "limani-wifi-hidden.png");
 
         let mut menu = Menu::new();
         menu.title("Sound");

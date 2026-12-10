@@ -178,6 +178,7 @@ The menu at the top left has About This PC, System Settings, Limani Settings, Ta
 - **The keyboard language** (like EN) opens a menu of your keyboard languages, the one in use ticked: choosing one switches the app you're typing in to it, as macOS's input menu does. Language & Region Settings… is at the bottom.
 - **The speaker** opens the Sound menu: a volume slider and the speakers and headphones sound can play on, the one in use highlighted; click another to switch to it. Sound Settings… is at the bottom. The battery icon beside it opens Control Center.
 - **The network icon**, on a cable, opens the Ethernet menu: whether you're connected, the link's speed, your IPv4 address and Network Settings….
+- **Wi-Fi**, on a PC with a Wi-Fi adapter, has its own icon, as on macOS: turn Wi-Fi on or off, and join a network you've used before. A new network opens Windows' own list, which asks for its password.
 - **Control Center**, the switches icon left of the clock, turns Wi-Fi and Bluetooth on and off, opens Windows' notifications (for Do Not Disturb) and Quick Settings, and has a volume slider, Now Playing, and a brightness slider for each display that supports it (over DDC/CI).
 - **Now Playing** shows the song or video playing in any app that reports to Windows' media controls, such as Spotify or a browser; click it to play, pause or skip.
 - **An orange dot** shows while an app uses the microphone, and a green one for the camera; click a dot to see which app.
@@ -360,6 +361,7 @@ Limani runs entirely on your PC. It goes online only when you click **Check for 
 - An app that was already open when Limani started may have to be restarted before its badge or progress bar shows in the Dock. Discord shows a plain dot until then.
 - Limani can't turn on Do Not Disturb: Windows offers no way to.
 - Windows has no official way for a program to switch the sound output, so the Sound menu uses an undocumented one. If a Windows update breaks it, choosing a device opens Windows' Sound settings instead.
+- Windows names the Wi-Fi networks around only to apps while Location is on. With it off, the Wi-Fi menu lists the networks saved on the PC and links to Location settings.
 - While the genie plays for windows minimized from their title bar, Windows' own minimize animation is turned off, so windows restored some other way (such as with Alt+Tab) appear without one.
 - Quick Look takes Space in File Explorer's file list, so a name with a space in it can't be typed there to jump to a file.
 - Office won't preview a file downloaded from the internet, in Quick Look or in File Explorer's preview pane. If you trust the file, tick **Unblock** in its Properties.

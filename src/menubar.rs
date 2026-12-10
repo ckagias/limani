@@ -26,6 +26,9 @@ pub enum Item {
     /// The name of the app in front.
     App,
     Battery,
+    /// The Wi-Fi icon, opening the Wi-Fi menu.
+    Wifi,
+    /// The cable's icon, or the only network icon.
     Network,
     /// The speaker, opening the Sound menu.
     Sound,
@@ -360,9 +363,15 @@ impl MenuBar {
         }
     }
 
-    /// The connection the network icon shows.
-    pub fn network(&self) -> Option<Network> {
-        self.status.map(|status| status.network)
+    /// Whether the network icon stands for a cable. Beside Wi-Fi's own icon it always does.
+    pub fn shows_cable(&self) -> bool {
+        self.status
+            .is_some_and(|s| self.wifi_icon(&s) || s.network == Network::Wired)
+    }
+
+    /// Whether Wi-Fi has an icon of its own, as on macOS.
+    fn wifi_icon(&self, status: &Status) -> bool {
+        self.parts.wifi && status.wifi.is_some()
     }
 
     /// The speaker's volume changed.
@@ -376,7 +385,7 @@ impl MenuBar {
     /// one place, at their right end.
     pub fn control_point(&self, item: Item) -> POINT {
         let item = match item {
-            Item::Battery | Item::Network => [Item::Sound, Item::Network]
+            Item::Battery | Item::Wifi | Item::Network => [Item::Sound, Item::Network, Item::Wifi]
                 .into_iter()
                 .find(|&i| self.items.iter().any(|&(shown, ..)| shown == i))
                 .unwrap_or(item),
@@ -628,37 +637,42 @@ impl MenuBar {
             let battery_width = battery_text
                 .as_ref()
                 .map_or(0.0, |(_, used)| used + 6.0 * s + 24.0 * s + gap);
-            let volume_width = if status.volume.is_some() {
-                icon + gap
-            } else {
-                0.0
-            };
-            // The battery's width ends with its gap, and the volume's starts with one.
-            let total = battery_width + icon + volume_width + 2.0 * pad;
+            // Wi-Fi has its own icon, and the cable's shows beside it while one's plugged in.
+            let wifi = self.wifi_icon(&status);
+            let mut icons = Vec::new();
+            if wifi {
+                icons.push(Item::Wifi);
+            }
+            if !wifi || status.wired {
+                icons.push(Item::Network);
+            }
+            if status.volume.is_some() {
+                icons.push(Item::Sound);
+            }
+            // The battery's width ends with its gap.
+            let count = icons.len() as f32;
+            let total = battery_width + count * icon + (count - 1.0) * gap + 2.0 * pad;
             let left = right - total;
             // Each icon is its own item, as on macOS: they meet halfway across the gaps.
             let mid = height / 2.0;
             let mut x = left + pad;
-            let network_left = match battery_text {
-                Some(_) => left + pad + battery_width - gap / 2.0,
-                None => left,
-            };
-            let network_right = match status.volume {
-                Some(_) => right - pad - icon - gap / 2.0,
-                None => right,
-            };
+            let mut from = left;
             // The patch behind each is centred on what's drawn, whatever room is beside it.
-            let network_at = left + pad + battery_width;
             if battery_text.is_some() {
-                self.items.push((Item::Battery, left, network_left));
-                self.light(canvas, Item::Battery, left + pad - gap / 2.0, network_left);
+                from = left + pad + battery_width - gap / 2.0;
+                self.items.push((Item::Battery, left, from));
+                self.light(canvas, Item::Battery, left + pad - gap / 2.0, from);
             }
-            self.items.push((Item::Network, network_left, network_right));
-            let network_end = network_at + icon + gap / 2.0;
-            self.light(canvas, Item::Network, network_at - gap / 2.0, network_end);
-            if status.volume.is_some() {
-                self.items.push((Item::Sound, network_right, right));
-                self.light(canvas, Item::Sound, network_end, right - pad + gap / 2.0);
+            for (i, &item) in icons.iter().enumerate() {
+                let at = left + pad + battery_width + i as f32 * (icon + gap);
+                let to = if i + 1 == icons.len() {
+                    right
+                } else {
+                    at + icon + gap / 2.0
+                };
+                self.items.push((item, from, to));
+                self.light(canvas, item, at - gap / 2.0, at + icon + gap / 2.0);
+                from = to;
             }
             if let (Some(battery), Some((text, used))) = (status.battery, battery_text) {
                 draw_text(canvas, &text, x, height);
@@ -666,8 +680,19 @@ impl MenuBar {
                 draw_battery(canvas, x, mid, s, battery);
                 x += 24.0 * s + gap;
             }
-            draw_network(canvas, x + icon / 2.0, mid, s, status.network);
-            x += icon + gap;
+            if wifi {
+                let shown = match status.wifi {
+                    Some(Some(quality)) => Network::WiFi(quality),
+                    _ => Network::Offline,
+                };
+                draw_network(canvas, x + icon / 2.0, mid, s, shown);
+                x += icon + gap;
+            }
+            if !wifi || status.wired {
+                let shown = if wifi { Network::Wired } else { status.network };
+                draw_network(canvas, x + icon / 2.0, mid, s, shown);
+                x += icon + gap;
+            }
             if let Some(volume) = status.volume {
                 draw_volume(canvas, x + icon / 2.0, mid, s, volume);
             }
@@ -849,14 +874,21 @@ fn input_letter(code: &str) -> &str {
     }
 }
 
+/// How many of the Wi-Fi mark's three bars a signal from 0 to 100 lights.
+pub fn wifi_bars(quality: u32) -> usize {
+    match quality {
+        67.. => 3,
+        34.. => 2,
+        _ => 1,
+    }
+}
+
 /// Wi-Fi lit by signal strength, or the mark for a cable; all dimmed when offline.
 fn draw_network(canvas: &mut Pixmap, cx: f32, mid: f32, s: f32, network: Network) {
     let (lit, dim) = (crate::theme::ink(235), crate::theme::ink(70));
     let bars = match network {
         Network::Wired => return crate::glyphs::wired(canvas, cx, mid, s, lit),
-        Network::WiFi(q) if q >= 67 => 3,
-        Network::WiFi(q) if q >= 34 => 2,
-        Network::WiFi(_) => 1,
+        Network::WiFi(q) => wifi_bars(q),
         _ => 0,
     };
     crate::glyphs::wifi(canvas, cx, mid, s, bars, lit, dim);
@@ -914,6 +946,8 @@ fn draw_battery(canvas: &mut Pixmap, x: f32, mid: f32, s: f32, battery: Battery)
 pub struct Parts {
     /// The battery, network and volume icons.
     pub status: bool,
+    /// An icon for Wi-Fi beside the cable's.
+    pub wifi: bool,
     /// The apps' tray icons.
     pub tray: bool,
     /// The date by the clock.
@@ -932,6 +966,7 @@ impl Default for Parts {
     fn default() -> Self {
         Self {
             status: true,
+            wifi: true,
             tray: true,
             date: true,
             clock: ClockFormat::default(),
@@ -1052,6 +1087,8 @@ mod hiding_tests {
             ];
             bar.status = Some(Status {
                 network: network[row],
+                wifi: None,
+                wired: false,
                 volume: Some(crate::status::Volume {
                     level: [1.0, 0.6, 0.2, 0.5][row],
                     muted: row == 3,
