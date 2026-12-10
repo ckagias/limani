@@ -379,6 +379,7 @@ const PAGES: [Page; 7] = [
                 &[
                     switch(Feature::MenuIcons, "Show icons in the system menu")
                         .note("A small icon beside each item, as on macOS."),
+                    switch(Feature::StoreInMenu, "Show Microsoft Store in the system menu"),
                     switch(
                         Feature::AboutWindow,
                         "About This PC opens Limani's own window",

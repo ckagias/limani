@@ -159,6 +159,7 @@ const MENU_LOG_OUT: usize = 8;
 const MENU_LIMANI_SETTINGS: usize = 9;
 const MENU_RECENT_CLEAR: usize = 10;
 const MENU_FORCE_QUIT: usize = 11;
+const MENU_STORE: usize = 12;
 /// Recent Items' apps and documents are numbered from here.
 const MENU_RECENT_APP: usize = 100;
 const MENU_RECENT_DOCUMENT: usize = 200;
@@ -4777,10 +4778,11 @@ fn system_menu(hwnd: HWND) {
     use menu::Icon;
     let mut menu = menu::Menu::new();
     let icons = with_dock(|d| d.settings.has(Feature::MenuIcons)).unwrap_or(true);
-    let items: [(usize, &str, Icon); 12] = [
+    let items: [(usize, &str, Icon); 13] = [
         (MENU_ABOUT, "About This PC", Icon::Computer),
         (0, "", Icon::Computer),
         (MENU_SETTINGS, "System Settings…", Icon::Gear),
+        (MENU_STORE, "Microsoft Store", Icon::Store),
         (MENU_LIMANI_SETTINGS, "Limani Settings…", Icon::Limani),
         (MENU_TASK_MANAGER, "Task Manager…", Icon::Activity),
         (0, "", Icon::Computer),
@@ -4798,7 +4800,11 @@ fn system_menu(hwnd: HWND) {
     } else {
         (menu::Menu::new(), Vec::new(), Vec::new())
     };
+    let store = with_dock(|d| d.settings.has(Feature::StoreInMenu)).unwrap_or(false);
     for (id, name, icon) in items {
+        if id == MENU_STORE && !store {
+            continue;
+        }
         if id == 0 {
             menu.separator();
         } else {
@@ -4849,6 +4855,7 @@ fn system_menu(hwnd: HWND) {
         }
         MENU_ABOUT => shell::open(w!("ms-settings:about")),
         MENU_SETTINGS => shell::open(w!("ms-settings:")),
+        MENU_STORE => shell::open(w!("ms-windows-store://home")),
         MENU_LIMANI_SETTINGS => open_settings(),
         MENU_TASK_MANAGER => shell::open(w!("taskmgr.exe")),
         MENU_SLEEP => shell::sleep(),
