@@ -25,8 +25,10 @@ pub enum Item {
     System,
     /// The name of the app in front.
     App,
-    /// Network, volume and battery.
-    Status,
+    Battery,
+    Network,
+    /// The speaker, opening the Sound menu.
+    Sound,
     /// An app's tray icon, by its place among the icons shown.
     Tray(usize),
     Clock,
@@ -358,6 +360,26 @@ impl MenuBar {
         }
     }
 
+    /// The speaker's volume changed.
+    pub fn set_volume(&mut self, volume: Option<Volume>) {
+        if let Some(status) = self.status {
+            self.set_status(Status { volume, ..status });
+        }
+    }
+
+    /// Where Control Center hangs from when `item` opens it: the status icons all open it in
+    /// one place, at their right end.
+    pub fn control_point(&self, item: Item) -> POINT {
+        let item = match item {
+            Item::Battery | Item::Network => [Item::Sound, Item::Network]
+                .into_iter()
+                .find(|&i| self.items.iter().any(|&(shown, ..)| shown == i))
+                .unwrap_or(item),
+            other => other,
+        };
+        self.menu_point_right(item)
+    }
+
     /// Size of a tray icon in pixels.
     pub fn tray_icon_size(&self) -> u32 {
         (16.0 * self.scale).round() as u32
@@ -609,9 +631,24 @@ impl MenuBar {
             // The battery's width ends with its gap, and the volume's starts with one.
             let total = battery_width + icon + volume_width + 2.0 * pad;
             let left = right - total;
-            self.add_item(canvas, Item::Status, left, right);
+            // Each icon is its own item, as on macOS: they meet halfway across the gaps.
             let mid = height / 2.0;
             let mut x = left + pad;
+            let network_left = match battery_text {
+                Some(_) => left + pad + battery_width - gap / 2.0,
+                None => left,
+            };
+            let network_right = match status.volume {
+                Some(_) => right - pad - icon - gap / 2.0,
+                None => right,
+            };
+            if battery_text.is_some() {
+                self.add_item(canvas, Item::Battery, left, network_left);
+            }
+            self.add_item(canvas, Item::Network, network_left, network_right);
+            if status.volume.is_some() {
+                self.add_item(canvas, Item::Sound, network_right, right);
+            }
             if let (Some(battery), Some((text, used))) = (status.battery, battery_text) {
                 draw_text(canvas, &text, x, height);
                 x += used + 6.0 * s;
@@ -982,7 +1019,7 @@ mod hiding_tests {
         let mut sheet = Pixmap::new(width, height * 4).unwrap();
         for (row, hovered) in [
             None,
-            Some(Item::Status),
+            Some(Item::Sound),
             Some(Item::Language),
             Some(Item::ControlCenter),
         ]

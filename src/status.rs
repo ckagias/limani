@@ -142,7 +142,7 @@ impl Drop for Reader {
 }
 
 /// The default speaker's volume control.
-fn speaker() -> Option<IAudioEndpointVolume> {
+pub fn speaker() -> Option<IAudioEndpointVolume> {
     unsafe {
         let devices: IMMDeviceEnumerator =
             CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
@@ -153,7 +153,13 @@ fn speaker() -> Option<IAudioEndpointVolume> {
 
 /// Sets the speaker's volume, from 0 to 1, unmuting it unless the volume is 0.
 pub fn set_volume(level: f32) {
-    let Some(volume) = speaker() else { return };
+    if let Some(volume) = speaker() {
+        set_level(&volume, level);
+    }
+}
+
+/// The same for a speaker already at hand, as a dragged slider keeps one.
+pub fn set_level(volume: &IAudioEndpointVolume, level: f32) {
     let level = level.clamp(0.0, 1.0);
     unsafe {
         let _ = volume.SetMasterVolumeLevelScalar(level, std::ptr::null());
@@ -162,7 +168,10 @@ pub fn set_volume(level: f32) {
 }
 
 pub fn volume() -> Option<Volume> {
-    let volume = speaker()?;
+    volume_of(&speaker()?)
+}
+
+pub fn volume_of(volume: &IAudioEndpointVolume) -> Option<Volume> {
     unsafe {
         Some(Volume {
             level: volume.GetMasterVolumeLevelScalar().ok()?,
