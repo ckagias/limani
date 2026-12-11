@@ -4,6 +4,7 @@
 //! Everything was first drawn dark, so most of it is white at some alpha over a dark glass:
 //! `ink` gives that white in dark and a near-black in light, and `pick` the rest.
 
+use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use tiny_skia::Color;
@@ -16,12 +17,30 @@ static DARK: AtomicBool = AtomicBool::new(true);
 
 /// Whether Limani looks dark now.
 pub fn dark() -> bool {
+    LOOK.get().unwrap_or_else(own_dark)
+}
+
+/// The look Limani is set to.
+fn own_dark() -> bool {
     // Previews drawn by tests can be asked for in light.
     #[cfg(test)]
     if std::env::var_os("LIMANI_LIGHT").is_some() {
         return false;
     }
     DARK.load(Ordering::Relaxed)
+}
+
+thread_local! {
+    /// What `dark` answers on this thread while something is drawn in a look of its own.
+    static LOOK: Cell<Option<bool>> = const { Cell::new(None) };
+}
+
+/// Draws with `draw` in the dark look or the light one, whatever Limani's is.
+pub fn in_look<R>(dark: bool, draw: impl FnOnce() -> R) -> R {
+    let before = LOOK.replace(Some(dark));
+    let drawn = draw();
+    LOOK.set(before);
+    drawn
 }
 
 /// Looks light or dark as `appearance` says, Windows' mode deciding for `Auto`. Returns

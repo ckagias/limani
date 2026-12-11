@@ -131,6 +131,8 @@ pub struct Picture {
     /// heavily is kept at half size.
     shrink: usize,
     pixels: Vec<[u8; 3]>,
+    /// How bright what it was taken of is, 0 to 255, inside the margin, before any tint.
+    light: f32,
 }
 
 impl Picture {
@@ -367,6 +369,12 @@ impl Lens {
         let was = (self.covered, self.window_over);
         (self.covered, self.window_over) = (covered, window_over);
         was != (covered, window_over)
+    }
+
+    /// How bright the wallpaper behind the bar is, 0 to 255, while it holds still.
+    pub fn light(&self) -> Option<f32> {
+        let picture = self.last.as_ref()?;
+        (self.still && !self.covered).then_some(picture.light)
     }
 
     /// An app's window is over the bar, which then draws its own solid background rather
@@ -655,17 +663,38 @@ fn crop(all: &[[u8; 4]], place: RECT, area: RECT, style: Style, dark: bool) -> O
             pixels.push([r, g, b]);
         }
     }
+    let light = light_inside(&pixels, area);
     let mut picture = Picture {
         area,
         dark,
         shrink: 1,
         pixels,
+        light,
     };
     if style.blur >= 4 {
         halve(&mut picture);
     }
     soften(&mut picture, style);
     Some(picture)
+}
+
+/// How bright the pixels of `area` are on average inside the margin, 0 to 255.
+fn light_inside(pixels: &[[u8; 3]], area: RECT) -> f32 {
+    let width = (area.right - area.left) as usize;
+    let height = (area.bottom - area.top) as usize;
+    let inside = |length: usize| {
+        let margin = (MARGIN as usize).min(length.saturating_sub(1) / 2);
+        (margin..length - margin).step_by(3)
+    };
+    let (mut sum, mut count) = (0.0, 0.0);
+    for y in inside(height) {
+        for x in inside(width) {
+            let [r, g, b] = pixels[y * width + x].map(f32::from);
+            sum += 0.213 * r + 0.715 * g + 0.072 * b;
+            count += 1.0;
+        }
+    }
+    sum / f32::max(count, 1.0)
 }
 
 /// Keeps one pixel for each square of four, their average.
@@ -1090,6 +1119,18 @@ mod tests {
         assert_eq!(one.len(), 1);
     }
 
+    #[test]
+    fn brightness_leaves_the_margin_out() {
+        let area = rect(0, 0, 100, 100);
+        let pixels: Vec<_> = (0..100 * 100)
+            .map(|i| {
+                let inside = (40..60).contains(&(i % 100)) && (40..60).contains(&(i / 100));
+                if inside { [200; 3] } else { [0; 3] }
+            })
+            .collect();
+        assert!((light_inside(&pixels, area) - 200.0).abs() < 1.0);
+    }
+
     /// A picture whose red grows to the right and green downwards.
     fn gradient(area: RECT) -> Picture {
         let pixels = (area.top..area.bottom)
@@ -1100,6 +1141,7 @@ mod tests {
             dark: crate::theme::dark(),
             shrink: 1,
             pixels,
+            light: 0.0,
         }
     }
 

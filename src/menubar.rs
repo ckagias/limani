@@ -88,6 +88,8 @@ pub struct MenuBar {
     shown: f32,
     last_step: std::time::Instant,
     window_visible: bool,
+    /// The clear bar's text is white rather than black, once the wallpaper has said.
+    white_text: Option<bool>,
     /// The glass under the bar.
     glass: crate::glass::Glass,
     /// That glass bent at its lower edge, over a wallpaper that holds still.
@@ -122,6 +124,7 @@ impl MenuBar {
             shown: 1.0,
             last_step: std::time::Instant::now(),
             window_visible: true,
+            white_text: None,
             glass: crate::glass::Glass::new(crate::glass::MENU_BAR),
             lens: crate::lens::Lens::new(crate::lens::MENU_BAR),
         }
@@ -509,8 +512,16 @@ impl MenuBar {
             let place = self.place_on_screen();
             self.lens.look(place, false);
         }
-        let glass = self.glass.shows() && !self.lens.solid();
-        self.paint(&mut pixmap);
+        // Clear, there's no glass under the bar: the wallpaper itself shows.
+        let clear = self.clear();
+        if clear {
+            self.white_text = white_text(self.white_text, self.lens.light());
+            let white = self.white_text.unwrap_or_else(crate::theme::dark);
+            crate::theme::in_look(white, || self.paint(&mut pixmap));
+        } else {
+            self.paint(&mut pixmap);
+        }
+        let glass = self.glass.shows() && !self.lens.solid() && !clear;
         // Sliding in from above: fast at first, gentle at the end.
         let eased = 1.0 - (1.0 - self.shown).powi(3);
         let position = POINT {
@@ -551,19 +562,29 @@ impl MenuBar {
         self.canvas = Some((pixmap, surface));
     }
 
+    /// Whether the bar is see-through: over the wallpaper, with glass on and the background
+    /// off.
+    fn clear(&self) -> bool {
+        !self.parts.background && self.glass.shows() && !self.lens.solid()
+    }
+
     fn paint(&mut self, canvas: &mut Pixmap) {
         let s = self.scale;
         let (width, height) = (canvas.width() as f32, canvas.height() as f32);
         canvas.fill(Color::TRANSPARENT);
         let mut paint = Paint::default();
-        // Over glass the bar is only kept clickable; the glass under it is its background.
-        if self.glass.shows() && !self.lens.solid() {
-            paint.set_color(Color::from_rgba8(0, 0, 0, 1));
+        if self.clear() {
+            shade(canvas);
         } else {
-            paint.set_color(crate::theme::rgba([22, 22, 26, 200], [246, 246, 248, 205]));
-        }
-        if let Some(bar) = Rect::from_xywh(0.0, 0.0, width, height) {
-            canvas.fill_rect(bar, &paint, Transform::identity(), None);
+            // Over glass the bar is only kept clickable; the glass under it is its background.
+            if self.glass.shows() && !self.lens.solid() {
+                paint.set_color(Color::from_rgba8(0, 0, 0, 1));
+            } else {
+                paint.set_color(crate::theme::rgba([22, 22, 26, 200], [246, 246, 248, 205]));
+            }
+            if let Some(bar) = Rect::from_xywh(0.0, 0.0, width, height) {
+                canvas.fill_rect(bar, &paint, Transform::identity(), None);
+            }
         }
 
         self.items.clear();
@@ -778,6 +799,38 @@ fn draw_play_mark(canvas: &mut Pixmap, x: f32, mid: f32, size: f32, playing: boo
     }
 }
 
+/// A soft shade down the clear bar, away from the text's colour, gone by its lower edge. It
+/// never quite reaches nothing, as a clear pixel would let clicks through.
+fn shade(canvas: &mut Pixmap) {
+    let (width, height) = (canvas.width() as usize, canvas.height());
+    let towards = if crate::theme::dark() { 0.0 } else { 1.0 };
+    let rows = canvas.pixels_mut().chunks_exact_mut(width);
+    for (row, pixels) in rows.enumerate() {
+        let strength = 0.34 * (1.0 - (row as f32 + 0.5) / height as f32);
+        let alpha = (strength * 255.0).round().max(1.0);
+        let colour = (alpha * towards) as u8;
+        if let Some(shade) =
+            tiny_skia::PremultipliedColorU8::from_rgba(colour, colour, colour, alpha as u8)
+        {
+            pixels.fill(shade);
+        }
+    }
+}
+
+/// Whether the clear bar's text is white, after a look at a wallpaper `light` bright, 0 to
+/// 255, or none. It was `before`, and one close to the line doesn't change it.
+fn white_text(before: Option<bool>, light: Option<f32>) -> Option<bool> {
+    let Some(light) = light else {
+        return before;
+    };
+    let most = match before {
+        Some(true) => 160.0,
+        Some(false) => 140.0,
+        None => 150.0,
+    };
+    Some(light < most)
+}
+
 /// Draws a line of text centred on the bar. The line keeps room below for the tails of
 /// letters like g and y, so an odd pixel left over goes above rather than below: that puts
 /// the letters themselves in line with the icons' middle.
@@ -922,6 +975,8 @@ pub struct Parts {
     pub control_center: bool,
     /// The keyboard language.
     pub language: bool,
+    /// A blurred background under the bar; without it the bar is see-through.
+    pub background: bool,
 }
 
 impl Default for Parts {
@@ -936,6 +991,7 @@ impl Default for Parts {
             privacy: true,
             control_center: true,
             language: true,
+            background: false,
         }
     }
 }
@@ -1069,6 +1125,20 @@ mod hiding_tests {
                 "{item:?}: {before} before and {after} after, for {half}"
             );
         }
+    }
+
+    #[test]
+    fn the_clear_bars_text_follows_the_wallpaper_without_flickering() {
+        assert_eq!(white_text(None, None), None);
+        assert_eq!(white_text(None, Some(60.0)), Some(true));
+        assert_eq!(white_text(None, Some(220.0)), Some(false));
+        // Near the line it stays as it was.
+        assert_eq!(white_text(Some(true), Some(155.0)), Some(true));
+        assert_eq!(white_text(Some(false), Some(145.0)), Some(false));
+        assert_eq!(white_text(Some(true), Some(170.0)), Some(false));
+        assert_eq!(white_text(Some(false), Some(130.0)), Some(true));
+        // Nothing to go by keeps the colour.
+        assert_eq!(white_text(Some(false), None), Some(false));
     }
 
     /// Draws the bar's right end four times, with nothing, the status icons, the language and

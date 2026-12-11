@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- See-through menu bar, as on macOS: with Glass on, the wallpaper shows through under a soft shade, and the text turns black or white to suit it. Over apps the bar is solid. Settings → Menu Bar → Menu bar background gives it a blurred background instead. Apps' tray icons keep their own colour.
 - Sound menu: clicking the menu bar's speaker shows a volume slider and the speakers and headphones sound can play on, and switches between them. The network, speaker and battery icons are now clicked one by one. A switch in Settings → Menu Bar turns the menu off. Menus keep a small gap from the sides of the screen.
 - Wi-Fi menu: on a PC with Wi-Fi, its own menu bar icon turns Wi-Fi on or off and joins saved networks. A switch in Settings → Menu Bar hides it.
 - Ethernet menu: on a cable, clicking the network icon shows the connection, its speed and your IPv4 address. A switch in Settings → Menu Bar turns it off.

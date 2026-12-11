@@ -169,6 +169,8 @@ The Dock shows the same pinned and running apps as the taskbar, and hides the ta
 
 A bar along the top of the screen with the name of the app in front, the clock, status icons, the keyboard language and the apps' tray icons. It shows on the desktop, and slides down over apps when the pointer reaches the top. The clock can show the weekday and seconds, in 12- or 24-hour time.
 
+With Windows' Transparency effects and Limani's Glass on, the bar is see-through, as on macOS: your wallpaper shows under a soft shade, and the text turns black or white to suit it. Over apps it's solid. Settings → Menu Bar → Menu bar background gives it a blurred background instead. Apps' tray icons keep their own colour, so a white one is hard to see on a very light wallpaper.
+
 The menu at the top left has About This PC, System Settings, Limani Settings, Task Manager, Recent Items and Force Quit, and puts the PC to sleep, restarts, shuts down, locks or logs out. Restarting, shutting down and logging out ask first in a macOS-style alert, which goes ahead by itself after 60 seconds, as on macOS.
 
 - **The app menu** (the bold name) has Hide, Hide Others and Show All, as on macOS.
