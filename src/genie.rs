@@ -4,12 +4,14 @@
 //! Windows can't bend another app's window, so a picture of it is cut into thin strips, and
 //! the compositor moves them, on its own thread and at the screen's refresh rate: Limani only
 //! starts them. The picture is copied from the screen, which takes a few frames; meanwhile the
-//! window's live thumbnail stands where the window was. A smaller copy is kept while the
-//! window is minimized, as a minimized window can't be copied, to pour it out again.
+//! window's live thumbnail stands where the window was. The picture is kept, packed small,
+//! while the window is minimized, as a minimized window can't be copied, to pour it out again.
 
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
+use tiny_skia::{IntSize, Pixmap};
 use windows::Foundation::{Size, TimeSpan};
 use windows::Graphics::DirectX::{DirectXAlphaMode, DirectXPixelFormat};
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
@@ -59,10 +61,10 @@ const OVERLAP: f32 = 1.0;
 const HANDOVER: u32 = 3;
 /// How long a copy of the screen may take.
 const PATIENCE: Duration = Duration::from_millis(750);
-/// How long the picture stays over a window being restored, so nothing blinks in between.
-const SETTLE: Duration = Duration::from_millis(100);
-/// How much memory the pictures of minimized windows may take: about 16 windows that fill a
-/// 1080p screen. Past that the oldest go, and those windows come back without the genie.
+/// How long the picture stays over a window being restored: some are still blank 150 ms in.
+const SETTLE: Duration = Duration::from_millis(250);
+/// How much memory the packed pictures of minimized windows may take. Past that the oldest
+/// go, and those windows come back without the genie.
 const KEPT_BYTES: usize = 32 << 20;
 
 pub struct Genie {
@@ -79,10 +81,13 @@ pub struct Genie {
 
 struct Kept {
     window: HWND,
-    picture: Picture,
+    picture: Packed,
     /// Where it was on screen.
     place: RECT,
 }
+
+/// A window's picture as a PNG, once it's been packed.
+type Packed = Arc<OnceLock<Vec<u8>>>;
 
 /// Opaque pixels, top row first, each blue, green, red, alpha.
 struct Picture {
@@ -103,11 +108,15 @@ struct Run {
     phase: Phase,
     /// The live thumbnail, while there is one.
     thumbnail: Option<isize>,
+    /// The picture being packed on the way in, to be kept.
+    packed: Packed,
 }
 
 enum Phase {
-    /// The screen is being copied: the picture and its smaller copy arrive here.
-    Copying(Instant, Receiver<Option<(Picture, Picture)>>),
+    /// The screen is being copied: the picture arrives here.
+    Copying(Instant, Receiver<Option<Arc<Picture>>>),
+    /// The kept picture is being unpacked, to pour out.
+    Unpacking(Instant, Receiver<Picture>),
     /// The strips move by themselves; the frames since they started are counted.
     Flying {
         started: Instant,
@@ -202,15 +211,19 @@ impl Genie {
             let _ = SetWindowDisplayAffinity(below, WDA_EXCLUDEFROMCAPTURE);
         }
         let (send, receive) = channel();
+        let packed = Packed::default();
+        let small = packed.clone();
         std::thread::spawn(move || {
             unsafe {
                 let _ = DwmFlush();
             }
-            let copied = copy_screen(visible).map(|picture| {
-                let half = halved(&picture);
-                (picture, half)
-            });
+            let copied = copy_screen(visible).map(Arc::new);
+            let picture = copied.clone();
             let _ = send.send(copied);
+            // After the picture is on its way, so the flight doesn't wait for it.
+            if let Some(png) = picture.and_then(|picture| pack(&picture)) {
+                let _ = small.set(png);
+            }
         });
         self.run = Some(Run {
             target: window,
@@ -220,32 +233,36 @@ impl Genie {
             icon,
             phase: Phase::Copying(Instant::now(), receive),
             thumbnail: Some(thumbnail),
+            packed,
         });
         true
     }
 
     fn pour_out(&mut self, window: HWND, icon: RECT, below: HWND) -> bool {
-        let kept = self.kept.iter().find(|kept| kept.window == window);
-        let (Some(kept), Some(stage)) = (kept, &self.stage) else {
+        let Some(kept) = self.kept.iter().find(|kept| kept.window == window) else {
             return false;
         };
-        let place = kept.place;
-        let Ok(drive) = stage.fly(&kept.picture, place, icon, below, true) else {
-            stage.clear();
-            return false;
-        };
+        let (send, receive) = channel();
+        let small = kept.picture.clone();
+        std::thread::spawn(move || {
+            // Restored the moment it was minimized, it may still be being packed.
+            let asked = Instant::now();
+            while small.get().is_none() && asked.elapsed() < PATIENCE {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            if let Some(picture) = small.get().and_then(|png| unpack(png)) {
+                let _ = send.send(picture);
+            }
+        });
         self.run = Some(Run {
             target: window,
             reverse: true,
             below,
-            window: place,
+            window: kept.place,
             icon,
-            phase: Phase::Flying {
-                started: Instant::now(),
-                frames: 0,
-                _drive: drive,
-            },
+            phase: Phase::Unpacking(Instant::now(), receive),
             thumbnail: None,
+            packed: Packed::default(),
         });
         true
     }
@@ -256,8 +273,22 @@ impl Genie {
             return;
         };
         match &mut run.phase {
+            Phase::Unpacking(started, unpacked) => match unpacked.try_recv() {
+                Ok(picture) => match stage.fly(&picture, run.window, run.icon, run.below, true) {
+                    Ok(drive) => {
+                        run.phase = Phase::Flying {
+                            started: Instant::now(),
+                            frames: 0,
+                            _drive: drive,
+                        };
+                    }
+                    Err(_) => self.stop(),
+                },
+                Err(TryRecvError::Empty) if started.elapsed() < PATIENCE => {}
+                _ => self.stop(),
+            },
             Phase::Copying(started, copy) => match copy.try_recv() {
-                Ok(Some((picture, half))) => {
+                Ok(Some(picture)) => {
                     unsafe {
                         let _ = SetWindowDisplayAffinity(run.below, WDA_NONE);
                     }
@@ -270,7 +301,7 @@ impl Genie {
                             }
                             let kept = Kept {
                                 window: run.target,
-                                picture: half,
+                                picture: run.packed.clone(),
                                 place: run.window,
                             };
                             keep(&mut self.kept, kept);
@@ -305,13 +336,9 @@ impl Genie {
                     self.stop();
                     return;
                 }
-                // The kept picture is a smaller copy: the window's own takes its place while
-                // the window is restored underneath.
-                if let Some((thumbnail, _)) = register(self.stand, run.target) {
-                    show_thumbnail(thumbnail, run.window, run.window);
-                    place_window(self.stand, run.window, run.below);
-                    run.thumbnail = Some(thumbnail);
-                }
+                // The window is restored underneath, and the picture stays over it until then.
+                // Not the window's live thumbnail: until it's restored, that shows whatever
+                // Windows has for a minimized window, which needn't look like the window.
                 self.restore = Some(run.target);
                 run.phase = Phase::Settling(now);
             }
@@ -598,10 +625,30 @@ impl Drop for Stage {
     }
 }
 
+/// `picture` as a PNG, which loses nothing and takes a fraction of the room.
+fn pack(picture: &Picture) -> Option<Vec<u8>> {
+    let size = IntSize::from_wh(picture.width, picture.height)?;
+    Pixmap::from_vec(picture.bytes.clone(), size)?
+        .encode_png()
+        .ok()
+}
+
+/// The picture `pack` made small.
+fn unpack(small: &[u8]) -> Option<Picture> {
+    let pixmap = Pixmap::decode_png(small).ok()?;
+    Some(Picture {
+        width: pixmap.width(),
+        height: pixmap.height(),
+        bytes: pixmap.take(),
+    })
+}
+
 /// Adds `new` to the pictures `kept`, letting the oldest go if they take too much memory.
 fn keep(kept: &mut Vec<Kept>, new: Kept) {
     kept.push(new);
-    let size = |kept: &[Kept]| kept.iter().map(|k| k.picture.bytes.len()).sum::<usize>();
+    // One still being packed counts the next time.
+    let one = |k: &Kept| k.picture.get().map_or(0, Vec::len);
+    let size = |kept: &[Kept]| kept.iter().map(one).sum::<usize>();
     while size(kept) > KEPT_BYTES {
         kept.remove(0);
     }
@@ -740,28 +787,6 @@ fn copy_screen(place: RECT) -> Option<Picture> {
     })
 }
 
-/// `picture` at half the size: a quarter of the memory.
-fn halved(picture: &Picture) -> Picture {
-    let (width, height) = (picture.width / 2, picture.height / 2);
-    let stride = picture.width as usize * 4;
-    let mut bytes = Vec::with_capacity((width * height * 4) as usize);
-    for y in 0..height as usize {
-        for x in 0..width as usize {
-            let at = y * 2 * stride + x * 8;
-            for c in at..at + 4 {
-                let four = [c, c + 4, c + stride, c + stride + 4];
-                let sum: u16 = four.iter().map(|&i| u16::from(picture.bytes[i])).sum();
-                bytes.push((sum / 4) as u8);
-            }
-        }
-    }
-    Picture {
-        width,
-        height,
-        bytes,
-    }
-}
-
 /// The strips of a picture `height` rows tall, shown `on_screen` pixels tall: the first row
 /// of each, and how many it has.
 fn strips(height: u32, on_screen: f32) -> Vec<(f32, f32)> {
@@ -842,11 +867,7 @@ mod tests {
     fn the_oldest_pictures_go_when_they_take_too_much_memory() {
         let picture = |id: usize, bytes| Kept {
             window: HWND(id as _),
-            picture: Picture {
-                width: 0,
-                height: 0,
-                bytes: vec![0; bytes],
-            },
+            picture: Arc::new(OnceLock::from(vec![0; bytes])),
             place: RECT::default(),
         };
         let mut kept = Vec::new();
@@ -860,15 +881,15 @@ mod tests {
     }
 
     #[test]
-    fn half_the_size_is_the_average() {
+    fn a_packed_picture_comes_back_as_it_was() {
         let picture = Picture {
-            width: 2,
+            width: 3,
             height: 2,
-            bytes: [[0, 10, 20, 255], [4, 10, 20, 255]].concat().repeat(2),
+            bytes: (0..6u8).flat_map(|i| [i * 40, 7, 255 - i, 255]).collect(),
         };
-        let half = halved(&picture);
-        assert_eq!((half.width, half.height), (1, 1));
-        assert_eq!(half.bytes, [2, 10, 20, 255]);
+        let full = unpack(&pack(&picture).unwrap()).unwrap();
+        assert_eq!((full.width, full.height), (3, 2));
+        assert_eq!(full.bytes, picture.bytes);
     }
 
     /// Pours a small window of its own in and out at the top left of the screen, and saves

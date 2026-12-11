@@ -24,6 +24,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 
 - On Wi-Fi with Windows' Location off, the menu bar showed the cable icon instead of Wi-Fi.
+- With the genie on, a window coming back from the Dock no longer flashes or goes blurry as it lands; Limani's Settings showed its traffic lights blown up for a moment.
 
 ## [0.9.7] - 2026-12-09
 

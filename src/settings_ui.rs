@@ -1921,8 +1921,10 @@ unsafe extern "system" fn settings_proc(
         _ => {}
     };
     match message {
-        // The whole window is Limani's to draw: no title bar or frame from Windows.
-        WM_NCCALCSIZE => {
+        // The whole window is Limani's to draw: no title bar or frame from Windows. Not
+        // while minimized: it would have an inside of 160 by 28 pixels, and its picture,
+        // as the genie and previews show it, would be that corner alone, blown up.
+        WM_NCCALCSIZE if !unsafe { IsIconic(hwnd) }.as_bool() => {
             unsafe { traffic::fit_maximized(hwnd, wparam, lparam) };
             LRESULT(0)
         }
@@ -2016,7 +2018,9 @@ unsafe extern "system" fn settings_proc(
         // front.
         WM_NCACTIVATE => unsafe { DefWindowProcW(hwnd, message, wparam, LPARAM(-1)) },
         WM_PAINT => {
-            WINDOW.with_borrow(|w| match w {
+            // Nothing is drawn into a minimized window, so it keeps the picture it had.
+            let minimized = unsafe { IsIconic(hwnd) }.as_bool();
+            WINDOW.with_borrow(|w| match w.as_ref().filter(|_| !minimized) {
                 Some(w) => w.paint(),
                 None => unsafe {
                     let mut ps = PAINTSTRUCT::default();
