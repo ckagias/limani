@@ -191,7 +191,7 @@ pub fn show(files: &[PathBuf], title: &str, view: View, anchor: POINT) -> Option
         state.behind = if flat {
             None
         } else {
-            crate::lens::behind(area, crate::lens::PANEL)
+            crate::lens::behind_over_dock(area)
         };
     }
     state.draw();
