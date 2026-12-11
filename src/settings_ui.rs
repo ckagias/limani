@@ -343,6 +343,8 @@ const PAGES: [Page; 7] = [
                     "Automatically hide and show the menu bar",
                 )
                 .note("Always on the desktop; over apps, when the pointer reaches the top."),
+                switch(Feature::MenuBarBackground, "Menu bar background")
+                    .note("Off: see-through, as macOS's, with text to suit the wallpaper."),
             ]),
             card(
                 "Status",
@@ -807,6 +809,8 @@ impl Window {
                 bar && features.has(Feature::MenuBarStatus)
             }
             Control::Feature(Feature::Widgets) => bar && features.has(Feature::NotificationCenter),
+            // Without glass the bar is solid either way.
+            Control::Feature(Feature::MenuBarBackground) => bar && features.has(Feature::Glass),
             Control::RevealDelay | Control::RevealSpeed => {
                 self.values.dock_hides || self.values.settings.hide_over_maximized
             }

@@ -64,6 +64,7 @@ pub enum Feature {
     SoundMenu,
     EthernetMenu,
     WifiMenu,
+    MenuBarBackground,
     SpotlightWinS,
     SpotlightRunAsAdmin,
     AppSwitcher,
@@ -118,7 +119,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 60] = [
+pub const FEATURES: [FeatureInfo; 61] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -132,7 +133,7 @@ pub const FEATURES: [FeatureInfo; 60] = [
     on(
         Feature::Glass,
         "glass",
-        "what's behind the Dock, the menu bar and Limani's panels shows through blurred and bent at the edges; needs Windows' Transparency effects",
+        "what's behind the Dock, the menu bar and Limani's panels shows through, blurred and bent at the edges (the menu bar is clear unless menu_bar_background is on); needs Windows' Transparency effects",
     ),
     on(
         Feature::ShowIndicators,
@@ -289,6 +290,11 @@ pub const FEATURES: [FeatureInfo; 60] = [
         Feature::WifiMenu,
         "menu_bar_wifi_menu",
         "a Wi-Fi icon in the menu bar, on a PC with Wi-Fi, opening the Wi-Fi menu: on or off, and networks to join",
+    ),
+    off(
+        Feature::MenuBarBackground,
+        "menu_bar_background",
+        "the menu bar is blurred like the Dock; off, as on macOS, it's see-through and its text turns black or white to suit the wallpaper. Needs glass; without it the bar is solid",
     ),
     on(
         Feature::SpotlightWinS,

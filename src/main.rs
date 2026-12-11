@@ -1704,6 +1704,7 @@ impl Dock {
             privacy: s.has(Feature::PrivacyDots),
             control_center: s.has(Feature::ControlCenter),
             language: s.has(Feature::MenuBarLanguage),
+            background: s.has(Feature::MenuBarBackground),
         });
         // The clock may now change every second, or every minute.
         let next_tick = self.menubar.ms_to_next_tick();
