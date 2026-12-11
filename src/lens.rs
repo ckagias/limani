@@ -154,10 +154,16 @@ impl Picture {
     fn holds(&self, origin: POINT, bar: &Bar) -> bool {
         let (left, top) = (origin.x as f32 + bar.left, origin.y as f32 + bar.top);
         // Not asked of the bottom: the Dock slides off the screen as it hides.
+        // Nor all of it of the top: the menu bar slides in from above the screen.
         left >= self.area.left as f32
-            && top >= self.area.top as f32
+            && top + bar.height >= self.area.top as f32
             && left + bar.width <= self.area.right as f32
             && top <= self.area.bottom as f32
+    }
+
+    /// Taken for the other of light and dark, so it's no longer painted.
+    pub fn outdated(&self) -> bool {
+        self.dark != crate::theme::dark()
     }
 
     /// The colour at `(x, y)` on the screen, between pixels.
@@ -242,6 +248,9 @@ pub struct Lens {
     covered: bool,
     /// An app's window lies over the glass.
     window_over: bool,
+    /// How far from the bar the nearest window is on its left, top, right and bottom: the edge
+    /// looks no further out than that, where the wallpaper isn't what shows.
+    room: [i32; 4],
     front: isize,
     check_again: bool,
     wait: Duration,
@@ -257,6 +266,7 @@ impl Lens {
             still: false,
             covered: false,
             window_over: false,
+            room: [FAR; 4],
             front: 0,
             check_again: false,
             wait: Duration::ZERO,
@@ -308,9 +318,11 @@ impl Lens {
     }
 
     /// Notices whether a window lies over `bar` on the screen, or `busy` says one of Limani's
-    /// is moving under it. Returns whether that changed.
+    /// is moving under it, and how near the others come. Returns whether any of that changed.
     pub fn look(&mut self, bar: RECT, busy: bool) -> bool {
-        self.note(covered(bar), busy)
+        let around = around(bar);
+        let nearer = std::mem::replace(&mut self.room, around.room) != around.room;
+        self.note(around.over, busy) || nearer
     }
 
     fn note(&mut self, window_over: bool, busy: bool) -> bool {
@@ -373,7 +385,8 @@ impl Lens {
             && self.still
             && !self.covered
         {
-            paint(canvas, picture, origin, bar, self.style, scale);
+            let room = self.room.map(|gap| gap as f32);
+            paint_within(canvas, picture, origin, bar, self.style, scale, room);
         }
     }
 }
@@ -382,7 +395,7 @@ impl Lens {
 /// then flat, and no picture is taken for it. Asked of the panel's own outline, so one answer
 /// serves both.
 pub fn over_app(panel: RECT) -> bool {
-    on() && covered(panel)
+    on() && around(panel).over
 }
 
 /// `area` with room round it for the edge to look out to.
@@ -426,13 +439,21 @@ const PASSING: [&str; 8] = [
 /// Takes `area` of the screen as it looks now, windows and all: what a panel about to open
 /// there will have behind it.
 pub fn behind(area: RECT, style: Style) -> Option<Picture> {
-    without(passing(None, true), || screen(area, style))
+    without(passing(None, &["LimaniMenu"]), || screen(area, style))
+}
+
+/// As `behind`, for a panel opening over a Dock icon, without the Dock: the icon is magnified
+/// as the picture is taken, and would stay in the panel's edge once it has shrunk.
+pub fn behind_over_dock(area: RECT) -> Option<Picture> {
+    // The tiles of minimized windows are magnified with it, on a window of their own.
+    let hidden = passing(None, &["LimaniMenu", "LimaniDock", "LimaniTiles"]);
+    without(hidden, || screen(area, PANEL))
 }
 
 /// As `behind`, for a menu opening at `from`: it stays on top of the menu or the panel it
 /// opens from, so those are in the picture.
 pub fn behind_menu(area: RECT, from: POINT) -> Option<Picture> {
-    without(passing(Some(from), false), || screen(area, MENU))
+    without(passing(Some(from), &[]), || screen(area, MENU))
 }
 
 fn screen(area: RECT, style: Style) -> Option<Picture> {
@@ -469,12 +490,12 @@ fn without<T>(hidden: Vec<HWND>, picture: impl FnOnce() -> T) -> T {
     picture
 }
 
-/// Limani's passing windows on the screen, each with the glass under it, leaving out one that
-/// `from` is within. Menus count when `menus` says so.
-fn passing(from: Option<POINT>, menus: bool) -> Vec<HWND> {
+/// Limani's passing windows on the screen, and those of the classes `also`, each with the glass
+/// under it, leaving out one that `from` is within.
+fn passing(from: Option<POINT>, also: &'static [&'static str]) -> Vec<HWND> {
     struct Search {
         from: Option<POINT>,
-        menus: bool,
+        also: &'static [&'static str],
         found: Vec<HWND>,
     }
     unsafe extern "system" fn each(hwnd: HWND, lparam: LPARAM) -> BOOL {
@@ -483,7 +504,7 @@ fn passing(from: Option<POINT>, menus: bool) -> Vec<HWND> {
             return true.into();
         }
         let class = crate::running::class_name(hwnd);
-        if !(PASSING.contains(&class.as_str()) || search.menus && class == "LimaniMenu") {
+        if !(PASSING.contains(&class.as_str()) || search.also.contains(&class.as_str())) {
             return true.into();
         }
         let mut place = RECT::default();
@@ -505,7 +526,7 @@ fn passing(from: Option<POINT>, menus: bool) -> Vec<HWND> {
     }
     let mut search = Search {
         from,
-        menus,
+        also,
         found: Vec::new(),
     };
     unsafe {
@@ -700,7 +721,22 @@ pub fn paint(
     style: Style,
     scale: f32,
 ) {
-    if picture.dark != crate::theme::dark() || !picture.holds(origin, bar) {
+    let room = [f32::INFINITY; 4];
+    paint_within(canvas, picture, origin, bar, style, scale, room);
+}
+
+/// As `paint`, with the edge looking no further out than `room` on the left, top, right and
+/// bottom.
+fn paint_within(
+    canvas: &mut Pixmap,
+    picture: &Picture,
+    origin: POINT,
+    bar: &Bar,
+    style: Style,
+    scale: f32,
+    room: [f32; 4],
+) {
+    if picture.outdated() || !picture.holds(origin, bar) {
         return;
     }
     let (sheen, rim) = if picture.dark {
@@ -709,6 +745,7 @@ pub fn paint(
         (76.0, [245.0, 95.0, 25.0, 220.0])
     };
     let (reach, push) = (style.reach * scale, style.push * scale);
+    let [left, top, right, bottom] = room.map(|gap| push.min(gap));
     let (hw, hh) = (bar.width / 2.0, bar.height / 2.0);
     let (cx, cy) = (bar.left + hw, bar.top + hh);
     let radius = bar.radius.min(hw).min(hh);
@@ -776,10 +813,14 @@ pub fn paint(
             nx *= (px - cx).signum();
             ny *= (py - cy).signum();
             let depth = (-distance).max(0.0);
-            let bend = push * (1.0 - depth / reach).max(0.0).powi(3);
+            let bend = (1.0 - depth / reach).max(0.0).powi(3);
+            let (across, down) = (
+                if nx < 0.0 { left } else { right },
+                if ny < 0.0 { top } else { bottom },
+            );
             let mut colour = picture.sample(
-                origin.x as f32 + px + nx * bend,
-                origin.y as f32 + py + ny * bend,
+                origin.x as f32 + px + nx * bend * across,
+                origin.y as f32 + py + ny * bend * down,
             );
             let mut light = 0.0;
             if style.lit {
@@ -824,11 +865,39 @@ pub fn paint(
     }
 }
 
-/// Whether an app's window lies over any of `bar`.
-fn covered(bar: RECT) -> bool {
+/// Further than any edge looks out.
+const FAR: i32 = 200;
+
+/// The apps' windows over and round a bar.
+struct Around {
+    /// One lies over it.
+    over: bool,
+    /// How far the nearest is on its left, top, right and bottom.
+    room: [i32; 4],
+}
+
+/// Takes `window` into account for `bar`.
+fn note_window(around: &mut Around, bar: RECT, window: RECT) {
+    let across = window.left < bar.right && window.right > bar.left;
+    let down = window.top < bar.bottom && window.bottom > bar.top;
+    around.over |= across && down;
+    let gaps = [
+        (down, bar.left - window.right),
+        (across, bar.top - window.bottom),
+        (down, window.left - bar.right),
+        (across, window.top - bar.bottom),
+    ];
+    for (room, (beside, gap)) in around.room.iter_mut().zip(gaps) {
+        if beside && gap >= 0 {
+            *room = gap.min(*room);
+        }
+    }
+}
+
+fn around(bar: RECT) -> Around {
     struct Search {
         bar: RECT,
-        found: bool,
+        around: Around,
     }
     unsafe extern "system" fn each(hwnd: HWND, lparam: LPARAM) -> BOOL {
         let search = unsafe { &mut *(lparam.0 as *mut Search) };
@@ -859,19 +928,22 @@ fn covered(bar: RECT) -> bool {
         if framed.is_err() && unsafe { GetWindowRect(hwnd, &mut area) }.is_err() {
             return true.into();
         }
-        let bar = search.bar;
-        search.found = area.left < bar.right
-            && area.right > bar.left
-            && area.top < bar.bottom
-            && area.bottom > bar.top;
-        (!search.found).into()
+        note_window(&mut search.around, search.bar, area);
+        // One over the bar settles it.
+        (!search.around.over).into()
     }
-    let mut search = Search { bar, found: false };
+    let mut search = Search {
+        bar,
+        around: Around {
+            over: false,
+            room: [FAR; 4],
+        },
+    };
     unsafe {
         // An error here only says the search was stopped.
         let _ = EnumWindows(Some(each), LPARAM((&raw mut search) as isize));
     }
-    search.found
+    search.around
 }
 
 #[cfg(test)]
@@ -894,6 +966,52 @@ mod tests {
         assert!(lens.window_over);
         assert!(lens.note(false, false));
         assert!(!lens.covered && !lens.window_over);
+    }
+
+    #[test]
+    fn a_window_near_the_bar_is_measured_on_its_side() {
+        let bar = rect(100, 100, 300, 160);
+        let mut around = Around {
+            over: false,
+            room: [FAR; 4],
+        };
+        note_window(&mut around, bar, rect(0, 0, 400, 90));
+        note_window(&mut around, bar, rect(310, 120, 400, 400));
+        // Diagonally off a corner, it's beside no edge.
+        note_window(&mut around, bar, rect(0, 0, 100, 100));
+        assert!(!around.over);
+        assert_eq!(around.room, [FAR, 10, 10, FAR]);
+        note_window(&mut around, bar, rect(0, 0, 150, 120));
+        assert!(around.over);
+    }
+
+    #[test]
+    fn the_edge_looks_no_further_than_a_window_beside_it() {
+        let picture = gradient(rect(0, 0, 250, 136));
+        let draw = |room| {
+            let mut canvas = Pixmap::new(240, 100).unwrap();
+            let origin = POINT::default();
+            paint_within(&mut canvas, &picture, origin, &BAR, DOCK, 1.0, room);
+            canvas.pixel(48, 68).unwrap().red()
+        };
+        assert!(draw([f32::INFINITY; 4]) < 44);
+        assert!(draw([0.0; 4]).abs_diff(48) <= 1);
+    }
+
+    #[test]
+    fn a_menu_bar_partway_through_its_slide_is_still_bent() {
+        let mut canvas = Pixmap::new(200, 28).unwrap();
+        let picture = gradient(rect(-40, -40, 240, 68));
+        let bar = Bar {
+            left: -40.0,
+            top: -40.0,
+            width: 280.0,
+            height: 68.0,
+            radius: 0.0,
+        };
+        let origin = POINT { x: 0, y: -14 };
+        paint(&mut canvas, &picture, origin, &bar, MENU_BAR, 1.0);
+        assert_eq!(canvas.pixel(100, 20).unwrap().alpha(), 255);
     }
 
     /// A picture whose red grows to the right and green downwards.

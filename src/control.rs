@@ -233,17 +233,7 @@ pub fn show(anchor: POINT, info: Info) {
             right: state.position.x + state.size.0 - m,
             bottom: state.position.y + state.size.1 - m,
         });
-        let area = crate::lens::widened(RECT {
-            left: state.position.x,
-            top: state.position.y,
-            right: state.position.x + state.size.0,
-            bottom: crate::shell::screen_at(anchor).monitor.bottom,
-        });
-        state.behind = if state.flat {
-            None
-        } else {
-            crate::lens::behind(area, crate::lens::TILE)
-        };
+        state.take_picture();
     }
     state.draw();
     crate::win::raise(hwnd, SWP_SHOWWINDOW);
@@ -530,6 +520,22 @@ impl State {
         self.done = true;
     }
 
+    /// Takes the picture of what's behind the panel, which the glass bends; none over an app,
+    /// where it's flat.
+    fn take_picture(&mut self) {
+        let area = crate::lens::widened(RECT {
+            left: self.position.x,
+            top: self.position.y,
+            right: self.position.x + self.size.0,
+            bottom: crate::shell::screen_at(self.anchor).monitor.bottom,
+        });
+        self.behind = if self.flat {
+            None
+        } else {
+            crate::lens::behind(area, crate::lens::TILE)
+        };
+    }
+
     /// Takes what the other threads found out.
     fn take_readings(&mut self) {
         let Ok(mut readings) = READINGS.lock() else {
@@ -544,6 +550,14 @@ impl State {
             self.displays = displays;
         }
         drop(readings);
+        // Light and dark changed while it was open: the glass's picture is tinted for the other.
+        if self
+            .behind
+            .as_ref()
+            .is_some_and(crate::lens::Picture::outdated)
+        {
+            self.take_picture();
+        }
         self.windows_dark = crate::theme::windows_dark();
         self.sharing = nearby_sharing();
         self.lay_out();

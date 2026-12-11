@@ -160,7 +160,7 @@ impl Preview {
             self.behind = if flat {
                 None
             } else {
-                crate::lens::behind(area, crate::lens::PANEL)
+                crate::lens::behind_over_dock(area)
             };
         }
         self.app = Some(app);
