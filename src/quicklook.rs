@@ -38,7 +38,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowThreadProcessId, HWND_TOPMOST, IsWindow, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
     SetWindowPos, SetWindowTextW, ShowWindow, WM_CLOSE, WM_ERASEBKGND, WM_MOUSEWHEEL, WM_PAINT,
     WM_SIZE, WM_TIMER, WS_CAPTION, WS_CLIPCHILDREN, WS_EX_NOACTIVATE, WS_EX_TOPMOST,
-    WS_MAXIMIZEBOX, WS_SYSMENU, WS_THICKFRAME,
+    WS_MAXIMIZEBOX, WS_THICKFRAME,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     HTCAPTION, HTCLIENT, HTMAXBUTTON, IsZoomed, MINMAXINFO, WM_GETMINMAXINFO, WM_LBUTTONDOWN,
@@ -503,7 +503,9 @@ fn create(explorer: HWND) -> Option<HWND> {
             WS_EX_TOPMOST | WS_EX_NOACTIVATE,
             w!("LimaniQuickLook"),
             w!("Quick Look"),
-            WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MAXIMIZEBOX | WS_CLIPCHILDREN,
+            // No system menu: over glass, Windows draws its buttons behind the traffic lights'
+            // bar.
+            WS_CAPTION | WS_THICKFRAME | WS_MAXIMIZEBOX | WS_CLIPCHILDREN,
             work.left + (ww - w) / 2,
             work.top + (wh - h) / 2,
             w,
