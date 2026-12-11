@@ -204,12 +204,17 @@ impl Picture {
 }
 
 /// A look at the wallpaper that a `Lens` asks for.
-struct Request {
+struct Look {
     area: RECT,
     style: Style,
     dark: bool,
     answer: Sender<Option<Picture>>,
-    /// The window to tell once it's answered, and with what message.
+}
+
+/// The looks asked for at once: one read of the desktop serves them all.
+struct Request {
+    looks: Vec<Look>,
+    /// The window to tell once they're answered, and with what message.
     notify: usize,
     message: u32,
 }
@@ -222,8 +227,16 @@ fn reader() -> &'static Sender<Request> {
         let (requests, asked) = channel::<Request>();
         std::thread::spawn(move || {
             while let Ok(request) = asked.recv() {
-                let picture = read(request.area, request.style, request.dark);
-                if request.answer.send(picture).is_ok() {
+                let wanted: Vec<_> = request
+                    .looks
+                    .iter()
+                    .map(|look| (look.area, look.style, look.dark))
+                    .collect();
+                let mut told = false;
+                for (look, picture) in request.looks.into_iter().zip(read(&wanted)) {
+                    told |= look.answer.send(picture).is_ok();
+                }
+                if told {
                     let notify = HWND(request.notify as *mut _);
                     unsafe {
                         let _ = PostMessageW(Some(notify), request.message, WPARAM(0), LPARAM(0));
@@ -233,6 +246,51 @@ fn reader() -> &'static Sender<Request> {
         });
         requests
     })
+}
+
+/// What a `Lens` would have read at a tick of its timer, and whether it's time.
+#[derive(Clone, Copy)]
+pub struct Tick {
+    area: RECT,
+    dark: bool,
+    due: bool,
+}
+
+/// Has the wallpaper read for the bars at `lenses`, if it's time for any of them: the others
+/// come along, as the read is the cost and each piece of it next to nothing. That also keeps
+/// their times together. `message` is posted to `notify` once it has.
+pub fn ask<'a>(lenses: impl IntoIterator<Item = (&'a mut Lens, Tick)>, notify: HWND, message: u32) {
+    let looks = due_together(lenses);
+    if !looks.is_empty() {
+        let _ = reader().send(Request {
+            looks,
+            notify: notify.0 as usize,
+            message,
+        });
+    }
+}
+
+/// The looks to take now: of every bar that can be looked behind, once one of them is due.
+fn due_together<'a>(lenses: impl IntoIterator<Item = (&'a mut Lens, Tick)>) -> Vec<Look> {
+    let mut free: Vec<_> = lenses
+        .into_iter()
+        .filter(|(lens, _)| !lens.covered && lens.answers.is_none())
+        .collect();
+    if !free.iter().any(|(_, tick)| tick.due) {
+        return Vec::new();
+    }
+    free.iter_mut()
+        .map(|(lens, tick)| {
+            let (answer, answers) = channel();
+            lens.answers = Some(answers);
+            Look {
+                area: tick.area,
+                style: lens.style,
+                dark: tick.dark,
+                answer,
+            }
+        })
+        .collect()
 }
 
 /// Bent glass over the wallpaper, for the Dock or the menu bar: what it has read, and when to
@@ -275,16 +333,9 @@ impl Lens {
     }
 
     /// Called a few times a second while the glass shows: notices windows over `bar` on the
-    /// screen, and has the wallpaper behind the window at `window` read when it's time.
-    /// `message` is posted to `notify` once it has. Returns whether it needs drawing again.
-    pub fn watch(
-        &mut self,
-        notify: HWND,
-        message: u32,
-        window: RECT,
-        bar: RECT,
-        busy: bool,
-    ) -> bool {
+    /// screen, and whether it's time to have the wallpaper behind the window at `window` read,
+    /// which `ask` then does. Returns whether it needs drawing again, and that.
+    pub fn watch(&mut self, window: RECT, bar: RECT, busy: bool) -> (bool, Tick) {
         let redraw = self.look(bar, busy);
         let front = unsafe { GetForegroundWindow() }.0 as isize;
         let now = Instant::now();
@@ -300,21 +351,7 @@ impl Lens {
             .as_ref()
             .is_some_and(|last| last.area != area || last.dark != dark);
         let due = moved || self.next.is_none_or(|next| now >= next);
-        if !self.covered && self.answers.is_none() && due {
-            let (answer, answers) = channel();
-            let request = Request {
-                area,
-                style: self.style,
-                dark,
-                answer,
-                notify: notify.0 as usize,
-                message,
-            };
-            if reader().send(request).is_ok() {
-                self.answers = Some(answers);
-            }
-        }
-        redraw
+        (redraw, Tick { area, dark, due })
     }
 
     /// Notices whether a window lies over `bar` on the screen, or `busy` says one of Limani's
@@ -408,19 +445,27 @@ pub fn widened(area: RECT) -> RECT {
     }
 }
 
-/// Reads the wallpaper in `area` of the screen from the desktop's window, which has it whatever
-/// lies over it.
-fn read(area: RECT, style: Style, dark: bool) -> Option<Picture> {
-    let (desktop, place) = unsafe {
-        let desktop = FindWindowW(w!("Progman"), None).ok()?;
-        let mut place = RECT::default();
-        GetWindowRect(desktop, &mut place).ok()?;
-        (desktop, place)
+/// Reads the wallpaper in each `area` of the screen from the desktop's window, which has it
+/// whatever lies over it. All of them come from one read.
+fn read(wanted: &[(RECT, Style, bool)]) -> Vec<Option<Picture>> {
+    let desktop = unsafe {
+        FindWindowW(w!("Progman"), None).ok().and_then(|desktop| {
+            let mut place = RECT::default();
+            GetWindowRect(desktop, &mut place).ok()?;
+            Some((desktop, place))
+        })
     };
-    // PW_RENDERFULLCONTENT: also what's drawn by the graphics card, as live wallpapers are.
-    take(area, place, style, dark, |dc| unsafe {
-        PrintWindow(desktop, dc, PRINT_WINDOW_FLAGS(2)).as_bool()
-    })
+    let pictures = desktop.and_then(|(desktop, place)| {
+        // PW_RENDERFULLCONTENT: also what's drawn by the graphics card, as live wallpapers are.
+        let draw = |dc| unsafe { PrintWindow(desktop, dc, PRINT_WINDOW_FLAGS(2)).as_bool() };
+        shoot(place, draw, |all| {
+            wanted
+                .iter()
+                .map(|&(area, style, dark)| crop(all, place, area, style, dark))
+                .collect()
+        })
+    });
+    pictures.unwrap_or_else(|| wanted.iter().map(|_| None).collect())
 }
 
 /// Limani's panels that give way to one another: opening one puts the others away, so one that's
@@ -457,7 +502,7 @@ pub fn behind_menu(area: RECT, from: POINT) -> Option<Picture> {
 }
 
 fn screen(area: RECT, style: Style) -> Option<Picture> {
-    take(area, area, style, crate::theme::dark(), |dc| unsafe {
+    let draw = |dc| unsafe {
         let screen = GetDC(None);
         let copied = BitBlt(
             dc,
@@ -472,7 +517,10 @@ fn screen(area: RECT, style: Style) -> Option<Picture> {
         );
         ReleaseDC(None, screen);
         copied.is_ok()
-    })
+    };
+    shoot(area, draw, |all| {
+        crop(all, area, area, style, crate::theme::dark())
+    })?
 }
 
 /// Takes a picture with `hidden` left out of it. They stay on the screen as they are.
@@ -535,30 +583,17 @@ fn passing(from: Option<POINT>, also: &'static [&'static str]) -> Vec<HWND> {
     search.found
 }
 
-/// Has `draw` fill a bitmap that stands for `place` on the screen, and keeps `area` of it,
-/// softened.
-fn take(
-    area: RECT,
+/// Has `draw` fill a bitmap that stands for `place` on the screen, and hands its pixels to
+/// `keep`.
+fn shoot<T>(
     place: RECT,
-    style: Style,
-    dark: bool,
     draw: impl FnOnce(HDC) -> bool,
-) -> Option<Picture> {
+    keep: impl FnOnce(&[[u8; 4]]) -> T,
+) -> Option<T> {
     let (width, height) = (place.right - place.left, place.bottom - place.top);
-    if width <= 0 || height <= 0 || area.right <= area.left || area.bottom <= area.top {
+    if width <= 0 || height <= 0 {
         return None;
     }
-    // What the edge looks out to stops at the screen's own edge: past it, the desktop holds
-    // other screens' wallpapers, or nothing.
-    let mut screen = MONITORINFO {
-        cbSize: size_of::<MONITORINFO>() as u32,
-        ..Default::default()
-    };
-    unsafe {
-        let monitor = MonitorFromRect(&area, MONITOR_DEFAULTTONEAREST);
-        let _ = GetMonitorInfoW(monitor, &mut screen);
-    }
-    let screen = screen.rcMonitor;
     let info = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
             biSize: size_of::<BITMAPINFOHEADER>() as u32,
@@ -570,7 +605,6 @@ fn take(
         },
         ..Default::default()
     };
-    let mut pixels = Vec::new();
     unsafe {
         let dc = CreateCompatibleDC(None);
         let mut bits = std::ptr::null_mut();
@@ -582,25 +616,44 @@ fn take(
         let old = SelectObject(dc, bitmap.into());
         let drawn = draw(dc);
         let _ = GdiFlush();
-        if drawn && !bits.is_null() {
-            let all = std::slice::from_raw_parts(bits.cast::<[u8; 4]>(), (width * height) as usize);
-            for y in area.top..area.bottom {
-                let y = y.clamp(screen.top, screen.bottom - 1);
-                let y = (y - place.top).clamp(0, height - 1);
-                for x in area.left..area.right {
-                    let x = x.clamp(screen.left, screen.right - 1);
-                    let x = (x - place.left).clamp(0, width - 1);
-                    let [b, g, r, _] = all[(y * width + x) as usize];
-                    pixels.push([r, g, b]);
-                }
-            }
-        }
+        let kept = (drawn && !bits.is_null()).then(|| {
+            let pixels = (width * height) as usize;
+            keep(std::slice::from_raw_parts(bits.cast::<[u8; 4]>(), pixels))
+        });
         SelectObject(dc, old);
         let _ = DeleteObject(bitmap.into());
         let _ = DeleteDC(dc);
+        kept
     }
-    if pixels.is_empty() {
+}
+
+/// Keeps `area` of `all`, the pixels of `place` on the screen, softened.
+fn crop(all: &[[u8; 4]], place: RECT, area: RECT, style: Style, dark: bool) -> Option<Picture> {
+    if area.right <= area.left || area.bottom <= area.top {
         return None;
+    }
+    let (width, height) = (place.right - place.left, place.bottom - place.top);
+    // What the edge looks out to stops at the screen's own edge: past it, the desktop holds
+    // other screens' wallpapers, or nothing.
+    let mut screen = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    unsafe {
+        let monitor = MonitorFromRect(&area, MONITOR_DEFAULTTONEAREST);
+        let _ = GetMonitorInfoW(monitor, &mut screen);
+    }
+    let screen = screen.rcMonitor;
+    let mut pixels = Vec::new();
+    for y in area.top..area.bottom {
+        let y = y.clamp(screen.top, screen.bottom - 1);
+        let y = (y - place.top).clamp(0, height - 1);
+        for x in area.left..area.right {
+            let x = x.clamp(screen.left, screen.right - 1);
+            let x = (x - place.left).clamp(0, width - 1);
+            let [b, g, r, _] = all[(y * width + x) as usize];
+            pixels.push([r, g, b]);
+        }
     }
     let mut picture = Picture {
         area,
@@ -1014,6 +1067,29 @@ mod tests {
         assert_eq!(canvas.pixel(100, 20).unwrap().alpha(), 255);
     }
 
+    #[test]
+    fn one_bar_being_due_takes_the_others_along() {
+        let tick = |due| Tick {
+            area: rect(0, 0, 8, 8),
+            dark: true,
+            due,
+        };
+        let (mut dock, mut menu) = (Lens::new(DOCK), Lens::new(MENU_BAR));
+        let neither = due_together([(&mut dock, tick(false)), (&mut menu, tick(false))]);
+        assert!(neither.is_empty());
+        let both = due_together([(&mut dock, tick(true)), (&mut menu, tick(false))]);
+        assert_eq!(both.len(), 2);
+        // Neither is asked again while its answer is on the way.
+        assert!(due_together([(&mut dock, tick(true)), (&mut menu, tick(true))]).is_empty());
+        // One with a window over it is left out, and can't bring the other.
+        dock.stop();
+        menu.stop();
+        dock.note(true, false);
+        assert!(due_together([(&mut dock, tick(true)), (&mut menu, tick(false))]).is_empty());
+        let one = due_together([(&mut dock, tick(true)), (&mut menu, tick(true))]);
+        assert_eq!(one.len(), 1);
+    }
+
     /// A picture whose red grows to the right and green downwards.
     fn gradient(area: RECT) -> Picture {
         let pixels = (area.top..area.bottom)
@@ -1196,13 +1272,18 @@ mod tests {
         unsafe { GetWindowRect(dock, &mut window) }.unwrap();
         let area = widened(window);
         let from = Instant::now();
-        let picture = read(area, DOCK, true).expect("the desktop can't be read");
+        let picture = read(&[(area, DOCK, true)])
+            .pop()
+            .flatten()
+            .expect("the desktop can't be read");
         println!("Dock {window:?}, read and softened in {:?}", from.elapsed());
         let from = Instant::now();
         behind(rect(1540, -12, 1960, 1080), TILE).expect("the screen can't be read");
         println!("Control Center's picture taken in {:?}", from.elapsed());
         let from = Instant::now();
-        read(rect(-40, -40, 1960, 68), MENU_BAR, true).unwrap();
+        read(&[(rect(-40, -40, 1960, 68), MENU_BAR, true)])[0]
+            .as_ref()
+            .unwrap();
         println!("menu bar read and softened in {:?}", from.elapsed());
         let (w, h) = (
             (window.right - window.left) as u32,
@@ -1253,7 +1334,7 @@ mod tests {
         println!("a large panel's frame takes {:?}", from.elapsed() / 20);
         // The wallpaper as it is, with the bar over it.
         let mut shot = Pixmap::new(picture.width() as u32, picture.height() as u32).unwrap();
-        let wallpaper = read(area, DOCK, true).unwrap();
+        let wallpaper = read(&[(area, DOCK, true)]).pop().flatten().unwrap();
         for (out, [r, g, b]) in shot.pixels_mut().iter_mut().zip(&wallpaper.pixels) {
             *out = PremultipliedColorU8::from_rgba(*r, *g, *b, 255).unwrap();
         }
@@ -1269,7 +1350,7 @@ mod tests {
         };
         let before = used();
         for _ in 0..50 {
-            let _ = read(area, DOCK, true);
+            let _ = read(&[(area, DOCK, true)]);
             let _ = behind(rect(1540, -12, 1960, 400), TILE);
         }
         println!("GDI objects before 100 reads {before}, after {}", used());

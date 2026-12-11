@@ -1233,21 +1233,26 @@ impl Dock {
     }
 
     fn watch_lens(&mut self) {
-        self.menubar.watch_lens(self.hwnd, WM_LENS);
+        let menu = self.menubar.watch_lens();
         // Nothing to look at while the Dock is hidden, or behind a game's glass-less one.
-        if !self.shown() || !self.glass.shows() {
-            return;
-        }
-        let window = RECT {
-            left: self.position.x,
-            top: self.position.y,
-            right: self.position.x + self.canvas.width() as i32,
-            bottom: self.position.y + self.canvas.height() as i32,
-        };
-        let (bar, busy) = (self.bar_on_screen(), self.under_bar_busy());
-        if self.lens.watch(self.hwnd, WM_LENS, window, bar, busy) {
-            self.redraw();
-        }
+        let dock = (self.shown() && self.glass.shows()).then(|| {
+            let window = RECT {
+                left: self.position.x,
+                top: self.position.y,
+                right: self.position.x + self.canvas.width() as i32,
+                bottom: self.position.y + self.canvas.height() as i32,
+            };
+            let (bar, busy) = (self.bar_on_screen(), self.under_bar_busy());
+            let (redraw, tick) = self.lens.watch(window, bar, busy);
+            if redraw {
+                self.redraw();
+            }
+            tick
+        });
+        // Both bars' wallpaper comes from one read.
+        let menu = menu.map(|tick| (&mut self.menubar.lens, tick));
+        let dock = dock.map(|tick| (&mut self.lens, tick));
+        lens::ask(menu.into_iter().chain(dock), self.hwnd, WM_LENS);
     }
 
     /// Shows the keyboard language of the app in front in the menu bar.
