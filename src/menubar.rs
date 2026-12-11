@@ -135,19 +135,18 @@ impl MenuBar {
         }
     }
 
-    /// Notices windows over the bar and reads the wallpaper behind it when it's time, while
-    /// there's bent glass to show. `message` is posted to `notify` once it's read.
-    pub fn watch_lens(&mut self, notify: HWND, message: u32) {
-        if !self.window_visible {
-            return;
-        }
-        if !self.glass.shows() || !crate::lens::on() {
-            return;
+    /// Notices windows over the bar while there's bent glass to show, and says whether it's
+    /// time to read the wallpaper behind it.
+    pub fn watch_lens(&mut self) -> Option<crate::lens::Tick> {
+        if !self.window_visible || !self.glass.shows() || !crate::lens::on() {
+            return None;
         }
         let place = self.place_on_screen();
-        if self.lens.watch(notify, message, place, place, false) {
+        let (redraw, tick) = self.lens.watch(place, place, false);
+        if redraw {
             self.draw();
         }
+        Some(tick)
     }
 
     /// Looks again at what's under the bar, when the last look may be out of date: none is
