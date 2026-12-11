@@ -29,6 +29,7 @@ Replacing the taskbar takes more access than most apps need. This is what Limani
 | Key presses | To catch its own shortcuts, such as Win+S | Nowhere: keys that aren't shortcuts are passed on and not kept |
 | Text you copy | Clipboard history (Ctrl+4 in Spotlight) | Memory only, until Limani quits. Text that apps mark as private is left out |
 | Your open windows | The Dock, window previews and the app switcher | Stays in Limani |
+| Pictures of your wallpaper, and of what's behind a panel as it opens | Glass, which bends them at the panel's edges | Memory only, while they're needed |
 | Pictures of windows you minimize | The genie effect, if you turn it on | Memory only, until Limani quits at the latest |
 | Your IP address on the cable | The Ethernet menu, while it is open | Stays in Limani |
 | Wi-Fi network names | The menu bar, Control Center and the Wi-Fi menu | Stays in Limani |
@@ -43,7 +44,7 @@ Limani isn't signed, which is why Windows warns about it. From 0.9.3 on, GitHub 
 To check that your download is the same file, compare its SHA-256 with the one listed beside it on the [release page](https://github.com/ckagias/limani/releases/latest). In PowerShell:
 
 ```powershell
-Get-FileHash .\limani-0.9.7-setup.exe
+Get-FileHash .\limani-0.9.8-setup.exe
 ```
 
 ## Scope

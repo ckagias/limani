@@ -6,21 +6,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.9.8] - 2026-12-11
+
 ### Added
 
+- Glass, as macOS's Liquid Glass: what's behind the Dock, the menu bar and Limani's panels shows through, blurred and bent at the edges. Over apps, panels are flat, nearly solid glass and the Dock and menu bar are solid. It needs Windows' Transparency effects, and Settings → General can turn it off.
 - See-through menu bar, as on macOS: with Glass on, the wallpaper shows through under a soft shade, and the text turns black or white to suit it. Over apps the bar is solid. Settings → Menu Bar → Menu bar background gives it a blurred background instead. Apps' tray icons keep their own colour.
 - Sound menu: clicking the menu bar's speaker shows a volume slider and the speakers and headphones sound can play on, and switches between them. The network, speaker and battery icons are now clicked one by one. A switch in Settings → Menu Bar turns the menu off. Menus keep a small gap from the sides of the screen.
 - Wi-Fi menu: on a PC with Wi-Fi, its own menu bar icon turns Wi-Fi on or off and joins saved networks. A switch in Settings → Menu Bar hides it.
 - Ethernet menu: on a cable, clicking the network icon shows the connection, its speed and your IPv4 address. A switch in Settings → Menu Bar turns it off.
 - Widgets in Notification Center: processor and memory, storage, the month's calendar and a clock. A switch in Settings → Menu Bar shows the calendar alone instead.
+- Microsoft Store in the menu bar's system menu, with a switch in Settings → Menu Bar.
 
 ### Changed
 
+- Control Center is laid out like macOS's: round buttons and pills, the track's album art, Nearby Sharing, Task View, Screen Mirroring and Dark Mode.
+- The menu bar's symbols are drawn as macOS draws them and stand in its order: keyboard language, network, sound, Control Center, the microphone and camera dots, then the clock.
 - Everything at the right of the menu bar stands the same distance apart, and the speaker's waves that aren't lit are drawn faint, so it stays as wide.
 
 ### Removed
 
 - Notification Center no longer shows or reads Windows' notifications, so Limani no longer needs access to them. Clicking the calendar still opens Windows' own calendar and notifications.
+- Control Center's sound output button: the Sound menu does its job.
 
 ### Fixed
 
@@ -179,7 +186,8 @@ The first release, a pre-release: every main feature is in, and some are new. Pl
 
 - A settings window with a switch for every feature, kept in `%APPDATA%\Limani\settings.ini`
 
-[Unreleased]: https://github.com/ckagias/limani/compare/v0.9.7...HEAD
+[Unreleased]: https://github.com/ckagias/limani/compare/v0.9.8...HEAD
+[0.9.8]: https://github.com/ckagias/limani/compare/v0.9.7...v0.9.8
 [0.9.7]: https://github.com/ckagias/limani/compare/v0.9.6...v0.9.7
 [0.9.6]: https://github.com/ckagias/limani/compare/v0.9.5...v0.9.6
 [0.9.5]: https://github.com/ckagias/limani/compare/v0.9.4...v0.9.5
