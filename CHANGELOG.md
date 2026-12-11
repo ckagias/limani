@@ -27,7 +27,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Removed
 
 - Notification Center no longer shows or reads Windows' notifications, so Limani no longer needs access to them. Clicking the calendar still opens Windows' own calendar and notifications.
-- Control Center's sound output button: the Sound menu does its job.
 
 ### Fixed
 
