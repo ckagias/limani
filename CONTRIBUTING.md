@@ -68,12 +68,15 @@ limani/
 │   ├── render.rs           # The Dock's drawing
 │   ├── text.rs             # Text, through Windows' font engine
 │   ├── menu.rs             # macOS-style menus, used by the Dock, the menu bar and Spotlight
-│   ├── menubar.rs          # The menu bar, with status.rs, sound.rs, network.rs, tray.rs, media.rs, privacy.rs and language.rs
+│   ├── glass.rs, lens.rs   # Glass: the blur under every panel, and the bent edges
+│   ├── menubar.rs          # The menu bar, with status.rs, glyphs.rs, sound.rs, network.rs, tray.rs, media.rs, privacy.rs and language.rs
 │   ├── apps.rs             # The Dock's apps: the taskbar's pins, then running apps
 │   ├── jumplist.rs         # Apps' jump lists, read the way the taskbar reads them
 │   ├── running.rs          # Windows that would show on the taskbar, and what happens to them
 │   ├── spotlight.rs        # Spotlight, with search.rs, search_sources.rs and clipboard.rs
 │   ├── apps_view.rs        # Apps, the launcher
+│   ├── control.rs          # Control Center
+│   ├── notifications.rs    # Notification Center, with widgets.rs
 │   ├── genie.rs, zoom.rs   # Minimize effects
 │   └── …                   # One file per feature: quicklook.rs, screenshot.rs, switcher.rs, corners.rs, …
 ├── assets/                 # The app icon

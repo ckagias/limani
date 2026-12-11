@@ -17,11 +17,11 @@
 
 <br>
 
-<img src="docs/desktop.png" alt="Limani on a Windows 11 desktop: the menu bar along the top, the Dock at the bottom" width="100%">
+<img src="docs/desktop.webp" alt="Limani on a Windows 11 desktop: the menu bar along the top, the Dock at the bottom" width="100%">
 
 </div>
 
-Limani takes the place of the Windows taskbar. You get a Dock that magnifies, a menu bar, Spotlight search, Notification Center, Quick Look and more, in one 1.9 MB program that needs no administrator rights and only goes online when you check for updates.
+Limani takes the place of the Windows taskbar. You get a Dock that magnifies, a menu bar, Spotlight search, Notification Center, Quick Look and more, in one 2.2 MB program that needs no administrator rights and only goes online when you check for updates.
 
 Nearly everything has its own switch, so keep the parts you like and give the rest back to Windows.
 
@@ -66,54 +66,54 @@ Any of these works. Each asks first, then brings the taskbar back and deletes Li
 ## Tour
 
 <div align="center">
-<img src="docs/dock-magnification.png" alt="The Dock, with the icons under the pointer magnified and the app's name above">
+<img src="docs/dock-magnification.webp" alt="The Dock, with the icons under the pointer magnified and the app's name above">
 </div>
 
 <table>
 <tr>
 <td width="50%" valign="top" align="center">
-<img src="docs/spotlight-apps.png" alt="Spotlight finding apps" width="100%">
+<img src="docs/spotlight-apps.webp" alt="Spotlight finding apps" width="100%">
 <br><b>Spotlight</b><br>
 Win+S finds apps, settings and files, does sums and searches the web.
 </td>
 <td width="50%" valign="top" align="center">
-<img src="docs/dock-preview.png" alt="Live previews of an app's windows above its Dock icon" width="100%">
+<img src="docs/dock-preview.webp" alt="Live previews of an app's windows above its Dock icon" width="100%">
 <br><b>Window previews</b><br>
 Rest the pointer on an icon to see its windows, live.
 </td>
 </tr>
 <tr>
 <td width="50%" valign="top" align="center">
-<img src="docs/apps.png" alt="Apps, showing every installed app" width="100%">
+<img src="docs/apps.webp" alt="Apps, showing every installed app" width="100%">
 <br><b>Apps</b><br>
 Tap the Windows key for every app you have, A to Z or by category.
 </td>
 <td width="50%" valign="top" align="center">
-<img src="docs/quick-look.png" alt="Quick Look previewing a picture" width="100%">
+<img src="docs/quick-look.webp" alt="Quick Look previewing a picture" width="100%">
 <br><b>Quick Look</b><br>
 Select a file in File Explorer and press Space.
 </td>
 </tr>
 <tr>
 <td width="50%" valign="top" align="center">
-<img src="docs/control-center.png" alt="Control Center" width="70%">
+<img src="docs/control-center.webp" alt="Control Center" width="53%">
 <br><b>Control Center</b><br>
 Wi-Fi, Bluetooth, brightness, volume and what's playing.
 </td>
 <td width="50%" valign="top" align="center">
-<img src="docs/notification-center.png" alt="Notification Center" width="82%">
+<img src="docs/notification-center.webp" alt="Notification Center" width="82%">
 <br><b>Notification Center</b><br>
 Click the clock for widgets: system, storage, calendar and clock.
 </td>
 </tr>
 <tr>
 <td width="50%" valign="top" align="center">
-<img src="docs/app-switcher.png" alt="The app switcher" width="100%">
+<img src="docs/app-switcher.webp" alt="The app switcher" width="100%">
 <br><b>App switcher</b><br>
 Alt+Tab with one icon per app. Off until you turn it on.
 </td>
 <td width="50%" valign="top" align="center">
-<img src="docs/screenshot-toolbar.png" alt="The screenshot toolbar" width="100%">
+<img src="docs/screenshot-toolbar.webp" alt="The screenshot toolbar" width="100%">
 <br><b>Screenshots</b><br>
 Win+Shift+3, 4 and 5, as on a Mac.
 </td>
@@ -123,6 +123,14 @@ Win+Shift+3, 4 and 5, as on a Mac.
 ## All features
 
 Click one to read more.
+
+<details>
+<summary><b>Glass</b></summary>
+<br>
+
+As macOS's Liquid Glass: what's behind the Dock, the menu bar and Limani's panels shows through, blurred and bent at the edges. Over apps, panels are flat, nearly solid glass and the Dock and menu bar are solid. It needs Windows' Transparency effects (Settings → Personalization → Colors), and Limani Settings → General can turn it off.
+
+</details>
 
 <details>
 <summary><b>Dock</b></summary>
@@ -153,13 +161,13 @@ The Dock shows the same pinned and running apps as the taskbar, and hides the ta
 - On more than one screen, the Dock follows the pointer to the screen it's on
 - The Dock and menu bar slide out of the way over maximized apps, and come back at the screen's edge
 
-![Magnification and app names](docs/dock-magnification.png)
+![Magnification and app names](docs/dock-magnification.webp)
 
-![Window previews](docs/dock-preview.png)
+![Window previews](docs/dock-preview.webp)
 
-![An icon's menu](docs/dock-menu.png)
+![An icon's menu](docs/dock-menu.webp)
 
-![The Downloads stack as a grid](docs/downloads-stack.png)
+![The Downloads stack as a grid](docs/downloads-stack.webp)
 
 </details>
 
@@ -171,35 +179,35 @@ A bar along the top of the screen with the name of the app in front, the clock, 
 
 With Windows' Transparency effects and Limani's Glass on, the bar is see-through, as on macOS: your wallpaper shows under a soft shade, and the text turns black or white to suit it. Over apps it's solid. Settings → Menu Bar → Menu bar background gives it a blurred background instead. Apps' tray icons keep their own colour, so a white one is hard to see on a very light wallpaper.
 
-The menu at the top left has About This PC, System Settings, Limani Settings, Task Manager, Recent Items and Force Quit, and puts the PC to sleep, restarts, shuts down, locks or logs out. Restarting, shutting down and logging out ask first in a macOS-style alert, which goes ahead by itself after 60 seconds, as on macOS.
+The menu at the top left has About This PC, System Settings, Microsoft Store, Limani Settings, Task Manager, Recent Items and Force Quit, and puts the PC to sleep, restarts, shuts down, locks or logs out. Restarting, shutting down and logging out ask first in a macOS-style alert, which goes ahead by itself after 60 seconds, as on macOS.
 
 - **The app menu** (the bold name) has Hide, Hide Others and Show All, as on macOS.
 - **Recent Items** lists the apps you opened lately and Windows' recent documents. Clear Menu empties the list without deleting anything.
 - **Force Quit** (also Ctrl+Alt+Esc) lists the running apps and marks any that stopped responding. It asks before it quits one, and it works over full-screen games too.
 - **About This PC** shows the PC's name and model, processor, graphics, memory, startup disk and Windows version.
 - **The keyboard language** (like EN) opens a menu of your keyboard languages, the one in use ticked: choosing one switches the app you're typing in to it, as macOS's input menu does. Language & Region Settings… is at the bottom.
-- **The speaker** opens the Sound menu: a volume slider and the speakers and headphones sound can play on, the one in use highlighted; click another to switch to it. Sound Settings… is at the bottom. The battery icon beside it opens Control Center.
+- **The speaker** opens the Sound menu: a volume slider and the speakers and headphones sound can play on, the one in use highlighted; click another to switch to it. Sound Settings… is at the bottom. The battery icon opens Control Center.
 - **The network icon**, on a cable, opens the Ethernet menu: whether you're connected, the link's speed, your IPv4 address and Network Settings….
 - **Wi-Fi**, on a PC with a Wi-Fi adapter, has its own icon, as on macOS: turn Wi-Fi on or off, and join a network you've used before. A new network opens Windows' own list, which asks for its password.
-- **Control Center**, the switches icon left of the clock, turns Wi-Fi and Bluetooth on and off, opens Windows' notifications (for Do Not Disturb) and Quick Settings, and has a volume slider, Now Playing, and a brightness slider for each display that supports it (over DDC/CI).
+- **Control Center**, the switches icon left of the clock, is laid out like macOS's. It turns Wi-Fi and Bluetooth on and off, opens Nearby Sharing's settings, shows what's playing with its album art, and has buttons for Task View, Screen Mirroring, Dark Mode (which switches Windows between light and dark), Quick Settings and Do Not Disturb (Windows' notifications, where its switch is). Below are a brightness slider for each display that supports it (over DDC/CI) and the volume.
 - **Now Playing** shows the song or video playing in any app that reports to Windows' media controls, such as Spotify or a browser; click it to play, pause or skip.
 - **An orange dot** shows while an app uses the microphone, and a green one for the camera; click a dot to see which app.
 
-![The menu bar's status icons and clock](docs/menu-bar-status.png)
+![The menu bar's status icons and clock](docs/menu-bar-status.webp)
 
-![The menu bar's menu](docs/menu-bar.png)
+![The menu bar's menu](docs/menu-bar.webp)
 
-![Recent Items](docs/recent-items.png)
+![Recent Items](docs/recent-items.webp)
 
-![The keyboard language menu](docs/language-menu.png)
+![The keyboard language menu](docs/language-menu.webp)
 
-![Control Center](docs/control-center.png)
+![Control Center](docs/control-center.webp)
 
-![Now Playing](docs/now-playing.png)
+![Now Playing](docs/now-playing.webp)
 
-![Force Quit Applications](docs/force-quit.png) ![About This PC](docs/about.png)
+![Force Quit Applications](docs/force-quit.webp) ![About This PC](docs/about.webp)
 
-![Asking before shutting down](docs/shutdown-alert.png)
+![Asking before shutting down](docs/shutdown-alert.webp)
 
 </details>
 
@@ -209,7 +217,7 @@ The menu at the top left has About This PC, System Settings, Limani Settings, Ta
 
 Clicking the clock opens Notification Center, with four widgets as on macOS: the processor and memory, the system drive's free space, the month's calendar and a clock. Click one to open Task Manager, Storage settings, Windows' own calendar and notifications, or Date & time settings. With widgets off in Settings, it shows the calendar alone. Limani doesn't read your notifications; Windows keeps showing them as before.
 
-![Notification Center](docs/notification-center.png)
+![Notification Center](docs/notification-center.webp)
 
 </details>
 
@@ -219,7 +227,7 @@ Clicking the clock opens Notification Center, with four widgets as on macOS: the
 
 A tap of the Windows key, or the Apps icon in the Dock, shows every installed app, as Apps does on macOS Tahoe, where it took Launchpad's place. The apps you open most come first, then every app A to Z. Tags along the top show one category at a time (Windows doesn't sort apps into categories, so Limani tells them from the apps' names), and the ⋯ button switches between a grid and a list. Typing searches, the arrow keys and Return open an app, Tab steps through the categories, and Esc or a click anywhere else puts it away. Right-clicking an app offers Open, Run as administrator, Keep in Dock, Show in File Explorer and Uninstall…, which opens Windows' Installed apps.
 
-![Apps](docs/apps.png)
+![Apps](docs/apps.webp)
 
 </details>
 
@@ -232,13 +240,13 @@ Opens with Win+S (Ctrl+Esc still opens Start, and Settings can make a tap of the
 - **Ctrl+1** switches to Apps with what you've typed, as Cmd+1 does on macOS.
 - **Ctrl+4** shows your clipboard history, as Cmd+4 does on macOS Tahoe: the text you copied lately, newest first, filtered as you type. Return copies the one marked back to the clipboard. The history is kept in memory only, so it's gone when Limani quits, and it never holds what apps mark as private, such as passwords copied from a password manager.
 
-![Spotlight finding apps](docs/spotlight-apps.png)
+![Spotlight finding apps](docs/spotlight-apps.webp)
 
-![Spotlight finding settings](docs/spotlight-settings.png)
+![Spotlight finding settings](docs/spotlight-settings.webp)
 
-![Clipboard history (Ctrl+4)](docs/clipboard-history.png)
+![Clipboard history (Ctrl+4)](docs/clipboard-history.webp)
 
-![A result's right-click menu](docs/spotlight-menu.png)
+![A result's right-click menu](docs/spotlight-menu.webp)
 
 </details>
 
@@ -252,7 +260,7 @@ Office files, audio and video, fonts and others come from the same previewers as
 
 Space is only taken in File Explorer's list of files, never while you rename a file or type in the address bar or the search box.
 
-![Quick Look previewing a picture](docs/quick-look.png)
+![Quick Look previewing a picture](docs/quick-look.webp)
 
 </details>
 
@@ -268,9 +276,9 @@ As on macOS, with a floating thumbnail at the bottom right afterwards: click it 
 - **Add Ctrl** to any of them to copy the picture to the clipboard instead of saving it.
 - **Esc** or a right-click cancels.
 
-![The screenshot toolbar](docs/screenshot-toolbar.png)
+![The screenshot toolbar](docs/screenshot-toolbar.webp)
 
-![The floating thumbnail after a screenshot](docs/screenshot-thumbnail.png)
+![The floating thumbnail after a screenshot](docs/screenshot-thumbnail.webp)
 
 </details>
 
@@ -282,7 +290,7 @@ With its switch on, Alt+Tab shows one icon per app, as Cmd-Tab does on macOS, ra
 
 **Alt+\`** (the key above Tab) brings the front app's next window forward, as Cmd+\` does on macOS, and Alt+Shift+\` its previous one.
 
-![The app switcher](docs/app-switcher.png)
+![The app switcher](docs/app-switcher.webp)
 
 </details>
 
@@ -306,13 +314,13 @@ Shaking the mouse makes the pointer big for a moment, as on macOS, then puts it 
 <summary><b>Settings</b></summary>
 <br>
 
-The settings window looks like a macOS app, with traffic lights and a sidebar of pages: Dock, Windows & Animations, Menu Bar, Spotlight, Shortcuts & Switcher, Hot Corners and General. It makes Limani light or dark or has it follow Windows' mode, sets the Dock's size, magnification and the space between its icons, hides the Dock or the menu bar automatically (with how long the pointer waits at the edge and how fast the Dock slides in), chooses what a tap of the Windows key opens (Apps, Spotlight or the Start menu) and what each hot corner does, starts Limani at login, updates it, and uninstalls it. Every feature has its own switch.
+The settings window looks like a macOS app, with traffic lights and a sidebar of pages: Dock, Windows & Animations, Menu Bar, Spotlight, Shortcuts & Switcher, Hot Corners and General. It makes Limani light or dark or has it follow Windows' mode, turns Glass on or off, sets the Dock's size, magnification and the space between its icons, hides the Dock or the menu bar automatically (with how long the pointer waits at the edge and how fast the Dock slides in), chooses what a tap of the Windows key opens (Apps, Spotlight or the Start menu) and what each hot corner does, starts Limani at login, updates it, and uninstalls it. Every feature has its own switch.
 
-![Settings, on its Dock page](docs/settings.png)
+![Settings, on its Dock page](docs/settings.webp)
 
-![Menu bar settings](docs/settings-menu-bar.png)
+![Menu bar settings](docs/settings-menu-bar.webp)
 
-![Hot corner settings](docs/settings-corners.png)
+![Hot corner settings](docs/settings-corners.webp)
 
 The same settings are kept in `%APPDATA%\Limani\settings.ini`, and changes apply as soon as the file is saved.
 
@@ -349,7 +357,7 @@ While a full-screen game or video is in front, Limani leaves every key to Window
 Yes. The Dock moves to whichever screen you take the pointer to the bottom of. The menu bar stays on the main one.
 
 **Is it heavy?**<br>
-No. It uses about 20 MB of memory and close to 0% of the processor while idle.
+No. It uses about 25 MB of memory and close to 0% of the processor while idle.
 
 **Something's broken. Where do I say so?**<br>
 [Open an issue](https://github.com/ckagias/limani/issues/new/choose). In the meantime you can probably turn that feature off in Settings.
@@ -365,6 +373,7 @@ Limani runs entirely on your PC. It goes online only when you click **Check for 
 - Windows has no official way for a program to switch the sound output, so the Sound menu uses an undocumented one. If a Windows update breaks it, choosing a device opens Windows' Sound settings instead.
 - Windows names the Wi-Fi networks around only to apps while Location is on. With it off, the Wi-Fi menu lists the networks saved on the PC and links to Location settings.
 - While the genie plays for windows minimized from their title bar, Windows' own minimize animation is turned off, so windows restored some other way (such as with Alt+Tab) appear without one.
+- Over a moving wallpaper the Dock's glass doesn't bend, and the see-through menu bar's text keeps its colour rather than following it.
 - Quick Look takes Space in File Explorer's file list, so a name with a space in it can't be typed there to jump to a file.
 - Office won't preview a file downloaded from the internet, in Quick Look or in File Explorer's preview pane. If you trust the file, tick **Unblock** in its Properties.
 - Word and PowerPoint take a moment to start their previews in Quick Look.
