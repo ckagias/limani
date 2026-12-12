@@ -68,6 +68,10 @@ pub enum Feature {
     MenuBarSpotlight,
     ControlCenterScreenshot,
     MenuIcons,
+    MenuShortcuts,
+    MenuUserName,
+    WallpaperTint,
+    ClickWallpaper,
     StoreInMenu,
     Widgets,
     SoundMenu,
@@ -128,7 +132,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 70] = [
+pub const FEATURES: [FeatureInfo; 74] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -319,6 +323,26 @@ pub const FEATURES: [FeatureInfo; 70] = [
         Feature::MenuIcons,
         "menu_bar_menu_icons",
         "small icons beside the items of the menu bar's system menu",
+    ),
+    on(
+        Feature::MenuShortcuts,
+        "menu_bar_shortcuts",
+        "keyboard shortcuts at the right of the system menu's items",
+    ),
+    on(
+        Feature::MenuUserName,
+        "menu_bar_user_name",
+        "your name beside Log Out in the system menu, as on macOS",
+    ),
+    on(
+        Feature::WallpaperTint,
+        "wallpaper_tint",
+        "the settings window takes a little of the wallpaper's colour, as on macOS",
+    ),
+    off(
+        Feature::ClickWallpaper,
+        "click_wallpaper",
+        "clicking the wallpaper shows the desktop, and clicking it again brings the windows back, as on macOS",
     ),
     on(
         Feature::StoreInMenu,
@@ -541,6 +565,77 @@ pub struct Settings {
     pub appearance: Appearance,
     /// The colour of switches, highlighted rows, default buttons and selections.
     pub accent: Accent,
+    /// The colour behind selected text; None follows the accent.
+    pub highlight: Option<Accent>,
+    /// How large the icons and names in the settings window's sidebar are.
+    pub sidebar: SidebarSize,
+    /// How many apps, and how many documents, Recent Items lists.
+    pub recent_count: u8,
+}
+
+/// The choices of `Settings::highlight`: the accent's own, or a colour.
+pub const HIGHLIGHTS: [Option<Accent>; 10] = [
+    None,
+    Some(Accent::Blue),
+    Some(Accent::Purple),
+    Some(Accent::Pink),
+    Some(Accent::Red),
+    Some(Accent::Orange),
+    Some(Accent::Yellow),
+    Some(Accent::Green),
+    Some(Accent::Graphite),
+    Some(Accent::Windows),
+];
+
+pub fn highlight_label(highlight: Option<Accent>) -> &'static str {
+    highlight.map_or("Automatic", Accent::label)
+}
+
+/// The choices of `Settings::recent_count`. Recent Items doesn't scroll, so no more than fit
+/// a screen.
+pub const RECENT_COUNTS: [u8; 4] = [5, 10, 15, 20];
+
+pub fn recent_label(count: u8) -> &'static str {
+    match count {
+        5 => "5",
+        15 => "15",
+        20 => "20",
+        _ => "10",
+    }
+}
+
+/// macOS's "Sidebar icon size".
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum SidebarSize {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+
+impl SidebarSize {
+    pub const ALL: [SidebarSize; 3] = [SidebarSize::Small, SidebarSize::Medium, SidebarSize::Large];
+
+    /// Its name in the settings file.
+    pub fn key(self) -> &'static str {
+        match self {
+            SidebarSize::Small => "small",
+            SidebarSize::Medium => "medium",
+            SidebarSize::Large => "large",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            SidebarSize::Small => "Small",
+            SidebarSize::Medium => "Medium",
+            SidebarSize::Large => "Large",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<SidebarSize> {
+        SidebarSize::ALL.into_iter().find(|s| s.key() == key)
+    }
 }
 
 /// The accent colour, macOS's choices or Windows' own.
@@ -753,6 +848,9 @@ impl Default for Settings {
             downloads_view: crate::stack::View::Fan,
             appearance: Appearance::Auto,
             accent: Accent::Blue,
+            highlight: None,
+            sidebar: SidebarSize::Medium,
+            recent_count: 10,
         }
     }
 }
@@ -827,6 +925,17 @@ impl Settings {
                 }
                 continue;
             }
+            if key.trim() == "highlight" {
+                // "auto" and anything unknown follow the accent.
+                settings.highlight = Accent::from_key(value.trim());
+                continue;
+            }
+            if key.trim() == "sidebar_icons" {
+                if let Some(size) = SidebarSize::from_key(value.trim()) {
+                    settings.sidebar = size;
+                }
+                continue;
+            }
             if key.trim() == "downloads_view" {
                 if let Some(view) = crate::stack::View::from_key(value.trim()) {
                     settings.downloads_view = view;
@@ -854,6 +963,10 @@ impl Settings {
                 "hide_menu_bar" => settings.hide_menu_bar = value != 0.0,
                 "hide_over_maximized" => settings.hide_over_maximized = value != 0.0,
                 "magnify" => settings.magnify = value != 0.0,
+                "recent_items_count" => {
+                    let count = RECENT_COUNTS.into_iter().find(|&c| f32::from(c) == value);
+                    settings.recent_count = count.unwrap_or(settings.recent_count);
+                }
                 "start_at_login" => settings.start_at_login = value != 0.0,
                 "spotlight_win_key" => old_win_key = Some(value != 0.0),
                 key => {
@@ -933,6 +1046,21 @@ impl Settings {
             "\n# Accent colour: blue, purple, pink, red, orange, yellow, green, graphite or\n\
              # windows (as Windows' own).\naccent = {}\n",
             self.accent.key()
+        ));
+        text.push_str(&format!(
+            "\n# Colour behind selected text: auto (the accent) or one of the accent's colours.\n\
+             highlight = {}\n",
+            self.highlight.map_or("auto", Accent::key)
+        ));
+        text.push_str(&format!(
+            "\n# Icons in the settings window's sidebar: small, medium or large.\n\
+             sidebar_icons = {}\n",
+            self.sidebar.key()
+        ));
+        text.push_str(&format!(
+            "\n# How many apps and documents Recent Items lists: 5, 10, 15 or 20.\n\
+             recent_items_count = {}\n",
+            self.recent_count
         ));
         text.push_str("\n# Features: 1 turns each on, 0 off.\n");
         for info in &FEATURES {
@@ -1035,6 +1163,9 @@ mod tests {
             downloads_view: crate::stack::View::Grid,
             appearance: Appearance::Light,
             accent: Accent::Graphite,
+            highlight: Some(Accent::Pink),
+            sidebar: SidebarSize::Large,
+            recent_count: 15,
         };
         assert_eq!(Settings::parse(&settings.to_text()), settings);
     }

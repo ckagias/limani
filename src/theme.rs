@@ -23,6 +23,14 @@ pub const BLUE: (u8, u8, u8) = (10, 132, 255);
 /// The accent chosen, as 0xRRGGBB.
 static ACCENT: AtomicU32 = AtomicU32::new(pack(BLUE));
 
+/// The colour chosen behind selected text, as 0xRRGGBB, or `NONE` to follow the accent.
+static HIGHLIGHT: AtomicU32 = AtomicU32::new(NONE);
+/// The wallpaper's colour, taken on by the settings window, or `NONE`.
+static TINT: AtomicU32 = AtomicU32::new(NONE);
+const NONE: u32 = u32::MAX;
+/// How much of the wallpaper's hue a tinted background takes.
+const TINT_STRENGTH: f32 = 0.14;
+
 /// Whether Limani looks dark now.
 pub fn dark() -> bool {
     LOOK.get().unwrap_or_else(own_dark)
@@ -52,9 +60,9 @@ pub fn in_look<R>(dark: bool, draw: impl FnOnce() -> R) -> R {
 }
 
 /// Looks light or dark as `appearance` says, Windows' mode deciding for `Auto`, with
-/// `accent`'s colour. Returns whether that changed anything, so everything showing is drawn
-/// again.
-pub fn apply(appearance: Appearance, accent: Accent) -> bool {
+/// `accent`'s colour and `highlight`'s behind selected text. Returns whether that changed
+/// anything, so everything showing is drawn again.
+pub fn apply(appearance: Appearance, accent: Accent, highlight: Option<Accent>) -> bool {
     let dark = match appearance {
         Appearance::Auto => windows_dark(),
         Appearance::Light => false,
@@ -63,7 +71,45 @@ pub fn apply(appearance: Appearance, accent: Accent) -> bool {
     let colour = pack(accent.colour().unwrap_or_else(windows_accent));
     let looked = DARK.swap(dark, Ordering::Relaxed) != dark;
     let tinted = ACCENT.swap(colour, Ordering::Relaxed) != colour;
-    looked || tinted
+    let marked = highlight.map_or(NONE, |h| pack(h.colour().unwrap_or_else(windows_accent)));
+    let marked = HIGHLIGHT.swap(marked, Ordering::Relaxed) != marked;
+    looked || tinted || marked
+}
+
+/// Behind selected text.
+pub fn highlight(alpha: u8) -> Color {
+    match HIGHLIGHT.load(Ordering::Relaxed) {
+        NONE => accent_row(alpha),
+        chosen => with_alpha(shades(unpack(chosen)).row, alpha),
+    }
+}
+
+/// Takes `colour`, the wallpaper's, into the settings window's background, or none of it.
+/// Returns whether that changed.
+pub fn set_tint(colour: Option<(u8, u8, u8)>) -> bool {
+    let colour = colour.map_or(NONE, pack);
+    TINT.swap(colour, Ordering::Relaxed) != colour
+}
+
+pub fn has_tint() -> bool {
+    TINT.load(Ordering::Relaxed) != NONE
+}
+
+/// `base`, a window's background, with the hue of the wallpaper's colour in it and its own
+/// lightness kept, so text reads as before.
+pub fn window(base: (u8, u8, u8)) -> (u8, u8, u8) {
+    match TINT.load(Ordering::Relaxed) {
+        NONE => base,
+        tint => tinted(base, unpack(tint)),
+    }
+}
+
+fn tinted(base: (u8, u8, u8), (r, g, b): (u8, u8, u8)) -> (u8, u8, u8) {
+    let gray = 0.2126 * f32::from(r) + 0.7152 * f32::from(g) + 0.0722 * f32::from(b);
+    let mix = |own: u8, wall: u8| {
+        (f32::from(own) + (f32::from(wall) - gray) * TINT_STRENGTH).clamp(0.0, 255.0) as u8
+    };
+    (mix(base.0, r), mix(base.1, g), mix(base.2, b))
 }
 
 const fn pack((r, g, b): (u8, u8, u8)) -> u32 {
@@ -287,18 +333,32 @@ mod tests {
     #[test]
     fn a_chosen_look_is_kept_and_auto_follows_windows() {
         let blue = Accent::Blue;
-        apply(Appearance::Light, blue);
+        apply(Appearance::Light, blue, None);
         assert!(!dark());
         assert_eq!(ink_rgb(), (28, 28, 30));
-        assert!(!apply(Appearance::Light, blue), "nothing changed");
-        assert!(apply(Appearance::Dark, blue));
+        assert!(!apply(Appearance::Light, blue, None), "nothing changed");
+        assert!(apply(Appearance::Dark, blue, None));
         assert!(dark());
         assert_eq!(ink(128), Color::from_rgba8(255, 255, 255, 128));
-        apply(Appearance::Auto, blue);
+        apply(Appearance::Auto, blue, None);
         assert_eq!(dark(), windows_dark());
-        assert!(apply(Appearance::Auto, Accent::Red), "a new accent alone");
-        apply(Appearance::Auto, blue);
+        assert!(
+            apply(Appearance::Auto, Accent::Red, None),
+            "a new accent alone"
+        );
+        apply(Appearance::Auto, blue, None);
         set_dark(true);
+    }
+
+    #[test]
+    fn a_tinted_background_takes_the_hue_and_keeps_its_lightness() {
+        assert_eq!(tinted((30, 30, 32), (128, 128, 128)), (30, 30, 32));
+        let (r, g, b) = tinted((30, 30, 32), (20, 60, 200));
+        assert!(b > 32 && r < 30, "{r} {g} {b}");
+        let light = |(r, g, b): (u8, u8, u8)| {
+            0.2126 * f32::from(r) + 0.7152 * f32::from(g) + 0.0722 * f32::from(b)
+        };
+        assert!((light((r, g, b)) - light((30, 30, 32))).abs() < 4.0);
     }
 
     #[test]

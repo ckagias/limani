@@ -76,6 +76,8 @@ pub struct Item {
     info: bool,
     /// A padlock at the right, for a network with a password.
     lock: bool,
+    /// The keys that do the same, faint at the right, as macOS's menus have them.
+    shortcut: Option<&'static str>,
 }
 
 /// A small line drawing to the left of an item's name, as macOS's menus have.
@@ -126,6 +128,12 @@ impl Item {
     pub fn info(&mut self) -> &mut Self {
         self.info = true;
         self.enabled(false)
+    }
+
+    /// Shows `keys`, which do the same, at the right.
+    pub fn shortcut(&mut self, keys: &'static str) -> &mut Self {
+        self.shortcut = Some(keys);
+        self
     }
 
     /// `icon` in a disc that takes the accent when the item is checked, as macOS lists devices.
@@ -230,6 +238,7 @@ impl Menu {
             badge: false,
             info: false,
             lock: false,
+            shortcut: None,
         })
     }
 
@@ -253,6 +262,7 @@ impl Menu {
             badge: false,
             info: false,
             lock: false,
+            shortcut: None,
         })
     }
 
@@ -600,6 +610,8 @@ struct Level<'a> {
     heights: Vec<i32>,
     /// Each item's text, rendered.
     texts: Vec<Option<Pixmap>>,
+    /// The shortcuts shown at the right, by row, with how wide each is.
+    shortcuts: std::collections::HashMap<usize, (Pixmap, u32)>,
     /// The panel's size, without the shadow.
     size: (i32, i32),
     /// The panel on screen.
@@ -624,6 +636,7 @@ impl<'a> Level<'a> {
         };
         let mut heights = Vec::new();
         let mut texts = Vec::new();
+        let mut shortcuts = std::collections::HashMap::new();
         let mut widest = 0;
         let mut y = px(5.0);
         for entry in &menu.entries {
@@ -638,7 +651,13 @@ impl<'a> Level<'a> {
                     } else {
                         (0, px(22.0))
                     };
-                    let indent = indent + if item.lock { px(20.0) } else { 0 };
+                    let mut indent = indent + if item.lock { px(20.0) } else { 0 };
+                    if let Some(keys) = item.shortcut
+                        && let Some((picture, used)) = text::render(keys, &style, px(160.0) as u32)
+                    {
+                        indent += px(28.0) + used as i32;
+                        shortcuts.insert(texts.len(), (picture, used));
+                    }
                     widest =
                         widest.max(indent + rendered.as_ref().map_or(0, |(_, used)| *used as i32));
                     texts.push(rendered.map(|(pixmap, _)| pixmap));
@@ -734,6 +753,7 @@ impl<'a> Level<'a> {
             rows,
             heights,
             texts,
+            shortcuts,
             size: (width, height),
             panel: RECT::default(),
             home: 0,
@@ -1262,6 +1282,20 @@ impl<'a> Level<'a> {
                             tx.floor(),
                             ty,
                             opacity,
+                            lit,
+                        );
+                    }
+                    if let Some((keys, used)) = self.shortcuts.get(&row) {
+                        let right = m + width - pad - 9.0 * s;
+                        let ty = (mid - keys.height() as f32 / 2.0).round();
+                        let faint = if lit { 0.85 } else { 0.45 };
+                        let left = (right - *used as f32).floor();
+                        crate::render::blit_text_on(
+                            &mut canvas,
+                            keys,
+                            left,
+                            ty,
+                            opacity * faint,
                             lit,
                         );
                     }

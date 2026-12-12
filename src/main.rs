@@ -13,6 +13,7 @@ mod compositor;
 mod control;
 mod corners;
 mod custom_icons;
+mod desktop_click;
 mod dialog;
 mod dock_list;
 mod drag;
@@ -207,6 +208,9 @@ const LENS_TIMER: usize = 61;
 const LENS_MS: u32 = 250;
 /// The wallpaper behind the Dock has been read.
 const WM_LENS: u32 = WM_APP + 21;
+/// The left button went down (wparam 1) or came up (0) somewhere, for a click on the
+/// wallpaper to show the desktop.
+const WM_DESKTOP_CLICK: u32 = WM_APP + 22;
 const BUSY_MS: u32 = 40;
 /// How long a busy app's progress bar takes to sweep across.
 const SWEEP_MS: u128 = 1400;
@@ -1699,6 +1703,7 @@ impl Dock {
         });
         clipboard::set_on(self.menubar.hwnd, s.has(Feature::ClipboardHistory));
         shake::set_on(s.has(Feature::ShakePointer));
+        desktop_click::set_on(s.has(Feature::ClickWallpaper), self.hwnd, WM_DESKTOP_CLICK);
         badges::set_on(
             s.has(Feature::Badges),
             s.has(Feature::Progress),
@@ -2366,7 +2371,7 @@ fn main() -> windows::core::Result<()> {
         });
         let menubar_window = create(w!("LimaniMenuBar"))?;
         let settings = settings::Settings::load();
-        theme::apply(settings.appearance, settings.accent);
+        theme::apply(settings.appearance, settings.accent, settings.highlight);
         glass::set_on(settings.has(Feature::Glass));
         glass::changed();
         // Ready before the window below, which apps ask where their badges go.
@@ -2945,7 +2950,7 @@ fn shut_down(hwnd: HWND) {
 /// Reads the settings file again and takes on whatever changed.
 fn reload_settings(hwnd: HWND) {
     let settings = settings::Settings::load();
-    apply_theme(settings.appearance, settings.accent);
+    apply_theme(&settings);
     if with_dock(|d| d.apply_settings(settings)).unwrap_or(false) {
         fit_to_screen(hwnd);
     }
@@ -2954,8 +2959,8 @@ fn reload_settings(hwnd: HWND) {
 
 /// Looks light or dark as `appearance` says, in `accent`'s colour, and draws again what's
 /// showing if that changed. Panels that aren't open are drawn the new way when they next open.
-fn apply_theme(appearance: settings::Appearance, accent: settings::Accent) {
-    if !theme::apply(appearance, accent) {
+fn apply_theme(settings: &settings::Settings) {
+    if !theme::apply(settings.appearance, settings.accent, settings.highlight) {
         return;
     }
     with_dock(|d| {
@@ -2972,7 +2977,7 @@ fn change_settings(hwnd: HWND, change: impl FnOnce(&mut settings::Settings)) {
     };
     change(&mut settings);
     settings.save();
-    apply_theme(settings.appearance, settings.accent);
+    apply_theme(&settings);
     if with_dock(|d| d.apply_settings(settings)).unwrap_or(false) {
         fit_to_screen(hwnd);
     }
@@ -3050,7 +3055,8 @@ fn apply_settings_values(values: &settings_ui::Values, done: bool) {
         return;
     };
     let settings = values.settings;
-    apply_theme(settings.appearance, settings.accent);
+    apply_theme(&settings);
+    settings_ui::retint(false);
     if done {
         settings.save();
         if values.dock_hides != shell::taskbar_autohides() {
@@ -3905,6 +3911,17 @@ unsafe extern "system" fn window_proc(
             });
             win::show_pointer(shape.unwrap_or(IDC_ARROW))
         }
+        WM_DESKTOP_CLICK => {
+            let at = desktop_click::point(lparam);
+            if wparam.0 == 1 {
+                // Asked before anything is borrowed: it calls into Explorer.
+                let counts = desktop_click::on_bare_desktop(at);
+                DESKTOP_PRESS.with_borrow_mut(|press| press.down(at, counts));
+            } else if DESKTOP_PRESS.with_borrow_mut(|press| press.up(at, desktop_click::slack())) {
+                shell::press_win_key(b'D');
+            }
+            LRESULT(0)
+        }
         WM_HOT_CORNER => {
             hot_corner(hwnd, wparam.0);
             LRESULT(0)
@@ -4159,10 +4176,8 @@ unsafe extern "system" fn window_proc(
         WM_SETTINGCHANGE => {
             check_soon(hwnd);
             // Windows' light or dark mode may have changed, its accent colour or transparency.
-            if let Some((appearance, accent)) =
-                with_dock(|d| (d.settings.appearance, d.settings.accent))
-            {
-                apply_theme(appearance, accent);
+            if let Some(settings) = with_dock(|d| d.settings) {
+                apply_theme(&settings);
             }
             // Sent as "ImmersiveColorSet" when transparency or light and dark change.
             let colours = lparam.0 != 0
@@ -4690,6 +4705,10 @@ fn menubar_click(hwnd: HWND, item: menubar::Item) {
         menubar::Item::Privacy => privacy_menu(hwnd),
         menubar::Item::Language => language_menu(hwnd),
     }
+}
+
+thread_local! {
+    static DESKTOP_PRESS: std::cell::RefCell<desktop_click::Press> = Default::default();
 }
 
 /// What the input menu still has to do once the app has the front again, a moment after the
@@ -5241,6 +5260,11 @@ fn system_menu(hwnd: HWND) {
         (menu::Menu::new(), Vec::new(), Vec::new())
     };
     let store = with_dock(|d| d.settings.has(Feature::StoreInMenu)).unwrap_or(false);
+    let shortcuts = with_dock(|d| d.settings.has(Feature::MenuShortcuts)).unwrap_or(false);
+    let user = with_dock(|d| d.settings.has(Feature::MenuUserName))
+        .unwrap_or(false)
+        .then(user_name)
+        .flatten();
     for (id, name, icon) in items {
         if id == MENU_STORE && !store {
             continue;
@@ -5248,7 +5272,21 @@ fn system_menu(hwnd: HWND) {
         if id == 0 {
             menu.separator();
         } else {
+            // As macOS names whose session it would end.
+            let name = match &user {
+                Some(user) if id == MENU_LOG_OUT => format!("Log Out {}…", menu_text(user)),
+                _ => name.to_owned(),
+            };
             let item = menu.add(id, name);
+            let keys = match id {
+                MENU_SETTINGS => Some("Win+I"),
+                MENU_TASK_MANAGER => Some("Ctrl+Shift+Esc"),
+                MENU_LOCK => Some("Win+L"),
+                _ => None,
+            };
+            if shortcuts && let Some(keys) = keys {
+                item.shortcut(keys);
+            }
             if icons {
                 item.icon(icon);
             }
@@ -5269,6 +5307,10 @@ fn system_menu(hwnd: HWND) {
                 |(name, ..)| format!("Force Quit {}", menu_text(name)),
             );
             let item = menu.add(MENU_FORCE_QUIT, text);
+            // The keys open the list, not the question about the app in front.
+            if shortcuts && front.is_none() {
+                item.shortcut("Ctrl+Alt+Esc");
+            }
             if icons {
                 item.icon(Icon::ForceQuit);
             }
@@ -5372,6 +5414,30 @@ fn power_alert(title: &str, confirm: &'static str, message: fn(Option<u32>) -> S
     })
 }
 
+/// The user's full name, or the account's where there's none.
+fn user_name() -> Option<String> {
+    use windows::Win32::NetworkManagement::NetManagement::{
+        NetApiBufferFree, NetUserGetInfo, USER_INFO_10,
+    };
+    let account = std::env::var("USERNAME").ok().filter(|n| !n.is_empty())?;
+    let wide = windows::core::HSTRING::from(account.as_str());
+    let mut buffer = std::ptr::null_mut::<u8>();
+    let full = unsafe {
+        let found = NetUserGetInfo(None, &wide, 10, &mut buffer) == 0 && !buffer.is_null();
+        let full = found
+            .then(|| (*buffer.cast::<USER_INFO_10>()).usri10_full_name)
+            .filter(|name| !name.is_null())
+            .and_then(|name| name.to_string().ok());
+        if !buffer.is_null() {
+            NetApiBufferFree(Some(buffer.cast()));
+        }
+        full
+    };
+    full.map(|name| name.trim().to_owned())
+        .filter(|name| !name.is_empty())
+        .or(Some(account))
+}
+
 /// How to open `app` again from Recent Items: its kept target, or else its program or app ID.
 /// Limani itself is left out.
 fn recent_entry(app: &apps::App) -> Option<dock_list::Kept> {
@@ -5402,9 +5468,18 @@ fn recent_entry(app: &apps::App) -> Option<dock_list::Kept> {
 
 /// The system menu's Recent Items: apps opened lately, then documents, then Clear Menu.
 fn recent_items_menu() -> (menu::Menu, Vec<dock_list::Kept>, Vec<std::path::PathBuf>) {
-    let (apps, documents) =
+    let (mut apps, mut documents) =
         with_dock(|d| (d.recent_items.apps.clone(), d.recent_items.documents()))
             .unwrap_or_default();
+    // As many as asked for, but no more than the two lists have room for on the screen: the
+    // menu doesn't scroll.
+    let count = with_dock(|d| usize::from(d.settings.recent_count)).unwrap_or(10);
+    let height = shell::primary_screen().work;
+    let scale = unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() } as f32 / 96.0;
+    let fits = (((height.bottom - height.top) as f32 / scale - 100.0) / 44.0) as usize;
+    let count = count.min(fits.max(5));
+    apps.truncate(count);
+    documents.truncate(count);
     let mut menu = menu::Menu::new();
     menu.add(0, "Applications").enabled(false);
     for (i, app) in apps.iter().enumerate() {

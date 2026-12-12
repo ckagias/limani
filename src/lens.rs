@@ -635,6 +635,33 @@ fn shoot<T>(
     }
 }
 
+/// The wallpaper's average colour in `area` of the screen.
+pub fn wallpaper_colour(area: RECT) -> Option<(u8, u8, u8)> {
+    let desktop = unsafe { FindWindowW(w!("Progman"), None) }.ok()?;
+    let mut place = RECT::default();
+    unsafe { GetWindowRect(desktop, &mut place) }.ok()?;
+    let draw = |dc| unsafe { PrintWindow(desktop, dc, PRINT_WINDOW_FLAGS(2)).as_bool() };
+    shoot(place, draw, |all| {
+        let width = (place.right - place.left) as usize;
+        let mut sum = [0u64; 3];
+        let mut count = 0;
+        // Every eighth pixel each way says enough.
+        for y in (area.top.max(place.top)..area.bottom.min(place.bottom)).step_by(8) {
+            for x in (area.left.max(place.left)..area.right.min(place.right)).step_by(8) {
+                let at = (y - place.top) as usize * width + (x - place.left) as usize;
+                let [b, g, r, _] = all[at];
+                for (sum, c) in sum.iter_mut().zip([r, g, b]) {
+                    *sum += u64::from(c);
+                }
+                count += 1;
+            }
+        }
+        let [r, g, b] = sum.map(|c| (c / count.max(1)) as u8);
+        (count > 0).then_some((r, g, b))
+    })
+    .flatten()
+}
+
 /// Keeps `area` of `all`, the pixels of `place` on the screen, softened.
 fn crop(all: &[[u8; 4]], place: RECT, area: RECT, style: Style, dark: bool) -> Option<Picture> {
     if area.right <= area.left || area.bottom <= area.top {

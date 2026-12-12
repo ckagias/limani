@@ -189,7 +189,7 @@ impl Field {
                     at.caret_height + 4.0 * s,
                 )
             {
-                let paint = crate::render::paint(crate::theme::accent_row(150));
+                let paint = crate::render::paint(crate::theme::highlight(150));
                 canvas.fill_rect(mark, &paint, id, None);
             }
             let crop = IntRect::from_xywh(0, 0, visible.max(1.0) as u32, glyphs.height());

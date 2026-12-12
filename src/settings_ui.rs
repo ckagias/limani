@@ -48,8 +48,9 @@ use crate::field::{Change, Field, Place};
 use crate::render::Canvas;
 use crate::render::rounded_rect;
 use crate::settings::{
-    Accent, Appearance, DELAY_RANGE, Feature, MAGNIFY_RANGE, MinimizeEffect, SIZE_RANGE,
-    SLIDE_RANGE, SPACING_RANGE, Settings,
+    Accent, Appearance, DELAY_RANGE, Feature, HIGHLIGHTS, MAGNIFY_RANGE, MinimizeEffect,
+    RECENT_COUNTS, SIZE_RANGE, SLIDE_RANGE, SPACING_RANGE, Settings, SidebarSize, highlight_label,
+    recent_label,
 };
 use crate::text;
 use crate::traffic::{self, Light};
@@ -100,6 +101,12 @@ enum Control {
     Appearance,
     /// The accent colour, chosen from a row of dots.
     Accent,
+    /// The colour behind selected text, chosen from a menu.
+    Highlight,
+    /// How large the sidebar's icons are, chosen from a menu.
+    SidebarSize,
+    /// How many apps and documents Recent Items lists, chosen from a menu.
+    RecentCount,
     /// The button that opens the clock's own page.
     ClockOptions,
     /// The button that uninstalls Limani.
@@ -124,7 +131,13 @@ impl Control {
     fn is_choice(self) -> bool {
         matches!(
             self,
-            Control::Corner(_) | Control::DownloadsView | Control::WinKey | Control::MinimizeEffect
+            Control::Corner(_)
+                | Control::DownloadsView
+                | Control::WinKey
+                | Control::MinimizeEffect
+                | Control::Highlight
+                | Control::SidebarSize
+                | Control::RecentCount
         )
     }
 
@@ -274,6 +287,11 @@ const PAGES: [Page; 8] = [
                     .note("Follow Windows takes the mode of the taskbar and Start."),
                 Row::new(Control::Accent, "Accent colour")
                     .note("Switches, sliders, highlighted rows, default buttons and selections."),
+                Row::new(Control::Highlight, "Text highlight colour")
+                    .note("Behind selected text in Limani's own search fields."),
+                Row::new(Control::SidebarSize, "Sidebar icon size"),
+                switch(Feature::WallpaperTint, "Tint window with wallpaper colour")
+                    .note("This window takes a little of the colour behind it, as on macOS."),
                 switch(Feature::Glass, "Glass")
                     .note("What's behind the Dock, the menu bar and Limani's panels shows through, bent at the edges as on macOS. Over apps, as on macOS, panels stay flat and the Dock and menu bar turn solid. Needs Windows' Transparency effects."),
                 Row::new(Control::Login, "Open Limani at login"),
@@ -316,6 +334,12 @@ const PAGES: [Page; 8] = [
                 )
                 .note("Past the divider, showing the window. Off: into the app's icon."),
             ]),
+            card(
+                "Desktop",
+                &[switch(Feature::ClickWallpaper, "Click wallpaper to show desktop").note(
+                    "Click it again to bring the windows back. Icons and drags are left alone.",
+                )],
+            ),
             card(
                 "Showing and hiding",
                 &[
@@ -503,6 +527,9 @@ const PAGES: [Page; 8] = [
                 &[
                     switch(Feature::MenuIcons, "Show icons in the system menu")
                         .note("A small icon beside each item, as on macOS."),
+                    switch(Feature::MenuShortcuts, "Show keyboard shortcuts")
+                        .note("At the right of the items that have one."),
+                    switch(Feature::MenuUserName, "Show your name beside Log Out"),
                     switch(Feature::StoreInMenu, "Show Microsoft Store in the system menu"),
                     switch(
                         Feature::AboutWindow,
@@ -511,6 +538,7 @@ const PAGES: [Page; 8] = [
                     .note("As About This Mac. Off, it opens Windows' About page."),
                     switch(Feature::RecentItems, "Show Recent Items in the system menu")
                         .note("The apps and documents you opened lately."),
+                    Row::new(Control::RecentCount, "Items in each Recent Items list").sub(),
                     switch(
                         Feature::PowerCountdown,
                         "Shut down automatically if left unanswered",
@@ -887,12 +915,12 @@ fn grabs(target: &Rect, x: f32, y: f32, s: f32) -> bool {
 
 /// The page's background.
 fn content() -> (u8, u8, u8) {
-    crate::theme::pick((30, 30, 32), (242, 242, 247))
+    crate::theme::window(crate::theme::pick((30, 30, 32), (242, 242, 247)))
 }
 
 /// The sidebar's background.
 fn sidebar_bg() -> (u8, u8, u8) {
-    crate::theme::pick((37, 37, 40), (232, 232, 237))
+    crate::theme::window(crate::theme::pick((37, 37, 40), (232, 232, 237)))
 }
 
 /// A card's background: a little lighter than the page in dark, white in light.
@@ -1105,6 +1133,7 @@ pub fn show_values(values: Values) {
             w.redraw();
         }
     });
+    retint(false);
 }
 
 /// Draws the window again if it's open, after something besides the settings changed.
@@ -1116,6 +1145,27 @@ pub fn redraw() {
             w.redraw();
         }
     });
+}
+
+/// Takes the wallpaper's colour behind the window into its background, or lets go of it
+/// with the switch off. `again` reads the wallpaper anew.
+pub fn retint(again: bool) {
+    let Some((hwnd, on)) = WINDOW.with(|w| {
+        let w = w.try_borrow().ok()?;
+        let w = w.as_ref()?;
+        Some((w.hwnd, w.values.settings.has(Feature::WallpaperTint)))
+    }) else {
+        return;
+    };
+    if on && !again && crate::theme::has_tint() {
+        return;
+    }
+    let colour = on
+        .then(|| crate::lens::wallpaper_colour(crate::shell::screen_of(hwnd).monitor))
+        .flatten();
+    if crate::theme::set_tint(colour) {
+        redraw();
+    }
 }
 
 /// Opens the settings window, or brings it forward if it's open.
@@ -1216,6 +1266,7 @@ pub fn open(host: Host) {
             frame_tracking: false,
         })
     });
+    retint(true);
     unsafe {
         let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
         let _ = SetForegroundWindow(hwnd);
@@ -1242,6 +1293,8 @@ impl Window {
                 | Feature::ControlCenter
                 | Feature::MenuBarSpotlight
                 | Feature::MenuIcons
+                | Feature::MenuShortcuts
+                | Feature::MenuUserName
                 | Feature::RecentItems
                 | Feature::AboutWindow
                 | Feature::NotificationCenter,
@@ -1277,6 +1330,9 @@ impl Window {
                 features.has(Feature::ShowDownloads) || features.has(Feature::FolderStacks)
             }
             Control::Corner(_) => features.has(Feature::HotCorners),
+            Control::RecentCount => {
+                features.has(Feature::ShowMenuBar) && features.has(Feature::RecentItems)
+            }
             Control::Update => !crate::update::busy(),
             _ => true,
         }
@@ -1548,7 +1604,7 @@ impl Window {
                         if apart {
                             top += if searching { 6.0 } else { GROUP_GAP } * s;
                         }
-                        (Vec::new(), NAV_ROW * s)
+                        (Vec::new(), self.sidebar_look().0 * s)
                     }
                     Entry::Setting(..) => {
                         let lines = self.broken(name, FOUND_SIZE, room);
@@ -1566,6 +1622,16 @@ impl Window {
                 nav
             })
             .collect()
+    }
+
+    /// The sidebar's rows at the chosen icon size: a row's height, its tile's side and the
+    /// size of its name.
+    fn sidebar_look(&self) -> (f32, f32, f32) {
+        match self.values.settings.sidebar {
+            SidebarSize::Small => (28.0, 18.0, 12.0),
+            SidebarSize::Medium => (NAV_ROW, 22.0, 13.0),
+            SidebarSize::Large => (38.0, 28.0, 14.5),
+        }
     }
 
     fn nav_height(&self) -> f32 {
@@ -1862,6 +1928,9 @@ impl Window {
             Control::DownloadsView => s.downloads_view.label(),
             Control::WinKey => s.win_key.label(),
             Control::MinimizeEffect => MinimizeEffect::of(&s.features).label(),
+            Control::Highlight => highlight_label(s.highlight),
+            Control::SidebarSize => s.sidebar.label(),
+            Control::RecentCount => recent_label(s.recent_count),
             _ => return None,
         })
     }
@@ -2318,7 +2387,8 @@ impl Window {
         let searching = self.searching();
         let nav = self.nav();
         let (x, w) = (NAV_PAD * s, (SIDEBAR - 2.0 * NAV_PAD) * s);
-        let tile = 22.0 * s;
+        let (_, tile, name_size) = self.sidebar_look();
+        let tile = tile * s;
         let tx = x + 6.0 * s;
         for (i, n) in nav.iter().enumerate() {
             let (top, h) = (LIST_TOP * s + n.top - self.nav_scroll, n.height);
@@ -2340,9 +2410,10 @@ impl Window {
                     let (name_x, room) = (tx + tile + 8.0 * s, (w - tile - 20.0 * s) as u32);
                     let mid = top + h / 2.0;
                     if chosen {
-                        write_white(canvas, page.name, 13.0 * s, name_x, mid, room);
+                        write_white(canvas, page.name, name_size * s, name_x, mid, room);
                     } else {
-                        write(canvas, page.name, 13.0 * s, false, name_x, mid, 0.92, room);
+                        let size = name_size * s;
+                        write(canvas, page.name, size, false, name_x, mid, 0.92, room);
                     }
                 }
                 Entry::Setting(..) => {
@@ -3459,6 +3530,33 @@ unsafe extern "system" fn settings_proc(
                     |s, v| v.set(&mut s.features),
                     None,
                 ),
+                Some((Control::Highlight, below)) => choose(
+                    hwnd,
+                    below,
+                    &HIGHLIGHTS,
+                    highlight_label,
+                    |s| s.highlight,
+                    |s, v| s.highlight = v,
+                    Some(None),
+                ),
+                Some((Control::SidebarSize, below)) => choose(
+                    hwnd,
+                    below,
+                    &SidebarSize::ALL,
+                    SidebarSize::label,
+                    |s| s.sidebar,
+                    |s, v| s.sidebar = v,
+                    None,
+                ),
+                Some((Control::RecentCount, below)) => choose(
+                    hwnd,
+                    below,
+                    &RECENT_COUNTS,
+                    recent_label,
+                    |s| s.recent_count,
+                    |s, v| s.recent_count = v,
+                    None,
+                ),
                 Some((Control::Uninstall, _)) => {
                     crate::setup::start_uninstall();
                     None
@@ -3588,6 +3686,10 @@ unsafe extern "system" fn settings_proc(
             }
             if message == WM_ACTIVATE {
                 let active = (wparam.0 & 0xFFFF) as u32 != WA_INACTIVE;
+                // The wallpaper may have changed, or the window moved to another screen.
+                if active {
+                    retint(true);
+                }
                 WINDOW.with(|w| {
                     if let Ok(mut w) = w.try_borrow_mut()
                         && let Some(w) = w.as_mut()
