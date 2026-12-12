@@ -418,19 +418,6 @@ impl MenuBar {
         }
     }
 
-    /// Where Control Center hangs from when `item` opens it: the status icons all open it in
-    /// one place, at their right end.
-    pub fn control_point(&self, item: Item) -> POINT {
-        let item = match item {
-            Item::Battery | Item::Wifi | Item::Network => [Item::Sound, Item::Network, Item::Wifi]
-                .into_iter()
-                .find(|&i| self.items.iter().any(|&(shown, ..)| shown == i))
-                .unwrap_or(item),
-            other => other,
-        };
-        self.menu_point_right(item)
-    }
-
     /// Size of a tray icon in pixels.
     pub fn tray_icon_size(&self) -> u32 {
         (16.0 * self.scale).round() as u32
@@ -503,7 +490,7 @@ impl MenuBar {
         self.below(self.span(item).0)
     }
 
-    /// The bottom-right corner of `item` on screen, where Control Center hangs from.
+    /// The bottom-right corner of `item` on screen.
     pub fn menu_point_right(&self, item: Item) -> POINT {
         self.below(self.span(item).1)
     }
