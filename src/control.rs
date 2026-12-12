@@ -183,11 +183,22 @@ const MARGIN: f32 = 20.0;
 
 /// Shows Control Center hanging from the menu bar, its right edge at `anchor` (the bottom
 /// right corner of the menu bar item that opened it).
-/// True if the screenshot button closed it: the caller takes the screenshot, once nothing of
-/// the panel or its menu bar highlight is left to be in the picture.
-pub fn show(anchor: POINT, info: Info) -> bool {
+/// How the panel was left.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Left {
+    /// Put away, with nothing else to come.
+    Closed,
+    /// Something of Windows' was opened from it, which has the keyboard now.
+    Opened,
+    /// By the screenshot button: the caller takes the screenshot, once nothing of the panel or
+    /// its menu bar highlight is left to be in the picture.
+    Screenshot,
+}
+
+/// Shows the panel until it's put away, and says how it was left.
+pub fn show(anchor: POINT, info: Info) -> Left {
     if STATE.with_borrow(|s| s.is_some()) {
-        return false;
+        return Left::Closed;
     }
     register_class();
     let scale = unsafe { GetDpiForSystem() } as f32 / 96.0;
@@ -196,7 +207,7 @@ pub fn show(anchor: POINT, info: Info) -> bool {
         w!("LimaniControlCenter"),
         w!("Control Center"),
     ) else {
-        return false;
+        return Left::Closed;
     };
     if let Ok(mut readings) = READINGS.lock() {
         *readings = Readings::default();
@@ -270,10 +281,10 @@ pub fn show(anchor: POINT, info: Info) -> bool {
     match after {
         Some(After::Open(target)) => crate::shell::open(target),
         Some(After::WinKey(key)) => crate::shell::press_win_key(key),
-        Some(After::Screenshot) => return true,
-        None => {}
+        Some(After::Screenshot) => return Left::Screenshot,
+        None => return Left::Closed,
     }
-    false
+    Left::Opened
 }
 
 fn rect(left: f32, top: f32, width: f32, height: f32) -> RECT {

@@ -125,9 +125,10 @@ thread_local! {
 
 /// Shows Notification Center hanging below the menu bar at the right of the screen around
 /// `anchor`, until it's put away. Runs its own loop, so nothing may be borrowed.
-pub fn show(anchor: POINT, options: Options) {
+/// Returns whether something was opened from it.
+pub fn show(anchor: POINT, options: Options) -> bool {
     if STATE.with_borrow(|s| s.is_some()) {
-        return;
+        return false;
     }
     register_class();
     let scale = unsafe { GetDpiForSystem() } as f32 / 96.0;
@@ -136,7 +137,7 @@ pub fn show(anchor: POINT, options: Options) {
         w!("LimaniNotifications"),
         w!("Notification Center"),
     ) else {
-        return;
+        return false;
     };
     let monitor = crate::shell::screen_at(anchor).work;
     let mut state = State {
@@ -211,8 +212,9 @@ pub fn show(anchor: POINT, options: Options) {
     match after {
         Some(After::WindowsPanel) => crate::shell::press_win_key(b'N'),
         Some(After::Run(target)) => crate::shell::open(target),
-        None => {}
+        None => return false,
     }
+    true
 }
 
 fn ms_to_next_minute() -> u32 {

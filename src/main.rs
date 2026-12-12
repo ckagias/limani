@@ -4692,7 +4692,8 @@ fn menubar_click(hwnd: HWND, item: menubar::Item) {
     }
 }
 
-/// What the input menu still has to do once the app has the front again.
+/// What the input menu still has to do once the app has the front again, a moment after the
+/// menu gave it back.
 #[derive(Clone, Copy)]
 enum HandedBack {
     Emoji,
@@ -4703,25 +4704,45 @@ thread_local! {
     static HANDED_BACK: std::cell::Cell<Option<HandedBack>> = const { std::cell::Cell::new(None) };
 }
 
-/// Gives `app` the front back, then does `what` there.
-fn hand_back(hwnd: HWND, app: HWND, what: HandedBack) {
-    unsafe {
-        let _ = windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(app);
-    }
+fn once_back(hwnd: HWND, what: HandedBack) {
     HANDED_BACK.set(Some(what));
     crate::win::start_timer(hwnd, HAND_BACK_TIMER, HAND_BACK_MS);
+}
+
+/// The app the user is in. A menu of the bar's takes the front, so where one of them or the
+/// Dock still has it, it's the app that had it before.
+fn app_in_front(bar: HWND) -> HWND {
+    let front = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+    if front.is_invalid() || front == bar || with_dock(|d| d.hwnd) == Some(front) {
+        running::last_front()
+    } else {
+        front
+    }
+}
+
+/// Gives `app` the front back once a menu or panel of the bar has closed, so typing carries on
+/// there, unless another program has taken it since.
+fn give_back(app: HWND) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, IsIconic, IsWindowVisible, SetForegroundWindow,
+    };
+    unsafe {
+        let front = GetForegroundWindow();
+        if (front.is_invalid() || running::is_own(front))
+            && IsWindowVisible(app).as_bool()
+            && !IsIconic(app).as_bool()
+        {
+            let _ = SetForegroundWindow(app);
+        }
+    }
 }
 
 /// The keyboard languages the user has added, the one in use ticked; choosing one switches
 /// the app in front to it, as macOS's input menu does. Under them, the emoji panel and the
 /// on-screen keyboard, macOS's Emoji & Symbols and Keyboard Viewer.
 fn language_menu(hwnd: HWND) {
-    // The app that types. A menu of Limani's takes the front and keeps it, so after one it's
-    // the app that had it before.
-    let mut front = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
-    if front.is_invalid() || front == hwnd || with_dock(|d| d.hwnd) == Some(front) {
-        front = running::last_front();
-    }
+    // The app that types.
+    let front = app_in_front(hwnd);
     let current = language::of(front);
     let layouts = language::installed();
     let mut menu = menu::Menu::new();
@@ -4736,13 +4757,14 @@ fn language_menu(hwnd: HWND) {
         menu.separator();
     }
     menu.add(MENU_LANGUAGE_SETTINGS, "Language & Region Settings…");
-    match menubar_menu(hwnd, menubar::Item::Language, menu) {
+    let opens = |choice| choice == MENU_LANGUAGE_SETTINGS;
+    match menubar_menu(hwnd, menubar::Item::Language, menu, opens) {
         MENU_LANGUAGE_SETTINGS => shell::open(w!("ms-settings:regionlanguage")),
         MENU_KEYBOARD_VIEWER => shell::open(w!("osk.exe")),
-        MENU_EMOJI => hand_back(hwnd, front, HandedBack::Emoji),
+        MENU_EMOJI => once_back(hwnd, HandedBack::Emoji),
         choice if choice >= MENU_LANGUAGE_FIRST => {
             if let Some(&layout) = layouts.get(choice - MENU_LANGUAGE_FIRST) {
-                hand_back(hwnd, front, HandedBack::Language(front, layout));
+                once_back(hwnd, HandedBack::Language(front, layout));
             }
         }
         _ => {}
@@ -4763,8 +4785,10 @@ fn control_center(item: menubar::Item) {
     }) else {
         return;
     };
+    let app = with_dock(|d| d.menubar.hwnd).map(app_in_front);
     // Runs its own message loop, so nothing may be borrowed meanwhile.
-    let screenshot = control::show(anchor, info);
+    let left = control::show(anchor, info);
+    let screenshot = left == control::Left::Screenshot;
     with_dock(|d| {
         d.menubar.set_open(None);
         // No leftover hover highlight in the screenshot.
@@ -4775,7 +4799,12 @@ fn control_center(item: menubar::Item) {
         d.menubar.set_status(status);
         d.keep_bar_stepping();
     });
-    pass_press_to_bar(item);
+    if !pass_press_to_bar(item)
+        && left == control::Left::Closed
+        && let Some(app) = app
+    {
+        give_back(app);
+    }
     if screenshot {
         // Waits until the closed panel and the unlit menu bar are what's on screen.
         unsafe {
@@ -4801,12 +4830,18 @@ fn notification_center() {
         hour24: d.settings.has(Feature::Clock24Hour),
     })
     .unwrap_or_default();
-    notifications::show(anchor, options);
+    let app = with_dock(|d| d.menubar.hwnd).map(app_in_front);
+    let opened = notifications::show(anchor, options);
     with_dock(|d| {
         d.menubar.set_open(None);
         d.keep_bar_stepping();
     });
-    pass_press_to_bar(menubar::Item::Clock);
+    if !pass_press_to_bar(menubar::Item::Clock)
+        && !opened
+        && let Some(app) = app
+    {
+        give_back(app);
+    }
 }
 
 /// What's playing, and buttons to play, pause or skip it.
@@ -4823,7 +4858,7 @@ fn now_playing_menu(hwnd: HWND) {
     menu.add(MENU_PLAY_PAUSE, if now.playing { "Pause" } else { "Play" });
     menu.add(MENU_NEXT, "Next");
     menu.add(MENU_PREVIOUS, "Previous");
-    match menubar_menu(hwnd, menubar::Item::NowPlaying, menu) {
+    match menubar_menu(hwnd, menubar::Item::NowPlaying, menu, |_| false) {
         MENU_PLAY_PAUSE => media::send(media::Command::PlayPause),
         MENU_NEXT => media::send(media::Command::Next),
         MENU_PREVIOUS => media::send(media::Command::Previous),
@@ -4849,7 +4884,8 @@ fn privacy_menu(hwnd: HWND) {
     menu.separator();
     menu.add(MENU_MIC_SETTINGS, "Microphone Privacy Settings");
     menu.add(MENU_CAMERA_SETTINGS, "Camera Privacy Settings");
-    match menubar_menu(hwnd, menubar::Item::Privacy, menu) {
+    let opens = |choice| matches!(choice, MENU_MIC_SETTINGS | MENU_CAMERA_SETTINGS);
+    match menubar_menu(hwnd, menubar::Item::Privacy, menu, opens) {
         MENU_MIC_SETTINGS => shell::open(w!("ms-settings:privacy-microphone")),
         MENU_CAMERA_SETTINGS => shell::open(w!("ms-settings:privacy-webcam")),
         _ => {}
@@ -4858,7 +4894,12 @@ fn privacy_menu(hwnd: HWND) {
 
 /// Opens a menu under menu bar item `item`, highlighting the item meanwhile, and returns the
 /// chosen id. The dock isn't borrowed while the menu is open, so it keeps animating.
-fn menubar_menu(hwnd: HWND, item: menubar::Item, menu: menu::Menu) -> usize {
+fn menubar_menu(
+    hwnd: HWND,
+    item: menubar::Item,
+    menu: menu::Menu,
+    opens: impl Fn(usize) -> bool,
+) -> usize {
     win::take_pressed_outside();
     let Some(at) = with_dock(|d| {
         d.menubar.set_open(Some(item));
@@ -4866,6 +4907,7 @@ fn menubar_menu(hwnd: HWND, item: menubar::Item, menu: menu::Menu) -> usize {
     }) else {
         return 0;
     };
+    let app = app_in_front(hwnd);
     let choice = menu::show(
         hwnd,
         &menu,
@@ -4880,7 +4922,10 @@ fn menubar_menu(hwnd: HWND, item: menubar::Item, menu: menu::Menu) -> usize {
         // A bar shown only for its menu slides away again.
         d.keep_bar_stepping();
     });
-    pass_press_to_bar(item);
+    // Where the press that closed it opens the next menu, that one gives the front back.
+    if !pass_press_to_bar(item) && !opens(choice) {
+        give_back(app);
+    }
     choice
 }
 
@@ -4977,7 +5022,15 @@ fn wifi_menu(hwnd: HWND) {
     }
     menu.separator();
     menu.add(MENU_NETWORK_SETTINGS, "Wi-Fi Settings…");
-    match menubar_menu(hwnd, menubar::Item::Wifi, menu) {
+    // Windows' own pages, and its asking for a new network's password, keep the keyboard.
+    let opens = |choice: usize| match choice {
+        MENU_NETWORK_SETTINGS | MENU_NETWORK_OTHER | MENU_LOCATION_SETTINGS => true,
+        _ => choice
+            .checked_sub(MENU_NETWORK_FIRST)
+            .and_then(|i| joins.get(i))
+            .is_some_and(Option::is_none),
+    };
+    match menubar_menu(hwnd, menubar::Item::Wifi, menu, opens) {
         MENU_NETWORK_SETTINGS => shell::open(w!("ms-settings:network-wifi")),
         MENU_NETWORK_OTHER => shell::open(w!("ms-availablenetworks:")),
         MENU_LOCATION_SETTINGS if hidden => shell::open(w!("ms-settings:privacy-location")),
@@ -5030,7 +5083,8 @@ fn ethernet_menu(hwnd: HWND) {
     }
     menu.separator();
     menu.add(MENU_NETWORK_SETTINGS, "Network Settings…");
-    if menubar_menu(hwnd, menubar::Item::Network, menu) == MENU_NETWORK_SETTINGS {
+    let opens = |choice| choice == MENU_NETWORK_SETTINGS;
+    if menubar_menu(hwnd, menubar::Item::Network, menu, opens) == MENU_NETWORK_SETTINGS {
         shell::open(w!("ms-settings:network-ethernet"));
     }
 }
@@ -5077,7 +5131,8 @@ fn sound_menu(hwnd: HWND) {
             .checked(marked);
     }
     menu.add(MENU_SOUND_SETTINGS, "Sound Settings…");
-    match menubar_menu(hwnd, menubar::Item::Sound, menu) {
+    let opens = |choice| choice == MENU_SOUND_SETTINGS;
+    match menubar_menu(hwnd, menubar::Item::Sound, menu, opens) {
         MENU_SOUND_SETTINGS => shell::open(w!("ms-settings:sound")),
         MENU_HEADPHONES => {
             if let Some((output, marked)) = told {
@@ -5103,28 +5158,28 @@ fn sound_menu(hwnd: HWND) {
 
 /// A press that closed the menu or panel of menu bar `from` lands on the bar again, so
 /// clicking another item opens it straight away, as on macOS, instead of only closing the
-/// first. A press on `from` itself only closed it.
-fn pass_press_to_bar(from: menubar::Item) {
+/// first. A press on `from` itself only closed it. Returns whether it was passed on.
+fn pass_press_to_bar(from: menubar::Item) -> bool {
     use windows::Win32::System::SystemServices::MK_LBUTTON;
     use windows::Win32::UI::WindowsAndMessaging::IsWindowVisible;
     let Some(at) = win::take_pressed_outside() else {
-        return;
+        return false;
     };
     let Some(bar) = with_dock(|d| d.menubar.hwnd) else {
-        return;
+        return false;
     };
     let mut rect = RECT::default();
     unsafe {
         if !IsWindowVisible(bar).as_bool() || GetWindowRect(bar, &mut rect).is_err() {
-            return;
+            return false;
         }
     }
     if at.x < rect.left || at.x >= rect.right || at.y < rect.top || at.y >= rect.bottom {
-        return;
+        return false;
     }
     let (x, y) = (at.x - rect.left, at.y - rect.top);
     let Some(item) = with_dock(|d| d.menubar.hit(x)).flatten() else {
-        return;
+        return false;
     };
     // Some of the status icons and the Control Center item open the same panel.
     let same = item == from
@@ -5146,6 +5201,7 @@ fn pass_press_to_bar(from: menubar::Item) {
             );
         }
     }
+    !same
 }
 
 fn system_menu(hwnd: HWND) {
@@ -5218,7 +5274,9 @@ fn system_menu(hwnd: HWND) {
             }
         }
     }
-    let choice = menubar_menu(hwnd, menubar::Item::System, menu);
+    // Clearing the list opens nothing; everything else here shows something of its own.
+    let opens = |choice| !matches!(choice, 0 | MENU_RECENT_CLEAR);
+    let choice = menubar_menu(hwnd, menubar::Item::System, menu, opens);
     if let Some(app) = choice
         .checked_sub(MENU_RECENT_APP)
         .and_then(|i| recent_apps.get(i).filter(|_| i < recent::MAX))
@@ -5501,7 +5559,7 @@ fn app_menu(hwnd: HWND) {
     menu.add(MENU_SHOW_ALL, "Show All").enabled(can_show_all);
     menu.separator();
     menu.add(MENU_QUIT_APP, format!("Quit {name}"));
-    match menubar_menu(hwnd, menubar::Item::App, menu) {
+    match menubar_menu(hwnd, menubar::Item::App, menu, |_| false) {
         MENU_HIDE_APP => hide_windows(windows),
         MENU_HIDE_OTHERS => hide_others(),
         MENU_SHOW_ALL => show_all(),

@@ -35,6 +35,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Force quitting File Explorer closes all its windows, not only one.
 - When Windows doesn't let Limani force quit an app, such as one running as administrator, it now says so.
 - Choosing a language in the menu bar's keyboard language menu didn't switch to it.
+- The menu bar's menus, Control Center and Notification Center kept the keyboard after closing; you're now back in the app you were using.
 - After a Dock icon was dragged or removed, the front app's menu in the menu bar could hide or quit a different app.
 - A long description in Settings, such as Glass's, was cut off; it now wraps.
 
