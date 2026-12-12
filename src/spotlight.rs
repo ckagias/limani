@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use tiny_skia::{Color, IntRect, LineCap, Paint, PathBuilder, Pixmap, Stroke, Transform};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
-use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree};
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
 };
@@ -21,16 +21,16 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Shell::{
     ASSOCF_NONE, ASSOCSTR_EXECUTABLE, AssocQueryStringW, IShellItem, SEE_MASK_FLAG_NO_UI,
-    SEE_MASK_IDLIST, SEE_MASK_INVOKEIDLIST, SHCreateItemFromParsingName, SHELLEXECUTEINFOW,
-    SHGetIDListFromObject, ShellExecuteExW, ShellExecuteW,
+    SEE_MASK_IDLIST, SEE_MASK_INVOKEIDLIST, SEE_MASK_NOASYNC, SHCreateItemFromParsingName,
+    SHELLEXECUTEINFOW, SHGetIDListFromObject, ShellExecuteExW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, GetForegroundWindow, IDC_ARROW, IDC_HAND, IDC_IBEAM, IsWindowVisible,
-    PostMessageW, SW_HIDE, SW_SHOWNORMAL, SWP_SHOWWINDOW, SetForegroundWindow, ShowWindow,
-    WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CHAR, WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    DefWindowProcW, DestroyWindow, GetForegroundWindow, IDC_ARROW, IDC_HAND, IDC_IBEAM,
+    IsWindowVisible, PostMessageW, SW_HIDE, SW_SHOWNORMAL, SWP_SHOWWINDOW, SetForegroundWindow,
+    ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CHAR, WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
     WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
-use windows::core::{HSTRING, PCWSTR, w};
+use windows::core::{HSTRING, w};
 
 use crate::field::{Change, Field, Place};
 use crate::render::Canvas;
@@ -625,36 +625,60 @@ fn browser() -> Option<String> {
     Some(String::from_utf16_lossy(&buffer[..end]))
 }
 
-/// Runs `target` as administrator through its own "Run as administrator" command, as Start
-/// does, so an app from the Start menu works as well as a program file. Anything without
-/// that command (a Store app, a document) just opens; declining the prompt does nothing.
+/// Runs `target` as administrator, from a copy of Limani made for it.
 pub fn run_as_admin(target: &str) {
+    if !crate::launch::admin_helper(target) {
+        elevate(target);
+    }
+}
+
+/// That copy's work: runs `target` as administrator through its own "Run as administrator"
+/// command, as Start does, so an app from the Start menu works as well as a program file.
+/// Anything without that command (a Store app, a document) just opens; declining the prompt
+/// does nothing.
+pub fn elevate(target: &str) {
     const ERROR_CANCELLED: i32 = 1223;
+    let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
     let item =
         unsafe { SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(target), None) };
-    let Ok(id_list) = item.and_then(|item| unsafe { SHGetIDListFromObject(&item) }) else {
-        shell_open(target);
-        return;
-    };
-    let mut info = SHELLEXECUTEINFOW {
-        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
-        fMask: SEE_MASK_INVOKEIDLIST | SEE_MASK_FLAG_NO_UI,
-        lpVerb: w!("runas"),
-        nShow: SW_SHOWNORMAL.0,
-        lpIDList: id_list as *mut _,
-        ..Default::default()
-    };
-    let result = unsafe { ShellExecuteExW(&mut info) };
-    unsafe { CoTaskMemFree(Some(id_list as *const _)) };
-    if let Err(error) = result
-        && error.code().0 & 0xFFFF != ERROR_CANCELLED
-    {
-        shell_open(target);
+    // The prompt, or whatever opens instead, comes up in front of this.
+    let owner = crate::launch::front_window();
+    match item.and_then(|item| unsafe { SHGetIDListFromObject(&item) }) {
+        Ok(id_list) => {
+            let mut info = SHELLEXECUTEINFOW {
+                cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+                fMask: SEE_MASK_INVOKEIDLIST | SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC,
+                hwnd: owner,
+                lpVerb: w!("runas"),
+                nShow: SW_SHOWNORMAL.0,
+                lpIDList: id_list as *mut _,
+                ..Default::default()
+            };
+            let result = unsafe { ShellExecuteExW(&mut info) };
+            unsafe { CoTaskMemFree(Some(id_list as *const _)) };
+            if let Err(error) = result
+                && error.code().0 & 0xFFFF != ERROR_CANCELLED
+            {
+                open_here(target, SEE_MASK_NOASYNC);
+            }
+        }
+        Err(_) => open_here(target, SEE_MASK_NOASYNC),
     }
+    let _ = unsafe { DestroyWindow(owner) };
 }
 
 fn shell_open(target: &str) {
     // Shell items without a file, as the Control Panel's tasks, open by their item.
+    if target.starts_with("::") {
+        open_here(target, 0);
+        return;
+    }
+    let file = HSTRING::from(target);
+    crate::launch::open(file.clone(), None, None, move || crate::launch::here(&file));
+}
+
+/// Opens `target` from this process; `wait` is SEE_MASK_NOASYNC where it ends right after.
+fn open_here(target: &str, wait: u32) {
     if target.starts_with("::") {
         if let Ok(item) =
             unsafe { SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(target), None) }
@@ -662,7 +686,7 @@ fn shell_open(target: &str) {
             if let Ok(id_list) = unsafe { SHGetIDListFromObject(&item) } {
                 let mut info = SHELLEXECUTEINFOW {
                     cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
-                    fMask: SEE_MASK_IDLIST,
+                    fMask: SEE_MASK_IDLIST | wait,
                     nShow: SW_SHOWNORMAL.0,
                     lpIDList: id_list as *mut _,
                     ..Default::default()
@@ -675,16 +699,7 @@ fn shell_open(target: &str) {
             }
         }
     }
-    unsafe {
-        ShellExecuteW(
-            None,
-            w!("open"),
-            &HSTRING::from(target),
-            PCWSTR::null(),
-            PCWSTR::null(),
-            SW_SHOWNORMAL,
-        );
-    }
+    crate::launch::here(&HSTRING::from(target));
 }
 
 /// Percent-encodes `text` for a web address.
