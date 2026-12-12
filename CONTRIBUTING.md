@@ -59,9 +59,11 @@ limani/
 ├── .github/                # Issue templates, and the workflow that builds releases
 ├── src/
 │   ├── main.rs             # Entry point, the Dock window and the message loop that ties everything together
-│   ├── shell.rs            # Everything that touches the Windows shell: hiding the taskbar, screens, launching
+│   ├── shell.rs            # Everything that touches the Windows shell: hiding the taskbar, screens, opening folders
 │   ├── settings.rs         # settings.ini, and the Feature switches every feature hangs off
 │   ├── settings_ui.rs      # The Settings window
+│   ├── theme.rs            # Light or dark, and the accent colour
+│   ├── launch.rs           # Opens apps and files through Explorer, so they are not Limani's child processes
 │   ├── setup.rs            # Installing and uninstalling
 │   ├── update.rs           # The update button
 │   ├── guard.rs            # Brings the taskbar back if Limani crashes
@@ -174,8 +176,9 @@ For the maintainer:
 
 1. Set the version in `Cargo.toml` and `limani.rc` (four places), and run `cargo check` to update `Cargo.lock`.
 2. In `CHANGELOG.md`, move what's under `[Unreleased]` to a section for the version, and update the links at the bottom.
-3. Commit, push, then push a tag: `git tag v1.2.3` and `git push origin v1.2.3`.
-4. GitHub tests and builds it, and [drafts a release](.github/workflows/release.yml). Try its setup file, then publish it.
+3. Commit on a branch, open a pull request into `main` and rebase merge it.
+4. Tag `main` and push the tag: `git tag v1.2.3` and `git push origin v1.2.3`.
+5. GitHub tests and builds it, and [drafts a release](.github/workflows/release.yml). Try its setup file, then publish it.
 
 ---
 

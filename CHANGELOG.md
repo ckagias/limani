@@ -6,13 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.9.9] - 2026-12-12
+
 ### Added
 
-- Accent colour, in Settings → General: Blue, Purple, Pink, Red, Orange, Yellow, Green, Graphite or your Windows accent colour. It colours switches, the sliders in Settings, highlighted menu rows, default buttons, selections, the screenshot highlight and the calendar's month and today. Blue stays the default.
+- Accent colour, in Settings → General: Blue, Purple, Pink, Red, Orange, Yellow, Green, Graphite or your Windows accent colour. It colours switches, the sliders in Settings, highlighted menu rows, default buttons, selections, text cursors, the screenshot highlight and the calendar's month and today. Blue stays the default.
 
 ### Changed
 
 - The sliders in Settings look as macOS's do: a thin track filled up to a rounded knob, with the marks below it.
+- The calendar in Notification Center marks the month and today in the accent colour, blue by default, in place of red.
 
 ### Fixed
 
@@ -198,7 +201,8 @@ The first release, a pre-release: every main feature is in, and some are new. Pl
 
 - A settings window with a switch for every feature, kept in `%APPDATA%\Limani\settings.ini`
 
-[Unreleased]: https://github.com/ckagias/limani/compare/v0.9.8...HEAD
+[Unreleased]: https://github.com/ckagias/limani/compare/v0.9.9...HEAD
+[0.9.9]: https://github.com/ckagias/limani/compare/v0.9.8...v0.9.9
 [0.9.8]: https://github.com/ckagias/limani/compare/v0.9.7...v0.9.8
 [0.9.7]: https://github.com/ckagias/limani/compare/v0.9.6...v0.9.7
 [0.9.6]: https://github.com/ckagias/limani/compare/v0.9.5...v0.9.6
