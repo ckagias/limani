@@ -11,6 +11,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Volume, the network and the battery can each be left out of the menu bar, in Settings → Menu Bar.
 - Back and forward arrows in Settings, beside the page's title.
 - A search field in Settings' sidebar (or Ctrl+F) that finds any setting and shows its row lit.
+- A screenshot button in Control Center, as on macOS, which opens the screenshot toolbar. It takes the place of the Quick Settings button (Win+A still opens those); switch it off in Settings → Menu Bar to get that back.
 
 ### Changed
 
