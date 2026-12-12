@@ -115,6 +115,8 @@ enum Control {
     Uninstall,
     /// The button that looks for a newer Limani.
     Update,
+    /// The button that forgets what's been opened from Spotlight and Apps.
+    DeleteHistory,
 }
 
 impl Control {
@@ -163,7 +165,7 @@ impl Control {
     fn is_button(self) -> bool {
         matches!(
             self,
-            Control::Uninstall | Control::Update | Control::ClockOptions
+            Control::Uninstall | Control::Update | Control::ClockOptions | Control::DeleteHistory
         )
     }
 }
@@ -586,6 +588,8 @@ const PAGES: [Page; 8] = [
             .note("Ctrl+Shift+Enter, Ctrl+Shift+click, or right-click a result."),
             switch(Feature::ClipboardHistory, "Clipboard history with Ctrl+4")
                 .note("Text you copy, in memory only. Passwords are never kept."),
+            Row::new(Control::DeleteHistory, "Delete Search History")
+                .note("To rank what you open most, Limani keeps on this PC what you open from Spotlight and Apps, files and folders included, and how often. It never keeps what you type."),
         ])],
     },
     Page {
@@ -1358,6 +1362,7 @@ impl Window {
                 features.has(Feature::ShowMenuBar) && features.has(Feature::RecentItems)
             }
             Control::Update => !crate::update::busy(),
+            Control::DeleteHistory => crate::search::has_history(),
             _ => true,
         }
     }
@@ -2611,7 +2616,22 @@ impl Window {
                 None => p.row.left() + indent,
             };
             let mid = top + p.row.top() + ROW / 2.0 * s;
-            write(canvas, p.label, 13.0 * s, false, x, mid, 0.92 * dim, p.room);
+            // Its words say what Limani keeps, so they stay readable with nothing to delete.
+            let words = if p.control == Control::DeleteHistory {
+                1.0
+            } else {
+                dim
+            };
+            write(
+                canvas,
+                p.label,
+                13.0 * s,
+                false,
+                x,
+                mid,
+                0.92 * words,
+                p.room,
+            );
             for (i, line) in p.lines.iter().enumerate() {
                 write(
                     canvas,
@@ -2620,7 +2640,7 @@ impl Window {
                     false,
                     x,
                     mid + (17.0 + CAPTION_LINE * i as f32) * s,
-                    0.55 * dim,
+                    0.55 * words,
                     p.room,
                 );
             }
@@ -2668,6 +2688,14 @@ impl Window {
                     target,
                     crate::update::button(),
                     ink(if hot { 0.32 } else { 0.22 }),
+                    false,
+                    dim,
+                ),
+                Control::DeleteHistory => self.draw_button(
+                    canvas,
+                    target,
+                    "Delete…",
+                    ink(if hot { 0.2 } else { 0.11 }),
                     false,
                     dim,
                 ),
@@ -3603,6 +3631,37 @@ unsafe extern "system" fn settings_proc(
                 ),
                 Some((Control::Uninstall, _)) => {
                     crate::setup::start_uninstall();
+                    None
+                }
+                Some((Control::DeleteHistory, _)) => {
+                    // Shows its own window and loop, so nothing may be borrowed.
+                    let side = (64.0 * unsafe { GetDpiForSystem() } as f32 / 96.0).round();
+                    let icon = Pixmap::new(side as u32, side as u32).map(|mut picture| {
+                        let (half, k) = (side / 2.0, side / 16.0);
+                        crate::glyphs::magnifier(
+                            &mut picture,
+                            half,
+                            half,
+                            k,
+                            crate::theme::ink(235),
+                        );
+                        picture
+                    });
+                    let yes = crate::alert::ask(crate::alert::Alert {
+                        title: "Delete your search history?".to_owned(),
+                        message: Box::new(|_| {
+                            "Spotlight and Apps forget what you open most.".to_owned()
+                        }),
+                        confirm: "Delete",
+                        cancel: Some("Cancel"),
+                        other: None,
+                        countdown: None,
+                        icon,
+                    });
+                    if yes {
+                        crate::search::delete_history();
+                    }
+                    redraw();
                     None
                 }
                 Some((Control::Update, _)) => {

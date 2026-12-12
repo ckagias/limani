@@ -239,7 +239,7 @@ A tap of the Windows key, or the Apps icon in the Dock, shows every installed ap
 <summary><b>Spotlight and clipboard history</b></summary>
 <br>
 
-Opens with Win+S or the menu bar's magnifying glass (Ctrl+Esc still opens Start, and Settings can make a tap of the Windows key open Spotlight instead of Apps). It finds apps (even with a letter left out, as `chrme`), individual Windows settings, and files and folders, works out sums as you type, and searches the web. Return opens the result marked, and results you open often rank higher. Ctrl+Shift+Enter or Ctrl+Shift+click runs an app as administrator, and right-clicking a result offers Open, Run as administrator, Show in File Explorer and Copy Path.
+Opens with Win+S or the menu bar's magnifying glass (Ctrl+Esc still opens Start, and Settings can make a tap of the Windows key open Spotlight instead of Apps). It finds apps (even with a letter left out, as `chrme`), individual Windows settings, and files and folders, works out sums as you type, and searches the web. Return opens the result marked, and results you open often rank higher (Settings › Spotlight can delete that history). Ctrl+Shift+Enter or Ctrl+Shift+click runs an app as administrator, and right-clicking a result offers Open, Run as administrator, Show in File Explorer and Copy Path.
 
 - **Ctrl+1** switches to Apps with what you've typed, as Cmd+1 does on macOS.
 - **Ctrl+4** shows your clipboard history, as Cmd+4 does on macOS Tahoe: the text you copied lately, newest first, filtered as you type. Return copies the one marked back to the clipboard. The history is kept in memory only, so it's gone when Limani quits, and it never holds what apps mark as private, such as passwords copied from a password manager.
@@ -368,7 +368,7 @@ No. It uses about 25 MB of memory and close to 0% of the processor while idle.
 
 ## Privacy
 
-Limani runs entirely on your PC. It goes online only when you click **Check for Updates…** in Settings, to ask GitHub for the latest release and, if you agree, download it. Web searches from Spotlight open in your browser. What it keeps is in `%APPDATA%\Limani`: your settings, the Dock's order, Spotlight's most-used results, Recent Items, the Apps view's layout, the outputs you've ticked as headphones, and your own "Show my taskbar on all displays" choice while Limani has it off, so it can be put back. The clipboard history stays in memory and is never written to disk.
+Limani runs entirely on your PC. It goes online only when you click **Check for Updates…** in Settings, to ask GitHub for the latest release and, if you agree, download it. Web searches from Spotlight open in your browser. What it keeps is in `%APPDATA%\Limani`: your settings, the Dock's order, what you've opened from Spotlight and Apps and how often (file and folder paths included, never what you typed; Settings › Spotlight can delete it), Recent Items, the Apps view's layout, the outputs you've ticked as headphones, and your own "Show my taskbar on all displays" choice while Limani has it off, so it can be put back. The clipboard history stays in memory and is never written to disk.
 
 ## Known limitations
 

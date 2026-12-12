@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- Delete Search History in Settings › Spotlight: forgets what you've opened often, so it stops ranking higher in Spotlight and Apps.
+
 ### Changed
 
 - Control Center opens in the top right corner of the screen, as on macOS, whichever menu bar icon opens it.
