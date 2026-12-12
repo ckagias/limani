@@ -10,10 +10,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - A switch each for volume, the network and the battery in the menu bar, in Settings → Menu Bar.
 - Back and forward arrows in Settings, beside the page's title.
+- A search field in Settings' sidebar (or Ctrl+F) that finds any setting and shows its row lit.
 
 ### Changed
 
 - Settings looks more like macOS's System Settings: shorter rows, smaller switches, pop-ups without boxes and bolder section titles.
+- Settings' pages stand in groups, with General first.
 
 ### Fixed
 

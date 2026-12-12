@@ -1,6 +1,7 @@
 //! Limani's settings window, after macOS's System Settings: traffic lights and a sidebar of
-//! pages with coloured icons on the left, and on the right the chosen page, its title beside
-//! back and forward arrows above rounded cards of rows. An option that only matters while the switch above it is on folds
+//! pages with coloured icons on the left, in groups under a search field that finds any setting,
+//! and on the right the chosen page, its title beside back and forward arrows above rounded
+//! cards of rows. An option that only matters while the switch above it is on folds
 //! away while that switch is off. Every change reaches the dock as it's made.
 
 use std::cell::{Cell, RefCell};
@@ -24,23 +25,26 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT,
-    TrackMouseEvent, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_UP,
+    TrackMouseEvent, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_RETURN, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, HTCAPTION, HTCLIENT, IsIconic, SW_MINIMIZE,
     SW_RESTORE, SW_SHOWNORMAL, SetForegroundWindow, ShowWindow, WA_INACTIVE, WINDOW_EX_STYLE,
-    WM_ACTIVATE, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST, WM_PAINT, WM_SHOWWINDOW, WM_SIZE,
-    WNDCLASSEXW, WS_CAPTION, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
+    WM_ACTIVATE, WM_CHAR, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST, WM_PAINT,
+    WM_SHOWWINDOW, WM_SIZE, WM_TIMER, WNDCLASSEXW, WS_CAPTION, WS_MINIMIZEBOX, WS_OVERLAPPED,
+    WS_SYSMENU,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    HTMAXBUTTON, IDC_ARROW, IDC_HAND, IsZoomed, MINMAXINFO, WM_GETMINMAXINFO, WM_NCLBUTTONDBLCLK,
-    WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSEMOVE, WM_SETCURSOR, WS_MAXIMIZEBOX, WS_THICKFRAME,
+    HTMAXBUTTON, IDC_ARROW, IDC_HAND, IDC_IBEAM, IsZoomed, MINMAXINFO, WM_GETMINMAXINFO,
+    WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSEMOVE, WM_SETCURSOR,
+    WS_MAXIMIZEBOX, WS_THICKFRAME,
 };
 use windows::Win32::UI::WindowsAndMessaging::{SM_CXICON, SM_CXSMICON};
 use windows::core::w;
 
 use crate::corners::Action;
+use crate::field::{Change, Field, Place};
 use crate::render::Canvas;
 use crate::render::rounded_rect;
 use crate::settings::{
@@ -205,6 +209,36 @@ struct Page {
 }
 
 const PAGES: [Page; 7] = [
+    Page {
+        name: "General",
+        glyph: Glyph::Gear,
+        tile: ((161, 161, 166), (110, 110, 115)),
+        cards: &[
+            untitled(&[
+                Row::new(Control::Appearance, "Appearance")
+                    .note("Follow Windows takes the mode of the taskbar and Start."),
+                Row::new(Control::Accent, "Accent colour")
+                    .note("Switches, sliders, highlighted rows, default buttons and selections."),
+                switch(Feature::Glass, "Glass")
+                    .note("What's behind the Dock, the menu bar and Limani's panels shows through, bent at the edges as on macOS. Over apps, as on macOS, panels stay flat and the Dock and menu bar turn solid. Needs Windows' Transparency effects."),
+                Row::new(Control::Login, "Open Limani at login"),
+                switch(Feature::ShakePointer, "Shake the mouse to find the pointer")
+                    .note("It grows for a moment. Never over full-screen games."),
+            ]),
+            card(
+                "Limani",
+                &[
+                    Row::new(
+                        Control::Update,
+                        concat!("Limani ", env!("CARGO_PKG_VERSION")),
+                    )
+                    .note("Asks GitHub for a newer version, only when you click."),
+                    Row::new(Control::Uninstall, "Uninstall Limani")
+                        .note("Asks first. Brings the Windows taskbar back."),
+                ],
+            ),
+        ],
+    },
     Page {
         name: "Dock",
         glyph: Glyph::Dock,
@@ -487,37 +521,10 @@ const PAGES: [Page; 7] = [
             Row::new(Control::Corner(3), "Bottom right").sub(),
         ])],
     },
-    Page {
-        name: "General",
-        glyph: Glyph::Gear,
-        tile: ((161, 161, 166), (110, 110, 115)),
-        cards: &[
-            untitled(&[
-                Row::new(Control::Appearance, "Appearance")
-                    .note("Follow Windows takes the mode of the taskbar and Start."),
-                Row::new(Control::Accent, "Accent colour")
-                    .note("Switches, sliders, highlighted rows, default buttons and selections."),
-                switch(Feature::Glass, "Glass")
-                    .note("What's behind the Dock, the menu bar and Limani's panels shows through, bent at the edges as on macOS. Over apps, as on macOS, panels stay flat and the Dock and menu bar turn solid. Needs Windows' Transparency effects."),
-                Row::new(Control::Login, "Open Limani at login"),
-                switch(Feature::ShakePointer, "Shake the mouse to find the pointer")
-                    .note("It grows for a moment. Never over full-screen games."),
-            ]),
-            card(
-                "Limani",
-                &[
-                    Row::new(
-                        Control::Update,
-                        concat!("Limani ", env!("CARGO_PKG_VERSION")),
-                    )
-                    .note("Asks GitHub for a newer version, only when you click."),
-                    Row::new(Control::Uninstall, "Uninstall Limani")
-                        .note("Asks first. Brings the Windows taskbar back."),
-                ],
-            ),
-        ],
-    },
 ];
+
+/// The pages that start a group in the sidebar, set apart by a gap, as System Settings' are.
+const GROUPS: [usize; 2] = [1, 5];
 
 /// The window's size at 100% scaling.
 const WIDTH: f32 = 860.0;
@@ -536,6 +543,19 @@ const LIGHTS: (f32, f32) = (18.0, 18.0);
 /// The sidebar's pages: their height and the space beside them.
 const NAV_ROW: f32 = 32.0;
 const NAV_PAD: f32 = 10.0;
+const GROUP_GAP: f32 = 12.0;
+/// The search field's height, under the traffic lights.
+const SEARCH: f32 = 28.0;
+/// Where the list of pages starts, under the search field, and the room kept below it.
+const LIST_TOP: f32 = HEADER + SEARCH + 10.0;
+const FOOT: f32 = 32.0;
+/// A setting found by a search: its text size, from one line of its name to the next, and
+/// where the name starts in its entry, past the pages' icons.
+const FOUND_SIZE: f32 = 12.0;
+const FOUND_LINE: f32 = 15.0;
+const FOUND_INDENT: f32 = 36.0;
+/// Blinks the search field's caret while it's typed in.
+const CARET_TIMER: usize = 1;
 /// The page's margin left and right of its cards.
 const GUTTER: f32 = 24.0;
 /// How far a row's name stands in from its card's edge, and a sub row's.
@@ -607,8 +627,66 @@ fn rgb((r, g, b): (u8, u8, u8)) -> Color {
     Color::from_rgba8(r, g, b, 255)
 }
 
-/// Captions' lines, by the caption, the width it was given and the scale.
+/// Wrapped lines, by the text, the width it was given and its size in pixels.
 type Wrapped = HashMap<(&'static str, u32, u32), Vec<String>>;
+
+/// A line of the sidebar: a page, or a setting a search found on one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Entry {
+    Page(usize),
+    Setting(usize, Control),
+}
+
+/// Where a sidebar entry is, `top` counted from the top of the list.
+struct Nav {
+    entry: Entry,
+    top: f32,
+    height: f32,
+    /// A found setting's name, broken into lines.
+    lines: Vec<String>,
+}
+
+/// The pages and settings that have every word of `query`, each page before what's found on
+/// it, the pages whose name has them all first. A setting is found by its name, explanation and section; its page's name helps, but
+/// isn't enough by itself.
+fn matches(query: &str) -> Vec<(Entry, &'static str)> {
+    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    let (mut named, mut others) = (Vec::new(), Vec::new());
+    if words.is_empty() {
+        return named;
+    }
+    for (i, page) in PAGES.iter().enumerate() {
+        let name = page.name.to_lowercase();
+        let mut rows = Vec::new();
+        for card in page.cards {
+            for row in card.rows {
+                let text = [
+                    card.title.unwrap_or_default(),
+                    row.label,
+                    row.caption.unwrap_or_default(),
+                ]
+                .join(" ")
+                .to_lowercase();
+                if words.iter().any(|w| text.contains(w))
+                    && words.iter().all(|w| text.contains(w) || name.contains(w))
+                {
+                    rows.push((Entry::Setting(i, row.control), row.label));
+                }
+            }
+        }
+        let found = if words.iter().all(|w| name.contains(w)) {
+            &mut named
+        } else if rows.is_empty() {
+            continue;
+        } else {
+            &mut others
+        };
+        found.push((Entry::Page(i), page.name));
+        found.append(&mut rows);
+    }
+    named.append(&mut others);
+    named
+}
 
 struct Window {
     hwnd: HWND,
@@ -623,6 +701,16 @@ struct Window {
     /// The pages shown since the window opened, for the arrows, and where in them it is.
     history: Vec<usize>,
     at: usize,
+    /// The sidebar's search field, and whether it has the keyboard.
+    search: Field,
+    typing: bool,
+    /// What the search found, and which of it was opened last.
+    results: Vec<(Entry, &'static str)>,
+    picked: Option<usize>,
+    /// The row a search led to, lit until something else is done with the page.
+    found: Option<Control>,
+    /// How far the sidebar's list is scrolled down, in pixels.
+    nav_scroll: f32,
     /// Captions already broken into lines, by their width and the scale: wrapping renders
     /// text, too slow to repeat every time the pointer moves.
     wrapped: RefCell<Wrapped>,
@@ -649,7 +737,8 @@ struct Window {
 enum Hover {
     Nothing,
     Lights,
-    Page(usize),
+    /// A sidebar entry, its place in the list.
+    Entry(usize),
     /// The back arrow, or else the forward one.
     Arrow(bool),
     /// A button or a choice in the page.
@@ -802,6 +891,17 @@ pub fn open(host: Host) {
             page,
             history: vec![page],
             at: 0,
+            // No caret until the field has the keyboard.
+            search: {
+                let mut search = Field::default();
+                search.caret_on = false;
+                search
+            },
+            typing: false,
+            results: Vec::new(),
+            picked: None,
+            found: None,
+            nav_scroll: 0.0,
             wrapped: RefCell::default(),
             dragging: None,
             last_live: Instant::now(),
@@ -873,15 +973,18 @@ impl Window {
 
     /// `caption` in lines no wider than `room`.
     fn wrapped(&self, caption: &'static str, room: u32) -> Vec<String> {
-        let key = (caption, room, self.scale.to_bits());
+        self.broken(caption, CAPTION_SIZE, room)
+    }
+
+    /// `words` in lines no wider than `room` at text size `size`.
+    fn broken(&self, words: &'static str, size: f32, room: u32) -> Vec<String> {
+        let size = size * self.scale;
+        let key = (words, room, size.to_bits());
         if let Some(lines) = self.wrapped.borrow().get(&key) {
             return lines.clone();
         }
-        let style = text::Style {
-            size: CAPTION_SIZE * self.scale,
-            bold: false,
-        };
-        let lines = crate::dialog::wrap(caption, &style, room);
+        let style = text::Style { size, bold: false };
+        let lines = crate::dialog::wrap(words, &style, room);
         let mut cache = self.wrapped.borrow_mut();
         // Dragging an edge asks for a new width at every step.
         if cache.len() >= 256 {
@@ -1007,6 +1110,8 @@ impl Window {
     fn clamp_scroll(&mut self) {
         let most = (self.layout().bottom - self.view_height()).max(0.0);
         self.scroll = self.scroll.clamp(0.0, most);
+        let most = (self.nav_height() - self.list_height()).max(0.0);
+        self.nav_scroll = self.nav_scroll.clamp(0.0, most);
     }
 
     /// Goes to `page`, forgetting the pages the forward arrow led to.
@@ -1040,6 +1145,8 @@ impl Window {
         self.page = page;
         self.scroll = 0.0;
         self.dragging = None;
+        self.found = None;
+        self.picked = None;
         LAST_PAGE.set(page);
         self.redraw();
     }
@@ -1053,14 +1160,241 @@ impl Window {
         inside.then(|| x < left + w / 2.0)
     }
 
-    /// The page in the sidebar at `(x, y)`.
-    fn page_at(&self, x: f32, y: f32) -> Option<usize> {
+    /// Whether the sidebar lists what a search found, not the pages.
+    fn searching(&self) -> bool {
+        !self.search.query.trim().is_empty()
+    }
+
+    /// The sidebar's list: the pages in their groups, or what the search found.
+    fn nav(&self) -> Vec<Nav> {
         let s = self.scale;
-        if x < NAV_PAD * s || x > (SIDEBAR - NAV_PAD) * s || y < HEADER * s {
+        let searching = self.searching();
+        let entries: Vec<(Entry, &'static str)> = if searching {
+            self.results.clone()
+        } else {
+            (0..PAGES.len())
+                .map(|i| (Entry::Page(i), PAGES[i].name))
+                .collect()
+        };
+        let room = ((SIDEBAR - 2.0 * NAV_PAD - FOUND_INDENT - 8.0) * s) as u32;
+        let mut top = 0.0;
+        entries
+            .into_iter()
+            .map(|(entry, name)| {
+                let (lines, height) = match entry {
+                    Entry::Page(i) => {
+                        let apart = if searching {
+                            top > 0.0
+                        } else {
+                            GROUPS.contains(&i)
+                        };
+                        if apart {
+                            top += if searching { 6.0 } else { GROUP_GAP } * s;
+                        }
+                        (Vec::new(), NAV_ROW * s)
+                    }
+                    Entry::Setting(..) => {
+                        let lines = self.broken(name, FOUND_SIZE, room);
+                        let height = (10.0 + FOUND_LINE * lines.len() as f32) * s;
+                        (lines, height)
+                    }
+                };
+                let nav = Nav {
+                    entry,
+                    top,
+                    height,
+                    lines,
+                };
+                top += height;
+                nav
+            })
+            .collect()
+    }
+
+    fn nav_height(&self) -> f32 {
+        self.nav().last().map_or(0.0, |n| n.top + n.height)
+    }
+
+    /// The height the sidebar's list shows in.
+    fn list_height(&self) -> f32 {
+        self.height - (LIST_TOP + FOOT) * self.scale
+    }
+
+    /// The sidebar entry at `(x, y)`, its place in the list.
+    fn entry_at(&self, x: f32, y: f32) -> Option<usize> {
+        let s = self.scale;
+        if x < NAV_PAD * s
+            || x > (SIDEBAR - NAV_PAD) * s
+            || y < LIST_TOP * s
+            || y >= LIST_TOP * s + self.list_height()
+        {
             return None;
         }
-        let i = ((y - HEADER * s) / (NAV_ROW * s)).floor() as usize;
-        (i < PAGES.len()).then_some(i)
+        let y = y - LIST_TOP * s + self.nav_scroll;
+        self.nav()
+            .iter()
+            .position(|n| y >= n.top && y < n.top + n.height)
+    }
+
+    /// Whether `(x, y)` is on the search field.
+    fn in_search(&self, x: f32, y: f32) -> bool {
+        let s = self.scale;
+        x >= NAV_PAD * s
+            && x < (SIDEBAR - NAV_PAD) * s
+            && y >= HEADER * s
+            && y < (HEADER + SEARCH) * s
+    }
+
+    /// Whether `(x, y)` is on the button that empties the search field, shown once it isn't.
+    fn on_clear(&self, x: f32, y: f32) -> bool {
+        !self.search.is_empty()
+            && self.in_search(x, y)
+            && x >= (SIDEBAR - NAV_PAD - 26.0) * self.scale
+    }
+
+    /// Gives the search field the keyboard, or takes it back.
+    fn focus(&mut self, typing: bool) {
+        self.typing = typing;
+        if !typing {
+            self.search.all_selected = false;
+        }
+        self.blink(typing);
+        self.redraw();
+    }
+
+    /// Starts the caret blinking, or hides it: it only shows in the window in front.
+    fn blink(&mut self, on: bool) {
+        self.search.caret_on = on;
+        // No timer for the tests' window, which has no handle.
+        if self.hwnd.is_invalid() {
+            return;
+        }
+        if on {
+            crate::win::start_timer(self.hwnd, CARET_TIMER, 530);
+        } else {
+            crate::win::stop_timer(self.hwnd, CARET_TIMER);
+        }
+    }
+
+    /// Forgets which entry the pointer is on, once the list has changed under it.
+    fn unhover_list(&mut self) {
+        if matches!(self.hover, Hover::Entry(_)) {
+            self.hover = Hover::Nothing;
+        }
+    }
+
+    /// Looks again for what's typed.
+    fn search_again(&mut self) {
+        self.unhover_list();
+        self.results = matches(&self.search.query);
+        self.picked = None;
+        self.found = None;
+        self.nav_scroll = 0.0;
+        self.redraw();
+    }
+
+    /// Opens the sidebar's entry `i`.
+    fn open_entry(&mut self, i: usize) {
+        let Some(entry) = self.nav().get(i).map(|n| n.entry) else {
+            return;
+        };
+        match entry {
+            Entry::Page(page) => {
+                self.found = None;
+                self.show_page(page);
+            }
+            Entry::Setting(page, control) => self.reveal(page, control),
+        }
+        if self.searching() {
+            self.picked = Some(i);
+        }
+        self.redraw();
+    }
+
+    /// Goes to `control`'s row on `page`, scrolls it into view and lights it. A row that's
+    /// folded away isn't there to light: the one it hangs under is.
+    fn reveal(&mut self, page: usize, control: Control) {
+        self.show_page(page);
+        let laid = self.layout();
+        let before: Vec<Control> = PAGES[page]
+            .cards
+            .iter()
+            .flat_map(|card| card.rows.iter())
+            .map(|row| row.control)
+            .take_while(|&c| c != control)
+            .collect();
+        let shown = std::iter::once(control)
+            .chain(before.into_iter().rev())
+            .find_map(|c| laid.rows.iter().find(|p| p.control == c));
+        if let Some(p) = shown {
+            self.found = Some(p.control);
+            self.scroll = p.row.top() - (self.view_height() - p.row.height()) / 2.0;
+            self.clamp_scroll();
+        }
+    }
+
+    /// The Up or Down arrow: the page, or the thing found, before or after this one.
+    fn step(&mut self, down: bool) {
+        if !self.searching() {
+            let page = if down {
+                self.page + 1
+            } else {
+                self.page.saturating_sub(1)
+            };
+            self.show_page(page);
+            return;
+        }
+        let Some(last) = self.results.len().checked_sub(1) else {
+            return;
+        };
+        let next = match self.picked {
+            None => 0,
+            Some(i) if down => (i + 1).min(last),
+            Some(i) => i.saturating_sub(1),
+        };
+        self.open_entry(next);
+        if let Some(n) = self.nav().get(next) {
+            let most = n.top;
+            let least = n.top + n.height - self.list_height();
+            self.nav_scroll = self.nav_scroll.max(least).min(most);
+        }
+        self.clamp_scroll();
+    }
+
+    /// Return in the search field: the first page, if the search names it, or else the first
+    /// setting found.
+    fn enter(&mut self) {
+        if !self.searching() || self.picked.is_some() {
+            return;
+        }
+        let query = self.search.query.to_lowercase();
+        let named = matches!(self.results.first(), Some((Entry::Page(_), name))
+            if query.split_whitespace().all(|w| name.to_lowercase().contains(w)));
+        self.open_entry(usize::from(!named && self.results.len() > 1));
+    }
+
+    /// Esc empties the search field, then leaves it; false if there was nothing to do.
+    fn escape(&mut self) -> bool {
+        if self.search.clear() {
+            self.search_again();
+        } else if self.typing {
+            self.focus(false);
+        } else {
+            return false;
+        }
+        true
+    }
+
+    /// A character typed or pasted while the search field has the keyboard.
+    fn typed(&mut self, unit: u16, pasted: Option<String>) {
+        if !self.typing {
+            return;
+        }
+        match self.search.char(unit, pasted) {
+            Change::Text => self.search_again(),
+            Change::Look => self.redraw(),
+            Change::None => {}
+        }
     }
 
     fn light_at(&self, x: f32, y: f32) -> Option<Light> {
@@ -1190,7 +1524,7 @@ impl Window {
     /// Whether a press at `(x, y)` would do something there: a traffic light, a page in the
     /// sidebar, or a switch, slider, button or choice that's turned on.
     fn clickable_at(&self, x: f32, y: f32) -> bool {
-        if self.light_at(x, y).is_some() || self.page_at(x, y).is_some() {
+        if self.light_at(x, y).is_some() || self.entry_at(x, y).is_some() || self.on_clear(x, y) {
             return true;
         }
         if let Some(back) = self.arrow_at(x, y) {
@@ -1215,9 +1549,24 @@ impl Window {
             }
             return After::Nothing;
         }
-        if let Some(page) = self.page_at(x, y) {
-            self.show_page(page);
+        if self.in_search(x, y) {
+            if self.on_clear(x, y) {
+                self.search.clear();
+                self.search_again();
+            }
+            self.focus(true);
             return After::Nothing;
+        }
+        if let Some(i) = self.entry_at(x, y) {
+            self.open_entry(i);
+            return After::Nothing;
+        }
+        // A press anywhere else leaves the search field and puts out the row it led to.
+        if self.typing {
+            self.focus(false);
+        }
+        if x >= SIDEBAR * self.scale && self.found.take().is_some() {
+            self.redraw();
         }
         if let Some(back) = self.arrow_at(x, y) {
             self.go(back);
@@ -1262,8 +1611,8 @@ impl Window {
     fn moved(&mut self, x: f32, y: f32) -> After {
         let hover = if self.light_at(x, y).is_some() || (self.pressed.is_some()) {
             Hover::Lights
-        } else if let Some(page) = self.page_at(x, y) {
-            Hover::Page(page)
+        } else if let Some(i) = self.entry_at(x, y) {
+            Hover::Entry(i)
         } else if let Some(back) = self.arrow_at(x, y) {
             Hover::Arrow(back)
         } else if let Some(control) = self.control_at(x, y) {
@@ -1380,17 +1729,28 @@ impl Window {
     }
 
     fn redraw(&self) {
+        // The tests' window has no handle, and none means every window on the desktop.
+        if self.hwnd.is_invalid() {
+            return;
+        }
         unsafe {
             let _ = InvalidateRect(Some(self.hwnd), None, false);
         }
     }
 
-    /// Scrolls by `lines` wheel notches (positive is down), within the page.
-    fn scroll_by(&mut self, lines: f32) {
-        let before = self.scroll;
-        self.scroll += lines * 60.0 * self.scale;
+    /// Scrolls by `lines` wheel notches (positive is down), within the page, or within the
+    /// sidebar's list when the pointer at `x` is over it.
+    fn scroll_by(&mut self, lines: f32, x: f32) {
+        let before = (self.scroll, self.nav_scroll);
+        let by = lines * 60.0 * self.scale;
+        if (0.0..SIDEBAR * self.scale).contains(&x) {
+            self.nav_scroll += by;
+            self.unhover_list();
+        } else {
+            self.scroll += by;
+        }
         self.clamp_scroll();
-        if self.scroll != before {
+        if (self.scroll, self.nav_scroll) != before {
             self.redraw();
         }
     }
@@ -1479,6 +1839,14 @@ impl Window {
         if let Some(line) = Rect::from_xywh(SIDEBAR * s - 1.0, 0.0, 1.0, self.height) {
             canvas.fill_rect(line, &crate::render::paint(ink(0.09)), id, None);
         }
+        self.draw_list(canvas);
+        // What's scrolled past the list's ends goes under these.
+        let list_end = LIST_TOP * s + self.list_height();
+        for (top, height) in [(0.0, LIST_TOP * s), (list_end, self.height - list_end)] {
+            if let Some(strip) = Rect::from_xywh(0.0, top, SIDEBAR * s - 1.0, height) {
+                canvas.fill_rect(strip, &crate::render::paint(rgb(sidebar_bg())), id, None);
+            }
+        }
         traffic::draw(
             canvas,
             LIGHTS.0 * s,
@@ -1492,42 +1860,7 @@ impl Window {
                 minimize: true,
             },
         );
-        for (i, page) in PAGES.iter().enumerate() {
-            let top = (HEADER + i as f32 * NAV_ROW) * s;
-            let (x, w, h) = (NAV_PAD * s, (SIDEBAR - 2.0 * NAV_PAD) * s, NAV_ROW * s);
-            let chosen = i == self.page;
-            if chosen {
-                crate::render::fill_rounded(
-                    canvas,
-                    x,
-                    top,
-                    w,
-                    h,
-                    7.0 * s,
-                    crate::theme::accent(255),
-                );
-            } else if self.hover == Hover::Page(i) {
-                crate::render::fill_rounded(canvas, x, top, w, h, 7.0 * s, ink(0.08));
-            }
-            let tile = 22.0 * s;
-            let tx = x + 6.0 * s;
-            draw_tile(canvas, page, tx, top + (h - tile) / 2.0, tile);
-            let (name_x, room) = (tx + tile + 8.0 * s, (w - tile - 20.0 * s) as u32);
-            if chosen {
-                write_white(canvas, page.name, 13.0 * s, name_x, top + h / 2.0, room);
-            } else {
-                write(
-                    canvas,
-                    page.name,
-                    13.0 * s,
-                    false,
-                    name_x,
-                    top + h / 2.0,
-                    0.92,
-                    room,
-                );
-            }
-        }
+        self.draw_search(canvas);
         // Limani and its version at the foot of the sidebar.
         let foot = self.height - 18.0 * s;
         write(
@@ -1559,6 +1892,139 @@ impl Window {
         }
     }
 
+    /// The sidebar's entries, the one shown filled with the accent.
+    fn draw_list(&self, canvas: &mut Pixmap) {
+        let s = self.scale;
+        let searching = self.searching();
+        let nav = self.nav();
+        let (x, w) = (NAV_PAD * s, (SIDEBAR - 2.0 * NAV_PAD) * s);
+        let tile = 22.0 * s;
+        let tx = x + 6.0 * s;
+        for (i, n) in nav.iter().enumerate() {
+            let (top, h) = (LIST_TOP * s + n.top - self.nav_scroll, n.height);
+            let chosen = if searching {
+                self.picked == Some(i)
+            } else {
+                n.entry == Entry::Page(self.page)
+            };
+            if chosen {
+                let fill = crate::theme::accent(255);
+                crate::render::fill_rounded(canvas, x, top, w, h, 7.0 * s, fill);
+            } else if self.hover == Hover::Entry(i) {
+                crate::render::fill_rounded(canvas, x, top, w, h, 7.0 * s, ink(0.08));
+            }
+            match n.entry {
+                Entry::Page(page) => {
+                    let page = &PAGES[page];
+                    draw_tile(canvas, page, tx, top + (h - tile) / 2.0, tile);
+                    let (name_x, room) = (tx + tile + 8.0 * s, (w - tile - 20.0 * s) as u32);
+                    let mid = top + h / 2.0;
+                    if chosen {
+                        write_white(canvas, page.name, 13.0 * s, name_x, mid, room);
+                    } else {
+                        write(canvas, page.name, 13.0 * s, false, name_x, mid, 0.92, room);
+                    }
+                }
+                Entry::Setting(..) => {
+                    let name_x = x + FOUND_INDENT * s;
+                    let room = (w - (FOUND_INDENT + 4.0) * s) as u32;
+                    for (line, words) in n.lines.iter().enumerate() {
+                        let mid = top + (5.0 + FOUND_LINE * (line as f32 + 0.5)) * s;
+                        if chosen {
+                            write_white(canvas, words, FOUND_SIZE * s, name_x, mid, room);
+                        } else {
+                            let size = FOUND_SIZE * s;
+                            write(canvas, words, size, false, name_x, mid, 0.75, room);
+                        }
+                    }
+                }
+            }
+        }
+        if searching && nav.is_empty() {
+            let (mid, room) = ((LIST_TOP + 16.0) * s, w as u32);
+            write(canvas, "No Results", 13.0 * s, false, tx, mid, 0.55, room);
+        }
+        let (view, total) = (self.list_height(), self.nav_height());
+        if total > view + 0.5 {
+            let length = (view * view / total).max(24.0 * s);
+            let at = LIST_TOP * s + (view - length) * (self.nav_scroll / (total - view));
+            crate::render::fill_rounded(
+                canvas,
+                (SIDEBAR - 7.0) * s,
+                at,
+                4.0 * s,
+                length,
+                2.0 * s,
+                ink(0.27),
+            );
+        }
+    }
+
+    /// The search field: a magnifier, what's typed, and a button that empties it; ringed in
+    /// the accent while it has the keyboard.
+    fn draw_search(&self, canvas: &mut Pixmap) {
+        let s = self.scale;
+        let (x, y) = (NAV_PAD * s, HEADER * s);
+        let (w, h) = ((SIDEBAR - 2.0 * NAV_PAD) * s, SEARCH * s);
+        let Some(shape) = rounded_rect(x, y, w, h, 8.0 * s) else {
+            return;
+        };
+        canvas.fill_shape(&shape, &crate::render::paint(card_fill()));
+        let (ring, width) = if self.typing {
+            (crate::theme::accent(170), 2.0 * s)
+        } else {
+            (ink(0.09), 1.0)
+        };
+        let ring_stroke = Stroke {
+            width,
+            ..Stroke::default()
+        };
+        canvas.stroke_shape(&shape, &crate::render::paint(ring), &ring_stroke);
+        let mid = y + h / 2.0;
+        let mut glass = PathBuilder::new();
+        let (cx, cy) = (x + 12.5 * s, mid - 1.0 * s);
+        glass.push_circle(cx, cy, 4.0 * s);
+        glass.move_to(cx + 3.0 * s, cy + 3.0 * s);
+        glass.line_to(cx + 6.0 * s, cy + 6.0 * s);
+        let pen = Stroke {
+            width: 1.4 * s,
+            line_cap: LineCap::Round,
+            ..Stroke::default()
+        };
+        if let Some(glass) = glass.finish() {
+            canvas.stroke_shape(&glass, &crate::render::paint(ink(0.55)), &pen);
+        }
+        let room = w - 50.0 * s;
+        let style = text::Style {
+            size: 13.0 * s,
+            bold: false,
+        };
+        let placeholder = text::render("Search", &style, room as u32);
+        let at = Place {
+            x: x + 25.0 * s,
+            mid,
+            room,
+            size: 13.0 * s,
+            caret_height: 16.0 * s,
+            empty_caret: 0.0,
+            faint: 0.45,
+            scale: s,
+        };
+        self.search.draw(canvas, placeholder.as_ref(), &at);
+        if !self.search.is_empty() {
+            let cx = x + w - 13.0 * s;
+            crate::render::circle(canvas, cx, mid, 7.0 * s, ink(0.45));
+            let mut cross = PathBuilder::new();
+            for side in [-1.0, 1.0] {
+                cross.move_to(cx - 2.5 * s, mid - side * 2.5 * s);
+                cross.line_to(cx + 2.5 * s, mid + side * 2.5 * s);
+            }
+            if let Some(cross) = cross.finish() {
+                canvas.stroke_shape(&cross, &crate::render::paint(rgb(sidebar_bg())), &pen);
+            }
+        }
+    }
+
     /// Draws the page's cards with the page's top at `top`.
     fn draw_page(&self, canvas: &mut Pixmap, top: f32) {
         let s = self.scale;
@@ -1587,6 +2053,17 @@ impl Window {
         }
         for p in &laid.rows {
             let indent = if p.sub { SUB_INDENT } else { INDENT } * s;
+            if self.found == Some(p.control) {
+                crate::render::fill_rounded(
+                    canvas,
+                    p.row.left() + 3.0 * s,
+                    top + p.row.top() + 3.0 * s,
+                    p.row.width() - 6.0 * s,
+                    p.row.height() - 6.0 * s,
+                    7.0 * s,
+                    crate::theme::accent_row(80),
+                );
+            }
             if p.index > 0 {
                 // A hairline between rows, short of the card's edges; a sub row's starts
                 // where its name does.
@@ -2189,16 +2666,21 @@ unsafe extern "system" fn settings_proc(
             if crate::win::over_inside(lparam) || (lparam.0 & 0xFFFF) as u32 == HTMAXBUTTON =>
         {
             let (x, y) = crate::win::cursor_in(hwnd);
-            let hand = WINDOW.with(|w| {
-                w.try_borrow()
-                    .ok()
-                    .and_then(|w| w.as_ref().map(|w| w.clickable_at(x as f32, y as f32)))
+            let (x, y) = (x as f32, y as f32);
+            let pointer = WINDOW.with(|w| {
+                w.try_borrow().ok().and_then(|w| {
+                    w.as_ref().map(|w| {
+                        if w.clickable_at(x, y) {
+                            IDC_HAND
+                        } else if w.in_search(x, y) {
+                            IDC_IBEAM
+                        } else {
+                            IDC_ARROW
+                        }
+                    })
+                })
             });
-            crate::win::show_pointer(if hand == Some(true) {
-                IDC_HAND
-            } else {
-                IDC_ARROW
-            })
+            crate::win::show_pointer(pointer.unwrap_or(IDC_ARROW))
         }
         // Keeps Windows from drawing its own title bar as the window comes and goes from the
         // front.
@@ -2299,9 +2781,10 @@ unsafe extern "system" fn settings_proc(
         }
         WM_MOUSEWHEEL => {
             let notches = -((wparam.0 >> 16) as u16 as i16 as f32) / 120.0;
+            let (x, _) = crate::win::cursor_in(hwnd);
             WINDOW.with_borrow_mut(|w| {
                 if let Some(w) = w.as_mut() {
-                    w.scroll_by(notches);
+                    w.scroll_by(notches, x as f32);
                 }
             });
             LRESULT(0)
@@ -2315,24 +2798,50 @@ unsafe extern "system" fn settings_proc(
         WM_KEYDOWN => {
             let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
             let key = wparam.0 as u16;
-            if key == VK_ESCAPE.0 && FULL.get().is_some() {
-                finish(Some(After::FullScreen));
+            let with = |act: &dyn Fn(&mut Window)| {
+                WINDOW.with_borrow_mut(|w| w.as_mut().map(act));
+            };
+            if key == VK_ESCAPE.0 {
+                let used = WINDOW.with_borrow_mut(|w| w.as_mut().is_some_and(Window::escape));
+                if !used && FULL.get().is_some() {
+                    finish(Some(After::FullScreen));
+                }
             } else if ctrl && key == u16::from(b'W') {
                 finish(Some(After::Close));
             } else if ctrl && key == u16::from(b'M') {
                 finish(Some(After::Minimize));
-            } else if key == VK_UP.0 || key == VK_DOWN.0 {
-                WINDOW.with_borrow_mut(|w| {
-                    if let Some(w) = w.as_mut() {
-                        let page = if key == VK_UP.0 {
-                            w.page.saturating_sub(1)
-                        } else {
-                            w.page + 1
-                        };
-                        w.show_page(page);
-                    }
+            } else if ctrl && key == u16::from(b'F') {
+                with(&|w| {
+                    w.search.select_all();
+                    w.focus(true);
                 });
+            } else if key == VK_RETURN.0 {
+                with(&Window::enter);
+            } else if key == VK_UP.0 || key == VK_DOWN.0 {
+                with(&|w| w.step(key == VK_DOWN.0));
             }
+            LRESULT(0)
+        }
+        WM_CHAR => {
+            let unit = wparam.0 as u16;
+            // The clipboard is read with nothing borrowed.
+            let pasted = (unit == crate::field::PASTE)
+                .then(|| crate::field::clipboard_text(hwnd))
+                .flatten();
+            WINDOW.with_borrow_mut(|w| {
+                if let Some(w) = w.as_mut() {
+                    w.typed(unit, pasted);
+                }
+            });
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == CARET_TIMER => {
+            WINDOW.with_borrow_mut(|w| {
+                if let Some(w) = w.as_mut() {
+                    w.search.caret_on = !w.search.caret_on;
+                    w.redraw();
+                }
+            });
             LRESULT(0)
         }
         WM_DESTROY => {
@@ -2372,6 +2881,9 @@ unsafe extern "system" fn settings_proc(
                         && w.active != active
                     {
                         w.active = active;
+                        if w.typing {
+                            w.blink(active);
+                        }
                         w.redraw();
                     }
                 });
@@ -2490,6 +3002,12 @@ mod tests {
             page: 0,
             history: vec![0],
             at: 0,
+            search: Field::default(),
+            typing: false,
+            results: Vec::new(),
+            picked: None,
+            found: None,
+            nav_scroll: 0.0,
             wrapped: RefCell::default(),
             dragging: None,
             last_live: Instant::now(),
@@ -2510,6 +3028,124 @@ mod tests {
             .flat_map(|card| card.rows.iter())
     }
 
+    fn page(name: &str) -> usize {
+        PAGES.iter().position(|p| p.name == name).unwrap()
+    }
+
+    fn type_in(w: &mut Window, query: &str) {
+        w.typing = true;
+        for unit in query.encode_utf16() {
+            w.typed(unit, None);
+        }
+    }
+
+    #[test]
+    fn a_search_finds_pages_and_settings_by_every_word() {
+        let names = |query| -> Vec<&str> { matches(query).into_iter().map(|m| m.1).collect() };
+        assert_eq!(
+            names("GENIE"),
+            [
+                "Windows & Animations",
+                "Use the genie effect",
+                "Genie from the title bar too"
+            ]
+        );
+        assert_eq!(names("spotlight")[0], "Spotlight");
+        // A page the search names comes before settings elsewhere that only mention it.
+        assert_eq!(names("dock")[0], "Dock");
+        // The page's name narrows a search, but doesn't list everything on the page.
+        assert_eq!(names("menu bar clock24"), Vec::<&str>::new());
+        assert!(names("dock magnification").contains(&"Magnification"));
+        assert_eq!(names("hot corners")[..2], ["Hot Corners", "Hot corners"]);
+        // An explanation finds its setting too.
+        assert!(names("unread").contains(&"Show badges on icons"));
+        assert!(matches("   ").is_empty() && matches("qqqq").is_empty());
+    }
+
+    #[test]
+    fn a_found_setting_is_shown_scrolled_to_and_lit() {
+        let mut w = window();
+        type_in(&mut w, "spacers");
+        assert!(w.searching());
+        w.enter();
+        assert_eq!(w.page, page("Dock"));
+        assert_eq!(w.found, Some(Control::Feature(Feature::DockSpacers)));
+        let row = w
+            .layout()
+            .rows
+            .into_iter()
+            .find(|p| Some(p.control) == w.found)
+            .unwrap();
+        assert!(row.row.top() >= w.scroll && row.row.bottom() <= w.scroll + w.view_height());
+        // Naming a page opens the page itself.
+        w.search.clear();
+        type_in(&mut w, "spotlight");
+        w.enter();
+        assert_eq!((w.page, w.found), (page("Spotlight"), None));
+        // Esc empties the field first, then leaves it.
+        assert!(w.escape());
+        assert!(!w.searching() && w.typing && w.found.is_none());
+        assert!(w.escape() && !w.typing);
+        assert!(!w.escape());
+    }
+
+    #[test]
+    fn a_folded_setting_lights_the_one_it_hangs_under() {
+        let mut w = window();
+        w.flip(Control::Feature(Feature::HotCorners));
+        w.reveal(page("Hot Corners"), Control::Corner(2));
+        assert_eq!(w.found, Some(Control::Feature(Feature::HotCorners)));
+    }
+
+    #[test]
+    fn the_arrow_keys_walk_the_results_and_typing_needs_the_field() {
+        let mut w = window();
+        w.typed(u16::from(b'a'), None);
+        assert!(w.search.is_empty());
+        type_in(&mut w, "genie");
+        w.step(true);
+        w.step(true);
+        assert_eq!(w.picked, Some(1));
+        assert_eq!(w.found, Some(Control::Feature(Feature::Genie)));
+        w.step(true);
+        w.step(true);
+        assert_eq!(w.picked, Some(2));
+        // A long list keeps the one picked in view.
+        w.height = MIN_SIZE.1;
+        w.search.clear();
+        type_in(&mut w, "the");
+        for _ in 0..w.results.len() {
+            w.step(true);
+            let n = &w.nav()[w.picked.unwrap()];
+            assert!(n.top >= w.nav_scroll - 0.5);
+            assert!(n.top + n.height <= w.nav_scroll + w.list_height() + 0.5);
+        }
+        assert!(w.nav_scroll > 0.0);
+    }
+
+    #[test]
+    fn what_the_sidebar_lights_follows_what_is_shown() {
+        let mut w = window();
+        type_in(&mut w, "genie");
+        w.step(true);
+        w.step(true);
+        w.go(true);
+        assert_eq!(w.picked, None);
+        w.hover = Hover::Entry(1);
+        w.typed(u16::from(b' '), None);
+        assert_eq!(w.hover, Hover::Nothing);
+        // Coming back to the window keeps a selection, to type over.
+        w.search.select_all();
+        w.blink(false);
+        w.blink(true);
+        assert!(w.search.all_selected);
+        // The wheel scrolls the list only with the pointer over it.
+        w.height = MIN_SIZE.1;
+        w.page = page("Dock");
+        w.scroll_by(1.0, -20.0);
+        assert!(w.scroll > 0.0 && w.nav_scroll == 0.0);
+    }
+
     #[test]
     fn sliders_cover_their_whole_range() {
         let mut w = window();
@@ -2524,6 +3160,7 @@ mod tests {
     #[test]
     fn switches_flip_and_magnification_off_folds_its_slider_away() {
         let mut w = window();
+        w.page = page("Dock");
         assert!(w.layout().rows.iter().any(|p| p.control == Control::Amount));
         w.flip(Control::Magnify);
         assert!(!w.values.settings.magnify);
@@ -2665,12 +3302,17 @@ mod tests {
         assert_eq!(w.hit_test(1.0, 300.0, true), HTLEFT);
         assert_eq!(w.hit_test(1.0, 300.0, false), HTCLIENT);
         assert_eq!(w.hit_test(WIDTH - 1.0, HEIGHT - 1.0, true), HTBOTTOMRIGHT);
-        assert_eq!(w.page_at(60.0, HEADER + 1.0), Some(0));
-        assert_eq!(w.page_at(60.0, HEADER + NAV_ROW * 2.5), Some(2));
+        assert!(w.in_search(60.0, HEADER + 1.0));
+        assert_eq!(w.hit_test(60.0, HEADER + 1.0, true), HTCLIENT);
+        assert_eq!(w.entry_at(60.0, LIST_TOP + 1.0), Some(0));
+        // The gap between two groups is nobody's.
+        assert_eq!(w.entry_at(60.0, LIST_TOP + NAV_ROW + 1.0), None);
         assert_eq!(
-            w.page_at(60.0, HEADER + NAV_ROW * PAGES.len() as f32 + 1.0),
-            None
+            w.entry_at(60.0, LIST_TOP + NAV_ROW + GROUP_GAP + 1.0),
+            Some(1)
         );
+        // Every page is in view in the smallest window.
+        assert!(w.nav_height() <= MIN_SIZE.1 - LIST_TOP - FOOT);
     }
 
     /// Renders every page to `settings-<n>.png`, to look at without opening the window.
@@ -2679,6 +3321,7 @@ mod tests {
     fn preview_pages() {
         let mut w = window();
         w.scale = 1.5;
+        w.search.caret_on = false;
         w.width = WIDTH * 1.5;
         w.height = HEIGHT * 1.5;
         for (dark, look) in [(true, "dark"), (false, "light")] {
@@ -2688,12 +3331,23 @@ mod tests {
                 w.hover = if page == 1 {
                     Hover::Lights
                 } else {
-                    Hover::Page(3)
+                    Hover::Entry(3)
                 };
                 w.draw()
                     .unwrap()
                     .save_png(format!("settings-{page}-{look}.png"))
                     .unwrap();
+            }
+            for query in ["dock", "qqqq"] {
+                type_in(&mut w, query);
+                w.step(true);
+                w.step(true);
+                w.draw()
+                    .unwrap()
+                    .save_png(format!("settings-search-{query}-{look}.png"))
+                    .unwrap();
+                w.escape();
+                w.focus(false);
             }
         }
         crate::theme::set_dark(true);
