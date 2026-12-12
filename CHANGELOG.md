@@ -8,7 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
-- A switch each for volume, the network and the battery in the menu bar, in Settings → Menu Bar.
+- Volume, the network and the battery can each be left out of the menu bar, in Settings → Menu Bar.
 - Back and forward arrows in Settings, beside the page's title.
 - A search field in Settings' sidebar (or Ctrl+F) that finds any setting and shows its row lit.
 
@@ -19,6 +19,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Light or dark and the accent colour are picked from small pictures and colour dots on General, not from pop-ups.
 - Settings → Dock has Size and Magnification side by side, marked Small and Large, with Off at Magnification's left end in place of its switch.
 - Genie Effect, Scale Effect or Off is picked from one pop-up, Minimized window animation. It moved to Settings → Dock, with the title bar genie and minimized windows' own tiles.
+- Settings → Menu Bar lists what's in the bar as macOS does, each item with its icon, and a checkbox for those that can be left out. The clock's settings are behind Clock Options….
 
 ### Fixed
 
