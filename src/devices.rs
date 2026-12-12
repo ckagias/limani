@@ -4,6 +4,7 @@
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Mutex, OnceLock};
 
+use crate::focus::State;
 use windows::Devices::Bluetooth::{BluetoothDevice, BluetoothLEDevice};
 use windows::Devices::Enumeration::{DeviceInformation, DeviceInformationKind};
 use windows::Devices::Radios::{Radio, RadioKind, RadioState};
@@ -43,39 +44,66 @@ pub struct Seen {
     /// The screens show the same picture.
     pub duplicating: bool,
     /// Do Not Disturb; None until read, or where Windows won't say.
-    pub focus: Option<bool>,
+    pub focus: Option<State>,
 }
 
 static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
-static WORKER: OnceLock<Sender<(Wanted, isize, u32)>> = OnceLock::new();
+static WORKER: OnceLock<Sender<Request>> = OnceLock::new();
+
+enum Request {
+    /// What to read, and where to post which message if it changed; 0 to post none.
+    Read(Wanted, isize, u32),
+    /// Switch Do Not Disturb.
+    Focus(bool),
+}
 
 pub fn seen() -> Seen {
     let kept = SEEN.lock().unwrap_or_else(|e| e.into_inner());
     kept.clone().unwrap_or_default()
 }
 
-/// Takes Do Not Disturb to be `on`, just switched from here, until it's next read.
-pub fn note_focus(on: bool) {
+/// Switches Do Not Disturb, and takes it to have worked until it's next read.
+pub fn set_focus(on: bool) {
     let mut kept = SEEN.lock().unwrap_or_else(|e| e.into_inner());
-    kept.get_or_insert_default().focus = Some(on);
+    let state = if on { State::On } else { State::Off };
+    kept.get_or_insert_default().focus = Some(state);
+    drop(kept);
+    let _ = worker().send(Request::Focus(on));
 }
 
 /// Reads what's `wanted` on a thread of its own, as Windows can take a while to answer, and
 /// posts `message` to `notify` if anything changed.
 pub fn refresh(wanted: Wanted, notify: HWND, message: u32) {
-    if !(wanted.bluetooth || wanted.mirroring || wanted.focus) {
-        return;
+    if wanted.bluetooth || wanted.mirroring || wanted.focus {
+        let _ = worker().send(Request::Read(wanted, notify.0 as isize, message));
     }
-    let worker = WORKER.get_or_init(|| {
-        let (send, asked) = channel::<(Wanted, isize, u32)>();
+}
+
+/// The thread that asks Windows: nothing it waits for holds up the Dock or the menu bar.
+fn worker() -> &'static Sender<Request> {
+    WORKER.get_or_init(|| {
+        let (send, asked) = channel::<Request>();
         std::thread::spawn(move || {
             let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-            while let Ok(mut request) = asked.recv() {
-                // Only the latest matters.
-                while let Ok(later) = asked.try_recv() {
-                    request = later;
+            while let Ok(first) = asked.recv() {
+                // Whatever has piled up is read once.
+                let mut wanted = Wanted::default();
+                let (mut notify, mut message) = (0, 0);
+                for request in std::iter::once(first).chain(asked.try_iter()) {
+                    match request {
+                        Request::Focus(on) => {
+                            crate::focus::set(on);
+                        }
+                        Request::Read(more, to, what) => {
+                            wanted.bluetooth |= more.bluetooth;
+                            wanted.mirroring |= more.mirroring;
+                            wanted.focus |= more.focus;
+                            if to != 0 {
+                                (notify, message) = (to, what);
+                            }
+                        }
+                    }
                 }
-                let (wanted, notify, message) = request;
                 let mut found = seen();
                 if wanted.bluetooth {
                     found.bluetooth = look();
@@ -84,18 +112,20 @@ pub fn refresh(wanted: Wanted, notify: HWND, message: u32) {
                     found.duplicating = duplicating();
                 }
                 if wanted.focus {
-                    found.focus = crate::focus::on();
+                    found.focus = crate::focus::state();
                 }
                 if found != seen() {
                     *SEEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(found);
-                    let notify = HWND(notify as *mut _);
-                    let _ = unsafe { PostMessageW(Some(notify), message, WPARAM(0), LPARAM(0)) };
+                    if notify != 0 {
+                        let notify = HWND(notify as *mut _);
+                        let _ =
+                            unsafe { PostMessageW(Some(notify), message, WPARAM(0), LPARAM(0)) };
+                    }
                 }
             }
         });
         send
-    });
-    let _ = worker.send((wanted, notify.0 as isize, message));
+    })
 }
 
 fn look() -> Bluetooth {

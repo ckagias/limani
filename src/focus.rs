@@ -45,9 +45,16 @@ fn taken(text: PWSTR) -> Option<String> {
     result
 }
 
-/// Whether notifications are held back, by the switch or by a rule or a focus session of
-/// Windows'. None where Windows won't say.
-pub fn on() -> Option<bool> {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum State {
+    Off,
+    On,
+    /// Held on by a rule or a focus session of Windows', which the switch can't lift.
+    Held,
+}
+
+/// Whether notifications are held back, and by what. None where Windows won't say.
+pub fn state() -> Option<State> {
     let settings = settings()?;
     let mut chosen = PWSTR::null();
     unsafe { settings.get_UserSelectedProfile(&mut chosen) }
@@ -59,11 +66,17 @@ pub fn on() -> Option<bool> {
         .is_ok()
         .then(|| taken(active))
         .flatten();
-    Some(held_back(&chosen, active.as_deref()))
+    Some(judge(&chosen, active.as_deref()))
 }
 
-fn held_back(chosen: &str, active: Option<&str>) -> bool {
-    chosen != OFF || active.is_some_and(|active| !active.is_empty() && active != OFF)
+fn judge(chosen: &str, active: Option<&str>) -> State {
+    if chosen != OFF {
+        State::On
+    } else if active.is_some_and(|active| !active.is_empty() && active != OFF) {
+        State::Held
+    } else {
+        State::Off
+    }
 }
 
 /// Switches Do Not Disturb, as its switch in the notification centre does. Returns whether
@@ -82,28 +95,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_rule_holding_notifications_back_counts_too() {
-        assert!(!held_back(OFF, Some(OFF)));
-        assert!(!held_back(OFF, None));
-        assert!(held_back(ON, None));
-        assert!(held_back(OFF, Some(ON)));
+    fn a_rule_holding_notifications_back_is_told_from_the_switch() {
+        assert_eq!(judge(OFF, Some(OFF)), State::Off);
+        assert_eq!(judge(OFF, None), State::Off);
+        assert_eq!(judge(ON, None), State::On);
+        assert_eq!(judge(OFF, Some(ON)), State::Held);
     }
 
     #[test]
-    #[ignore = "reads this PC's Do Not Disturb, and switches it on and back"]
+    #[ignore = "reads this PC's Do Not Disturb, and writes back what's chosen"]
     fn on_this_pc() {
         let _ = unsafe {
             windows::Win32::System::Com::CoInitializeEx(
                 None,
-                windows::Win32::System::Com::COINIT_APARTMENTTHREADED,
+                windows::Win32::System::Com::COINIT_MULTITHREADED,
             )
         };
-        let before = on();
+        let before = state();
         println!("before {before:?}");
-        let Some(before) = before else { return };
-        let took = set(!before);
-        println!("asked for {}: took {took}, reads {:?}", !before, on());
-        let took = set(before);
-        println!("put back: took {took}, reads {:?}", on());
+        // Only what's already chosen is written, so nothing changes.
+        if let Some(before @ (State::On | State::Off)) = before {
+            let took = set(before == State::On);
+            println!("took {took}, reads {:?}", state());
+        }
     }
 }
