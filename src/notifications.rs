@@ -37,7 +37,6 @@ const GAP: f32 = 10.0;
 const CARD_PAD: f32 = 14.0;
 const CALENDAR: f32 = 196.0;
 const MARGIN: f32 = 24.0;
-const RED: (u8, u8, u8) = (255, 69, 58);
 
 /// What a point on the panel is over.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -423,7 +422,7 @@ impl State {
             return Some(canvas);
         }
 
-        // The calendar: the month's name in red, the weekdays, and the days, today circled.
+        // The calendar: the month's name in the accent, the weekdays, and the days, today circled.
         let cal_h = self.px(CALENDAR);
         card(
             &mut canvas,
@@ -439,11 +438,12 @@ impl State {
         let mut ty = y + self.px(CARD_PAD - 2.0);
         let inner = (width - self.px(CARD_PAD * 2.0)) as u32;
         if let Some((glyphs, _)) = text::render(&title, &self.style(12.0, true), inner) {
-            let mut red = Pixmap::new(glyphs.width(), glyphs.height())?;
-            // Tinted red: the text's own shape, filled with the colour.
+            let mut tinted = Pixmap::new(glyphs.width(), glyphs.height())?;
+            // Tinted: the text's own shape, filled with the colour.
             let mut paint = Paint::default();
-            paint.set_color(Color::from_rgba8(RED.0, RED.1, RED.2, 255));
-            red.fill_rect(
+            let (r, g, b) = crate::theme::accent_text_rgb();
+            paint.set_color(Color::from_rgba8(r, g, b, 255));
+            tinted.fill_rect(
                 tiny_skia::Rect::from_xywh(
                     0.0,
                     0.0,
@@ -454,7 +454,7 @@ impl State {
                 id,
                 None,
             );
-            red.draw_pixmap(
+            tinted.draw_pixmap(
                 0,
                 0,
                 glyphs.as_ref(),
@@ -465,7 +465,7 @@ impl State {
                 id,
                 None,
             );
-            crate::render::blit(&mut canvas, &red, x0, ty, 1.0);
+            crate::render::blit(&mut canvas, &tinted, x0, ty, 1.0);
         }
         ty += self.px(24.0);
         let cell_w = (width - self.px(CARD_PAD * 2.0)) / 7.0;
@@ -493,7 +493,7 @@ impl State {
             let cy = ty + cell_h * row + cell_h / 2.0;
             if d == day {
                 let mut paint = Paint::default();
-                paint.set_color(Color::from_rgba8(RED.0, RED.1, RED.2, 255));
+                paint.set_color(crate::theme::accent(255));
                 if let Some(dot) = tiny_skia::PathBuilder::from_circle(cx, cy, self.px(10.5)) {
                     canvas.fill_shape(&dot, &paint);
                 }

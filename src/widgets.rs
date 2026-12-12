@@ -294,7 +294,7 @@ pub fn storage(canvas: &mut Pixmap, x: f32, y: f32, s: f32, stats: &Stats) {
     );
 }
 
-/// Today's month: its name in red, the weekdays from the region's first, weekends dimmer, and
+/// Today's month: its name in the accent, the weekdays from the region's first, weekends dimmer, and
 /// today circled. `first` is the weekday of the 1st, 0 Sunday.
 #[allow(clippy::too_many_arguments)]
 pub fn calendar(
@@ -314,7 +314,7 @@ pub fn calendar(
     if let Some((glyphs, _)) = text::render(month, &style(11.0, true, s), canvas.width()) {
         blit(
             canvas,
-            &tinted(&glyphs, RED),
+            &tinted(&glyphs, crate::theme::accent_text_rgb()),
             left + 3.0 * s,
             y + 11.0 * s,
             1.0,
@@ -344,13 +344,7 @@ pub fn calendar(
         let cx = left + cell_w * (f32::from(column) + 0.5);
         let cy = top + cell_h * (f32::from(row) + 0.5);
         if day == today {
-            circle(
-                canvas,
-                cx,
-                cy,
-                10.0 * s,
-                Color::from_rgba8(RED.0, RED.1, RED.2, 255),
-            );
+            circle(canvas, cx, cy, 10.0 * s, crate::theme::accent(255));
         }
         if let Some((glyphs, used)) = text::render(&day.to_string(), &style(11.0, true, s), 40) {
             let dim = weekend((start + column) % 7) && day != today;
