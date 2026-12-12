@@ -49,6 +49,8 @@ pub const SWITCHES: f32 = 15.0;
 pub const CHEVRON: f32 = 7.0;
 pub const MAGNIFIER: f32 = 15.0;
 pub const HEADPHONES: f32 = 14.4;
+pub const DISPLAY: f32 = 16.0;
+pub const TIMER: f32 = 14.0;
 pub const BATTERY: f32 = 27.5;
 
 /// A thin arrowhead around `(cx, cy)`, pointing left or right.
@@ -187,6 +189,38 @@ pub fn headphones(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, ink: Color, mut
         stroke(&mut picture, slash, ink, line);
     }
     place(canvas, &picture, x, y);
+}
+
+/// A screen on its stand, centred on `(cx, cy)`.
+pub fn display(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, ink: Color) {
+    let line = 1.4 * s;
+    let (w, h) = (DISPLAY * s - line, 9.6 * s);
+    if let Some(screen) = rounded_rect(cx - w / 2.0, cy - 6.2 * s, w, h, 2.0 * s) {
+        let pen = Stroke {
+            width: line,
+            ..Stroke::default()
+        };
+        canvas.stroke_path(&screen, &paint(ink), &pen, Transform::identity(), None);
+    }
+    let mut stand = PathBuilder::new();
+    stand.move_to(cx, cy + 3.4 * s);
+    stand.line_to(cx, cy + 5.8 * s);
+    stand.move_to(cx - 3.5 * s, cy + 6.0 * s);
+    stand.line_to(cx + 3.5 * s, cy + 6.0 * s);
+    stroke(canvas, stand, ink, line);
+}
+
+/// A clock face with its hand at a quarter past the top, for the timer.
+pub fn timer(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, ink: Color) {
+    let line = 1.4 * s;
+    let mut face = PathBuilder::new();
+    face.push_circle(cx, cy, TIMER * s / 2.0 - line / 2.0);
+    stroke(canvas, face, ink, line);
+    let mut hand = PathBuilder::new();
+    hand.move_to(cx, cy - 3.6 * s);
+    hand.line_to(cx, cy);
+    hand.line_to(cx + 2.8 * s, cy);
+    stroke(canvas, hand, ink, line);
 }
 
 /// A scratch picture `width` by `height` for a symbol with a hole in it, so that cutting the

@@ -14,11 +14,13 @@ mod control;
 mod corners;
 mod custom_icons;
 mod desktop_click;
+mod devices;
 mod dialog;
 mod dock_list;
 mod drag;
 mod drop;
 mod field;
+mod focus;
 mod forcequit;
 mod genie;
 mod glass;
@@ -49,7 +51,7 @@ mod screenshot;
 mod search;
 mod search_sources;
 mod settings;
-use settings::{Feature, Settings};
+use settings::{Extra, Feature, Settings, Shown};
 mod settings_ui;
 mod setup;
 mod shake;
@@ -63,6 +65,7 @@ mod switcher;
 mod text;
 mod theme;
 mod tiles;
+mod timer;
 mod traffic;
 mod tray;
 mod update;
@@ -184,6 +187,9 @@ const MENU_MIC_SETTINGS: usize = 1;
 const MENU_CAMERA_SETTINGS: usize = 2;
 const MENU_SOUND_SETTINGS: usize = 99;
 const MENU_HEADPHONES: usize = 98;
+/// In the extra items' menus: the settings row, and where the other choices are numbered from.
+const MENU_EXTRA_SETTINGS: usize = 1;
+const MENU_EXTRA_FIRST: usize = 100;
 const MENU_NETWORK_SETTINGS: usize = 1;
 const MENU_NETWORK_OTHER: usize = 2;
 const MENU_LOCATION_SETTINGS: usize = 3;
@@ -242,6 +248,11 @@ const LANGUAGE_MS: u32 = 120;
 /// after it has the front back.
 const HAND_BACK_TIMER: usize = 49;
 const HAND_BACK_MS: u32 = 100;
+/// Ticks while the timer counts down.
+const COUNTDOWN_TIMER: usize = 50;
+const COUNTDOWN_MS: u32 = 250;
+/// Posted to the menu bar when what the extra items show has been read and changed.
+const WM_EXTRAS: u32 = WM_APP + 23;
 /// Windows' key for a full stop: with Win, it opens the emoji panel.
 const VK_PERIOD: u8 = 0xBE;
 /// Sent to the menu bar after each copy, for the clipboard history.
@@ -1269,6 +1280,58 @@ impl Dock {
         lens::ask(menu.into_iter().chain(dock), self.hwnd, WM_LENS);
     }
 
+    /// Reads afresh what the extra items in the bar show, where one is asked for.
+    fn read_extras(&mut self) {
+        let wanted = |extra: Extra| self.settings.extras[extra as usize] != Shown::Never;
+        let wanted = devices::Wanted {
+            bluetooth: wanted(Extra::Bluetooth),
+            mirroring: wanted(Extra::Mirroring),
+            focus: wanted(Extra::Focus),
+        };
+        devices::refresh(wanted, self.menubar.hwnd, WM_EXTRAS);
+        self.show_extras();
+    }
+
+    /// Puts in the bar the extra items that show now.
+    fn show_extras(&mut self) {
+        let seen = devices::seen();
+        let mut looks = Vec::new();
+        // Right to left.
+        for extra in [
+            Extra::Bluetooth,
+            Extra::Display,
+            Extra::Mirroring,
+            Extra::Focus,
+            Extra::Timer,
+        ] {
+            let chosen = self.settings.extras[extra as usize];
+            if chosen == Shown::Never {
+                continue;
+            }
+            let (active, on, text) = match extra {
+                // Nothing to show without a radio, or before the first answer.
+                Extra::Bluetooth => match seen.bluetooth.on {
+                    Some(on) => (on, on, None),
+                    None => continue,
+                },
+                Extra::Display => (devices::screens() > 1, true, None),
+                Extra::Mirroring => (seen.duplicating, true, None),
+                Extra::Focus => match seen.focus {
+                    Some(on) => (on, on, None),
+                    None => continue,
+                },
+                Extra::Timer => {
+                    let left = TIMER.get().left(Instant::now());
+                    (left.is_some(), true, left.map(timer::text))
+                }
+            };
+            if chosen.shows(active) {
+                looks.push(menubar::ExtraLook { extra, on, text });
+            }
+        }
+        self.menubar.set_extras(looks);
+    }
+
     /// Shows the keyboard language of the app in front in the menu bar.
     fn update_language(&mut self) {
         if self.settings.has(Feature::MenuBarLanguage) {
@@ -1739,6 +1802,7 @@ impl Dock {
         crate::win::start_timer(self.menubar.hwnd, CLOCK_TIMER, next_tick);
         self.menubar.set_off(!s.has(Feature::ShowMenuBar));
         glass::set_on(s.has(Feature::Glass));
+        self.read_extras();
         self.apply_lens();
         let s = &self.settings;
         self.menubar.draw();
@@ -4634,8 +4698,17 @@ unsafe extern "system" fn menubar_proc(
             }
             LRESULT(0)
         }
+        WM_TIMER if wparam.0 == COUNTDOWN_TIMER => {
+            count_down(hwnd);
+            LRESULT(0)
+        }
+        WM_EXTRAS => {
+            with_dock(|d| d.show_extras());
+            LRESULT(0)
+        }
         WM_TIMER if wparam.0 == STATUS_TIMER => {
             with_dock(|d| {
+                d.read_extras();
                 let status = d.status.read();
                 d.menubar.set_status(status);
                 d.check_recycle_bin();
@@ -4698,6 +4771,7 @@ fn menubar_click(hwnd: HWND, item: menubar::Item) {
             }
         }
         menubar::Item::Tray(_) => {}
+        menubar::Item::Extra(extra) => extra_menu(hwnd, extra),
         menubar::Item::TrayArrow => {
             with_dock(|d| d.menubar.toggle_tray());
         }
@@ -4754,6 +4828,202 @@ fn give_back(app: HWND) {
             let _ = SetForegroundWindow(app);
         }
     }
+}
+
+/// The menu of one of the extra items in the bar.
+fn extra_menu(hwnd: HWND, extra: Extra) {
+    match extra {
+        Extra::Focus => focus_menu(hwnd),
+        Extra::Bluetooth => bluetooth_menu(hwnd),
+        Extra::Display => display_menu(hwnd),
+        Extra::Mirroring => mirroring_menu(hwnd),
+        Extra::Timer => timer_menu(hwnd),
+    }
+}
+
+/// Do Not Disturb on or off, as macOS's Focus menu.
+fn focus_menu(hwnd: HWND) {
+    let mut menu = menu::Menu::new();
+    let on = focus::on();
+    if let Some(on) = on {
+        menu.switch("Do Not Disturb", on, |on| {
+            if focus::set(on) {
+                devices::note_focus(on);
+                with_dock(|d| d.show_extras());
+            }
+        });
+        menu.separator();
+    }
+    menu.add(MENU_EXTRA_SETTINGS, "Notification Settings…");
+    let item = menubar::Item::Extra(Extra::Focus);
+    let opens = |choice| choice == MENU_EXTRA_SETTINGS;
+    if menubar_menu(hwnd, item, menu, opens) == MENU_EXTRA_SETTINGS {
+        shell::open(w!("ms-settings:notifications"));
+    }
+}
+
+/// Bluetooth on or off and the paired devices, as macOS's Bluetooth menu. Windows lets no
+/// other program connect one, so a device leads to its settings.
+fn bluetooth_menu(hwnd: HWND) {
+    let bluetooth = devices::seen().bluetooth;
+    let mut menu = menu::Menu::new();
+    if let Some(on) = bluetooth.on {
+        menu.switch("Bluetooth", on, control::set_bluetooth);
+    }
+    if !bluetooth.devices.is_empty() {
+        menu.separator();
+        menu.heading("Devices");
+        for (i, (name, connected)) in bluetooth.devices.iter().enumerate() {
+            menu.add(MENU_EXTRA_FIRST + i, menu_text(name))
+                .checked(*connected && bluetooth.on == Some(true));
+        }
+    }
+    menu.separator();
+    menu.add(MENU_EXTRA_SETTINGS, "Bluetooth Settings…");
+    let item = menubar::Item::Extra(Extra::Bluetooth);
+    if menubar_menu(hwnd, item, menu, |choice| choice != 0) != 0 {
+        shell::open(w!("ms-settings:bluetooth"));
+    }
+    with_dock(|d| d.read_extras());
+}
+
+/// Each screen's brightness, as macOS's Display menu.
+fn display_menu(hwnd: HWND) {
+    let mut menu = menu::Menu::new();
+    menu.title("Display");
+    let screens = control::brightness();
+    let several = screens.len() > 1;
+    for (index, name, level) in screens {
+        if several {
+            menu.heading(name);
+        }
+        menu.slider(level, move |level| control::set_brightness(index, level));
+    }
+    menu.separator();
+    menu.add(MENU_EXTRA_SETTINGS, "Display Settings…");
+    let item = menubar::Item::Extra(Extra::Display);
+    let opens = |choice| choice == MENU_EXTRA_SETTINGS;
+    if menubar_menu(hwnd, item, menu, opens) == MENU_EXTRA_SETTINGS {
+        shell::open(w!("ms-settings:display"));
+    }
+}
+
+/// The same picture on the screens or one desktop across them, and a wireless display, as
+/// macOS's Screen Mirroring menu.
+fn mirroring_menu(hwnd: HWND) {
+    const DUPLICATE: usize = MENU_EXTRA_FIRST;
+    const EXTEND: usize = MENU_EXTRA_FIRST + 1;
+    const WIRELESS: usize = MENU_EXTRA_FIRST + 2;
+    let mut menu = menu::Menu::new();
+    menu.title("Screen Mirroring");
+    let duplicating = devices::duplicating();
+    // Screens showing the same picture count as one, so duplicating says there are two.
+    if duplicating || devices::screens() > 1 {
+        menu.add(DUPLICATE, "Duplicate These Displays")
+            .checked(duplicating);
+        menu.add(EXTEND, "Extend These Displays")
+            .checked(!duplicating);
+        menu.separator();
+    }
+    menu.add(WIRELESS, "Connect to a Wireless Display…");
+    menu.add(MENU_EXTRA_SETTINGS, "Projection Options…");
+    let item = menubar::Item::Extra(Extra::Mirroring);
+    let opens = |choice| matches!(choice, WIRELESS | MENU_EXTRA_SETTINGS);
+    match menubar_menu(hwnd, item, menu, opens) {
+        DUPLICATE if !duplicating => devices::set_duplicating(true),
+        EXTEND if duplicating => devices::set_duplicating(false),
+        // Windows' own panels.
+        WIRELESS => shell::press_win_key(b'K'),
+        MENU_EXTRA_SETTINGS => shell::press_win_key(b'P'),
+        _ => {}
+    }
+}
+
+/// Starts, pauses and cancels the timer.
+fn timer_menu(hwnd: HWND) {
+    const PAUSE: usize = MENU_EXTRA_FIRST;
+    const CANCEL: usize = MENU_EXTRA_FIRST + 1;
+    const START: usize = MENU_EXTRA_FIRST + 10;
+    let now = Instant::now();
+    let running = TIMER.get();
+    let mut menu = menu::Menu::new();
+    menu.title("Timer");
+    if running.left(now).is_some() {
+        menu.add(PAUSE, if running.paused() { "Resume" } else { "Pause" });
+        menu.add(CANCEL, "Cancel Timer");
+        menu.separator();
+    }
+    for (i, (_, name)) in timer::LENGTHS.iter().enumerate() {
+        menu.add(START + i, *name);
+    }
+    let item = menubar::Item::Extra(Extra::Timer);
+    let choice = menubar_menu(hwnd, item, menu, |_| false);
+    let now = Instant::now();
+    match choice {
+        PAUSE => TIMER.set(TIMER.get().toggle(now)),
+        CANCEL => TIMER.set(timer::Timer::Idle),
+        choice => {
+            let Some(&(minutes, _)) = choice
+                .checked_sub(START)
+                .and_then(|i| timer::LENGTHS.get(i))
+            else {
+                return;
+            };
+            let length = std::time::Duration::from_secs(60 * minutes);
+            TIMER.set(timer::Timer::start(length, now));
+        }
+    }
+    with_dock(|d| d.show_extras());
+    crate::win::start_timer(hwnd, COUNTDOWN_TIMER, COUNTDOWN_MS);
+}
+
+/// Keeps the time left up to date, and says when it has run out.
+fn count_down(hwnd: HWND) {
+    let timer = TIMER.get();
+    if timer.done(Instant::now()) {
+        TIMER.set(timer::Timer::Idle);
+        crate::win::stop_timer(hwnd, COUNTDOWN_TIMER);
+        with_dock(|d| d.show_extras());
+        time_is_up();
+        return;
+    }
+    if !matches!(timer, timer::Timer::Running { .. }) {
+        crate::win::stop_timer(hwnd, COUNTDOWN_TIMER);
+    }
+    with_dock(|d| d.show_extras());
+}
+
+/// A sound, and an alert unless a game or video fills the screen: the alert would take the
+/// keyboard from it.
+fn time_is_up() {
+    use windows::Win32::Media::Audio::{PlaySoundW, SND_ALIAS, SND_ASYNC};
+    unsafe {
+        let _ = PlaySoundW(w!("Notification.Reminder"), None, SND_ALIAS | SND_ASYNC);
+    }
+    let front = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+    if running::is_fullscreen(front) {
+        return;
+    }
+    let side =
+        (64.0 * unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() } as f32 / 96.0).round();
+    let icon = tiny_skia::Pixmap::new(side as u32, side as u32).map(|mut picture| {
+        let half = side / 2.0;
+        glyphs::timer(&mut picture, half, half, side / 16.0, theme::ink(235));
+        picture
+    });
+    alert::ask(alert::Alert {
+        title: "Timer".to_owned(),
+        message: Box::new(|_| "Time's up.".to_owned()),
+        confirm: "OK",
+        cancel: None,
+        other: None,
+        countdown: None,
+        icon,
+    });
+}
+
+thread_local! {
+    static TIMER: std::cell::Cell<timer::Timer> = Default::default();
 }
 
 /// The keyboard languages the user has added, the one in use ticked; choosing one switches
@@ -4816,6 +5086,8 @@ fn control_center(item: menubar::Item) {
         }
         let status = d.status.read();
         d.menubar.set_status(status);
+        // Do Not Disturb may have been switched in the panel.
+        d.show_extras();
         d.keep_bar_stepping();
     });
     if !pass_press_to_bar(item)

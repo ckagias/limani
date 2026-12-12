@@ -21,6 +21,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Text highlight colour and Sidebar icon size in Settings → General, as on macOS.
 - The settings window takes a little of your wallpaper's colour, as on macOS. Switch it off in Settings → General.
 - Click the wallpaper to show the desktop, and again to bring your windows back. Off until you switch it on in Settings → Dock.
+- Focus, Bluetooth, Display, Screen Mirroring and a timer can be shown in the menu bar, as on macOS. Settings → Menu Bar has each one as Don't Show, Show When Active or Always Show (the timer: Don't Show or Always Show). Focus and Screen Mirroring show while active unless you choose otherwise.
+- Control Center's Do Not Disturb turns it on and off; it used to open Windows' notifications.
 
 ### Changed
 
