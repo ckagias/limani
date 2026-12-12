@@ -10,6 +10,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Accent colour, in Settings → General: Blue, Purple, Pink, Red, Orange, Yellow, Green, Graphite or your Windows accent colour. It colours switches, the sliders in Settings, highlighted menu rows, default buttons, selections and the screenshot highlight. Blue stays the default.
 
+### Changed
+
+- The sliders in Settings look as macOS's do: a thin track filled up to a rounded knob, with the marks below it.
+
 ### Fixed
 
 - The Dock and menu bar show on the desktop with a game left open behind it. A game that Show Desktop can't minimize still counted as the app in front, so they stayed away until the pointer reached an edge.
