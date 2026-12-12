@@ -46,6 +46,8 @@ pub struct Status {
     pub wired: bool,
     /// None when there's no speaker to show.
     pub volume: Option<Volume>,
+    /// Sound plays on headphones or a headset.
+    pub headphones: bool,
     /// None on a computer without a battery.
     pub battery: Option<Battery>,
 }
@@ -79,6 +81,7 @@ impl Reader {
             wifi,
             wired: wifi.is_some() && crate::network::wired().is_some(),
             volume: volume(),
+            headphones: crate::sound::on_headphones(),
             battery: battery(),
         }
     }

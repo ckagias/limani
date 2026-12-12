@@ -663,9 +663,21 @@ impl MenuBar {
         }
         if let Some(status) = self.status.filter(|_| self.parts.status) {
             if let Some(volume) = status.volume.filter(|_| self.parts.volume) {
-                let wide = crate::glyphs::SPEAKER * s;
+                // Headphones take the speaker's place while sound plays on them.
+                let headphones = self.parts.headphones && status.headphones;
+                let wide = s * if headphones {
+                    crate::glyphs::HEADPHONES
+                } else {
+                    crate::glyphs::SPEAKER
+                };
                 let x = self.slot(canvas, Item::Sound, &mut right, wide);
-                draw_volume(canvas, x, mid, s, volume);
+                if headphones {
+                    let ink = crate::theme::ink(235);
+                    let cx = x + wide / 2.0;
+                    crate::glyphs::headphones(canvas, cx, mid, s, ink, silent(volume));
+                } else {
+                    draw_volume(canvas, x, mid, s, volume);
+                }
             }
             // Wi-Fi has its own icon, and the cable's shows beside it while one's plugged in.
             let wifi = self.wifi_icon(&status);
@@ -957,6 +969,11 @@ fn draw_network(canvas: &mut Pixmap, cx: f32, mid: f32, s: f32, network: Network
     crate::glyphs::wifi(canvas, cx, mid, s, bars, lit, dim);
 }
 
+/// No sound comes out: muted, or all the way down.
+fn silent(volume: Volume) -> bool {
+    volume.muted || volume.level <= 0.001
+}
+
 /// A speaker with more of its waves lit the louder it is, the rest dim as Wi-Fi's bars are,
 /// so it stays as wide; struck through when silent.
 fn draw_volume(canvas: &mut Pixmap, left: f32, mid: f32, s: f32, volume: Volume) {
@@ -965,9 +982,8 @@ fn draw_volume(canvas: &mut Pixmap, left: f32, mid: f32, s: f32, volume: Volume)
         l if l > 0.33 => 2,
         _ => 1,
     };
-    let silent = volume.muted || volume.level <= 0.001;
     let ink = crate::theme::ink(235);
-    if silent {
+    if silent(volume) {
         // The struck speaker is narrower: in the middle of the same room.
         crate::glyphs::speaker(canvas, left + 2.0 * s, mid, s, ink, 0, true);
         return;
@@ -1024,6 +1040,8 @@ pub struct Parts {
     /// The battery, network and volume icons; each also has its own part below.
     pub status: bool,
     pub volume: bool,
+    /// Headphones in the speaker's place while sound plays on them.
+    pub headphones: bool,
     /// The cable's and Wi-Fi's icons.
     pub network: bool,
     pub battery: bool,
@@ -1056,6 +1074,7 @@ impl Default for Parts {
         Self {
             status: true,
             volume: true,
+            headphones: true,
             network: true,
             battery: true,
             battery_inside: true,
@@ -1159,6 +1178,11 @@ mod hiding_tests {
 
     #[test]
     fn every_item_at_the_right_stands_the_same_distance_from_its_neighbours() {
+        even_spacing(false);
+        even_spacing(true);
+    }
+
+    fn even_spacing(headphones: bool) {
         let scale = 2.0;
         let mut bar = MenuBar::new(HWND::default(), scale);
         bar.status = Some(Status {
@@ -1169,6 +1193,7 @@ mod hiding_tests {
                 level: 0.5,
                 muted: false,
             }),
+            headphones,
             battery: Some(Battery {
                 percent: 50,
                 charging: false,
@@ -1264,6 +1289,7 @@ mod hiding_tests {
                 level: 0.5,
                 muted: false,
             }),
+            headphones: false,
             battery: Some(Battery {
                 percent: 50,
                 charging: false,
@@ -1310,6 +1336,7 @@ mod hiding_tests {
             wifi: None,
             wired: false,
             volume: None,
+            headphones: false,
             battery: Some(Battery {
                 percent: 100,
                 charging: false,
@@ -1347,6 +1374,7 @@ mod hiding_tests {
                     wifi: None,
                     wired: true,
                     volume: None,
+                    headphones: false,
                     battery: Some(Battery { percent, charging }),
                 });
                 bar.clock = "Fri 4 Dec 23:45".to_owned();
@@ -1397,6 +1425,7 @@ mod hiding_tests {
                     level: [1.0, 0.6, 0.2, 0.5][row],
                     muted: row == 3,
                 }),
+                headphones: false,
                 battery: None,
             });
             bar.language = ["EN", "EL", "FIL", "EN"][row].to_owned();

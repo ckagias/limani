@@ -14,6 +14,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - A screenshot button in Control Center, as on macOS, which opens the screenshot toolbar. It takes the place of the Quick Settings button (Win+A still opens those); switch it off in Settings → Menu Bar to get that back.
 - Apps' tray icons can be tucked behind an arrow in the menu bar; click it to show or hide them. Off until you switch it on in Settings → Menu Bar.
 - A magnifying glass in the menu bar, left of Control Center as on macOS: click it to open Spotlight, and again to close it. Switch it off in Settings → Menu Bar.
+- Headphones take the menu bar speaker's place while sound plays on them, as on macOS. Where Windows takes them for speakers, tick These Are Headphones in the Sound menu. Switch it off in Settings → Menu Bar.
 
 ### Changed
 

@@ -1,6 +1,10 @@
-//! The speakers and headphones sound can play on, and which of them Windows uses.
+//! The speakers and headphones sound can play on, and which of them Windows uses. Headphones
+//! in a PC's own jack can look like speakers to Windows, so the user can say which outputs are
+//! headphones; those are listed in `%APPDATA%\Limani\headphones.txt`, one id to a line.
 // The interface below keeps Windows' own method names.
 #![allow(non_snake_case)]
+
+use std::path::PathBuf;
 
 use windows::Win32::Foundation::PROPERTYKEY;
 use windows::Win32::Media::Audio::{
@@ -63,6 +67,8 @@ pub struct Output {
     pub name: String,
     short: String,
     pub kind: Kind,
+    /// Whether the user has said it's headphones; None where Windows says so itself.
+    pub told: Option<bool>,
     /// Sound plays here now.
     pub current: bool,
 }
@@ -76,6 +82,50 @@ fn kind(form: u32) -> Kind {
         9 => Kind::Display,
         _ => Kind::Speakers,
     }
+}
+
+/// What a device Windows calls `kind` is shown as, and what the user has said about it, where
+/// that's theirs to say.
+fn shown_as(kind: Kind, marked: bool) -> (Kind, Option<bool>) {
+    match kind {
+        Kind::Headphones => (kind, None),
+        _ if marked => (Kind::Headphones, Some(true)),
+        _ => (kind, Some(false)),
+    }
+}
+
+fn list_path() -> Option<PathBuf> {
+    let appdata = std::env::var_os("APPDATA")?;
+    Some(PathBuf::from(appdata).join("Limani").join("headphones.txt"))
+}
+
+/// The ids of the outputs the user calls headphones.
+fn marked_list() -> String {
+    list_path()
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .unwrap_or_default()
+}
+
+fn marked(list: &str, id: &str) -> bool {
+    list.lines().any(|line| line == id)
+}
+
+/// `list` with `id` in it or out of it.
+fn with_mark(list: &str, id: &str, on: bool) -> String {
+    let others = list.lines().filter(|&line| line != id && !line.is_empty());
+    others
+        .chain(on.then_some(id))
+        .map(|line| format!("{line}\n"))
+        .collect()
+}
+
+/// Remembers that `output` is, or isn't, headphones.
+pub fn mark_headphones(output: &Output, on: bool) {
+    let Some(path) = list_path() else { return };
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(path, with_mark(&marked_list(), &output.id, on));
 }
 
 /// Takes over a string Windows allocated.
@@ -98,22 +148,41 @@ fn text_of(store: &IPropertyStore, key: &PROPERTYKEY) -> Option<String> {
     taken(unsafe { PropVariantToStringAlloc(&value) }.ok()?)
 }
 
-fn describe(device: &IMMDevice, current: Option<&str>) -> Option<Output> {
+/// The number Windows files a device under; speakers where it won't say.
+fn form_of(store: &IPropertyStore) -> u32 {
+    unsafe { store.GetValue(&PKEY_AudioEndpoint_FormFactor) }
+        .and_then(|value| unsafe { PropVariantToUInt32(&value) })
+        .unwrap_or(1)
+}
+
+/// Whether sound plays on headphones or a headset now.
+pub fn on_headphones() -> bool {
+    let Some(device) = enumerator()
+        .and_then(|devices| unsafe { devices.GetDefaultAudioEndpoint(eRender, eConsole) }.ok())
+    else {
+        return false;
+    };
+    let form = unsafe { device.OpenPropertyStore(STGM_READ) }
+        .map(|store| form_of(&store))
+        .unwrap_or(1);
+    kind(form) == Kind::Headphones || id_of(&device).is_some_and(|id| marked(&marked_list(), &id))
+}
+
+fn describe(device: &IMMDevice, current: Option<&str>, list: &str) -> Option<Output> {
     let id = id_of(device)?;
     let store = unsafe { device.OpenPropertyStore(STGM_READ) }.ok()?;
     let name = text_of(&store, &FRIENDLY_NAME)?;
     let short = text_of(&store, &SHORT_NAME)
         .filter(|short| !short.trim().is_empty())
         .unwrap_or_else(|| name.clone());
-    let form = unsafe { store.GetValue(&PKEY_AudioEndpoint_FormFactor) }
-        .and_then(|value| unsafe { PropVariantToUInt32(&value) })
-        .unwrap_or(1);
+    let (kind, told) = shown_as(kind(form_of(&store)), marked(list, &id));
     Some(Output {
         current: current == Some(id.as_str()),
         id,
         name,
         short,
-        kind: kind(form),
+        kind,
+        told,
     })
 }
 
@@ -128,9 +197,10 @@ pub fn outputs() -> Vec<Output> {
     let Ok(all) = (unsafe { devices.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE) }) else {
         return Vec::new();
     };
+    let list = marked_list();
     let mut outputs: Vec<Output> = (0..unsafe { all.GetCount() }.unwrap_or(0))
         .filter_map(|i| unsafe { all.Item(i) }.ok())
-        .filter_map(|device| describe(&device, current.as_deref()))
+        .filter_map(|device| describe(&device, current.as_deref(), &list))
         .collect();
     shorten(&mut outputs);
     outputs
@@ -180,12 +250,36 @@ mod tests {
     }
 
     #[test]
+    fn what_windows_calls_speakers_can_be_said_to_be_headphones() {
+        assert_eq!(
+            shown_as(Kind::Speakers, false),
+            (Kind::Speakers, Some(false))
+        );
+        assert_eq!(
+            shown_as(Kind::Speakers, true),
+            (Kind::Headphones, Some(true))
+        );
+        assert_eq!(
+            shown_as(Kind::Display, true),
+            (Kind::Headphones, Some(true))
+        );
+        assert_eq!(shown_as(Kind::Headphones, true), (Kind::Headphones, None));
+
+        let list = with_mark("", "{a}", true);
+        let list = with_mark(&with_mark(&list, "{b}", true), "{a}", true);
+        assert_eq!(list, "{b}\n{a}\n");
+        assert!(marked(&list, "{a}") && !marked(&list, "{c}"));
+        assert_eq!(with_mark(&list, "{a}", false), "{b}\n");
+    }
+
+    #[test]
     fn devices_go_by_their_short_names_unless_two_share_one() {
         let output = |short: &str, adapter: &str| Output {
             id: String::new(),
             name: format!("{short} ({adapter})"),
             short: short.to_owned(),
             kind: Kind::Speakers,
+            told: Some(false),
             current: false,
         };
         let mut outputs = [

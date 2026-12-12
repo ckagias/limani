@@ -180,6 +180,7 @@ const MENU_LANGUAGE_SETTINGS: usize = 99;
 const MENU_MIC_SETTINGS: usize = 1;
 const MENU_CAMERA_SETTINGS: usize = 2;
 const MENU_SOUND_SETTINGS: usize = 99;
+const MENU_HEADPHONES: usize = 98;
 const MENU_NETWORK_SETTINGS: usize = 1;
 const MENU_NETWORK_OTHER: usize = 2;
 const MENU_LOCATION_SETTINGS: usize = 3;
@@ -1700,6 +1701,7 @@ impl Dock {
         self.menubar.set_parts(menubar::Parts {
             status: s.has(Feature::MenuBarStatus),
             volume: s.has(Feature::MenuBarVolume),
+            headphones: s.has(Feature::MenuBarHeadphones),
             network: s.has(Feature::MenuBarNetwork),
             battery: s.has(Feature::MenuBarBattery),
             battery_inside: s.has(Feature::MenuBarBatteryInside),
@@ -5013,9 +5015,24 @@ fn sound_menu(hwnd: HWND) {
         }
     }
     menu.separator();
+    // Windows can take headphones for speakers, and only the user knows better.
+    let told = outputs
+        .iter()
+        .find(|output| output.current)
+        .and_then(|output| Some((output, output.told?)))
+        .filter(|_| with_dock(|d| d.settings.has(Feature::MenuBarHeadphones)).unwrap_or(false));
+    if let Some((_, marked)) = told {
+        menu.add(MENU_HEADPHONES, "These Are Headphones")
+            .checked(marked);
+    }
     menu.add(MENU_SOUND_SETTINGS, "Sound Settings…");
     match menubar_menu(hwnd, menubar::Item::Sound, menu) {
         MENU_SOUND_SETTINGS => shell::open(w!("ms-settings:sound")),
+        MENU_HEADPHONES => {
+            if let Some((output, marked)) = told {
+                sound::mark_headphones(output, !marked);
+            }
+        }
         choice if choice >= MENU_OUTPUT_FIRST => {
             if let Some(output) = outputs.get(choice - MENU_OUTPUT_FIRST) {
                 // Where Windows won't have it, its own page can still do it.
@@ -5026,8 +5043,11 @@ fn sound_menu(hwnd: HWND) {
         }
         _ => {}
     }
-    let volume = status::volume();
-    with_dock(|d| d.menubar.set_volume(volume));
+    // The volume, and whether it's headphones now.
+    with_dock(|d| {
+        let status = d.status.read();
+        d.menubar.set_status(status);
+    });
 }
 
 /// A press that closed the menu or panel of menu bar `from` lands on the bar again, so
