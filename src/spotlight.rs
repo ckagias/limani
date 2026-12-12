@@ -4,7 +4,7 @@
 //! Apps, Ctrl+4 to the clipboard history, and Esc or a click elsewhere puts it away. It opens with Win+S, or with a tap of the
 //! Windows key if that's chosen in Settings.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -69,6 +69,7 @@ pub struct Host {
 
 thread_local! {
     static SPOT: RefCell<Option<Spot>> = const { RefCell::new(None) };
+    static SOURCES: Cell<search::Sources> = const { Cell::new(search::Sources::ALL) };
 }
 
 struct Spot {
@@ -269,7 +270,8 @@ impl Spot {
             lines
         } else {
             let index = search::index().lock().unwrap_or_else(|e| e.into_inner());
-            search::find(&index.entries, &self.field.query, &index.uses)
+            let query = &self.field.query;
+            search::find(&index.entries, query, &index.uses, SOURCES.get())
         };
         self.lines = lines;
         self.selected = self.lines.iter().position(|l| matches!(l, Line::Hit(_)));
@@ -727,6 +729,10 @@ enum How {
 
 /// Whether Ctrl+Shift runs a result as administrator; a switch in Settings.
 static RUN_AS_ADMIN: AtomicBool = AtomicBool::new(true);
+
+pub fn set_sources(sources: search::Sources) {
+    SOURCES.set(sources);
+}
 
 pub fn set_run_as_admin(on: bool) {
     RUN_AS_ADMIN.store(on, Ordering::Relaxed);

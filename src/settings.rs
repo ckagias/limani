@@ -80,6 +80,12 @@ pub enum Feature {
     MenuBarBackground,
     SpotlightWinS,
     SpotlightRunAsAdmin,
+    SpotlightApps,
+    SpotlightSettings,
+    SpotlightFolders,
+    SpotlightDocuments,
+    SpotlightCalculator,
+    SpotlightWeb,
     AppSwitcher,
     HotCorners,
     DockSpacers,
@@ -132,7 +138,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 74] = [
+pub const FEATURES: [FeatureInfo; 80] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -383,6 +389,36 @@ pub const FEATURES: [FeatureInfo; 74] = [
         Feature::SpotlightRunAsAdmin,
         "spotlight_run_as_admin",
         "Ctrl+Shift+Enter, Ctrl+Shift+click or the right-click menu runs a Spotlight result as administrator",
+    ),
+    on(
+        Feature::SpotlightApps,
+        "spotlight_apps",
+        "Spotlight lists applications",
+    ),
+    on(
+        Feature::SpotlightSettings,
+        "spotlight_settings",
+        "Spotlight lists Windows' settings",
+    ),
+    on(
+        Feature::SpotlightFolders,
+        "spotlight_folders",
+        "Spotlight lists folders",
+    ),
+    on(
+        Feature::SpotlightDocuments,
+        "spotlight_documents",
+        "Spotlight lists files",
+    ),
+    on(
+        Feature::SpotlightCalculator,
+        "spotlight_calculator",
+        "Spotlight works out sums",
+    ),
+    on(
+        Feature::SpotlightWeb,
+        "spotlight_web",
+        "Spotlight offers to search the web",
     ),
     off(
         Feature::AppSwitcher,

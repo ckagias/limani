@@ -1778,6 +1778,14 @@ impl Dock {
             WM_BADGES,
         );
         spotlight::set_run_as_admin(s.has(Feature::SpotlightRunAsAdmin));
+        spotlight::set_sources(search::Sources {
+            apps: s.has(Feature::SpotlightApps),
+            settings: s.has(Feature::SpotlightSettings),
+            folders: s.has(Feature::SpotlightFolders),
+            documents: s.has(Feature::SpotlightDocuments),
+            calculator: s.has(Feature::SpotlightCalculator),
+            web: s.has(Feature::SpotlightWeb),
+        });
         self.menubar.set_parts(menubar::Parts {
             status: s.has(Feature::MenuBarStatus),
             volume: s.has(Feature::MenuBarVolume),

@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- Switches in Settings › Spotlight for the results it shows: applications, system settings, folders, documents, calculator and web search.
 - Delete Search History in Settings › Spotlight: forgets what you've opened often, so it stops ranking higher in Spotlight and Apps.
 
 ### Changed
