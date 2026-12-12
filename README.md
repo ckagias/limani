@@ -183,7 +183,8 @@ The menu at the top left has About This PC, System Settings, Microsoft Store, Li
 
 - **The app menu** (the bold name) has Hide, Hide Others and Show All, as on macOS.
 - **Recent Items** lists the apps you opened lately and Windows' recent documents. Clear Menu empties the list without deleting anything.
-- **Force Quit** (also Ctrl+Alt+Esc) lists the running apps and marks any that stopped responding. It asks before it quits one, and it works over full-screen games too.
+- With an app in front, the menu's **Force Quit** is named after it and quits that app, after asking.
+- **Force Quit** (Ctrl+Alt+Esc, or the menu with the desktop in front) lists the running apps and marks any that stopped responding. It asks before it quits one, and it works over full-screen games too.
 - **About This PC** shows the PC's name and model, processor, graphics, memory, startup disk and Windows version.
 - **The keyboard language** (like EN) opens a menu of your keyboard languages, the one in use ticked: choosing one switches the app you're typing in to it, as macOS's input menu does. Language & Region Settings… is at the bottom.
 - **The speaker** opens the Sound menu: a volume slider and the speakers and headphones sound can play on, the one in use highlighted; click another to switch to it. Sound Settings… is at the bottom. The battery icon opens Control Center.
