@@ -177,6 +177,8 @@ const MENU_PREVIOUS: usize = 3;
 /// The input menu's languages are numbered from here, in Windows' order.
 const MENU_LANGUAGE_FIRST: usize = 100;
 const MENU_LANGUAGE_SETTINGS: usize = 99;
+const MENU_EMOJI: usize = 98;
+const MENU_KEYBOARD_VIEWER: usize = 97;
 const MENU_MIC_SETTINGS: usize = 1;
 const MENU_CAMERA_SETTINGS: usize = 2;
 const MENU_SOUND_SETTINGS: usize = 99;
@@ -232,6 +234,12 @@ const WM_LANGUAGE: u32 = WM_APP + 16;
 /// switch has reached the app in front.
 const LANGUAGE_TIMER: usize = 48;
 const LANGUAGE_MS: u32 = 120;
+/// The input menu's choices are for the app that was in front, so they're carried out a moment
+/// after it has the front back.
+const HAND_BACK_TIMER: usize = 49;
+const HAND_BACK_MS: u32 = 100;
+/// Windows' key for a full stop: with Win, it opens the emoji panel.
+const VK_PERIOD: u8 = 0xBE;
 /// Sent to the menu bar after each copy, for the clipboard history.
 const WM_CLIPBOARDUPDATE: u32 = 0x031D;
 /// From the keyboard hook: one of the macOS shortcuts (wParam a `hotkeys::Shortcut` code).
@@ -4599,6 +4607,18 @@ unsafe extern "system" fn menubar_proc(
             with_dock(|d| d.update_language());
             LRESULT(0)
         }
+        WM_TIMER if wparam.0 == HAND_BACK_TIMER => {
+            crate::win::stop_timer(hwnd, HAND_BACK_TIMER);
+            match HANDED_BACK.take() {
+                Some(HandedBack::Emoji) => shell::press_win_key(VK_PERIOD),
+                Some(HandedBack::Language(app, layout)) => {
+                    language::switch(language::typing(app), layout);
+                    crate::win::start_timer(hwnd, LANGUAGE_TIMER, LANGUAGE_MS);
+                }
+                None => {}
+            }
+            LRESULT(0)
+        }
         WM_TIMER if wparam.0 == STATUS_TIMER => {
             with_dock(|d| {
                 let status = d.status.read();
@@ -4672,12 +4692,37 @@ fn menubar_click(hwnd: HWND, item: menubar::Item) {
     }
 }
 
+/// What the input menu still has to do once the app has the front again.
+#[derive(Clone, Copy)]
+enum HandedBack {
+    Emoji,
+    Language(HWND, windows::Win32::UI::Input::KeyboardAndMouse::HKL),
+}
+
+thread_local! {
+    static HANDED_BACK: std::cell::Cell<Option<HandedBack>> = const { std::cell::Cell::new(None) };
+}
+
+/// Gives `app` the front back, then does `what` there.
+fn hand_back(hwnd: HWND, app: HWND, what: HandedBack) {
+    unsafe {
+        let _ = windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(app);
+    }
+    HANDED_BACK.set(Some(what));
+    crate::win::start_timer(hwnd, HAND_BACK_TIMER, HAND_BACK_MS);
+}
+
 /// The keyboard languages the user has added, the one in use ticked; choosing one switches
-/// the app in front to it, as macOS's input menu does.
+/// the app in front to it, as macOS's input menu does. Under them, the emoji panel and the
+/// on-screen keyboard, macOS's Emoji & Symbols and Keyboard Viewer.
 fn language_menu(hwnd: HWND) {
-    // The app that types: the menu takes the front while it's open.
-    let front = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
-    let current = language::current();
+    // The app that types. A menu of Limani's takes the front and keeps it, so after one it's
+    // the app that had it before.
+    let mut front = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+    if front.is_invalid() || front == hwnd || with_dock(|d| d.hwnd) == Some(front) {
+        front = running::last_front();
+    }
+    let current = language::of(front);
     let layouts = language::installed();
     let mut menu = menu::Menu::new();
     for (i, &layout) in layouts.iter().enumerate() {
@@ -4685,13 +4730,19 @@ fn language_menu(hwnd: HWND) {
             .checked(layout == current);
     }
     menu.separator();
+    if with_dock(|d| d.settings.has(Feature::MenuBarInputTools)).unwrap_or(false) {
+        menu.add(MENU_EMOJI, "Show Emoji & Symbols");
+        menu.add(MENU_KEYBOARD_VIEWER, "Show Keyboard Viewer");
+        menu.separator();
+    }
     menu.add(MENU_LANGUAGE_SETTINGS, "Language & Region Settings…");
     match menubar_menu(hwnd, menubar::Item::Language, menu) {
         MENU_LANGUAGE_SETTINGS => shell::open(w!("ms-settings:regionlanguage")),
+        MENU_KEYBOARD_VIEWER => shell::open(w!("osk.exe")),
+        MENU_EMOJI => hand_back(hwnd, front, HandedBack::Emoji),
         choice if choice >= MENU_LANGUAGE_FIRST => {
             if let Some(&layout) = layouts.get(choice - MENU_LANGUAGE_FIRST) {
-                language::switch(front, layout);
-                crate::win::start_timer(hwnd, LANGUAGE_TIMER, LANGUAGE_MS);
+                hand_back(hwnd, front, HandedBack::Language(front, layout));
             }
         }
         _ => {}

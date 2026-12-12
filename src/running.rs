@@ -123,6 +123,9 @@ unsafe extern "system" fn on_window_event(
         return;
     }
     let front = unsafe { GetForegroundWindow() };
+    if event == EVENT_SYSTEM_FOREGROUND {
+        LAST_FRONT.set(window.0 as isize);
+    }
     match event {
         EVENT_OBJECT_LOCATIONCHANGE | EVENT_SYSTEM_FOREGROUND => note_place(window),
         EVENT_OBJECT_DESTROY => LAST_PLACE.with_borrow_mut(|places| {
@@ -162,6 +165,16 @@ unsafe extern "system" fn on_window_event(
             let _ = PostMessageW(Some(hwnd), message, WPARAM(0), LPARAM(0));
         }
     }
+}
+
+thread_local! {
+    static LAST_FRONT: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
+}
+
+/// The last window of another program's to have the front. A menu of Limani's takes the front
+/// and keeps it after closing, so this says where the user was.
+pub fn last_front() -> HWND {
+    HWND(LAST_FRONT.get() as *mut _)
 }
 
 /// The top-level window the user is working in: the foreground window, or for a dialog, the

@@ -15,6 +15,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Apps' tray icons can be tucked behind an arrow in the menu bar; click it to show or hide them. Off until you switch it on in Settings → Menu Bar.
 - A magnifying glass in the menu bar, left of Control Center as on macOS: click it to open Spotlight, and again to close it. Switch it off in Settings → Menu Bar.
 - Headphones take the menu bar speaker's place while sound plays on them, as on macOS. Where Windows takes them for speakers, tick These Are Headphones in the Sound menu. Switch it off in Settings → Menu Bar.
+- Show Emoji & Symbols and Show Keyboard Viewer in the keyboard language menu, as on macOS: they open Windows' emoji panel and on-screen keyboard. Switch them off in Settings → Menu Bar.
 
 ### Changed
 
@@ -33,6 +34,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Force quitting a Store app, such as Settings or Calculator, ends that app alone. It used to close every Store app's window, and could leave a frozen one running.
 - Force quitting File Explorer closes all its windows, not only one.
 - When Windows doesn't let Limani force quit an app, such as one running as administrator, it now says so.
+- Choosing a language in the menu bar's keyboard language menu didn't switch to it.
 - After a Dock icon was dragged or removed, the front app's menu in the menu bar could hide or quit a different app.
 - A long description in Settings, such as Glass's, was cut off; it now wraps.
 

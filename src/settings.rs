@@ -63,6 +63,7 @@ pub enum Feature {
     NowPlaying,
     PrivacyDots,
     MenuBarLanguage,
+    MenuBarInputTools,
     ControlCenter,
     MenuBarSpotlight,
     ControlCenterScreenshot,
@@ -127,7 +128,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 69] = [
+pub const FEATURES: [FeatureInfo; 70] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -293,6 +294,11 @@ pub const FEATURES: [FeatureInfo; 69] = [
         Feature::MenuBarLanguage,
         "menu_bar_language",
         "the keyboard language in the menu bar, as macOS's input menu; click it to switch",
+    ),
+    on(
+        Feature::MenuBarInputTools,
+        "menu_bar_input_tools",
+        "the emoji panel and the on-screen keyboard in the keyboard language menu, as macOS's input menu has them",
     ),
     on(
         Feature::ControlCenter,
