@@ -24,6 +24,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Force quitting a Store app, such as Settings or Calculator, ends that app alone. It used to close every Store app's window, and could leave a frozen one running.
+- Force quitting File Explorer closes all its windows, not only one.
+- When Windows doesn't let Limani force quit an app, such as one running as administrator, it now says so.
 - After a Dock icon was dragged or removed, the front app's menu in the menu bar could hide or quit a different app.
 - A long description in Settings, such as Glass's, was cut off; it now wraps.
 

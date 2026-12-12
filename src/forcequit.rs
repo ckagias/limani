@@ -101,10 +101,30 @@ pub fn ask_and_quit(name: &str, icon: Option<Pixmap>, windows: &[HWND]) {
         cancel: Some("Cancel"),
         other: None,
         countdown: None,
-        icon,
+        icon: icon.clone(),
     });
     if yes {
-        crate::running::force_quit(windows);
+        quit_now(name, icon, windows);
+    }
+}
+
+/// Ends the app with `windows` without asking, and says so if Windows didn't let Limani. That
+/// shows its own window and loop, so nothing may be borrowed.
+pub fn quit_now(name: &str, icon: Option<Pixmap>, windows: &[HWND]) {
+    if !crate::running::force_quit(windows) {
+        crate::alert::ask(crate::alert::Alert {
+            title: format!("“{name}” couldn’t be force quit."),
+            message: Box::new(|_| {
+                "Windows didn’t let Limani end it, most likely because it runs as \
+                 administrator. Try Task Manager."
+                    .to_owned()
+            }),
+            confirm: "OK",
+            cancel: None,
+            other: None,
+            countdown: None,
+            icon,
+        });
     }
 }
 

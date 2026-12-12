@@ -3,7 +3,7 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DWMWA_CLOAKED, DWMWA_TRANSITIONS_FORCEDISABLED, DwmGetWindowAttribute, DwmSetWindowAttribute,
 };
@@ -13,6 +13,7 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::Storage::Packaging::Appx::{
     APPLICATION_USER_MODEL_ID_MAX_LENGTH, GetApplicationUserModelId,
 };
+use windows::Win32::System::ProcessStatus::EnumProcesses;
 use windows::Win32::System::Threading::{
     OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
     QueryFullProcessImageNameW, TerminateProcess,
@@ -22,12 +23,12 @@ use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyS
 use windows::Win32::UI::WindowsAndMessaging::{
     EVENT_OBJECT_CLOAKED, EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, EVENT_OBJECT_LOCATIONCHANGE,
     EVENT_OBJECT_UNCLOAKED, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND,
-    EVENT_SYSTEM_MINIMIZESTART, EnumWindows, FindWindowExW, GA_ROOTOWNER, GW_OWNER, GWL_EXSTYLE,
-    GetAncestor, GetClassNameW, GetForegroundWindow, GetShellWindow, GetWindow, GetWindowLongW,
-    GetWindowRect, GetWindowTextLengthW, GetWindowThreadProcessId, IsHungAppWindow, IsIconic,
-    IsWindowVisible, IsZoomed, OBJID_WINDOW, PostMessageW, SW_MINIMIZE, SW_RESTORE,
-    SetForegroundWindow, ShowWindowAsync, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_CLOSE,
-    WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    EVENT_SYSTEM_MINIMIZESTART, EnumChildWindows, EnumWindows, FindWindowExW, GA_ROOTOWNER,
+    GW_OWNER, GWL_EXSTYLE, GetAncestor, GetClassNameW, GetForegroundWindow, GetShellWindow,
+    GetWindow, GetWindowLongW, GetWindowRect, GetWindowTextLengthW, GetWindowThreadProcessId,
+    IsHungAppWindow, IsIconic, IsWindowVisible, IsZoomed, OBJID_WINDOW, PostMessageW, SW_MINIMIZE,
+    SW_RESTORE, SetForegroundWindow, ShowWindowAsync, WINEVENT_OUTOFCONTEXT,
+    WINEVENT_SKIPOWNPROCESS, WM_CLOSE, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
 use windows::core::{BOOL, PWSTR, w};
 
@@ -699,29 +700,116 @@ pub fn close(window: HWND) {
 
 /// Ends the processes behind `windows` straight away, as macOS's Force Quit does. File
 /// Explorer's windows are only closed, since its process also runs the desktop and taskbar;
-/// Limani never ends itself.
-pub fn force_quit(windows: &[HWND]) {
+/// Limani never ends itself. False if Windows didn't let Limani end one, as with an app
+/// running as administrator.
+pub fn force_quit(windows: &[HWND]) -> bool {
     let mut done: Vec<u32> = Vec::new();
+    let mut allowed = true;
     for &hwnd in windows {
         let mut pid = 0;
         unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
-        if pid == 0 || done.contains(&pid) {
+        if pid == 0 {
             continue;
         }
-        done.push(pid);
-        let exe = exe_path(pid);
-        let shell = exe.as_deref().and_then(file_name).as_deref() == Some("explorer.exe");
-        if shell || pid == std::process::id() {
+        let exe = exe_path(pid).as_deref().and_then(file_name);
+        // Each window is closed, though they share a process.
+        if exe.as_deref() == Some("explorer.exe") || pid == std::process::id() {
             close(hwnd);
             continue;
         }
-        unsafe {
-            if let Ok(process) = OpenProcess(PROCESS_TERMINATE, false, pid) {
-                let _ = TerminateProcess(process, 1);
-                let _ = CloseHandle(process);
+        // A Store app's window belongs to Windows' frame host, which holds other Store
+        // apps' windows too: end the app's own process instead.
+        let pids = if exe.as_deref() == Some("applicationframehost.exe") {
+            let pids = framed_processes(hwnd, pid);
+            if pids.is_empty() {
+                close(hwnd);
+            }
+            pids
+        } else {
+            vec![pid]
+        };
+        for pid in pids {
+            if !done.contains(&pid) {
+                done.push(pid);
+                allowed &= end_process(pid);
             }
         }
     }
+    allowed
+}
+
+/// Ends process `pid`. False if Windows didn't let Limani.
+fn end_process(pid: u32) -> bool {
+    unsafe {
+        match OpenProcess(PROCESS_TERMINATE, false, pid) {
+            Ok(process) => {
+                let _ = TerminateProcess(process, 1);
+                let _ = CloseHandle(process);
+                true
+            }
+            // Any other error means it has gone already.
+            Err(error) => error.code() != ERROR_ACCESS_DENIED.to_hresult(),
+        }
+    }
+}
+
+/// The processes of the Store app whose window the frame host `host` holds in `frame`: the one
+/// drawing inside it, and any with the window's app ID, which is all there is to find while
+/// it's minimized.
+fn framed_processes(frame: HWND, host: u32) -> Vec<u32> {
+    struct Inside {
+        host: u32,
+        found: Vec<u32>,
+    }
+    unsafe extern "system" fn visit_child(hwnd: HWND, inside: LPARAM) -> BOOL {
+        let inside = unsafe { &mut *(inside.0 as *mut Inside) };
+        let mut pid = 0;
+        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+        if pid != 0 && pid != inside.host && class_name(hwnd) == "Windows.UI.Core.CoreWindow" {
+            inside.found.push(pid);
+        }
+        true.into()
+    }
+    let mut inside = Inside {
+        host,
+        found: Vec::new(),
+    };
+    unsafe {
+        let _ = EnumChildWindows(
+            Some(frame),
+            Some(visit_child),
+            LPARAM((&raw mut inside) as isize),
+        );
+    }
+    let mut found = inside.found;
+    if let Some(app) = window_app_id(frame) {
+        found.extend(
+            all_processes()
+                .into_iter()
+                .filter(|&pid| pid != host && process_app_id(pid).as_ref() == Some(&app)),
+        );
+    }
+    found
+}
+
+/// Every process running.
+fn all_processes() -> Vec<u32> {
+    let mut pids = vec![0u32; 4096];
+    let mut used = 0;
+    let listed = unsafe {
+        EnumProcesses(
+            pids.as_mut_ptr(),
+            (pids.len() * size_of::<u32>()) as u32,
+            &mut used,
+        )
+    };
+    let count = if listed.is_ok() {
+        used as usize / size_of::<u32>()
+    } else {
+        0
+    };
+    pids.truncate(count);
+    pids
 }
 
 pub fn is_minimized(hwnd: HWND) -> bool {

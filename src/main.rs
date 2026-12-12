@@ -3584,7 +3584,17 @@ fn icon_menu(hwnd: HWND, index: usize) {
             }
         }
         ICON_HIDE => hide_windows(windows),
-        ICON_QUIT if force_quit => running::force_quit(&windows),
+        ICON_QUIT if force_quit => {
+            // Found by app, since the Dock may have changed while the menu was open.
+            let icon = with_dock(|d| {
+                let at = d.apps.iter().position(|a| a.key() == app.key())?;
+                d.icons
+                    .get(at)
+                    .and_then(|icon| icon.large.clone().or_else(|| icon.small.clone()))
+            })
+            .flatten();
+            forcequit::quit_now(&app.name, icon, &windows);
+        }
         ICON_QUIT => windows.iter().for_each(|&window| running::close(window)),
         ICON_OPEN_FOLDER => app.launch(),
         ICON_EMPTY_BIN => shell::empty_recycle_bin(hwnd),
