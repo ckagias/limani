@@ -162,6 +162,14 @@ fn darkened(mut colour: (u8, u8, u8), least: f32) -> (u8, u8, u8) {
     colour
 }
 
+/// `colour`, lightened as far as it takes to read as text on a dark panel. Blue is left as it is.
+fn readable_on_dark(mut colour: (u8, u8, u8)) -> (u8, u8, u8) {
+    while contrast_with_white(colour) > 4.3 {
+        colour = lightened(colour, 0.05);
+    }
+    colour
+}
+
 fn current() -> Shades {
     // Previews drawn by tests can be asked for in another accent.
     #[cfg(test)]
@@ -192,6 +200,13 @@ pub fn accent_rgb() -> (u8, u8, u8) {
 /// The accent of a switch that's on or a slider's filled part.
 pub fn accent_switch(alpha: u8) -> Color {
     with_alpha(current().bright, alpha)
+}
+
+/// The accent of coloured text on a panel: lightened on dark until it reads, the darker shade
+/// on light.
+pub fn accent_text_rgb() -> (u8, u8, u8) {
+    let shades = current();
+    pick(readable_on_dark(shades.bright), shades.base)
 }
 
 /// The accent behind the row under the pointer and other selections.
@@ -258,6 +273,15 @@ pub fn rgba(dark: [u8; 4], light: [u8; 4]) -> Color {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn text_on_a_dark_panel_is_lightened_only_when_dark() {
+        use super::{BLUE, contrast_with_white, readable_on_dark};
+        assert_eq!(readable_on_dark(BLUE), BLUE);
+        for dark in [(0, 63, 146), (149, 61, 150), (0, 0, 0)] {
+            assert!(contrast_with_white(readable_on_dark(dark)) <= 4.3);
+        }
+    }
+
     use super::*;
 
     #[test]

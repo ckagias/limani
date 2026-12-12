@@ -8,7 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
-- Accent colour, in Settings → General: Blue, Purple, Pink, Red, Orange, Yellow, Green, Graphite or your Windows accent colour. It colours switches, the sliders in Settings, highlighted menu rows, default buttons, selections and the screenshot highlight. Blue stays the default.
+- Accent colour, in Settings → General: Blue, Purple, Pink, Red, Orange, Yellow, Green, Graphite or your Windows accent colour. It colours switches, the sliders in Settings, highlighted menu rows, default buttons, selections, the screenshot highlight and the calendar's month and today. Blue stays the default.
 
 ### Changed
 
