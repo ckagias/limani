@@ -46,6 +46,17 @@ pub const WIFI: f32 = 17.0;
 pub const WIRED: f32 = 18.5;
 pub const SPEAKER: f32 = 17.9;
 pub const SWITCHES: f32 = 15.0;
+pub const CHEVRON: f32 = 7.0;
+
+/// A thin arrowhead around `(cx, cy)`, pointing left or right.
+pub fn chevron(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, ink: Color, left: bool) {
+    let side = if left { -1.0 } else { 1.0 };
+    let mut arrow = PathBuilder::new();
+    arrow.move_to(cx - side * 2.75 * s, cy - 5.0 * s);
+    arrow.line_to(cx + side * 2.75 * s, cy);
+    arrow.line_to(cx - side * 2.75 * s, cy + 5.0 * s);
+    stroke(canvas, arrow, ink, 1.5 * s);
+}
 
 /// Wi-Fi as a solid fan: a wedge and two thick arcs above it, `bars` of the three lit from the
 /// bottom up and the rest dim. 17.5 wide and 12.5 tall around `(cx, cy)`.

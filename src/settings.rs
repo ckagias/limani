@@ -53,6 +53,7 @@ pub enum Feature {
     MenuBarNetwork,
     MenuBarBattery,
     MenuBarTray,
+    MenuBarTrayArrow,
     MenuBarDate,
     ClockWeekday,
     ClockSeconds,
@@ -123,7 +124,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 65] = [
+pub const FEATURES: [FeatureInfo; 66] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -239,6 +240,11 @@ pub const FEATURES: [FeatureInfo; 65] = [
         Feature::MenuBarTray,
         "menu_bar_tray",
         "apps' tray icons in the menu bar",
+    ),
+    off(
+        Feature::MenuBarTrayArrow,
+        "menu_bar_tray_arrow",
+        "the tray icons are tucked behind an arrow; click it to show or hide them",
     ),
     on(
         Feature::MenuBarDate,

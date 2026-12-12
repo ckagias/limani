@@ -432,6 +432,11 @@ const PAGES: [Page; 8] = [
                 .note("Always on the desktop; over apps, when the pointer reaches the top."),
                 switch(Feature::MenuBarBackground, "Menu bar background")
                     .note("Off: see-through, as macOS's, with text to suit the wallpaper."),
+                switch(
+                    Feature::MenuBarTrayArrow,
+                    "Tuck apps' tray icons behind an arrow",
+                )
+                .note("Click the arrow to show them, and again to put them away."),
             ]),
             card(
                 "Menu bar items",
@@ -1222,6 +1227,9 @@ impl Window {
                 | Feature::NotificationCenter,
             ) => bar,
             Control::Feature(Feature::ClockWeekday) => bar && features.has(Feature::MenuBarDate),
+            Control::Feature(Feature::MenuBarTrayArrow) => {
+                bar && features.has(Feature::MenuBarTray)
+            }
             Control::ClockOptions => bar,
             Control::Feature(feature) if STATUS_ITEMS.contains(&feature) => bar,
             Control::Feature(Feature::SoundMenu) => {

@@ -1704,6 +1704,7 @@ impl Dock {
             battery: s.has(Feature::MenuBarBattery),
             wifi: s.has(Feature::WifiMenu),
             tray: s.has(Feature::MenuBarTray),
+            tray_arrow: s.has(Feature::MenuBarTrayArrow),
             date: s.has(Feature::MenuBarDate),
             clock: menubar::ClockFormat {
                 weekday: s.has(Feature::ClockWeekday),
@@ -4427,6 +4428,10 @@ unsafe extern "system" fn menubar_proc(
                 }
                 // The bar's own menus open on press.
                 Some((item, _)) if message == WM_LBUTTONDOWN => menubar_click(hwnd, item),
+                // The arrow opens and shuts, so a quick second click counts too.
+                Some((item @ menubar::Item::TrayArrow, _)) if message == WM_LBUTTONDBLCLK => {
+                    menubar_click(hwnd, item)
+                }
                 _ => {}
             }
             LRESULT(0)
@@ -4640,6 +4645,9 @@ fn menubar_click(hwnd: HWND, item: menubar::Item) {
             }
         }
         menubar::Item::Tray(_) => {}
+        menubar::Item::TrayArrow => {
+            with_dock(|d| d.menubar.toggle_tray());
+        }
         menubar::Item::NowPlaying => now_playing_menu(hwnd),
         menubar::Item::Privacy => privacy_menu(hwnd),
         menubar::Item::Language => language_menu(hwnd),
