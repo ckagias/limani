@@ -485,6 +485,86 @@ pub struct Settings {
     pub downloads_view: crate::stack::View,
     /// Light or dark, for Limani's own Dock, menu bar and windows.
     pub appearance: Appearance,
+    /// The colour of switches, highlighted rows, default buttons and selections.
+    pub accent: Accent,
+}
+
+/// The accent colour, macOS's choices or Windows' own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Accent {
+    #[default]
+    Blue,
+    Purple,
+    Pink,
+    Red,
+    Orange,
+    Yellow,
+    Green,
+    Graphite,
+    /// As Windows' own accent colour.
+    Windows,
+}
+
+impl Accent {
+    pub const ALL: [Accent; 9] = [
+        Accent::Blue,
+        Accent::Purple,
+        Accent::Pink,
+        Accent::Red,
+        Accent::Orange,
+        Accent::Yellow,
+        Accent::Green,
+        Accent::Graphite,
+        Accent::Windows,
+    ];
+
+    /// Its name in the settings file.
+    pub fn key(self) -> &'static str {
+        match self {
+            Accent::Blue => "blue",
+            Accent::Purple => "purple",
+            Accent::Pink => "pink",
+            Accent::Red => "red",
+            Accent::Orange => "orange",
+            Accent::Yellow => "yellow",
+            Accent::Green => "green",
+            Accent::Graphite => "graphite",
+            Accent::Windows => "windows",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Accent::Blue => "Blue",
+            Accent::Purple => "Purple",
+            Accent::Pink => "Pink",
+            Accent::Red => "Red",
+            Accent::Orange => "Orange",
+            Accent::Yellow => "Yellow",
+            Accent::Green => "Green",
+            Accent::Graphite => "Graphite",
+            Accent::Windows => "Follow Windows",
+        }
+    }
+
+    /// Its red, green and blue, as macOS's; none for Windows', which is read when applied.
+    pub fn colour(self) -> Option<(u8, u8, u8)> {
+        match self {
+            Accent::Blue => Some(crate::theme::BLUE),
+            Accent::Purple => Some((149, 61, 150)),
+            Accent::Pink => Some((247, 79, 158)),
+            Accent::Red => Some((224, 56, 62)),
+            Accent::Orange => Some((247, 130, 27)),
+            Accent::Yellow => Some((255, 199, 38)),
+            Accent::Green => Some((98, 186, 70)),
+            Accent::Graphite => Some((140, 140, 140)),
+            Accent::Windows => None,
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Accent> {
+        Accent::ALL.into_iter().find(|a| a.key() == key)
+    }
 }
 
 /// Whether Limani looks light or dark.
@@ -575,6 +655,7 @@ impl Default for Settings {
             corners: crate::corners::DEFAULT,
             downloads_view: crate::stack::View::Fan,
             appearance: Appearance::Auto,
+            accent: Accent::Blue,
         }
     }
 }
@@ -640,6 +721,12 @@ impl Settings {
             if key.trim() == "appearance" {
                 if let Some(appearance) = Appearance::from_key(value.trim()) {
                     settings.appearance = appearance;
+                }
+                continue;
+            }
+            if key.trim() == "accent" {
+                if let Some(accent) = Accent::from_key(value.trim()) {
+                    settings.accent = accent;
                 }
                 continue;
             }
@@ -745,6 +832,11 @@ impl Settings {
             "\n# Light or dark: auto (as Windows' mode), light or dark.\nappearance = {}\n",
             self.appearance.key()
         ));
+        text.push_str(&format!(
+            "\n# Accent colour: blue, purple, pink, red, orange, yellow, green, graphite or\n\
+             # windows (as Windows' own).\naccent = {}\n",
+            self.accent.key()
+        ));
         text.push_str("\n# Features: 1 turns each on, 0 off.\n");
         for info in &FEATURES {
             text.push_str(&format!(
@@ -838,6 +930,7 @@ mod tests {
             ],
             downloads_view: crate::stack::View::Grid,
             appearance: Appearance::Light,
+            accent: Accent::Graphite,
         };
         assert_eq!(Settings::parse(&settings.to_text()), settings);
     }

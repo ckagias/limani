@@ -4,7 +4,7 @@
 
 use std::cell::RefCell;
 
-use tiny_skia::{Color, IntRect, Pixmap, Rect, Transform};
+use tiny_skia::{IntRect, Pixmap, Rect, Transform};
 use windows::Win32::Foundation::{HGLOBAL, HWND};
 use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
 use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
@@ -172,7 +172,7 @@ impl Field {
     }
 
     /// Draws the query, or `placeholder` while it's empty, then the caret; the query marked in
-    /// blue while it's all selected.
+    /// marked in the accent while it's all selected.
     pub fn draw(&self, canvas: &mut Pixmap, placeholder: Option<&(Pixmap, u32)>, at: &Place) {
         let (id, s) = (Transform::identity(), at.scale);
         let empty = self.query.is_empty();
@@ -189,7 +189,7 @@ impl Field {
                     at.caret_height + 4.0 * s,
                 )
             {
-                let paint = crate::render::paint(Color::from_rgba8(10, 98, 230, 150));
+                let paint = crate::render::paint(crate::theme::accent_row(150));
                 canvas.fill_rect(mark, &paint, id, None);
             }
             let crop = IntRect::from_xywh(0, 0, visible.max(1.0) as u32, glyphs.height());
@@ -210,7 +210,7 @@ impl Field {
                 at.caret_height,
             )
         {
-            let paint = crate::render::paint(Color::from_rgba8(10, 132, 255, 255));
+            let paint = crate::render::paint(crate::theme::accent(255));
             canvas.fill_rect(caret, &paint, id, None);
         }
     }

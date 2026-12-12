@@ -1,5 +1,5 @@
 //! Menus drawn the way macOS draws them: a dark, see-through rounded panel with a soft shadow,
-//! the item under the pointer marked in blue, check marks on the left and an arrow for
+//! the item under the pointer marked in the accent, check marks on the left and an arrow for
 //! submenus. `show` works like Windows' own TrackPopupMenu: it runs until an item is chosen or
 //! the menu is dismissed, keeping the rest of the app running meanwhile.
 
@@ -67,7 +67,7 @@ pub struct Item {
     /// A picture in the icon's place, such as a file's own icon, [`icon_size`] pixels square.
     picture: Option<Pixmap>,
     submenu: Option<Menu>,
-    /// The icon sits in a disc, blue when checked, in place of a check mark.
+    /// The icon sits in a disc, in the accent when checked, in place of a check mark.
     badge: bool,
     /// Only says something: it can't be chosen, and isn't greyed.
     info: bool,
@@ -125,7 +125,7 @@ impl Item {
         self.enabled(false)
     }
 
-    /// `icon` in a disc that turns blue when the item is checked, as macOS lists devices.
+    /// `icon` in a disc that takes the accent when the item is checked, as macOS lists devices.
     pub fn badge(&mut self, icon: Icon) -> &mut Self {
         self.badge = true;
         self.icon(icon)
@@ -987,7 +987,7 @@ impl<'a> Level<'a> {
                     let on = switch.on.get();
                     if let Some(track) = rounded_rect(m + left, mid - h / 2.0, w, h, h / 2.0) {
                         paint.set_color(if on {
-                            Color::from_rgba8(10, 98, 230, 255)
+                            crate::theme::accent_row(255)
                         } else {
                             crate::theme::ink(60)
                         });
@@ -1044,13 +1044,13 @@ impl<'a> Level<'a> {
                         if let Some(shape) =
                             rounded_rect(m + pad, top, width - 2.0 * pad, h, 5.0 * s)
                         {
-                            paint.set_color(Color::from_rgba8(10, 98, 230, 255));
+                            paint.set_color(crate::theme::accent_row(255));
                             canvas.fill_shape(&shape, &paint);
                         }
                     }
                     let opacity = if item.enabled || item.info { 1.0 } else { 0.32 };
                     let x = m + pad;
-                    // White on the blue of the row under the pointer, otherwise in ink.
+                    // White on the accent of the row under the pointer, otherwise in ink.
                     let ink = if lit {
                         Color::WHITE
                     } else {
@@ -1058,7 +1058,7 @@ impl<'a> Level<'a> {
                     };
                     if item.badge {
                         let disc = if item.checked {
-                            Color::from_rgba8(10, 98, 230, 255)
+                            crate::theme::accent_row(255)
                         } else {
                             crate::theme::ink(if lit { 70 } else { 36 })
                         };

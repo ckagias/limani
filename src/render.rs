@@ -630,7 +630,7 @@ pub fn blit_text(canvas: &mut Pixmap, text: &Pixmap, x: f32, y: f32, opacity: f3
     }
 }
 
-/// Draws text as `blit_text` does, but in white while `selected`, on the blue of a chosen row.
+/// Draws text as `blit_text` does, but in white while `selected`, on the accent of a chosen row.
 pub fn blit_text_on(
     canvas: &mut Pixmap,
     text: &Pixmap,

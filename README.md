@@ -314,7 +314,7 @@ Shaking the mouse makes the pointer big for a moment, as on macOS, then puts it 
 <summary><b>Settings</b></summary>
 <br>
 
-The settings window looks like a macOS app, with traffic lights and a sidebar of pages: Dock, Windows & Animations, Menu Bar, Spotlight, Shortcuts & Switcher, Hot Corners and General. It makes Limani light or dark or has it follow Windows' mode, turns Glass on or off, sets the Dock's size, magnification and the space between its icons, hides the Dock or the menu bar automatically (with how long the pointer waits at the edge and how fast the Dock slides in), chooses what a tap of the Windows key opens (Apps, Spotlight or the Start menu) and what each hot corner does, starts Limani at login, updates it, and uninstalls it. Every feature has its own switch.
+The settings window looks like a macOS app, with traffic lights and a sidebar of pages: Dock, Windows & Animations, Menu Bar, Spotlight, Shortcuts & Switcher, Hot Corners and General. It makes Limani light or dark or has it follow Windows' mode, picks the accent colour (macOS's colours or your Windows one), turns Glass on or off, sets the Dock's size, magnification and the space between its icons, hides the Dock or the menu bar automatically (with how long the pointer waits at the edge and how fast the Dock slides in), chooses what a tap of the Windows key opens (Apps, Spotlight or the Start menu) and what each hot corner does, starts Limani at login, updates it, and uninstalls it. Every feature has its own switch.
 
 ![Settings, on its Dock page](docs/settings.webp)
 

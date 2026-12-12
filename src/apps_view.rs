@@ -1449,7 +1449,7 @@ impl Pad {
         }
     }
 
-    /// The category tags: pills, the chosen one filled blue.
+    /// The category tags: pills, the chosen one filled with the accent.
     fn draw_tags(&mut self, canvas: &mut Pixmap) {
         let m = self.margin();
         let (pw, _) = self.panel();
@@ -1474,7 +1474,7 @@ impl Pad {
             }
             if let Some(pill) = rounded_rect(x, top, w, h, h / 2.0) {
                 let colour = if category == chosen {
-                    Color::from_rgba8(10, 110, 240, 255)
+                    crate::theme::accent_row(255)
                 } else if pressed == Some(i) {
                     crate::theme::ink(50)
                 } else {
@@ -1608,7 +1608,7 @@ impl Pad {
                 View::List => {
                     if marked {
                         if let Some(mark) = rounded_rect(cell.x, y, cell.w, cell.h, 10.0 * s) {
-                            paint.set_color(Color::from_rgba8(10, 98, 230, 255));
+                            paint.set_color(crate::theme::accent_row(255));
                             view.fill_shape(&mark, &paint);
                         }
                     }

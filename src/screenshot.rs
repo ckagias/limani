@@ -615,12 +615,14 @@ impl Overlay {
                 }
                 Mode::Window => {
                     if let Some(window) = self.hovered_window() {
-                        shade(local(window), (40, 130, 255, 90));
+                        let (r, g, b) = crate::theme::accent_rgb();
+                        shade(local(window), (r, g, b, 90));
                     }
                 }
                 Mode::Screen => {
                     let screen = local(crate::shell::screen_at(self.pointer).monitor);
-                    shade(screen, (40, 130, 255, 50));
+                    let (r, g, b) = crate::theme::accent_rgb();
+                    shade(screen, (r, g, b, 50));
                 }
             }
             // The size of the part being dragged, or where the crosshair is, beside it.
@@ -740,9 +742,9 @@ impl Overlay {
             let lit = self.hovered == Some(button);
             if button == Button::Capture {
                 let color = if lit {
-                    Color::from_rgba8(40, 150, 255, 255)
+                    crate::theme::accent_hover(255)
                 } else {
-                    Color::from_rgba8(10, 132, 255, 255)
+                    crate::theme::accent(255)
                 };
                 paint.set_color(color);
                 if let Some(shape) = rounded_rect(x, y + 4.0 * s, bw, bh - 8.0 * s, 7.0 * s) {

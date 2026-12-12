@@ -5,7 +5,7 @@
 
 use std::cell::RefCell;
 
-use tiny_skia::{Color, Pixmap};
+use tiny_skia::Pixmap;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_ESCAPE, VK_RETURN, VK_UP};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -288,7 +288,7 @@ impl State {
             y += line_height(&self.small_style()) as f32;
         }
 
-        // The list: a darker box, one row per app, the chosen one in blue.
+        // The list: a darker box, one row per app, the chosen one in the accent.
         let (left, top, list_width, list_height) = self.list_box();
         let (lx, ly) = (m + left as f32, m + top as f32);
         if let Some(shape) = rounded_rect(lx, ly, list_width as f32, list_height as f32, 6.0 * s) {
@@ -312,7 +312,7 @@ impl State {
                     list_width as f32 - 8.0 * s,
                     row_h,
                     5.0 * s,
-                    Color::from_rgba8(10, 132, 255, 255),
+                    crate::theme::accent(255),
                 );
             }
             if let Some(pixmap) = &app.icon {
@@ -360,7 +360,7 @@ impl State {
         };
         let at = (bx, by, bw as f32, bh as f32);
         self.d
-            .button(&mut canvas, at, "Force Quit", Look::Blue(shown));
+            .button(&mut canvas, at, "Force Quit", Look::Accent(shown));
         Some(canvas)
     }
 }

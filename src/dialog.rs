@@ -146,10 +146,10 @@ impl Dialog {
         let (x, y, w, h) = at;
         let s = self.scale;
         let fill = match look {
-            Look::Blue(Shown::Off) | Look::Grey(Shown::Pressed) => crate::theme::ink(30),
-            Look::Blue(Shown::Pressed) => Color::from_rgba8(0, 100, 210, 255),
-            Look::Blue(Shown::Hovered) => Color::from_rgba8(40, 150, 255, 255),
-            Look::Blue(Shown::Idle) => Color::from_rgba8(10, 132, 255, 255),
+            Look::Accent(Shown::Off) | Look::Grey(Shown::Pressed) => crate::theme::ink(30),
+            Look::Accent(Shown::Pressed) => crate::theme::accent_pressed(255),
+            Look::Accent(Shown::Hovered) => crate::theme::accent_hover(255),
+            Look::Accent(Shown::Idle) => crate::theme::accent(255),
             Look::Grey(Shown::Hovered) => crate::theme::ink(64),
             Look::Grey(_) => crate::theme::ink(46),
         };
@@ -161,14 +161,14 @@ impl Dialog {
         if let Some((text, used)) = text::render(label, &style, w as u32) {
             let tx = x + (w - used as f32) / 2.0;
             let ty = y + (h - text.height() as f32) / 2.0;
-            let opacity = if look == Look::Blue(Shown::Off) {
+            let opacity = if look == Look::Accent(Shown::Off) {
                 0.4
             } else {
                 1.0
             };
-            // White on blue, otherwise in ink.
-            let blue = matches!(look, Look::Blue(shown) if shown != Shown::Off);
-            crate::render::blit_text_on(canvas, &text, tx, ty, opacity, blue);
+            // White on the accent, otherwise in ink.
+            let accented = matches!(look, Look::Accent(shown) if shown != Shown::Off);
+            crate::render::blit_text_on(canvas, &text, tx, ty, opacity, accented);
         }
     }
 }
@@ -190,10 +190,10 @@ pub fn close(hwnd: HWND) {
     }
 }
 
-/// How a button looks: blue for the one that acts, grey for the others.
+/// How a button looks: the accent for the one that acts, grey for the others.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Look {
-    Blue(Shown),
+    Accent(Shown),
     Grey(Shown),
 }
 
@@ -203,7 +203,7 @@ pub enum Shown {
     Idle,
     Hovered,
     Pressed,
-    /// Can't be used now (blue buttons only).
+    /// Can't be used now (accent buttons only).
     Off,
 }
 
