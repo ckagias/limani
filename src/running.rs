@@ -22,14 +22,14 @@ use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyS
 use windows::Win32::UI::WindowsAndMessaging::{
     EVENT_OBJECT_CLOAKED, EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, EVENT_OBJECT_LOCATIONCHANGE,
     EVENT_OBJECT_UNCLOAKED, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND,
-    EVENT_SYSTEM_MINIMIZESTART, EnumWindows, GA_ROOTOWNER, GW_OWNER, GWL_EXSTYLE, GetAncestor,
-    GetClassNameW, GetForegroundWindow, GetShellWindow, GetWindow, GetWindowLongW, GetWindowRect,
-    GetWindowTextLengthW, GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsWindowVisible,
-    IsZoomed, OBJID_WINDOW, PostMessageW, SW_MINIMIZE, SW_RESTORE, SetForegroundWindow,
-    ShowWindowAsync, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_CLOSE, WS_EX_APPWINDOW,
-    WS_EX_TOOLWINDOW,
+    EVENT_SYSTEM_MINIMIZESTART, EnumWindows, FindWindowExW, GA_ROOTOWNER, GW_OWNER, GWL_EXSTYLE,
+    GetAncestor, GetClassNameW, GetForegroundWindow, GetShellWindow, GetWindow, GetWindowLongW,
+    GetWindowRect, GetWindowTextLengthW, GetWindowThreadProcessId, IsHungAppWindow, IsIconic,
+    IsWindowVisible, IsZoomed, OBJID_WINDOW, PostMessageW, SW_MINIMIZE, SW_RESTORE,
+    SetForegroundWindow, ShowWindowAsync, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_CLOSE,
+    WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
-use windows::core::{BOOL, PWSTR};
+use windows::core::{BOOL, PWSTR, w};
 
 /// Shell windows that look like app windows but are part of Windows itself.
 const SHELL_CLASSES: [&str; 4] = [
@@ -224,7 +224,8 @@ pub fn maximized_on(hwnd: HWND) -> Option<RECT> {
 }
 
 /// The app window showing in front, as the user sees it: the frontmost visible, unminimized
-/// window with a taskbar button, leaving out the shell and the dock's own windows. `None`
+/// window with a taskbar button, leaving out the shell and the dock's own windows, and any
+/// window the desktop was raised above, such as a game Show Desktop can't minimize. `None`
 /// means the desktop is all there is to see. Asked when the foreground window says little,
 /// since Windows can leave a just-minimized window, its hidden taskbar or the dock in front.
 pub fn front_app_window() -> Option<HWND> {
@@ -244,6 +245,10 @@ fn first_app_window(on: Option<RECT>) -> Option<HWND> {
     }
     unsafe extern "system" fn visit_front(hwnd: HWND, search: LPARAM) -> BOOL {
         let search = unsafe { &mut *(search.0 as *mut Search) };
+        // Windows are visited front to back, so nothing past the desktop can be seen.
+        if is_desktop_view(hwnd) {
+            return false.into();
+        }
         if !is_taskbar_window(hwnd)
             || unsafe { IsIconic(hwnd).as_bool() }
             || is_own(hwnd)
@@ -410,6 +415,14 @@ pub fn is_taskbar_window(hwnd: HWND) -> bool {
 /// Whether `hwnd` is the desktop itself rather than an app's window.
 pub fn is_desktop(hwnd: HWND) -> bool {
     matches!(class_name(hwnd).as_str(), "Progman" | "WorkerW")
+}
+
+/// Whether `hwnd` is the desktop window on show: the one holding the icons, which spans
+/// every screen. Other `WorkerW` windows may sit above apps without hiding them.
+fn is_desktop_view(hwnd: HWND) -> bool {
+    is_desktop(hwnd)
+        && unsafe { IsWindowVisible(hwnd).as_bool() }
+        && unsafe { FindWindowExW(Some(hwnd), None, w!("SHELLDLL_DefView"), None) }.is_ok()
 }
 
 /// Whether `hwnd` is part of the shell: the desktop or Windows' (hidden) taskbar.

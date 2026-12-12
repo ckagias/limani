@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- The Dock and menu bar show on the desktop with a game left open behind it. A game that Show Desktop can't minimize still counted as the app in front, so they stayed away until the pointer reached an edge.
 - Apps opened from the Dock, Apps, Spotlight or Limani's menus, as administrator or from a jump list too, are listed on their own in Task Manager. They were grouped under Limani, which then seemed to use all their memory.
 
 ## [0.9.8] - 2026-12-11
