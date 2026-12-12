@@ -27,12 +27,15 @@ Replacing the taskbar takes more access than most apps need. This is what Limani
 | Access | Why | Where it goes |
 |---|---|---|
 | Key presses | To catch its own shortcuts, such as Win+S | Nowhere: keys that aren't shortcuts are passed on and not kept |
+| Left mouse clicks | Click wallpaper to show desktop, only while it's switched on | Where the button went down and up, not kept |
 | Text you copy | Clipboard history (Ctrl+4 in Spotlight) | Memory only, until Limani quits. Text that apps mark as private is left out |
 | Your open windows | The Dock, window previews and the app switcher | Stays in Limani |
 | Pictures of your wallpaper, and of what's behind a panel as it opens | Glass, which bends them at the panel's edges | Memory only, while they're needed |
 | Pictures of windows you minimize | The genie effect, if you turn it on | Memory only, until Limani quits at the latest |
 | Your IP address on the cable | The Ethernet menu, while it is open | Stays in Limani |
 | Wi-Fi network names | The menu bar, Control Center and the Wi-Fi menu | Stays in Limani |
+| Paired Bluetooth devices' names | The Bluetooth menu, only while its menu bar item is switched on | Stays in Limani |
+| Your account's name | Beside Log Out in the system menu | Stays in Limani |
 | Tray icons | The menu bar, by standing in for the taskbar | Passed on to Windows unchanged |
 
 Limani goes online only when you click **Check for Updates…** in Settings, and then only to GitHub, over HTTPS. Before it runs an update, it checks that the file's SHA-256 is the one GitHub lists. Limani runs without administrator rights, and doesn't inject code into other programs. The [README](README.md#privacy) lists what it saves on your PC.
@@ -44,7 +47,7 @@ Limani isn't signed, which is why Windows warns about it. From 0.9.3 on, GitHub 
 To check that your download is the same file, compare its SHA-256 with the one listed beside it on the [release page](https://github.com/ckagias/limani/releases/latest). In PowerShell:
 
 ```powershell
-Get-FileHash .\limani-0.9.9-setup.exe
+Get-FileHash .\limani-0.9.10-setup.exe
 ```
 
 ## Scope
