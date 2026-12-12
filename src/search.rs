@@ -623,6 +623,22 @@ pub fn used(target: &str) {
     save_uses(&state.uses);
 }
 
+/// Whether anything has been opened that could be forgotten.
+pub fn has_history() -> bool {
+    !index()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .uses
+        .is_empty()
+}
+
+/// Forgets what has been opened and how often, so nothing ranks higher for it any more.
+pub fn delete_history() {
+    let mut state = index().lock().unwrap_or_else(|e| e.into_inner());
+    state.uses.clear();
+    save_uses(&state.uses);
+}
+
 fn uses_path() -> Option<PathBuf> {
     Some(crate::settings::path()?.with_file_name("spotlight.txt"))
 }
