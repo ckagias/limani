@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.9.10] - 2026-12-12
+
 ### Added
 
 - Volume, the network and the battery can each be left out of the menu bar, in Settings → Menu Bar.
@@ -22,10 +24,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The settings window takes a little of your wallpaper's colour, as on macOS. Switch it off in Settings → General.
 - Click the wallpaper to show the desktop, and again to bring your windows back. Off until you switch it on in Settings → Dock.
 - Focus, Bluetooth, Display, Screen Mirroring and a timer can be shown in the menu bar, as on macOS. Settings → Menu Bar has each one as Don't Show, Show When Active or Always Show (the timer: Don't Show or Always Show). Focus and Screen Mirroring show while active unless you choose otherwise.
-- Control Center's Do Not Disturb turns it on and off; it used to open Windows' notifications.
 
 ### Changed
 
+- Control Center's Do Not Disturb turns it on and off; it used to open Windows' notifications.
 - The menu bar's battery has its percentage inside the icon, as on macOS. Settings → Menu Bar can put it beside the icon again.
 - In the Wi-Fi menu, Other Networks folds away as on macOS: click it to show or hide them.
 - With an app in front, the system menu's Force Quit is named after it, as on macOS, and asks before quitting that app. With the desktop in front, and from Ctrl+Alt+Esc, it opens the list of apps as before.
@@ -241,7 +243,8 @@ The first release, a pre-release: every main feature is in, and some are new. Pl
 
 - A settings window with a switch for every feature, kept in `%APPDATA%\Limani\settings.ini`
 
-[Unreleased]: https://github.com/ckagias/limani/compare/v0.9.9...HEAD
+[Unreleased]: https://github.com/ckagias/limani/compare/v0.9.10...HEAD
+[0.9.10]: https://github.com/ckagias/limani/compare/v0.9.9...v0.9.10
 [0.9.9]: https://github.com/ckagias/limani/compare/v0.9.8...v0.9.9
 [0.9.8]: https://github.com/ckagias/limani/compare/v0.9.7...v0.9.8
 [0.9.7]: https://github.com/ckagias/limani/compare/v0.9.6...v0.9.7

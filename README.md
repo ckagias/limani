@@ -21,7 +21,7 @@
 
 </div>
 
-Limani takes the place of the Windows taskbar. You get a Dock that magnifies, a menu bar, Spotlight search, Notification Center, Quick Look and more, in one 2.2 MB program that needs no administrator rights and only goes online when you check for updates.
+Limani takes the place of the Windows taskbar. You get a Dock that magnifies, a menu bar, Spotlight search, Notification Center, Quick Look and more, in one 2.4 MB program that needs no administrator rights and only goes online when you check for updates.
 
 Nearly everything has its own switch, so keep the parts you like and give the rest back to Windows.
 
@@ -160,6 +160,7 @@ The Dock shows the same pinned and running apps as the taskbar, and hides the ta
 - Win+1…9 and Win+0 open the Dock's apps, like the taskbar's shortcuts
 - On more than one screen, the Dock follows the pointer to the screen it's on
 - The Dock and menu bar slide out of the way over maximized apps, and come back at the screen's edge
+- Click the wallpaper to show the desktop, and again to bring your windows back, as on macOS. Off until you switch it on in Settings → Dock
 
 ![Magnification and app names](docs/dock-magnification.webp)
 
