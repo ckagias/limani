@@ -4680,20 +4680,33 @@ fn control_center(item: menubar::Item) {
         let info = control::Info {
             network: d.status.read().network,
             wifi_name: d.status.wifi_name(),
+            screenshot: d.settings.has(Feature::ControlCenterScreenshot),
         };
         (d.menubar.control_point(item), info)
     }) else {
         return;
     };
     // Runs its own message loop, so nothing may be borrowed meanwhile.
-    control::show(anchor, info);
+    let screenshot = control::show(anchor, info);
     with_dock(|d| {
         d.menubar.set_open(None);
+        // No leftover hover highlight in the screenshot.
+        if screenshot {
+            d.menubar.set_hovered(None);
+        }
         let status = d.status.read();
         d.menubar.set_status(status);
         d.keep_bar_stepping();
     });
     pass_press_to_bar(item);
+    if screenshot {
+        // Waits until the closed panel and the unlit menu bar are what's on screen.
+        unsafe {
+            let _ = DwmFlush();
+            let _ = DwmFlush();
+        }
+        screenshot::take(screenshot::Kind::Toolbar, false);
+    }
 }
 
 /// Notification Center, hanging below the clock at the right of the screen.

@@ -467,6 +467,11 @@ const PAGES: [Page; 8] = [
                         .note("Volume and where sound plays, as on macOS."),
                     switch(Feature::EthernetMenu, "On a cable, open the Ethernet menu")
                         .note("Click the network icon for the connection and IP address."),
+                    switch(
+                        Feature::ControlCenterScreenshot,
+                        "Screenshot button in Control Center",
+                    )
+                    .note("As on macOS. Off, Windows' Quick Settings button is there."),
                 ],
             ),
             card(
@@ -1226,6 +1231,9 @@ impl Window {
                 bar && features.has(Feature::MenuBarStatus) && features.has(Feature::MenuBarNetwork)
             }
             Control::Feature(Feature::Widgets) => bar && features.has(Feature::NotificationCenter),
+            Control::Feature(Feature::ControlCenterScreenshot) => {
+                bar && features.has(Feature::ControlCenter)
+            }
             // Without glass the bar is solid either way.
             Control::Feature(Feature::MenuBarBackground) => bar && features.has(Feature::Glass),
             Control::RevealDelay | Control::RevealSpeed => {

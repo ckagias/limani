@@ -51,6 +51,8 @@ pub struct Info {
     pub network: Network,
     /// The Wi-Fi network the computer is on.
     pub wifi_name: Option<String>,
+    /// The screenshot button, in Quick Settings' place.
+    pub screenshot: bool,
 }
 
 /// A radio's switch: None when the computer has no such radio.
@@ -103,6 +105,7 @@ enum Target {
     ScreenMirroring,
     DarkMode,
     QuickSettings,
+    Screenshot,
     DoNotDisturb,
     /// The brightness slider of the display at this place in `State::displays`.
     Brightness(usize),
@@ -117,6 +120,7 @@ enum Target {
 enum After {
     Open(PCWSTR),
     WinKey(u8),
+    Screenshot,
 }
 
 struct State {
@@ -179,9 +183,11 @@ const MARGIN: f32 = 20.0;
 
 /// Shows Control Center hanging from the menu bar, its right edge at `anchor` (the bottom
 /// right corner of the menu bar item that opened it).
-pub fn show(anchor: POINT, info: Info) {
+/// True if the screenshot button closed it: the caller takes the screenshot, once nothing of
+/// the panel or its menu bar highlight is left to be in the picture.
+pub fn show(anchor: POINT, info: Info) -> bool {
     if STATE.with_borrow(|s| s.is_some()) {
-        return;
+        return false;
     }
     register_class();
     let scale = unsafe { GetDpiForSystem() } as f32 / 96.0;
@@ -190,7 +196,7 @@ pub fn show(anchor: POINT, info: Info) {
         w!("LimaniControlCenter"),
         w!("Control Center"),
     ) else {
-        return;
+        return false;
     };
     if let Ok(mut readings) = READINGS.lock() {
         *readings = Readings::default();
@@ -264,8 +270,10 @@ pub fn show(anchor: POINT, info: Info) {
     match after {
         Some(After::Open(target)) => crate::shell::open(target),
         Some(After::WinKey(key)) => crate::shell::press_win_key(key),
+        Some(After::Screenshot) => return true,
         None => {}
     }
+    false
 }
 
 fn rect(left: f32, top: f32, width: f32, height: f32) -> RECT {
@@ -284,6 +292,16 @@ fn contains(r: &RECT, x: i32, y: i32) -> bool {
 impl State {
     fn px(&self, v: f32) -> f32 {
         v * self.scale
+    }
+
+    /// The round button after Dark Mode: the screenshot's, as on macOS, or Windows' quick
+    /// settings while that's off.
+    fn second_button(&self) -> Target {
+        if self.info.screenshot {
+            Target::Screenshot
+        } else {
+            Target::QuickSettings
+        }
     }
 
     /// Works out where every tile goes and where the window sits. Called again when the
@@ -347,7 +365,7 @@ impl State {
             (Target::TaskView, 2, 2),
             (Target::ScreenMirroring, 3, 2),
             (Target::DarkMode, 0, 3),
-            (Target::QuickSettings, 1, 3),
+            (self.second_button(), 1, 3),
         ] {
             self.targets
                 .push((target, rect(column(c), row(r), unit, unit)));
@@ -490,6 +508,7 @@ impl State {
             // notification centre, where its switch is.
             Target::DoNotDisturb => self.close_then(After::WinKey(b'N')),
             Target::QuickSettings => self.close_then(After::WinKey(b'A')),
+            Target::Screenshot => self.close_then(After::Screenshot),
             Target::BluetoothRow => self.close_then(After::Open(w!("ms-settings:bluetooth"))),
             Target::NearbySharing => self.close_then(After::Open(w!("ms-settings:crossdevice"))),
             // Win+Tab.
@@ -744,7 +763,14 @@ impl State {
             (Target::TaskView, draw_task_view),
             (Target::ScreenMirroring, draw_mirroring),
             (Target::DarkMode, draw_dark_mode),
-            (Target::QuickSettings, draw_tune),
+            (
+                self.second_button(),
+                if self.info.screenshot {
+                    draw_screenshot
+                } else {
+                    draw_tune
+                },
+            ),
         ];
         for (target, icon) in buttons {
             let Some(area) = self.area(target) else {
@@ -1069,6 +1095,30 @@ fn draw_tune(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, ink: Color) {
         circle(canvas, cx + knob * s, cy + dy * s, 2.6 * s, ink);
     }
     stroke_with(canvas, path, ink, 1.5 * s);
+}
+
+/// A camera between the four corners of a viewfinder, for screenshots.
+fn draw_screenshot(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, ink: Color) {
+    let mut corners = PathBuilder::new();
+    for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+        let (at_x, at_y) = (cx + x * 8.0 * s, cy + y * 7.0 * s);
+        corners.move_to(at_x, at_y - y * 3.5 * s);
+        corners.line_to(at_x, at_y);
+        corners.line_to(at_x - x * 3.5 * s, at_y);
+    }
+    stroke_with(canvas, corners, ink, 1.4 * s);
+    let mut camera = PathBuilder::new();
+    camera.move_to(cx - 1.8 * s, cy - 2.6 * s);
+    camera.line_to(cx - 0.9 * s, cy - 4.0 * s);
+    camera.line_to(cx + 0.9 * s, cy - 4.0 * s);
+    camera.line_to(cx + 1.8 * s, cy - 2.6 * s);
+    if let Some(body) = rounded_rect(cx - 4.8 * s, cy - 2.6 * s, 9.6 * s, 6.4 * s, 1.6 * s) {
+        camera.push_path(&body);
+    }
+    stroke_with(canvas, camera, ink, 1.2 * s);
+    let mut lens = PathBuilder::new();
+    crate::render::arc(&mut lens, cx, cy + 0.6 * s, 1.6 * s, 0.0, 360.0, 20);
+    stroke_with(canvas, lens, ink, 1.1 * s);
 }
 
 fn draw_sun(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, ink: Color) {
@@ -1602,6 +1652,7 @@ mod tests {
             info: Info {
                 network: Network::Wired,
                 wifi_name: None,
+                screenshot: true,
             },
             windows_dark: true,
             sharing: 0,
@@ -1671,16 +1722,27 @@ mod tests {
         let (task_view, mirroring) = (at(Target::TaskView), at(Target::ScreenMirroring));
         assert_eq!((task_view.top, mirroring.top), (sharing.top, sharing.top));
         // Two round buttons under the first pill, and Do Not Disturb beside them.
-        let (dark, quick, focus) = (
+        let (dark, screenshot, focus) = (
             at(Target::DarkMode),
-            at(Target::QuickSettings),
+            at(Target::Screenshot),
             at(Target::DoNotDisturb),
         );
-        assert_eq!((dark.left, quick.right), (wifi.left, wifi.right));
+        assert_eq!((dark.left, screenshot.right), (wifi.left, wifi.right));
         assert_eq!((focus.left, focus.right), (task_view.left, mirroring.right));
         // Nothing playing: the tile is there, its buttons aren't.
         assert_eq!(state.music[0] as i32, task_view.left);
         assert!(state.area(Target::PlayPause).is_none());
+    }
+
+    #[test]
+    fn quick_settings_comes_back_where_the_screenshot_button_was() {
+        let mut state = panel(&[], None);
+        let screenshot = state.area(Target::Screenshot).unwrap();
+        assert!(state.area(Target::QuickSettings).is_none());
+        state.info.screenshot = false;
+        state.lay_out();
+        assert_eq!(state.area(Target::QuickSettings), Some(screenshot));
+        assert!(state.area(Target::Screenshot).is_none());
     }
 
     #[test]

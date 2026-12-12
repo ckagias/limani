@@ -61,6 +61,7 @@ pub enum Feature {
     PrivacyDots,
     MenuBarLanguage,
     ControlCenter,
+    ControlCenterScreenshot,
     MenuIcons,
     StoreInMenu,
     Widgets,
@@ -122,7 +123,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 64] = [
+pub const FEATURES: [FeatureInfo; 65] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -278,6 +279,11 @@ pub const FEATURES: [FeatureInfo; 64] = [
         Feature::ControlCenter,
         "menu_bar_control_center",
         "Control Center in the menu bar: Wi-Fi, Bluetooth, brightness, sound and what's playing",
+    ),
+    on(
+        Feature::ControlCenterScreenshot,
+        "control_center_screenshot",
+        "a screenshot button in Control Center, as on macOS; off, Windows' Quick Settings button is in its place",
     ),
     on(
         Feature::MenuIcons,
