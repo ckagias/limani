@@ -16,6 +16,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Settings looks more like macOS's System Settings: shorter rows, smaller switches, pop-ups without boxes and bolder section titles.
 - Settings' pages stand in groups, with General first.
+- Light or dark and the accent colour are picked from small pictures and colour dots on General, not from pop-ups.
 
 ### Fixed
 

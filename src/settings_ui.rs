@@ -48,7 +48,8 @@ use crate::field::{Change, Field, Place};
 use crate::render::Canvas;
 use crate::render::rounded_rect;
 use crate::settings::{
-    DELAY_RANGE, Feature, MAGNIFY_RANGE, SIZE_RANGE, SLIDE_RANGE, SPACING_RANGE, Settings,
+    Accent, Appearance, DELAY_RANGE, Feature, MAGNIFY_RANGE, SIZE_RANGE, SLIDE_RANGE,
+    SPACING_RANGE, Settings,
 };
 use crate::text;
 use crate::traffic::{self, Light};
@@ -93,9 +94,9 @@ enum Control {
     RevealDelay,
     /// How long a hidden Dock takes to slide in.
     RevealSpeed,
-    /// Light or dark, chosen from a menu.
+    /// Light or dark, chosen from small pictures of each.
     Appearance,
-    /// The accent colour, chosen from a menu.
+    /// The accent colour, chosen from a row of dots.
     Accent,
     /// The button that uninstalls Limani.
     Uninstall,
@@ -119,12 +120,13 @@ impl Control {
     fn is_choice(self) -> bool {
         matches!(
             self,
-            Control::Corner(_)
-                | Control::DownloadsView
-                | Control::WinKey
-                | Control::Appearance
-                | Control::Accent
+            Control::Corner(_) | Control::DownloadsView | Control::WinKey
         )
+    }
+
+    /// Choices laid out as pictures, each picked with one click.
+    fn is_picker(self) -> bool {
+        matches!(self, Control::Appearance | Control::Accent)
     }
 
     /// A push button.
@@ -583,6 +585,180 @@ const CHOICE: (f32, f32) = (170.0, 22.0);
 const CHOICE_EXTRA: f32 = 30.0;
 const BUTTON: (f32, f32) = (160.0, 22.0);
 
+/// The appearance picker: each choice's cell, the picture in it, and the room above it.
+const LOOK_CELL: f32 = 86.0;
+const LOOK: (f32, f32) = (64.0, 42.0);
+/// The accent picker: each dot's cell and the dot's radius.
+const DOT_CELL: f32 = 28.0;
+const DOT: f32 = 8.0;
+/// The line under a picker that names what's chosen.
+const PICK_NAME: f32 = 16.0;
+
+/// How far a picker's top stands below its row's, and its size.
+fn picker(control: Control) -> (f32, f32, f32) {
+    match control {
+        Control::Appearance => (
+            12.0,
+            LOOK_CELL * Appearance::ALL.len() as f32,
+            LOOK.1 + 6.0 + PICK_NAME,
+        ),
+        _ => (
+            8.0,
+            DOT_CELL * Accent::ALL.len() as f32,
+            2.0 * DOT + 4.0 + PICK_NAME,
+        ),
+    }
+}
+
+/// Which of a picker's choices is at `(x, y)`, `target` being where the picker is.
+fn option_at(control: Control, target: Rect, x: f32, y: f32) -> Option<usize> {
+    let count = match control {
+        Control::Appearance => Appearance::ALL.len(),
+        Control::Accent => Accent::ALL.len(),
+        _ => return None,
+    };
+    if x < target.left() || x >= target.right() || y < target.top() || y >= target.bottom() {
+        return None;
+    }
+    let cell = target.width() / count as f32;
+    Some((((x - target.left()) / cell) as usize).min(count - 1))
+}
+
+/// A small picture of the screen as it looks in dark or light: the menu bar, a window and the
+/// Dock on a wallpaper.
+fn miniature(s: f32, dark: bool) -> Option<Pixmap> {
+    let (w, h) = (LOOK.0 * s, LOOK.1 * s);
+    let mut canvas = Pixmap::new(w.round() as u32, h.round() as u32)?;
+    let (top, bottom) = if dark {
+        ((52, 46, 120), (16, 22, 58))
+    } else {
+        ((122, 178, 255), (188, 214, 250))
+    };
+    let shader = LinearGradient::new(
+        Point::from_xy(0.0, 0.0),
+        Point::from_xy(0.0, h),
+        vec![
+            GradientStop::new(0.0, rgb(top)),
+            GradientStop::new(1.0, rgb(bottom)),
+        ],
+        SpreadMode::Pad,
+        Transform::identity(),
+    )?;
+    let paint = Paint {
+        shader,
+        ..Paint::default()
+    };
+    canvas.fill_shape(&rounded_rect(0.0, 0.0, w, h, 6.0 * s)?, &paint);
+    let grey = |v: u8, alpha: u8| Color::from_rgba8(v, v, v, alpha);
+    let fill = |canvas: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, r: f32, colour: Color| {
+        crate::render::fill_rounded(canvas, x * s, y * s, w * s, h * s, r * s, colour);
+    };
+    let (bar, window, line) = if dark {
+        (grey(20, 170), grey(40, 255), grey(255, 60))
+    } else {
+        (grey(255, 190), grey(252, 255), grey(0, 45))
+    };
+    fill(&mut canvas, 4.0, 3.0, 56.0, 3.5, 1.7, bar);
+    fill(&mut canvas, 11.0, 11.0, 42.0, 21.0, 3.0, window);
+    for (i, light) in [(255, 95, 87), (254, 188, 46), (40, 200, 64)]
+        .into_iter()
+        .enumerate()
+    {
+        let x = (15.0 + 4.5 * i as f32) * s;
+        crate::render::circle(&mut canvas, x, 15.0 * s, 1.5 * s, rgb(light));
+    }
+    let accent = crate::theme::accent(255);
+    fill(&mut canvas, 14.0, 19.5, 36.0, 4.0, 1.5, accent);
+    fill(&mut canvas, 14.0, 26.0, 28.0, 2.0, 1.0, line);
+    fill(&mut canvas, 17.0, 34.5, 30.0, 5.0, 2.0, bar);
+    Some(canvas)
+}
+
+/// The picture for `look`: following Windows is light on its left half, dark on its right.
+fn look_picture(s: f32, look: Appearance) -> Option<Pixmap> {
+    let mut picture = miniature(s, look == Appearance::Dark)?;
+    if look == Appearance::Auto {
+        let dark = miniature(s, true)?;
+        let width = picture.width() as usize;
+        for (i, (pixel, &other)) in picture
+            .pixels_mut()
+            .iter_mut()
+            .zip(dark.pixels())
+            .enumerate()
+        {
+            if i % width >= width / 2 {
+                *pixel = other;
+            }
+        }
+    }
+    Some(picture)
+}
+
+/// A ring around a rounded shape, `width` thick.
+#[allow(clippy::too_many_arguments)]
+fn ring(canvas: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, r: f32, width: f32, colour: Color) {
+    if let Some(shape) = rounded_rect(x, y, w, h, r) {
+        let stroke = Stroke {
+            width,
+            ..Stroke::default()
+        };
+        canvas.stroke_shape(&shape, &crate::render::paint(colour), &stroke);
+    }
+}
+
+/// An accent's dot: its colour, or a wheel of them all for Windows' own.
+fn dot(canvas: &mut Pixmap, cx: f32, cy: f32, r: f32, accent: Accent, opacity: f32) {
+    let fade = |mut c: Color| {
+        c.apply_opacity(opacity);
+        c
+    };
+    if let Some(colour) = accent.colour() {
+        crate::render::circle(canvas, cx, cy, r, fade(rgb(colour)));
+        return;
+    }
+    let colours: Vec<_> = Accent::ALL
+        .into_iter()
+        .filter(|&a| a != Accent::Graphite)
+        .filter_map(Accent::colour)
+        .collect();
+    crate::render::circle(canvas, cx, cy, r, fade(rgb(colours[0])));
+    // Each wedge runs to the end of the circle, so no seam shows between two.
+    for (i, &colour) in colours.iter().enumerate().skip(1) {
+        let from = i as f32 / colours.len() as f32;
+        let mut wedge = PathBuilder::new();
+        wedge.move_to(cx, cy);
+        for step in 0..=32 {
+            let turn = from + (1.0 - from) * step as f32 / 32.0;
+            let angle = turn * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
+            wedge.line_to(cx + r * angle.cos(), cy + r * angle.sin());
+        }
+        wedge.close();
+        if let Some(wedge) = wedge.finish() {
+            canvas.fill_shape(&wedge, &crate::render::paint(fade(rgb(colour))));
+        }
+    }
+}
+
+/// Writes `text` centred on `cx`, kept from running past `limit` on the right.
+#[allow(clippy::too_many_arguments)]
+fn write_centred(
+    canvas: &mut Pixmap,
+    text: &str,
+    size: f32,
+    bold: bool,
+    cx: f32,
+    mid: f32,
+    limit: f32,
+    opacity: f32,
+) {
+    let style = text::Style { size, bold };
+    if let Some((glyphs, used)) = text::render(text, &style, (size * 12.0) as u32) {
+        let x = (cx - used as f32 / 2.0).min(limit - used as f32);
+        let y = mid - glyphs.height() as f32 / 2.0;
+        crate::render::blit_text(canvas, &glyphs, x, y, opacity);
+    }
+}
+
 /// Sent when the pointer leaves, once asked for with `TrackMouseEvent`.
 const WM_MOUSELEAVE: u32 = 0x02A3;
 /// The same for the parts of the window Windows treats as its frame: here, the green light.
@@ -1023,7 +1199,10 @@ impl Window {
                 let target = |(w, h): (f32, f32)| {
                     Rect::from_xywh(end - w * s, mid - h * s / 2.0, w * s, h * s).unwrap()
                 };
-                let target = if row.control.is_slider() {
+                let target = if row.control.is_picker() {
+                    let (above, w, h) = picker(row.control);
+                    Rect::from_xywh(end - w * s, y + above * s, w * s, h * s).unwrap()
+                } else if row.control.is_slider() {
                     // The track, leaving room at its right for the value.
                     let (w, h) = SLIDER;
                     Rect::from_xywh(
@@ -1059,10 +1238,17 @@ impl Window {
                     .caption
                     .map(|caption| self.wrapped(caption, room))
                     .unwrap_or_default();
-                let h = if lines.is_empty() {
+                let text = if lines.is_empty() {
                     ROW
                 } else {
                     ROW - 3.0 + CAPTION_LINE * lines.len() as f32
+                };
+                // A picker is taller than a line of text.
+                let h = if row.control.is_picker() {
+                    let (above, _, h) = picker(row.control);
+                    text.max(2.0 * above + h)
+                } else {
+                    text
                 } * s;
                 rows.push(Placed {
                     control: row.control,
@@ -1485,8 +1671,6 @@ impl Window {
             Control::Corner(corner) => s.corners[corner].label(),
             Control::DownloadsView => s.downloads_view.label(),
             Control::WinKey => s.win_key.label(),
-            Control::Appearance => s.appearance.label(),
-            Control::Accent => s.accent.label(),
             _ => return None,
         })
     }
@@ -1521,6 +1705,16 @@ impl Window {
         }
     }
 
+    /// Takes a picker's choice `i`.
+    fn pick(&mut self, control: Control, i: usize) {
+        let settings = &mut self.values.settings;
+        match control {
+            Control::Appearance => settings.appearance = Appearance::ALL[i],
+            Control::Accent => settings.accent = Accent::ALL[i],
+            _ => {}
+        }
+    }
+
     /// Whether a press at `(x, y)` would do something there: a traffic light, a page in the
     /// sidebar, or a switch, slider, button or choice that's turned on.
     fn clickable_at(&self, x: f32, y: f32) -> bool {
@@ -1535,8 +1729,11 @@ impl Window {
             return false;
         }
         let y = y - HEADER * s + self.scroll;
-        self.pressed_row(x, y)
-            .is_some_and(|p| self.enabled(p.control))
+        self.pressed_row(x, y).is_some_and(|p| {
+            // Around a picker's choices there's nothing to click.
+            self.enabled(p.control)
+                && (!p.control.is_picker() || option_at(p.control, p.target, x, y).is_some())
+        })
     }
 
     /// The pointer went down at `(x, y)` in the window.
@@ -1593,6 +1790,18 @@ impl Window {
             }
             self.choice_menu = Some((hit.control, below));
             return After::Nothing;
+        }
+        if hit.control.is_picker() {
+            let Some(i) = option_at(hit.control, hit.target, x, y) else {
+                return After::Nothing;
+            };
+            let before = self.values;
+            self.pick(hit.control, i);
+            if self.values == before {
+                return After::Nothing;
+            }
+            self.redraw();
+            return After::Apply(self.values, true);
         }
         if hit.control.is_slider() {
             self.dragging = Some(hit.control);
@@ -2116,6 +2325,8 @@ impl Window {
                         ((SLIDER_VALUE - 10.0) * s) as u32,
                     );
                 }
+                Control::Appearance => self.draw_looks(canvas, target),
+                Control::Accent => self.draw_accents(canvas, target, p.row.right() - INDENT * s),
                 c if c.is_choice() => {
                     let value = self.chosen(c).unwrap_or_default();
                     self.draw_choice(canvas, target, value, hot, dim);
@@ -2156,6 +2367,70 @@ impl Window {
             2.0 * s,
             ink(0.27),
         );
+    }
+
+    /// Small pictures of the screen following Windows, light and dark, each over its name,
+    /// the chosen one ringed in the accent.
+    fn draw_looks(&self, canvas: &mut Pixmap, area: Rect) {
+        let s = self.scale;
+        let cell = area.width() / Appearance::ALL.len() as f32;
+        for (i, look) in Appearance::ALL.into_iter().enumerate() {
+            let cx = area.left() + cell * (i as f32 + 0.5);
+            let Some(picture) = look_picture(s, look) else {
+                continue;
+            };
+            let (w, h) = (picture.width() as f32, picture.height() as f32);
+            let (x, y) = ((cx - w / 2.0).round(), area.top().round());
+            crate::render::blit(canvas, &picture, x, y, 1.0);
+            ring(canvas, x, y, w, h, 6.0 * s, 1.0, ink(0.12));
+            let chosen = self.values.settings.appearance == look;
+            if chosen {
+                let out = 3.0 * s;
+                let (w, h) = (w + 2.0 * out, h + 2.0 * out);
+                let colour = crate::theme::accent_switch(255);
+                ring(canvas, x - out, y - out, w, h, 8.5 * s, 2.5 * s, colour);
+            }
+            write_centred(
+                canvas,
+                look.label(),
+                11.0 * s,
+                chosen,
+                cx,
+                area.bottom() - PICK_NAME / 2.0 * s,
+                area.right() + INDENT * s,
+                if chosen { 0.92 } else { 0.55 },
+            );
+        }
+    }
+
+    /// A dot for each accent, the chosen one ringed and named under it. The name stays left
+    /// of `limit`.
+    fn draw_accents(&self, canvas: &mut Pixmap, area: Rect, limit: f32) {
+        let s = self.scale;
+        let cell = area.width() / Accent::ALL.len() as f32;
+        let cy = area.top() + DOT * s + 2.0 * s;
+        for (i, accent) in Accent::ALL.into_iter().enumerate() {
+            let cx = area.left() + cell * (i as f32 + 0.5);
+            dot(canvas, cx, cy, DOT * s, accent, 1.0);
+            let r = DOT * s;
+            ring(canvas, cx - r, cy - r, 2.0 * r, 2.0 * r, r, 1.0, ink(0.12));
+            if self.values.settings.accent != accent {
+                continue;
+            }
+            let r = (DOT + 3.0) * s;
+            let colour = accent.colour().map_or(ink(0.55), rgb);
+            ring(canvas, cx - r, cy - r, 2.0 * r, 2.0 * r, r, 2.0 * s, colour);
+            write_centred(
+                canvas,
+                accent.label(),
+                11.0 * s,
+                false,
+                cx,
+                area.bottom() - PICK_NAME / 2.0 * s + 2.0 * s,
+                limit,
+                0.7,
+            );
+        }
     }
 
     /// A thin track filled up to a knob wider than it is tall, a dot under it for each tenth.
@@ -2730,22 +3005,6 @@ unsafe extern "system" fn settings_proc(
                     |s| &mut s.win_key,
                     None,
                 ),
-                Some((Control::Appearance, below)) => choose(
-                    hwnd,
-                    below,
-                    &crate::settings::Appearance::ALL,
-                    crate::settings::Appearance::label,
-                    |s| &mut s.appearance,
-                    None,
-                ),
-                Some((Control::Accent, below)) => choose(
-                    hwnd,
-                    below,
-                    &crate::settings::Accent::ALL,
-                    crate::settings::Accent::label,
-                    |s| &mut s.accent,
-                    Some(crate::settings::Accent::Graphite),
-                ),
                 Some((Control::Uninstall, _)) => {
                     crate::setup::start_uninstall();
                     None
@@ -3155,6 +3414,39 @@ mod tests {
         assert_eq!(w.values.settings.icon_size, SIZE_RANGE.1);
         w.set_fraction(Control::Amount, 0.5);
         assert!((w.fraction(Control::Amount) - 0.5).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_click_on_a_picture_or_a_dot_picks_it() {
+        let mut w = window();
+        for scale in [1.0, 1.5] {
+            w.scale = scale;
+            w.width = WIDTH * scale;
+            w.height = HEIGHT * scale;
+            for (control, count) in [
+                (Control::Appearance, Appearance::ALL.len()),
+                (Control::Accent, Accent::ALL.len()),
+            ] {
+                for i in (0..count).rev() {
+                    let row = w.layout().rows.into_iter().find(|p| p.control == control);
+                    let target = row.unwrap().target;
+                    let cell = target.width() / count as f32;
+                    let x = target.left() + cell * (i as f32 + 0.5);
+                    let y = HEADER * scale + (target.top() + target.bottom()) / 2.0;
+                    assert!(w.clickable_at(x, y));
+                    w.press(x, y);
+                    match control {
+                        Control::Appearance => {
+                            assert_eq!(w.values.settings.appearance, Appearance::ALL[i])
+                        }
+                        _ => assert_eq!(w.values.settings.accent, Accent::ALL[i]),
+                    }
+                    // Picking what's already chosen changes nothing.
+                    assert!(matches!(w.press(x, y), After::Nothing));
+                    assert!(w.choice_menu.is_none());
+                }
+            }
+        }
     }
 
     #[test]
