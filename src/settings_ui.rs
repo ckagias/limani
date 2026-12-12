@@ -165,6 +165,7 @@ const STATUS_ITEMS: [Feature; 3] = [
 enum Sign {
     Clock,
     ControlCenter,
+    Spotlight,
     Sound,
     Network,
     Wifi,
@@ -445,6 +446,9 @@ const PAGES: [Page; 8] = [
                     switch(Feature::ControlCenter, "Control Center")
                         .note("Wi-Fi, Bluetooth, brightness, sound and what's playing.")
                         .item(Sign::ControlCenter),
+                    switch(Feature::MenuBarSpotlight, "Spotlight")
+                        .note("A magnifying glass that opens it, as on macOS.")
+                        .item(Sign::Spotlight),
                     switch(Feature::MenuBarVolume, "Sound").item(Sign::Sound),
                     switch(Feature::MenuBarNetwork, "Network").item(Sign::Network),
                     switch(Feature::WifiMenu, "Wi-Fi")
@@ -1221,6 +1225,7 @@ impl Window {
                 | Feature::PrivacyDots
                 | Feature::MenuBarLanguage
                 | Feature::ControlCenter
+                | Feature::MenuBarSpotlight
                 | Feature::MenuIcons
                 | Feature::RecentItems
                 | Feature::AboutWindow
@@ -3000,7 +3005,7 @@ fn draw_back(
 fn draw_sign(canvas: &mut Pixmap, sign: Sign, x: f32, y: f32, side: f32, opacity: f32) {
     const GREY: ((u8, u8, u8), (u8, u8, u8)) = ((161, 161, 166), (110, 110, 115));
     let tile = match sign {
-        Sign::Clock | Sign::ControlCenter | Sign::Language => GREY,
+        Sign::Clock | Sign::ControlCenter | Sign::Spotlight | Sign::Language => GREY,
         Sign::Sound => ((255, 107, 138), (224, 36, 79)),
         Sign::Network | Sign::Wifi => ((74, 163, 255), (10, 108, 240)),
         Sign::Battery => ((99, 214, 112), (36, 168, 62)),
@@ -3049,6 +3054,7 @@ fn draw_sign(canvas: &mut Pixmap, sign: Sign, x: f32, y: f32, side: f32, opacity
             );
         }
         Sign::ControlCenter => crate::glyphs::switches(canvas, cx, cy, k * 1.05, white),
+        Sign::Spotlight => crate::glyphs::magnifier(canvas, cx, cy, k * 1.05, white),
         Sign::Sound => {
             crate::glyphs::speaker(canvas, x + 4.5 * k, cy, k, white, 2, false);
         }

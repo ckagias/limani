@@ -1714,6 +1714,7 @@ impl Dock {
             now_playing: s.has(Feature::NowPlaying),
             privacy: s.has(Feature::PrivacyDots),
             control_center: s.has(Feature::ControlCenter),
+            spotlight: s.has(Feature::MenuBarSpotlight),
             language: s.has(Feature::MenuBarLanguage),
             background: s.has(Feature::MenuBarBackground),
         });
@@ -4428,8 +4429,10 @@ unsafe extern "system" fn menubar_proc(
                 }
                 // The bar's own menus open on press.
                 Some((item, _)) if message == WM_LBUTTONDOWN => menubar_click(hwnd, item),
-                // The arrow opens and shuts, so a quick second click counts too.
-                Some((item @ menubar::Item::TrayArrow, _)) if message == WM_LBUTTONDBLCLK => {
+                // These open and shut, so a quick second click counts too.
+                Some((item @ (menubar::Item::TrayArrow | menubar::Item::Spotlight), _))
+                    if message == WM_LBUTTONDBLCLK =>
+                {
                     menubar_click(hwnd, item)
                 }
                 _ => {}
@@ -4454,6 +4457,15 @@ unsafe extern "system" fn menubar_proc(
                 track_leave(hwnd);
             }
             LRESULT(0)
+        }
+        // Spotlight closes when it loses the front, so a click on its magnifying glass must
+        // not take it, or the click would open it again.
+        WM_MOUSEACTIVATE
+            if with_dock(|d| d.menubar.hit(win::cursor_in(hwnd).0))
+                .flatten()
+                .is_some_and(|item| item == menubar::Item::Spotlight) =>
+        {
+            LRESULT(MA_NOACTIVATE as isize)
         }
         // A hand over anything that can be clicked, the arrow elsewhere.
         WM_SETCURSOR => {
@@ -4637,6 +4649,9 @@ fn menubar_click(hwnd: HWND, item: menubar::Item) {
             }
         }
         menubar::Item::ControlCenter => control_center(item),
+        menubar::Item::Spotlight => unsafe {
+            let _ = PostMessageW(Some(hwnd), WM_SPOTLIGHT, WPARAM(0), LPARAM(0));
+        },
         menubar::Item::Clock => {
             if with_dock(|d| d.settings.has(Feature::NotificationCenter)).unwrap_or(false) {
                 notification_center();
