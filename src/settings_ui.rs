@@ -90,6 +90,8 @@ enum Control {
     RevealSpeed,
     /// Light or dark, chosen from a menu.
     Appearance,
+    /// The accent colour, chosen from a menu.
+    Accent,
     /// The button that uninstalls Limani.
     Uninstall,
     /// The button that looks for a newer Limani.
@@ -112,7 +114,11 @@ impl Control {
     fn is_choice(self) -> bool {
         matches!(
             self,
-            Control::Corner(_) | Control::DownloadsView | Control::WinKey | Control::Appearance
+            Control::Corner(_)
+                | Control::DownloadsView
+                | Control::WinKey
+                | Control::Appearance
+                | Control::Accent
         )
     }
 
@@ -483,6 +489,8 @@ const PAGES: [Page; 7] = [
             untitled(&[
                 Row::new(Control::Appearance, "Appearance")
                     .note("Follow Windows takes the mode of the taskbar and Start."),
+                Row::new(Control::Accent, "Accent colour")
+                    .note("Switches, sliders, highlighted rows, default buttons and selections."),
                 switch(Feature::Glass, "Glass")
                     .note("What's behind the Dock, the menu bar and Limani's panels shows through, bent at the edges as on macOS. Over apps, as on macOS, panels stay flat and the Dock and menu bar turn solid. Needs Windows' Transparency effects."),
                 Row::new(Control::Login, "Open Limani at login"),
@@ -567,7 +575,6 @@ fn card_fill() -> Color {
 fn ink(alpha: f32) -> Color {
     crate::theme::ink((alpha * 255.0).round() as u8)
 }
-const ACCENT: (u8, u8, u8) = (10, 132, 255);
 const RED: (u8, u8, u8) = (255, 69, 58);
 
 /// White at `alpha` (0 to 1), the way the window draws its lines and fills.
@@ -1296,7 +1303,15 @@ impl Window {
             let (x, w, h) = (NAV_PAD * s, (SIDEBAR - 2.0 * NAV_PAD) * s, NAV_ROW * s);
             let chosen = i == self.page;
             if chosen {
-                crate::render::fill_rounded(canvas, x, top, w, h, 7.0 * s, rgb(ACCENT));
+                crate::render::fill_rounded(
+                    canvas,
+                    x,
+                    top,
+                    w,
+                    h,
+                    7.0 * s,
+                    crate::theme::accent(255),
+                );
             } else if self.hover == Hover::Page(i) {
                 crate::render::fill_rounded(canvas, x, top, w, h, 7.0 * s, ink(0.08));
             }
@@ -1460,6 +1475,10 @@ impl Window {
                     let label = self.values.settings.appearance.label();
                     self.draw_choice(canvas, target, label, hot, dim);
                 }
+                Control::Accent => {
+                    let label = self.values.settings.accent.label();
+                    self.draw_choice(canvas, target, label, hot, dim);
+                }
                 Control::Uninstall => {
                     let fill = if hot { rgb((255, 105, 95)) } else { rgb(RED) };
                     self.draw_button(canvas, target, "Uninstall…", fill, true, dim)
@@ -1528,7 +1547,7 @@ impl Window {
         if let Some(fill) = fill.finish() {
             canvas.fill_path(
                 &fill,
-                &fade(ink(0.18)),
+                &fade(crate::theme::accent_switch(255)),
                 FillRule::Winding,
                 Transform::identity(),
                 None,
@@ -1555,10 +1574,14 @@ impl Window {
         );
     }
 
-    /// A green switch when on, grey when off, its white knob at the side it's set to.
+    /// A switch in the accent colour when on, grey when off, its white knob at the side it's set to.
     fn draw_switch(&self, canvas: &mut Pixmap, area: Rect, on: bool, opacity: f32) {
         let s = self.scale;
-        let mut track = if on { rgb(ACCENT) } else { ink(0.2) };
+        let mut track = if on {
+            crate::theme::accent_switch(255)
+        } else {
+            ink(0.2)
+        };
         track.apply_opacity(opacity);
         crate::render::fill_rounded(
             canvas,
@@ -1724,7 +1747,7 @@ fn write(
     }
 }
 
-/// Writes `text` in white, as `write` does, for the blue of a chosen row.
+/// Writes `text` in white, as `write` does, for the accent of a chosen row.
 fn write_white(canvas: &mut Pixmap, text: &str, size: f32, x: f32, mid: f32, max_width: u32) {
     let style = text::Style { size, bold: false };
     if let Some((glyphs, _)) = text::render(text, &style, max_width.max(1)) {
@@ -2073,6 +2096,14 @@ unsafe extern "system" fn settings_proc(
                     crate::settings::Appearance::label,
                     |s| &mut s.appearance,
                     None,
+                ),
+                Some((Control::Accent, below)) => choose(
+                    hwnd,
+                    below,
+                    &crate::settings::Accent::ALL,
+                    crate::settings::Accent::label,
+                    |s| &mut s.accent,
+                    Some(crate::settings::Accent::Graphite),
                 ),
                 Some((Control::Uninstall, _)) => {
                     crate::setup::start_uninstall();

@@ -3,17 +3,25 @@
 //!
 //! Everything was first drawn dark, so most of it is white at some alpha over a dark glass:
 //! `ink` gives that white in dark and a near-black in light, and `pick` the rest.
+//!
+//! The accent colour is kept here too, in the shades its uses need: see `Shades`.
 
 use std::cell::Cell;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use tiny_skia::Color;
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows::core::w;
 
-use crate::settings::Appearance;
+use crate::settings::{Accent, Appearance};
 
 static DARK: AtomicBool = AtomicBool::new(true);
+
+/// Limani's own accent, macOS's blue: the default.
+pub const BLUE: (u8, u8, u8) = (10, 132, 255);
+
+/// The accent chosen, as 0xRRGGBB.
+static ACCENT: AtomicU32 = AtomicU32::new(pack(BLUE));
 
 /// Whether Limani looks dark now.
 pub fn dark() -> bool {
@@ -43,15 +51,162 @@ pub fn in_look<R>(dark: bool, draw: impl FnOnce() -> R) -> R {
     drawn
 }
 
-/// Looks light or dark as `appearance` says, Windows' mode deciding for `Auto`. Returns
-/// whether that changed anything, so everything showing is drawn again.
-pub fn apply(appearance: Appearance) -> bool {
+/// Looks light or dark as `appearance` says, Windows' mode deciding for `Auto`, with
+/// `accent`'s colour. Returns whether that changed anything, so everything showing is drawn
+/// again.
+pub fn apply(appearance: Appearance, accent: Accent) -> bool {
     let dark = match appearance {
         Appearance::Auto => windows_dark(),
         Appearance::Light => false,
         Appearance::Dark => true,
     };
-    DARK.swap(dark, Ordering::Relaxed) != dark
+    let colour = pack(accent.colour().unwrap_or_else(windows_accent));
+    let looked = DARK.swap(dark, Ordering::Relaxed) != dark;
+    let tinted = ACCENT.swap(colour, Ordering::Relaxed) != colour;
+    looked || tinted
+}
+
+const fn pack((r, g, b): (u8, u8, u8)) -> u32 {
+    (r as u32) << 16 | (g as u32) << 8 | b as u32
+}
+
+fn unpack(colour: u32) -> (u8, u8, u8) {
+    ((colour >> 16) as u8, (colour >> 8) as u8, colour as u8)
+}
+
+/// Windows' own accent colour, or Limani's blue if it can't be read.
+fn windows_accent() -> (u8, u8, u8) {
+    let mut abgr = 0u32;
+    let mut size = size_of::<u32>() as u32;
+    let read = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!(r"Software\Microsoft\Windows\DWM"),
+            w!("AccentColor"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some((&raw mut abgr).cast()),
+            Some(&mut size),
+        )
+    };
+    if read.is_err() {
+        return BLUE;
+    }
+    let [r, g, b, _] = abgr.to_le_bytes();
+    (r, g, b)
+}
+
+/// The accent in each shade its uses need. Those that white text or symbols are drawn on are
+/// darkened until the white reads, however light the colour chosen.
+struct Shades {
+    /// Switches, whose white knob needs less to stand out.
+    bright: (u8, u8, u8),
+    /// Default buttons, chosen pages and rows of lists.
+    base: (u8, u8, u8),
+    /// The row under the pointer and other selections.
+    row: (u8, u8, u8),
+    hover: (u8, u8, u8),
+    pressed: (u8, u8, u8),
+}
+
+fn shades(colour: (u8, u8, u8)) -> Shades {
+    // Blue as macOS has it, the shades Limani was drawn with.
+    if colour == BLUE {
+        return Shades {
+            bright: BLUE,
+            base: BLUE,
+            row: (10, 98, 230),
+            hover: (40, 150, 255),
+            pressed: (0, 100, 210),
+        };
+    }
+    let base = darkened(colour, 3.0);
+    Shades {
+        bright: darkened(colour, 1.5),
+        base,
+        row: darkened(scaled(base, 0.85), 4.5),
+        hover: lightened(base, 0.12),
+        pressed: scaled(base, 0.8),
+    }
+}
+
+fn scaled((r, g, b): (u8, u8, u8), by: f32) -> (u8, u8, u8) {
+    let scale = |c: u8| (c as f32 * by) as u8;
+    (scale(r), scale(g), scale(b))
+}
+
+/// `colour` mixed `by` of the way to white.
+fn lightened((r, g, b): (u8, u8, u8), by: f32) -> (u8, u8, u8) {
+    let lighten = |c: u8| (c as f32 + (255 - c) as f32 * by) as u8;
+    (lighten(r), lighten(g), lighten(b))
+}
+
+/// How far white stands out from `colour`, as WCAG's contrast ratio (1 to 21).
+fn contrast_with_white((r, g, b): (u8, u8, u8)) -> f32 {
+    let linear = |c: u8| {
+        let c = c as f32 / 255.0;
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    1.05 / (0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b) + 0.05)
+}
+
+/// `colour`, darkened as far as it takes for white to stand out `least` times on it.
+fn darkened(mut colour: (u8, u8, u8), least: f32) -> (u8, u8, u8) {
+    while contrast_with_white(colour) < least {
+        colour = scaled(colour, 0.96);
+    }
+    colour
+}
+
+fn current() -> Shades {
+    // Previews drawn by tests can be asked for in another accent.
+    #[cfg(test)]
+    if let Some(colour) = std::env::var("LIMANI_ACCENT")
+        .ok()
+        .and_then(|key| Accent::from_key(&key))
+        .and_then(Accent::colour)
+    {
+        return shades(colour);
+    }
+    shades(unpack(ACCENT.load(Ordering::Relaxed)))
+}
+
+fn with_alpha((r, g, b): (u8, u8, u8), alpha: u8) -> Color {
+    Color::from_rgba8(r, g, b, alpha)
+}
+
+/// The accent behind white text or symbols: default buttons and chosen items.
+pub fn accent(alpha: u8) -> Color {
+    with_alpha(current().base, alpha)
+}
+
+/// The red, green and blue of `accent`, for what's painted without tiny-skia.
+pub fn accent_rgb() -> (u8, u8, u8) {
+    current().base
+}
+
+/// The accent of a switch that's on or a slider's filled part.
+pub fn accent_switch(alpha: u8) -> Color {
+    with_alpha(current().bright, alpha)
+}
+
+/// The accent behind the row under the pointer and other selections.
+pub fn accent_row(alpha: u8) -> Color {
+    with_alpha(current().row, alpha)
+}
+
+/// The accent of a default button under the pointer.
+pub fn accent_hover(alpha: u8) -> Color {
+    with_alpha(current().hover, alpha)
+}
+
+/// The accent of a default button held down.
+pub fn accent_pressed(alpha: u8) -> Color {
+    with_alpha(current().pressed, alpha)
 }
 
 /// Sets the look straight away, for the previews drawn by tests.
@@ -107,15 +262,29 @@ mod tests {
 
     #[test]
     fn a_chosen_look_is_kept_and_auto_follows_windows() {
-        apply(Appearance::Light);
+        let blue = Accent::Blue;
+        apply(Appearance::Light, blue);
         assert!(!dark());
         assert_eq!(ink_rgb(), (28, 28, 30));
-        assert!(!apply(Appearance::Light), "nothing changed");
-        assert!(apply(Appearance::Dark));
+        assert!(!apply(Appearance::Light, blue), "nothing changed");
+        assert!(apply(Appearance::Dark, blue));
         assert!(dark());
         assert_eq!(ink(128), Color::from_rgba8(255, 255, 255, 128));
-        apply(Appearance::Auto);
+        apply(Appearance::Auto, blue);
         assert_eq!(dark(), windows_dark());
+        assert!(apply(Appearance::Auto, Accent::Red), "a new accent alone");
+        apply(Appearance::Auto, blue);
         set_dark(true);
+    }
+
+    #[test]
+    fn white_reads_on_every_accent() {
+        let extremes = [(255, 255, 255), (255, 255, 0), (0, 0, 0), (0, 255, 255)];
+        let chosen = Accent::ALL.into_iter().filter_map(Accent::colour);
+        for colour in chosen.chain(extremes) {
+            let shades = shades(colour);
+            assert!(contrast_with_white(shades.base) >= 3.0, "{colour:?}");
+            assert!(contrast_with_white(shades.row) >= 4.4, "{colour:?}");
+        }
     }
 }

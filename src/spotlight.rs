@@ -513,7 +513,7 @@ impl Spot {
                         if let Some(shape) =
                             rounded_rect(m + 8.0 * s, top, width - 16.0 * s, h, 7.0 * s)
                         {
-                            paint.set_color(Color::from_rgba8(10, 98, 230, 255));
+                            paint.set_color(crate::theme::accent_row(255));
                             canvas.fill_shape(&shape, &paint);
                         }
                     }

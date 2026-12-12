@@ -413,7 +413,7 @@ impl State {
                 let pill_h = self.px(22.0);
                 let pill_left = picture_left - self.px(10.0) - pill_w;
                 let colour = if lit {
-                    Color::from_rgba8(10, 132, 255, 240)
+                    crate::theme::accent(240)
                 } else {
                     crate::theme::rgba([30, 30, 34, 225], [242, 242, 244, 225])
                 };
@@ -453,7 +453,7 @@ impl State {
                     let r = icon * 0.36;
                     let cx = picture_left + icon / 2.0;
                     let colour = if lit {
-                        Color::from_rgba8(10, 132, 255, 240)
+                        crate::theme::accent(240)
                     } else {
                         crate::theme::rgba([30, 30, 34, 225], [242, 242, 244, 225])
                     };

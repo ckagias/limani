@@ -177,8 +177,6 @@ const SLIDER_TILE_H: f32 = 62.0;
 const TILE_RADIUS: f32 = 22.0;
 const MARGIN: f32 = 20.0;
 
-const BLUE: (u8, u8, u8) = (10, 132, 255);
-
 /// Shows Control Center hanging from the menu bar, its right edge at `anchor` (the bottom
 /// right corner of the menu bar item that opened it).
 pub fn show(anchor: POINT, info: Info) {
@@ -780,7 +778,7 @@ impl State {
         Some(canvas)
     }
 
-    /// The round part of a switch: white with a blue sign while it's on, faint otherwise, and
+    /// The round part of a switch: white with a sign in the accent while it's on, faint otherwise, and
     /// a little brighter under the pointer. Returns the sign's colour.
     fn disc(&self, canvas: &mut Pixmap, area: &RECT, on: bool, lit: bool) -> Color {
         let fill = match (on, lit) {
@@ -792,7 +790,7 @@ impl State {
         let (cx, cy) = centre(area);
         circle(canvas, cx, cy, (area.right - area.left) as f32 / 2.0, fill);
         if on {
-            Color::from_rgba8(BLUE.0, BLUE.1, BLUE.2, 255)
+            crate::theme::accent(255)
         } else {
             crate::theme::ink(255)
         }

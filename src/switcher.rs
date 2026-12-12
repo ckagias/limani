@@ -548,7 +548,7 @@ impl State {
                         rw,
                         rh - 2.0 * s,
                         6.0 * s,
-                        Color::from_rgba8(10, 100, 220, 235),
+                        crate::theme::accent_row(235),
                     );
                 }
                 let room = (rw - 24.0 * s).max(1.0) as u32;

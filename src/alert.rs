@@ -1,7 +1,7 @@
 //! Alerts drawn the way macOS draws them, for questions like "Are you sure you want to shut
 //! down your computer now?": a dark rounded panel near the top of the main screen with an
 //! icon, a bold question, a line of detail and its buttons side by side, the one that acts in
-//! blue. Return chooses it, Esc cancels. With a countdown, as on macOS, it acts by itself
+//! in the accent colour. Return chooses it, Esc cancels. With a countdown, as on macOS, it acts by itself
 //! once the time runs out.
 
 use std::cell::RefCell;
@@ -23,7 +23,7 @@ pub struct Alert {
     pub title: String,
     /// The line under the title, given the seconds left when there's a countdown.
     pub message: Box<dyn Fn(Option<u32>) -> String>,
-    /// The blue button's name, as "Shut Down".
+    /// The accent button's name, as "Shut Down".
     pub confirm: &'static str,
     /// The grey button's name, as "Cancel"; None when there's nothing to cancel.
     pub cancel: Option<&'static str>,
@@ -234,7 +234,7 @@ impl State {
         for (button, label, left, top, w) in self.button_spans() {
             let shown = self.buttons.shown(button);
             let look = match button {
-                Answer::Confirm => Look::Blue(shown),
+                Answer::Confirm => Look::Accent(shown),
                 _ => Look::Grey(shown),
             };
             let at = (m + left as f32, m + top as f32, w as f32, BUTTON_HEIGHT * s);
