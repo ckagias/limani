@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- A switch each for volume, the network and the battery in the menu bar, in Settings → Menu Bar.
+
 ## [0.9.9] - 2026-12-12
 
 ### Added

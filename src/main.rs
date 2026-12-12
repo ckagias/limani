@@ -1693,6 +1693,9 @@ impl Dock {
         spotlight::set_run_as_admin(s.has(Feature::SpotlightRunAsAdmin));
         self.menubar.set_parts(menubar::Parts {
             status: s.has(Feature::MenuBarStatus),
+            volume: s.has(Feature::MenuBarVolume),
+            network: s.has(Feature::MenuBarNetwork),
+            battery: s.has(Feature::MenuBarBattery),
             wifi: s.has(Feature::WifiMenu),
             tray: s.has(Feature::MenuBarTray),
             date: s.has(Feature::MenuBarDate),
