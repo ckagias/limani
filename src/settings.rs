@@ -16,7 +16,7 @@ const MIN_ICON: f32 = 16.0;
 const MAX_ICON: f32 = 128.0;
 const MIN_MAGNIFY: f32 = 1.0;
 const MAX_MAGNIFY: f32 = 3.0;
-/// The settings window's sliders: icon size, and magnification while it's on.
+/// The settings window's sliders: icon size, and magnification.
 pub const SIZE_RANGE: (f32, f32) = (24.0, 96.0);
 pub const MAGNIFY_RANGE: (f32, f32) = (1.15, 2.5);
 /// Space between the Dock's icons, as a part of the usual space for their size.
@@ -653,6 +653,49 @@ impl WinTap {
 
     pub fn from_key(key: &str) -> Option<WinTap> {
         WinTap::ALL.into_iter().find(|t| t.key() == key)
+    }
+}
+
+/// How a window goes into the Dock when it's minimized. The settings window chooses it as
+/// one thing; the file keeps it as two features.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum MinimizeEffect {
+    Genie,
+    Scale,
+    Off,
+}
+
+impl MinimizeEffect {
+    pub const ALL: [MinimizeEffect; 3] = [
+        MinimizeEffect::Genie,
+        MinimizeEffect::Scale,
+        MinimizeEffect::Off,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            MinimizeEffect::Genie => "Genie Effect",
+            MinimizeEffect::Scale => "Scale Effect",
+            MinimizeEffect::Off => "Off",
+        }
+    }
+
+    pub fn of(features: &Features) -> MinimizeEffect {
+        if !features.has(Feature::MinimizeAnimation) {
+            MinimizeEffect::Off
+        } else if features.has(Feature::Genie) {
+            MinimizeEffect::Genie
+        } else {
+            MinimizeEffect::Scale
+        }
+    }
+
+    /// Off leaves the choice between the other two as it was in the file.
+    pub fn set(self, features: &mut Features) {
+        features.set(Feature::MinimizeAnimation, self != MinimizeEffect::Off);
+        if self != MinimizeEffect::Off {
+            features.set(Feature::Genie, self == MinimizeEffect::Genie);
+        }
     }
 }
 

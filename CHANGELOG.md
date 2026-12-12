@@ -17,6 +17,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Settings looks more like macOS's System Settings: shorter rows, smaller switches, pop-ups without boxes and bolder section titles.
 - Settings' pages stand in groups, with General first.
 - Light or dark and the accent colour are picked from small pictures and colour dots on General, not from pop-ups.
+- Settings → Dock has Size and Magnification side by side, marked Small and Large, with Off at Magnification's left end in place of its switch.
+- Genie Effect, Scale Effect or Off is picked from one pop-up, Minimized window animation. It moved to Settings → Dock, with the title bar genie and minimized windows' own tiles.
 
 ### Fixed
 
