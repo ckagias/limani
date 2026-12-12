@@ -1305,7 +1305,7 @@ impl Dock {
             Extra::Timer,
         ] {
             let chosen = self.settings.extras[extra as usize];
-            if chosen == Shown::Never {
+            if chosen == Shown::Never && extra != Extra::Timer {
                 continue;
             }
             let (active, on, text) = match extra {
@@ -1317,7 +1317,10 @@ impl Dock {
                 Extra::Display => (devices::screens() > 1, true, None),
                 Extra::Mirroring => (seen.duplicating, true, None),
                 Extra::Focus => match seen.focus {
-                    Some(on) => (on, on, None),
+                    Some(state) => {
+                        let on = state != focus::State::Off;
+                        (on, on, None)
+                    }
                     None => continue,
                 },
                 Extra::Timer => {
@@ -1325,7 +1328,8 @@ impl Dock {
                     (left.is_some(), true, left.map(timer::text))
                 }
             };
-            if chosen.shows(active) {
+            // A timer that's running keeps its item, or there'd be no way to stop it.
+            if chosen.shows(active) || extra == Extra::Timer && active {
                 looks.push(menubar::ExtraLook { extra, on, text });
             }
         }
@@ -3981,7 +3985,12 @@ unsafe extern "system" fn window_proc(
                 // Asked before anything is borrowed: it calls into Explorer.
                 let counts = desktop_click::on_bare_desktop(at);
                 DESKTOP_PRESS.with_borrow_mut(|press| press.down(at, counts));
-            } else if DESKTOP_PRESS.with_borrow_mut(|press| press.up(at, desktop_click::slack())) {
+            } else if DESKTOP_PRESS.with_borrow_mut(|press| {
+                let double =
+                    unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime() };
+                let double = std::time::Duration::from_millis(u64::from(double));
+                press.up(at, desktop_click::slack(), Instant::now(), double)
+            }) {
                 shell::press_win_key(b'D');
             }
             LRESULT(0)
@@ -4844,15 +4853,21 @@ fn extra_menu(hwnd: HWND, extra: Extra) {
 /// Do Not Disturb on or off, as macOS's Focus menu.
 fn focus_menu(hwnd: HWND) {
     let mut menu = menu::Menu::new();
-    let on = focus::on();
-    if let Some(on) = on {
-        menu.switch("Do Not Disturb", on, |on| {
-            if focus::set(on) {
-                devices::note_focus(on);
+    match devices::seen().focus {
+        // The switch can't lift what a rule of Windows' holds, so there's none then.
+        Some(focus::State::Held) => {
+            menu.title("Do Not Disturb");
+            menu.add(0, "On, held by a Windows rule").info();
+            menu.separator();
+        }
+        Some(state) => {
+            menu.switch("Do Not Disturb", state == focus::State::On, |on| {
+                devices::set_focus(on);
                 with_dock(|d| d.show_extras());
-            }
-        });
-        menu.separator();
+            });
+            menu.separator();
+        }
+        None => {}
     }
     menu.add(MENU_EXTRA_SETTINGS, "Notification Settings…");
     let item = menubar::Item::Extra(Extra::Focus);
@@ -5449,7 +5464,8 @@ fn sound_menu(hwnd: HWND) {
 
 /// A press that closed the menu or panel of menu bar `from` lands on the bar again, so
 /// clicking another item opens it straight away, as on macOS, instead of only closing the
-/// first. A press on `from` itself only closed it. Returns whether it was passed on.
+/// first. A press on `from` itself only closed it. Returns whether what it was passed on to
+/// takes the keyboard from here.
 fn pass_press_to_bar(from: menubar::Item) -> bool {
     use windows::Win32::System::SystemServices::MK_LBUTTON;
     use windows::Win32::UI::WindowsAndMessaging::IsWindowVisible;
@@ -5492,7 +5508,8 @@ fn pass_press_to_bar(from: menubar::Item) -> bool {
             );
         }
     }
-    !same
+    // The tray arrow opens no menu of the bar's to give the keyboard back.
+    !same && item != menubar::Item::TrayArrow
 }
 
 fn system_menu(hwnd: HWND) {

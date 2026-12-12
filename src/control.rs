@@ -38,6 +38,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{PCWSTR, w};
 
+use crate::focus::State as FocusState;
 use crate::media::{self, NowPlaying};
 use crate::render::Canvas;
 use crate::render::rounded_rect;
@@ -136,8 +137,8 @@ struct State {
     /// The slider being dragged.
     dragging: Option<Target>,
     info: Info,
-    /// Do Not Disturb; None where Windows won't say.
-    focus: Option<bool>,
+    /// Do Not Disturb; None until read, or where Windows won't say.
+    focus: Option<crate::focus::State>,
     /// None until read.
     radios: Option<Radios>,
     /// Windows is in its dark mode.
@@ -228,7 +229,7 @@ pub fn show(anchor: POINT, info: Info) -> Left {
         radios: None,
         windows_dark: crate::theme::windows_dark(),
         sharing: nearby_sharing(),
-        focus: crate::focus::on(),
+        focus: focus_seen(),
         music: [0.0; 4],
         displays: Vec::new(),
         volume: status::volume(),
@@ -519,11 +520,13 @@ impl State {
                 None => self.close_then(After::Open(w!("ms-settings:bluetooth"))),
             },
             Target::DoNotDisturb => match self.focus {
-                Some(on) if crate::focus::set(!on) => {
-                    self.focus = Some(!on);
-                    crate::devices::note_focus(!on);
+                Some(state @ (FocusState::Off | FocusState::On)) => {
+                    let on = state == FocusState::Off;
+                    crate::devices::set_focus(on);
+                    self.focus = Some(if on { FocusState::On } else { FocusState::Off });
                 }
-                // Where Windows won't have it, its own switch is in the notification centre.
+                // Held by a rule, or Windows won't say: its own switch is in the
+                // notification centre.
                 _ => self.close_then(After::WinKey(b'N')),
             },
             Target::QuickSettings => self.close_then(After::WinKey(b'A')),
@@ -608,7 +611,7 @@ impl State {
             status::volume()
         };
         // It can be switched elsewhere while the panel is open.
-        let focus = crate::focus::on();
+        let focus = focus_seen();
         if focus != self.focus {
             self.focus = focus;
             self.draw();
@@ -828,7 +831,7 @@ impl State {
             let ink = self.disc(
                 canvas_ref,
                 &round,
-                self.focus == Some(true),
+                matches!(self.focus, Some(FocusState::On | FocusState::Held)),
                 self.hovered == Some(Target::DoNotDisturb),
             );
             draw_moon(canvas_ref, cx, cy, 1.1 * s, ink);
@@ -1294,11 +1297,27 @@ pub fn set_wifi(on: bool) {
     });
 }
 
+/// What was last read of Do Not Disturb, asking for it to be read again.
+fn focus_seen() -> Option<FocusState> {
+    let wanted = crate::devices::Wanted {
+        focus: true,
+        ..Default::default()
+    };
+    crate::devices::refresh(wanted, HWND::default(), 0);
+    crate::devices::seen().focus
+}
+
 /// Turns Bluetooth on or off, without waiting for it.
 pub fn set_bluetooth(on: bool) {
     std::thread::spawn(move || {
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
         switch_radios(RadioKind::Bluetooth, on);
+        // So the menu bar doesn't go on showing how it was.
+        let wanted = crate::devices::Wanted {
+            bluetooth: true,
+            ..Default::default()
+        };
+        crate::devices::refresh(wanted, HWND::default(), 0);
     });
 }
 
@@ -1710,7 +1729,7 @@ mod tests {
             tiles: Vec::new(),
             hovered: None,
             dragging: None,
-            focus: Some(true),
+            focus: Some(FocusState::On),
             info: Info {
                 network: Network::Wired,
                 wifi_name: None,
