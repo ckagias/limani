@@ -9,6 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Changed
 
 - Control Center opens in the top right corner of the screen, as on macOS, whichever menu bar icon opens it.
+- A new app icon in place of the gear: a glass anchor standing in water, in the style of macOS Tahoe's icons.
 
 ## [0.9.10] - 2026-12-12
 
