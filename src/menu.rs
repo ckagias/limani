@@ -43,6 +43,9 @@ enum Entry {
     Slider(Slider),
     /// The menu's name with an on/off switch at the right.
     Switch(String, Switch),
+    /// A heading that folds away the rows after it, up to the next separator; on while they
+    /// show.
+    Fold(String, Switch),
 }
 
 struct Switch {
@@ -188,6 +191,32 @@ impl Menu {
         }
     }
 
+    /// A heading that shows or hides the rows added after it, up to the next separator, as
+    /// macOS's "Other Networks" does. The menu stays open when it's clicked.
+    pub fn fold(&mut self, text: impl Into<String>, open: bool, change: impl Fn(bool) + 'static) {
+        let switch = Switch {
+            on: Cell::new(open),
+            change: Box::new(change),
+        };
+        self.entries.push(Entry::Fold(text.into(), switch));
+    }
+
+    /// Whether `row` is folded away.
+    fn hidden(&self, row: usize) -> bool {
+        if matches!(self.entries.get(row), Some(Entry::Separator)) {
+            return false;
+        }
+        self.entries[..row.min(self.entries.len())]
+            .iter()
+            .rev()
+            .find_map(|entry| match entry {
+                Entry::Separator => Some(false),
+                Entry::Fold(_, fold) => Some(!fold.on.get()),
+                _ => None,
+            })
+            .unwrap_or(false)
+    }
+
     /// Adds an item that gives back `id` when chosen.
     pub fn add(&mut self, id: usize, text: impl Into<String>) -> &mut Item {
         self.push(Item {
@@ -244,7 +273,12 @@ impl Menu {
 
     /// Whether the pointer or keys can land on `row`.
     fn selectable(&self, row: usize) -> bool {
-        self.item(row).is_some_and(|item| item.enabled)
+        let lands = match self.entries.get(row) {
+            Some(Entry::Item(item)) => item.enabled,
+            Some(Entry::Fold(..)) => true,
+            _ => false,
+        };
+        lands && !self.hidden(row)
     }
 
     /// The next row the keys move to from `from`, going `down` or up, wrapping around.
@@ -491,6 +525,9 @@ impl Menus<'_> {
             }
             k if k == VK_RETURN.0 || k == VK_SPACE.0 => {
                 if let Some(row) = hovered {
+                    if self.levels[deepest].unfold(row) {
+                        return Key::Stay;
+                    }
                     if menu.item(row).is_some_and(|i| i.submenu.is_some()) {
                         return self.key(VK_RIGHT.0);
                     }
@@ -557,14 +594,18 @@ struct Level<'a> {
     menu: &'a Menu,
     hwnd: HWND,
     scale: f32,
-    /// Each row's top and height within the panel.
+    /// Each row's top and height within the panel; no height while folded away.
     rows: Vec<(i32, i32)>,
+    /// Each row's height when it shows.
+    heights: Vec<i32>,
     /// Each item's text, rendered.
     texts: Vec<Option<Pixmap>>,
     /// The panel's size, without the shadow.
     size: (i32, i32),
     /// The panel on screen.
     panel: RECT,
+    /// Where the panel's top was first put: unfolding may move it up, folding brings it back.
+    home: i32,
     hovered: Option<usize>,
     /// The parent's row this submenu opened from.
     from: Option<usize>,
@@ -581,7 +622,7 @@ impl<'a> Level<'a> {
             size: 13.0 * scale,
             bold: false,
         };
-        let mut rows = Vec::new();
+        let mut heights = Vec::new();
         let mut texts = Vec::new();
         let mut widest = 0;
         let mut y = px(5.0);
@@ -601,7 +642,7 @@ impl<'a> Level<'a> {
                     widest =
                         widest.max(indent + rendered.as_ref().map_or(0, |(_, used)| *used as i32));
                     texts.push(rendered.map(|(pixmap, _)| pixmap));
-                    rows.push((y, h));
+                    heights.push(h);
                     y += h;
                 }
                 Entry::Title(title, detail) => {
@@ -617,7 +658,7 @@ impl<'a> Level<'a> {
                     widest =
                         widest.max(aside + rendered.as_ref().map_or(0, |(_, used)| *used as i32));
                     texts.push(rendered.map(|(pixmap, _)| pixmap));
-                    rows.push((y, px(24.0)));
+                    heights.push(px(24.0));
                     y += px(24.0);
                 }
                 Entry::Switch(title, _) => {
@@ -629,31 +670,35 @@ impl<'a> Level<'a> {
                     widest = widest
                         .max(px(60.0) + rendered.as_ref().map_or(0, |(_, used)| *used as i32));
                     texts.push(rendered.map(|(pixmap, _)| pixmap));
-                    rows.push((y, px(28.0)));
+                    heights.push(px(28.0));
                     y += px(28.0);
                 }
                 Entry::Slider(_) => {
                     texts.push(None);
-                    rows.push((y, px(28.0)));
+                    heights.push(px(28.0));
                     y += px(28.0);
                 }
                 Entry::Separator => {
                     texts.push(None);
-                    rows.push((y, px(9.0)));
+                    heights.push(px(9.0));
                     y += px(9.0);
                 }
                 Entry::Heading(title) => {
-                    let heading = text::Style {
-                        size: 11.0 * scale,
-                        bold: true,
-                    };
-                    let rendered = text::render(title, &heading, px(420.0) as u32);
+                    let rendered = text::render(title, &heading_style(scale), px(420.0) as u32);
                     widest = widest.max(rendered.as_ref().map_or(0, |(_, used)| *used as i32));
                     texts.push(rendered.map(|(pixmap, _)| pixmap));
                     // A little air above it, as it starts a new part of the menu.
                     let h = if y > px(5.0) { px(24.0) } else { px(20.0) };
-                    rows.push((y, h));
+                    heights.push(h);
                     y += h;
+                }
+                Entry::Fold(title, _) => {
+                    let rendered = text::render(title, &heading_style(scale), px(420.0) as u32);
+                    widest = widest
+                        .max(px(14.0) + rendered.as_ref().map_or(0, |(_, used)| *used as i32));
+                    texts.push(rendered.map(|(pixmap, _)| pixmap));
+                    heights.push(px(22.0));
+                    y += px(22.0);
                 }
             }
         }
@@ -673,7 +718,7 @@ impl<'a> Level<'a> {
         } else {
             width
         };
-        let height = y + px(5.0);
+        let (rows, height) = lay_out(menu, &heights, px(5.0));
         let hwnd = crate::win::popup(
             WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
             w!("LimaniMenu"),
@@ -687,9 +732,11 @@ impl<'a> Level<'a> {
             hwnd,
             scale,
             rows,
+            heights,
             texts,
             size: (width, height),
             panel: RECT::default(),
+            home: 0,
             hovered: None,
             from,
             surface,
@@ -742,11 +789,20 @@ impl<'a> Level<'a> {
             right: left + width,
             bottom: top + height,
         };
+        self.home = top;
         // Before the menu shows.
         if crate::lens::on() {
             let flat = crate::lens::over_app(self.panel);
             self.glass.borrow_mut().set_flat(flat);
-            let area = crate::lens::widened(self.panel);
+            // With room for whatever unfolds, as it can't be looked behind once the menu is
+            // there.
+            let full = self.heights.iter().sum::<i32>() + 2 * self.pad();
+            let highest = risen(top, full, screen);
+            let area = crate::lens::widened(RECT {
+                top: highest,
+                bottom: self.panel.bottom.max(highest + full),
+                ..self.panel
+            });
             let from = POINT {
                 x: self.panel.left,
                 y: self.panel.top,
@@ -770,8 +826,44 @@ impl<'a> Level<'a> {
         (self.size.0 as f32 - width - 13.0 * s, width, height)
     }
 
-    /// Flips the switch in `row` if screen point `pt` is on it.
-    fn toggle(&self, row: usize, pt: POINT) -> bool {
+    /// Flips the fold in `row`, resizing the panel to the rows left showing.
+    fn unfold(&mut self, row: usize) -> bool {
+        let Some(Entry::Fold(_, fold)) = self.menu.entries.get(row) else {
+            return false;
+        };
+        fold.on.set(!fold.on.get());
+        let (rows, height) = lay_out(self.menu, &self.heights, self.pad());
+        let margin = 2 * self.margin();
+        let Some(surface) = Surface::new((self.size.0 + margin) as u32, (height + margin) as u32)
+        else {
+            fold.on.set(!fold.on.get());
+            return true;
+        };
+        (fold.change)(fold.on.get());
+        self.surface = Some(surface);
+        self.rows = rows;
+        self.size.1 = height;
+        let screen = crate::shell::screen_at(POINT {
+            x: self.panel.left,
+            y: self.panel.top,
+        })
+        .monitor;
+        self.panel.top = risen(self.home, height, &screen);
+        self.panel.bottom = self.panel.top + height;
+        self.draw();
+        true
+    }
+
+    /// Flips the fold in `row`, or its switch if screen point `pt` is on it.
+    fn toggle(&mut self, row: usize, pt: POINT) -> bool {
+        let top = self.panel.top;
+        if self.unfold(row) {
+            // The panel moved from under the pointer: what's lit would be the wrong row.
+            if self.panel.top != top {
+                self.set_hovered(None);
+            }
+            return true;
+        }
         let Some(Entry::Switch(_, switch)) = self.menu.entries.get(row) else {
             return false;
         };
@@ -929,6 +1021,9 @@ impl<'a> Level<'a> {
             let top = m + top as f32;
             let h = h as f32;
             let mid = top + h / 2.0;
+            if self.menu.hidden(row) {
+                continue;
+            }
             match entry {
                 Entry::Separator => {
                     if let Some(rule) = tiny_skia::Rect::from_xywh(
@@ -952,6 +1047,47 @@ impl<'a> Level<'a> {
                             0.5,
                         );
                     }
+                }
+                Entry::Fold(_, fold) => {
+                    let lit = self.hovered == Some(row);
+                    if lit
+                        && let Some(shape) =
+                            rounded_rect(m + pad, top, width - 2.0 * pad, h, 5.0 * s)
+                    {
+                        paint.set_color(crate::theme::accent_row(255));
+                        canvas.fill_shape(&shape, &paint);
+                    }
+                    if let Some(glyphs) = &self.texts[row] {
+                        crate::render::blit_text_on(
+                            &mut canvas,
+                            glyphs,
+                            (m + pad + 8.0 * s).floor(),
+                            (mid - glyphs.height() as f32 / 2.0).round(),
+                            if lit { 1.0 } else { 0.5 },
+                            lit,
+                        );
+                    }
+                    let ink = if lit {
+                        Color::WHITE
+                    } else {
+                        crate::theme::ink(128)
+                    };
+                    let right = m + width - pad - 9.0 * s;
+                    // Down while its rows show, on to the right while they're folded away.
+                    let chevron = if fold.on.get() {
+                        [
+                            (right - 6.5 * s, mid - 2.0 * s),
+                            (right - 2.0 * s, mid + 2.0 * s),
+                            (right + 2.5 * s, mid - 2.0 * s),
+                        ]
+                    } else {
+                        [
+                            (right - 3.5 * s, mid - 4.5 * s),
+                            (right + 0.5 * s, mid),
+                            (right - 3.5 * s, mid + 4.5 * s),
+                        ]
+                    };
+                    line(&mut canvas, &chevron, 1.6 * s, ink);
                 }
                 Entry::Title(_, detail) => {
                     if let Some((glyphs, used)) = detail
@@ -1167,6 +1303,35 @@ impl Drop for Level<'_> {
         unsafe {
             let _ = DestroyWindow(self.hwnd);
         }
+    }
+}
+
+/// The top for a panel `height` tall that belongs at `top`: higher if it wouldn't fit.
+fn risen(top: i32, height: i32, screen: &RECT) -> i32 {
+    top.min(screen.bottom - height).max(screen.top)
+}
+
+/// Each row's top and height, and the panel's height, with folded rows taking no room.
+fn lay_out(menu: &Menu, heights: &[i32], pad: i32) -> (Vec<(i32, i32)>, i32) {
+    let mut y = pad;
+    let rows = heights
+        .iter()
+        .enumerate()
+        .map(|(row, &h)| {
+            let h = if menu.hidden(row) { 0 } else { h };
+            let top = y;
+            y += h;
+            (top, h)
+        })
+        .collect();
+    (rows, y + pad)
+}
+
+/// A small title over part of a menu.
+fn heading_style(scale: f32) -> text::Style {
+    text::Style {
+        size: 11.0 * scale,
+        bold: true,
     }
 }
 
@@ -1542,13 +1707,29 @@ mod tests {
             .checked(true)
             .lock();
         menu.separator();
-        menu.heading("Other Networks");
+        menu.fold("Other Networks", true, |_| {});
         menu.add(2, "Cafe Guest").badge(Icon::Wifi(2));
         menu.add(3, "Library").badge(Icon::Wifi(1)).lock();
         menu.add(4, "Other…");
         menu.separator();
         menu.add(5, "Wi-Fi Settings…");
         save(&menu, "limani-wifi-menu.png");
+
+        let mut menu = Menu::new();
+        menu.switch("Wi-Fi", true, |_| {});
+        menu.separator();
+        menu.heading("Known Networks");
+        menu.add(1, "Home Network")
+            .badge(Icon::Wifi(3))
+            .checked(true)
+            .lock();
+        menu.separator();
+        menu.fold("Other Networks", false, |_| {});
+        menu.add(2, "Cafe Guest").badge(Icon::Wifi(2));
+        menu.add(3, "Other…");
+        menu.separator();
+        menu.add(4, "Wi-Fi Settings…");
+        save(&menu, "limani-wifi-folded.png");
 
         let mut menu = Menu::new();
         menu.switch("Wi-Fi", true, |_| {});
@@ -1583,6 +1764,32 @@ mod tests {
         let (w, h) = (level.size.0 as u32 + 48, level.size.1 as u32 + 48);
         let path = std::env::temp_dir().join(name);
         level.paint(w, h).unwrap().save_png(path).unwrap();
+    }
+
+    #[test]
+    fn folded_rows_are_skipped_and_take_no_room() {
+        let mut menu = Menu::new();
+        menu.add(1, "Known");
+        menu.separator();
+        menu.fold("Others", false, |_| {});
+        menu.add(2, "One");
+        menu.add(3, "Two");
+        menu.separator();
+        menu.add(4, "Settings");
+
+        assert_eq!(menu.next_selectable(Some(0), true), Some(2));
+        assert_eq!(menu.next_selectable(Some(2), true), Some(6));
+        assert_eq!(menu.next_selectable(Some(6), false), Some(2));
+        let (rows, folded) = lay_out(&menu, &[10; 7], 5);
+        assert_eq!((rows[3].1, rows[4].1, rows[5].1), (0, 0, 10));
+        assert_eq!(folded, 60);
+
+        let Entry::Fold(_, fold) = &menu.entries[2] else {
+            panic!("the third row is the fold");
+        };
+        fold.on.set(true);
+        assert_eq!(menu.next_selectable(Some(2), true), Some(3));
+        assert_eq!(lay_out(&menu, &[10; 7], 5).1, 80);
     }
 
     #[test]

@@ -4857,17 +4857,27 @@ fn wifi_menu(hwnd: HWND) {
             network::Nearby::Listed(list) => {
                 let (known, others): (Vec<_>, Vec<_>) =
                     list.into_iter().partition(|s| s.profile.is_some());
-                for (heading, stations) in [("Known Networks", known), ("Other Networks", others)] {
-                    if stations.is_empty() {
-                        continue;
-                    }
-                    menu.separator();
-                    menu.heading(heading);
+                let mut list = |menu: &mut menu::Menu, stations: Vec<network::Station>| {
                     for s in stations {
                         let bars = menubar::wifi_bars(s.signal);
-                        row(&mut menu, &s.name, bars, s.secured, s.connected, s.profile);
+                        row(menu, &s.name, bars, s.secured, s.connected, s.profile);
                     }
+                };
+                if !known.is_empty() {
+                    menu.separator();
+                    menu.heading("Known Networks");
+                    list(&mut menu, known);
                 }
+                menu.separator();
+                // Folded away until asked for, and then left as it was while Limani runs.
+                static OTHERS_SHOWN: std::sync::atomic::AtomicBool =
+                    std::sync::atomic::AtomicBool::new(false);
+                use std::sync::atomic::Ordering::Relaxed;
+                let shown = OTHERS_SHOWN.load(Relaxed);
+                menu.fold("Other Networks", shown, |shown| {
+                    OTHERS_SHOWN.store(shown, Relaxed);
+                });
+                list(&mut menu, others);
                 menu.add(MENU_NETWORK_OTHER, "Other…");
             }
             network::Nearby::Saved(saved, location_off) => {

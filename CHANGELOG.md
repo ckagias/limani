@@ -15,6 +15,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- In the Wi-Fi menu, Other Networks folds away as on macOS: click it to show or hide them.
 - With an app in front, the system menu's Force Quit is named after it, as on macOS, and asks before quitting that app. With the desktop in front, and from Ctrl+Alt+Esc, it opens the list of apps as before.
 - Settings looks more like macOS's System Settings: shorter rows, smaller switches, pop-ups without boxes and bolder section titles.
 - Settings' pages stand in groups, with General first.
