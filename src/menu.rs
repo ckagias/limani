@@ -279,6 +279,8 @@ pub enum Align {
     Left,
     /// The menu is centred on the point.
     Centre,
+    /// The menu's right edge is at the point.
+    Right,
 }
 
 pub enum Edge {
@@ -717,6 +719,7 @@ impl<'a> Level<'a> {
         let left = match anchor.align {
             Align::Left => anchor.point.x,
             Align::Centre => anchor.point.x - width / 2,
+            Align::Right => anchor.point.x - width,
         };
         let top = match anchor.edge {
             Edge::Top => anchor.point.y,

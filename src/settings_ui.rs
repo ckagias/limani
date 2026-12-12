@@ -1,9 +1,10 @@
 //! Limani's settings window, after macOS's System Settings: traffic lights and a sidebar of
-//! pages with coloured icons on the left, and on the right the chosen page, its title above
-//! rounded cards of rows. An option that only matters while the switch above it is on folds
+//! pages with coloured icons on the left, and on the right the chosen page, its title beside
+//! back and forward arrows above rounded cards of rows. An option that only matters while the switch above it is on folds
 //! away while that switch is off. Every change reaches the dock as it's made.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::time::Instant;
 
 use tiny_skia::{
@@ -537,18 +538,30 @@ const NAV_ROW: f32 = 32.0;
 const NAV_PAD: f32 = 10.0;
 /// The page's margin left and right of its cards.
 const GUTTER: f32 = 24.0;
-/// How far a sub row's name stands in from its card's edge.
-const SUB_INDENT: f32 = 34.0;
+/// How far a row's name stands in from its card's edge, and a sub row's.
+const INDENT: f32 = 12.0;
+const SUB_INDENT: f32 = 32.0;
+/// A row's height without a caption; its name and control sit halfway down.
+const ROW: f32 = 36.0;
+/// From one line of a caption to the next, and the caption's text size.
+const CAPTION_LINE: f32 = 15.0;
+const CAPTION_SIZE: f32 = 11.5;
+/// The back and forward arrows' capsule: its top and size.
+const ARROWS_TOP: f32 = 9.0;
+const ARROWS: (f32, f32) = (64.0, 30.0);
 /// The controls' sizes.
-const SWITCH: (f32, f32) = (38.0, 22.0);
+const SWITCH: (f32, f32) = (36.0, 18.0);
 const SLIDER: (f32, f32) = (256.0, 28.0);
 /// The room the slider leaves for its value at its right.
 const SLIDER_VALUE: f32 = 52.0;
 /// A slider's knob, shaped as macOS's, and its track's thickness.
 const KNOB: (f32, f32) = (20.0, 14.0);
 const TRACK: f32 = 6.0;
-const CHOICE: (f32, f32) = (170.0, 24.0);
-const BUTTON: (f32, f32) = (160.0, 24.0);
+/// The most room a pop-up takes: its value and chevrons stand at the right of it.
+const CHOICE: (f32, f32) = (170.0, 22.0);
+/// What a pop-up takes besides its value: the chevrons' disc and the space around the two.
+const CHOICE_EXTRA: f32 = 30.0;
+const BUTTON: (f32, f32) = (160.0, 22.0);
 
 /// Sent when the pointer leaves, once asked for with `TrackMouseEvent`.
 const WM_MOUSELEAVE: u32 = 0x02A3;
@@ -594,6 +607,9 @@ fn rgb((r, g, b): (u8, u8, u8)) -> Color {
     Color::from_rgba8(r, g, b, 255)
 }
 
+/// Captions' lines, by the caption, the width it was given and the scale.
+type Wrapped = HashMap<(&'static str, u32, u32), Vec<String>>;
+
 struct Window {
     hwnd: HWND,
     scale: f32,
@@ -604,6 +620,12 @@ struct Window {
     values: Values,
     /// The page shown, its place in `PAGES`.
     page: usize,
+    /// The pages shown since the window opened, for the arrows, and where in them it is.
+    history: Vec<usize>,
+    at: usize,
+    /// Captions already broken into lines, by their width and the scale: wrapping renders
+    /// text, too slow to repeat every time the pointer moves.
+    wrapped: RefCell<Wrapped>,
     /// The slider being dragged.
     dragging: Option<Control>,
     last_live: Instant,
@@ -628,6 +650,8 @@ enum Hover {
     Nothing,
     Lights,
     Page(usize),
+    /// The back arrow, or else the forward one.
+    Arrow(bool),
     /// A button or a choice in the page.
     Control(Control),
 }
@@ -659,7 +683,10 @@ struct Placed {
     index: usize,
     sub: bool,
     label: &'static str,
-    caption: Option<&'static str>,
+    /// The width the name and caption have, left of the control.
+    room: u32,
+    /// The caption, broken into lines that fit it.
+    lines: Vec<String>,
 }
 
 /// A card's panel, and its title's middle if it has one.
@@ -763,6 +790,7 @@ pub fn open(host: Host) {
         );
     }
     let values = (host.read)();
+    let page = LAST_PAGE.get().min(PAGES.len() - 1);
     WINDOW.with_borrow_mut(|w| {
         *w = Some(Window {
             hwnd,
@@ -771,7 +799,10 @@ pub fn open(host: Host) {
             height: height as f32,
             host,
             values,
-            page: LAST_PAGE.get().min(PAGES.len() - 1),
+            page,
+            history: vec![page],
+            at: 0,
+            wrapped: RefCell::default(),
             dragging: None,
             last_live: Instant::now(),
             scroll: 0.0,
@@ -787,10 +818,6 @@ pub fn open(host: Host) {
         let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
         let _ = SetForegroundWindow(hwnd);
     }
-}
-
-fn row_height(row: &Row) -> f32 {
-    if row.caption.is_some() { 56.0 } else { 44.0 }
 }
 
 impl Window {
@@ -844,17 +871,41 @@ impl Window {
         }
     }
 
+    /// `caption` in lines no wider than `room`.
+    fn wrapped(&self, caption: &'static str, room: u32) -> Vec<String> {
+        let key = (caption, room, self.scale.to_bits());
+        if let Some(lines) = self.wrapped.borrow().get(&key) {
+            return lines.clone();
+        }
+        let style = text::Style {
+            size: CAPTION_SIZE * self.scale,
+            bold: false,
+        };
+        let lines = crate::dialog::wrap(caption, &style, room);
+        let mut cache = self.wrapped.borrow_mut();
+        // Dragging an edge asks for a new width at every step.
+        if cache.len() >= 256 {
+            cache.clear();
+        }
+        cache.insert(key, lines.clone());
+        lines
+    }
+
     /// Places the page's cards, rows and controls, leaving out sub rows that are folded away.
     fn layout(&self) -> Laid {
         let s = self.scale;
         let (left, right) = self.column();
         let mut y = 4.0 * s;
         let mut rows = Vec::new();
-        let mut panels = Vec::new();
+        let mut panels: Vec<Panel> = Vec::new();
         for card in PAGES[self.page].cards {
             let title = card.title.map(|title| {
-                let mid = y + 9.0 * s;
-                y += 24.0 * s;
+                // A new section stands a little further from the one above.
+                if !panels.is_empty() {
+                    y += 6.0 * s;
+                }
+                let mid = y + 10.0 * s;
+                y += 28.0 * s;
                 (title, mid)
             });
             let top = y;
@@ -863,10 +914,9 @@ impl Window {
                 if row.sub && !self.enabled(row.control) {
                     continue;
                 }
-                let h = row_height(row) * s;
-                let rect = Rect::from_ltrb(left, y, right, y + h).unwrap();
-                let mid = y + h / 2.0;
-                let end = right - 14.0 * s;
+                // The control stays level with the name, however long the caption.
+                let mid = y + ROW / 2.0 * s;
+                let end = right - INDENT * s;
                 let target = |(w, h): (f32, f32)| {
                     Rect::from_xywh(end - w * s, mid - h * s / 2.0, w * s, h * s).unwrap()
                 };
@@ -880,21 +930,46 @@ impl Window {
                         h * s,
                     )
                     .unwrap()
-                } else if row.control.is_choice() {
-                    target(CHOICE)
+                } else if let Some(value) = self.chosen(row.control) {
+                    // Only as wide as what's drawn: the value, the chevrons and the wash.
+                    let style = text::Style {
+                        size: 13.0 * s,
+                        bold: false,
+                    };
+                    let most = (CHOICE.0 - CHOICE_EXTRA) * s;
+                    let used = text::render(value, &style, most as u32).map_or(0, |(_, w)| w);
+                    target((used as f32 / s + CHOICE_EXTRA, CHOICE.1))
                 } else if row.control.is_button() {
                     target(BUTTON)
                 } else {
                     target(SWITCH)
                 };
+                let indent = if row.sub { SUB_INDENT } else { INDENT } * s;
+                // A caption doesn't rewrap when a pop-up's value changes its width.
+                let edge = if row.control.is_choice() {
+                    end - CHOICE.0 * s
+                } else {
+                    target.left()
+                };
+                let room = (edge - left - indent - 16.0 * s).max(1.0) as u32;
+                let lines = row
+                    .caption
+                    .map(|caption| self.wrapped(caption, room))
+                    .unwrap_or_default();
+                let h = if lines.is_empty() {
+                    ROW
+                } else {
+                    ROW - 3.0 + CAPTION_LINE * lines.len() as f32
+                } * s;
                 rows.push(Placed {
                     control: row.control,
-                    row: rect,
+                    row: Rect::from_ltrb(left, y, right, y + h).unwrap(),
                     target,
                     index,
                     sub: row.sub,
                     label: row.label,
-                    caption: row.caption,
+                    room,
+                    lines,
                 });
                 index += 1;
                 y += h;
@@ -905,12 +980,12 @@ impl Window {
                     title,
                 });
             }
-            y += 16.0 * s;
+            y += 10.0 * s;
         }
         Laid {
             rows,
             panels,
-            bottom: y + 8.0 * s,
+            bottom: y + 12.0 * s,
         }
     }
 
@@ -934,15 +1009,48 @@ impl Window {
         self.scroll = self.scroll.clamp(0.0, most);
     }
 
+    /// Goes to `page`, forgetting the pages the forward arrow led to.
     fn show_page(&mut self, page: usize) {
         let page = page.min(PAGES.len() - 1);
         if page != self.page {
-            self.page = page;
-            self.scroll = 0.0;
-            self.dragging = None;
-            LAST_PAGE.set(page);
-            self.redraw();
+            self.history.truncate(self.at + 1);
+            self.history.push(page);
+            self.at += 1;
+            self.turn_to(page);
         }
+    }
+
+    /// Whether the back arrow, or else the forward one, has a page to go to.
+    fn can_go(&self, back: bool) -> bool {
+        if back {
+            self.at > 0
+        } else {
+            self.at + 1 < self.history.len()
+        }
+    }
+
+    fn go(&mut self, back: bool) {
+        if self.can_go(back) {
+            self.at = if back { self.at - 1 } else { self.at + 1 };
+            self.turn_to(self.history[self.at]);
+        }
+    }
+
+    fn turn_to(&mut self, page: usize) {
+        self.page = page;
+        self.scroll = 0.0;
+        self.dragging = None;
+        LAST_PAGE.set(page);
+        self.redraw();
+    }
+
+    /// The arrow at `(x, y)`: the back one (`true`) or the forward one.
+    fn arrow_at(&self, x: f32, y: f32) -> Option<bool> {
+        let s = self.scale;
+        let (left, _) = self.column();
+        let (w, h) = (ARROWS.0 * s, ARROWS.1 * s);
+        let inside = x >= left && x < left + w && y >= ARROWS_TOP * s && y < ARROWS_TOP * s + h;
+        inside.then(|| x < left + w / 2.0)
     }
 
     /// The page in the sidebar at `(x, y)`.
@@ -971,9 +1079,19 @@ impl Window {
         match self.light_at(x, y) {
             Some(Light::Zoom) => HTMAXBUTTON,
             Some(_) => HTCLIENT,
+            None if self.arrow_at(x, y).is_some() => HTCLIENT,
             None if y < HEADER * s => HTCAPTION,
             None => HTCLIENT,
         }
+    }
+
+    /// The row whose control is pressed at `(x, y)`, `y` counted from the top of the page.
+    /// Only within its own row, so one slider's reach never covers its neighbour's.
+    fn pressed_row(&self, x: f32, y: f32) -> Option<Placed> {
+        self.layout()
+            .rows
+            .into_iter()
+            .find(|p| y >= p.row.top() && y < p.row.bottom() && grabs(&p.target, x, y, self.scale))
     }
 
     /// The button or choice in the page at `(x, y)`.
@@ -1026,6 +1144,19 @@ impl Window {
         }
     }
 
+    /// What a pop-up shows; None for a control that isn't one.
+    fn chosen(&self, control: Control) -> Option<&'static str> {
+        let s = &self.values.settings;
+        Some(match control {
+            Control::Corner(corner) => s.corners[corner].label(),
+            Control::DownloadsView => s.downloads_view.label(),
+            Control::WinKey => s.win_key.label(),
+            Control::Appearance => s.appearance.label(),
+            Control::Accent => s.accent.label(),
+            _ => return None,
+        })
+    }
+
     fn switched_on(&self, control: Control) -> bool {
         match control {
             Control::Magnify => self.values.settings.magnify,
@@ -1062,15 +1193,15 @@ impl Window {
         if self.light_at(x, y).is_some() || self.page_at(x, y).is_some() {
             return true;
         }
+        if let Some(back) = self.arrow_at(x, y) {
+            return self.can_go(back);
+        }
         let s = self.scale;
         if x < SIDEBAR * s || y < HEADER * s {
             return false;
         }
         let y = y - HEADER * s + self.scroll;
-        self.layout()
-            .rows
-            .iter()
-            .find(|p| grabs(&p.target, x, y, s))
+        self.pressed_row(x, y)
             .is_some_and(|p| self.enabled(p.control))
     }
 
@@ -1088,13 +1219,16 @@ impl Window {
             self.show_page(page);
             return After::Nothing;
         }
+        if let Some(back) = self.arrow_at(x, y) {
+            self.go(back);
+            return After::Nothing;
+        }
         let s = self.scale;
         if x < SIDEBAR * s || y < HEADER * s {
             return After::Nothing;
         }
         let y = y - HEADER * s + self.scroll;
-        let laid = self.layout();
-        let Some(hit) = laid.rows.iter().find(|p| grabs(&p.target, x, y, s)) else {
+        let Some(hit) = self.pressed_row(x, y) else {
             return After::Nothing;
         };
         if !self.enabled(hit.control) {
@@ -1102,7 +1236,7 @@ impl Window {
         }
         if hit.control.is_choice() || hit.control.is_button() {
             let mut below = POINT {
-                x: hit.target.left().round() as i32,
+                x: hit.target.right().round() as i32,
                 y: (hit.target.bottom() + HEADER * s - self.scroll).round() as i32 + 4,
             };
             unsafe {
@@ -1130,6 +1264,8 @@ impl Window {
             Hover::Lights
         } else if let Some(page) = self.page_at(x, y) {
             Hover::Page(page)
+        } else if let Some(back) = self.arrow_at(x, y) {
+            Hover::Arrow(back)
         } else if let Some(control) = self.control_at(x, y) {
             Hover::Control(control)
         } else {
@@ -1275,19 +1411,63 @@ impl Window {
             Transform::identity(),
             None,
         );
+        self.draw_arrows(&mut canvas);
+        let title = left + (ARROWS.0 + 14.0) * s;
         write(
             &mut canvas,
             PAGES[self.page].name,
             15.0 * s,
             true,
-            left,
-            (LIGHTS.1 + 6.0) * s,
+            title,
+            (ARROWS_TOP + ARROWS.1 / 2.0) * s,
             0.92,
-            (right - left) as u32,
+            (right - title).max(1.0) as u32,
         );
         self.draw_scroll_bar(&mut canvas);
         self.draw_sidebar(&mut canvas);
         Some(canvas)
+    }
+
+    /// Back and forward in one capsule, an arrow faded while it has nowhere to go.
+    fn draw_arrows(&self, canvas: &mut Pixmap) {
+        let s = self.scale;
+        let (x, y) = (self.column().0, ARROWS_TOP * s);
+        let (w, h) = (ARROWS.0 * s, ARROWS.1 * s);
+        let Some(capsule) = rounded_rect(x, y, w, h, h / 2.0) else {
+            return;
+        };
+        canvas.fill_shape(&capsule, &crate::render::paint(card_fill()));
+        canvas.stroke_shape(
+            &capsule,
+            &crate::render::paint(ink(0.09)),
+            &Stroke::default(),
+        );
+        for back in [true, false] {
+            let cx = x + w * if back { 0.27 } else { 0.73 };
+            let can = self.can_go(back);
+            if can && self.hover == Hover::Arrow(back) {
+                crate::render::circle(canvas, cx, y + h / 2.0, h / 2.0 - 3.0 * s, ink(0.1));
+            }
+            let (tip, cy) = (if back { -3.0 * s } else { 3.0 * s }, y + h / 2.0);
+            let mut arrow = PathBuilder::new();
+            arrow.move_to(cx - tip, cy - 5.5 * s);
+            arrow.line_to(cx + tip, cy);
+            arrow.line_to(cx - tip, cy + 5.5 * s);
+            if let Some(arrow) = arrow.finish() {
+                let stroke = Stroke {
+                    width: 1.8 * s,
+                    line_cap: LineCap::Round,
+                    line_join: LineJoin::Round,
+                    ..Stroke::default()
+                };
+                let colour = ink(if can { 0.85 } else { 0.25 });
+                canvas.stroke_shape(&arrow, &crate::render::paint(colour), &stroke);
+            }
+        }
+        if let Some(line) = Rect::from_xywh(x + w / 2.0, y + 8.0 * s, 1.0, h - 16.0 * s) {
+            let paint = crate::render::paint(ink(0.12));
+            canvas.fill_rect(line, &paint, Transform::identity(), None);
+        }
     }
 
     fn draw_sidebar(&self, canvas: &mut Pixmap) {
@@ -1390,11 +1570,11 @@ impl Window {
                 write(
                     canvas,
                     title,
-                    12.0 * s,
+                    13.0 * s,
                     true,
-                    r.left() + 4.0 * s,
+                    r.left() + INDENT * s,
                     top + mid,
-                    0.55,
+                    0.92,
                     (r.width()) as u32,
                 );
             }
@@ -1406,13 +1586,14 @@ impl Window {
             }
         }
         for p in &laid.rows {
-            let indent = if p.sub { SUB_INDENT } else { 14.0 } * s;
+            let indent = if p.sub { SUB_INDENT } else { INDENT } * s;
             if p.index > 0 {
-                // A hairline between rows; a sub row's starts where its name does.
+                // A hairline between rows, short of the card's edges; a sub row's starts
+                // where its name does.
                 if let Some(line) = Rect::from_xywh(
                     p.row.left() + indent,
                     top + p.row.top(),
-                    p.row.width() - indent,
+                    p.row.width() - indent - INDENT * s,
                     1.0,
                 ) {
                     canvas.fill_rect(line, &crate::render::paint(ink(0.09)), id, None);
@@ -1423,33 +1604,18 @@ impl Window {
             // A button or choice under the pointer lights up.
             let hot = enabled && self.hover == Hover::Control(p.control);
             let x = p.row.left() + indent;
-            let room = (p.target.left() - x - 16.0 * s).max(1.0) as u32;
-            let mid = top + (p.row.top() + p.row.bottom()) / 2.0;
-            let label_mid = if p.caption.is_some() {
-                mid - 9.0 * s
-            } else {
-                mid
-            };
-            write(
-                canvas,
-                p.label,
-                13.0 * s,
-                false,
-                x,
-                label_mid,
-                0.92 * dim,
-                room,
-            );
-            if let Some(caption) = p.caption {
+            let mid = top + p.row.top() + ROW / 2.0 * s;
+            write(canvas, p.label, 13.0 * s, false, x, mid, 0.92 * dim, p.room);
+            for (i, line) in p.lines.iter().enumerate() {
                 write(
                     canvas,
-                    caption,
-                    11.5 * s,
+                    line,
+                    CAPTION_SIZE * s,
                     false,
                     x,
-                    mid + 9.0 * s,
+                    mid + (17.0 + CAPTION_LINE * i as f32) * s,
                     0.55 * dim,
-                    room,
+                    p.room,
                 );
             }
             let target = Rect::from_xywh(
@@ -1473,25 +1639,9 @@ impl Window {
                         ((SLIDER_VALUE - 10.0) * s) as u32,
                     );
                 }
-                Control::Corner(corner) => {
-                    let label = self.values.settings.corners[corner].label();
-                    self.draw_choice(canvas, target, label, hot, dim);
-                }
-                Control::DownloadsView => {
-                    let label = self.values.settings.downloads_view.label();
-                    self.draw_choice(canvas, target, label, hot, dim);
-                }
-                Control::WinKey => {
-                    let label = self.values.settings.win_key.label();
-                    self.draw_choice(canvas, target, label, hot, dim);
-                }
-                Control::Appearance => {
-                    let label = self.values.settings.appearance.label();
-                    self.draw_choice(canvas, target, label, hot, dim);
-                }
-                Control::Accent => {
-                    let label = self.values.settings.accent.label();
-                    self.draw_choice(canvas, target, label, hot, dim);
+                c if c.is_choice() => {
+                    let value = self.chosen(c).unwrap_or_default();
+                    self.draw_choice(canvas, target, value, hot, dim);
                 }
                 Control::Uninstall => {
                     let fill = if hot { rgb((255, 105, 95)) } else { rgb(RED) };
@@ -1595,19 +1745,23 @@ impl Window {
             area.height() / 2.0,
             track,
         );
-        let r = area.height() / 2.0 - 2.0 * s;
-        let cx = if on {
-            area.right() - 2.0 * s - r
+        // A knob wider than it is tall, as the sliders'.
+        let (w, h) = (KNOB.0 * s, KNOB.1 * s);
+        let inset = (area.height() - h) / 2.0;
+        let x = if on {
+            area.right() - inset - w
         } else {
-            area.left() + 2.0 * s + r
+            area.left() + inset
         };
-        let cy = (area.top() + area.bottom()) / 2.0;
-        let mut shadow = Color::from_rgba8(0, 0, 0, 70);
-        shadow.apply_opacity(opacity);
-        crate::render::circle(canvas, cx, cy + 0.8 * s, r + 0.6 * s, shadow);
-        let mut knob = Color::WHITE;
-        knob.apply_opacity(opacity);
-        crate::render::circle(canvas, cx, cy, r, knob);
+        let y = area.top() + inset;
+        let fade = |mut c: Color| {
+            c.apply_opacity(opacity);
+            c
+        };
+        let shadow = fade(Color::from_rgba8(0, 0, 0, 60));
+        let (sx, sy) = (x - 0.5 * s, y + 0.5 * s);
+        crate::render::fill_rounded(canvas, sx, sy, w + s, h + 0.5 * s, h / 2.0, shadow);
+        crate::render::fill_rounded(canvas, x, y, w, h, h / 2.0, fade(Color::WHITE));
     }
 
     /// A push button with `text` centred in it: white on a coloured `fill`, otherwise in ink.
@@ -1627,7 +1781,7 @@ impl Window {
         fill.apply_opacity(opacity);
         crate::render::fill_rounded(canvas, x, y, w, h, 6.0 * s, fill);
         let style = text::Style {
-            size: 13.0 * s,
+            size: 12.5 * s,
             bold: false,
         };
         if let Some((glyphs, used)) = text::render(text, &style, w as u32) {
@@ -1643,46 +1797,48 @@ impl Window {
         }
     }
 
-    /// A pop-up button showing `text`, with the up-and-down chevrons macOS puts on one.
+    /// A pop-up showing `text` at its right, then the up-and-down chevrons on a disc, as
+    /// System Settings draws one: no box, only a wash while the pointer is on it.
     fn draw_choice(&self, canvas: &mut Pixmap, area: Rect, text: &str, hot: bool, opacity: f32) {
         let s = self.scale;
-        let (x, y, w, h) = (area.left(), area.top(), area.width(), area.height());
-        if let Some(button) = rounded_rect(x, y, w, h, 6.0 * s) {
-            let mut fill = ink(if hot { 0.17 } else { 0.1 });
-            fill.apply_opacity(opacity);
-            canvas.fill_shape(&button, &crate::render::paint(fill));
-            let mut line = ink(0.09);
-            line.apply_opacity(opacity);
-            canvas.stroke_shape(&button, &crate::render::paint(line), &Stroke::default());
+        let (y, h) = (area.top(), area.height());
+        let style = text::Style {
+            size: 13.0 * s,
+            bold: false,
+        };
+        let room = ((CHOICE.0 - CHOICE_EXTRA) * s) as u32;
+        let Some((glyphs, used)) = text::render(text, &style, room) else {
+            return;
+        };
+        let r = 8.0 * s;
+        let (cx, cy) = (area.right() - r, y + h / 2.0);
+        let left = cx - r - 6.0 * s - used as f32;
+        let fade = |mut c: Color| {
+            c.apply_opacity(opacity);
+            c
+        };
+        if hot {
+            let (x, w) = (left - 8.0 * s, area.right() - left + 11.0 * s);
+            crate::render::fill_rounded(canvas, x, y, w, h, 6.0 * s, fade(ink(0.08)));
         }
-        write(
-            canvas,
-            text,
-            12.5 * s,
-            false,
-            x + 10.0 * s,
-            y + h / 2.0,
-            0.92 * opacity,
-            (w - 34.0 * s) as u32,
-        );
-        let (cx, cy) = (x + w - 14.0 * s, y + h / 2.0);
+        let top = cy - glyphs.height() as f32 / 2.0;
+        crate::render::blit_text(canvas, &glyphs, left, top, 0.92 * opacity);
+        crate::render::circle(canvas, cx, cy, r, fade(ink(if hot { 0.18 } else { 0.11 })));
         let mut chevrons = PathBuilder::new();
-        chevrons.move_to(cx - 3.0 * s, cy - 1.5 * s);
-        chevrons.line_to(cx, cy - 4.5 * s);
-        chevrons.line_to(cx + 3.0 * s, cy - 1.5 * s);
-        chevrons.move_to(cx - 3.0 * s, cy + 1.5 * s);
-        chevrons.line_to(cx, cy + 4.5 * s);
-        chevrons.line_to(cx + 3.0 * s, cy + 1.5 * s);
+        chevrons.move_to(cx - 2.5 * s, cy - 1.5 * s);
+        chevrons.line_to(cx, cy - 4.0 * s);
+        chevrons.line_to(cx + 2.5 * s, cy - 1.5 * s);
+        chevrons.move_to(cx - 2.5 * s, cy + 1.5 * s);
+        chevrons.line_to(cx, cy + 4.0 * s);
+        chevrons.line_to(cx + 2.5 * s, cy + 1.5 * s);
         if let Some(chevrons) = chevrons.finish() {
-            let mut colour = ink(0.8);
-            colour.apply_opacity(opacity);
             let stroke = Stroke {
-                width: 1.4 * s,
+                width: 1.3 * s,
                 line_cap: LineCap::Round,
                 line_join: LineJoin::Round,
                 ..Stroke::default()
             };
-            canvas.stroke_shape(&chevrons, &crate::render::paint(colour), &stroke);
+            canvas.stroke_shape(&chevrons, &crate::render::paint(fade(ink(0.85))), &stroke);
         }
     }
 
@@ -2263,7 +2419,7 @@ fn choose<T: Copy + PartialEq>(
         &menu,
         crate::menu::Anchor {
             point: below,
-            align: crate::menu::Align::Left,
+            align: crate::menu::Align::Right,
             edge: crate::menu::Edge::Top,
         },
     );
@@ -2332,6 +2488,9 @@ mod tests {
                 dock_hides: false,
             },
             page: 0,
+            history: vec![0],
+            at: 0,
+            wrapped: RefCell::default(),
             dragging: None,
             last_live: Instant::now(),
             scroll: 0.0,
@@ -2412,6 +2571,83 @@ mod tests {
                 assert!(p.row.bottom() <= laid.bottom);
                 assert!(p.target.right() <= (WIDTH - GUTTER) * w.scale);
                 assert!(p.target.left() > SIDEBAR + GUTTER);
+            }
+        }
+    }
+
+    #[test]
+    fn captions_wrap_to_fit_the_narrowest_window() {
+        let mut w = window();
+        w.width = MIN_SIZE.0;
+        for info in &crate::settings::FEATURES {
+            w.values.settings.features.set(info.feature, true);
+        }
+        let style = text::Style {
+            size: CAPTION_SIZE,
+            bold: false,
+        };
+        for page in 0..PAGES.len() {
+            w.page = page;
+            for placed in w.layout().rows {
+                for line in &placed.lines {
+                    let (_, used) = text::render(line, &style, 4 * placed.room).unwrap();
+                    assert!(used <= placed.room, "{}: {line}", placed.label);
+                }
+                // No word goes missing.
+                let caption = all_rows()
+                    .find(|row| row.control == placed.control)
+                    .and_then(|row| row.caption);
+                assert_eq!(placed.lines.join(" "), caption.unwrap_or_default());
+            }
+        }
+    }
+
+    #[test]
+    fn the_arrows_go_back_and_forward_through_the_pages_shown() {
+        let mut w = window();
+        assert!(!w.can_go(true) && !w.can_go(false));
+        w.show_page(2);
+        w.show_page(4);
+        w.go(true);
+        assert_eq!(w.page, 2);
+        w.go(false);
+        assert_eq!(w.page, 4);
+        w.go(true);
+        w.show_page(1);
+        assert!(!w.can_go(false));
+        w.go(true);
+        assert_eq!(w.page, 2);
+        // They are buttons, not part of the strip that drags the window.
+        let (x, y) = (w.column().0 + 5.0, ARROWS_TOP + 5.0);
+        assert_eq!(w.arrow_at(x, y), Some(true));
+        assert_eq!(w.arrow_at(x + ARROWS.0 / 2.0, y), Some(false));
+        assert_eq!(
+            w.hit_test(x, y, true),
+            windows::Win32::UI::WindowsAndMessaging::HTCLIENT
+        );
+    }
+
+    #[test]
+    fn a_press_only_reaches_the_row_it_is_in() {
+        let mut w = window();
+        for page in 0..PAGES.len() {
+            w.page = page;
+            for p in w.layout().rows {
+                let x = p.target.left() + 1.0;
+                for y in [p.row.top(), p.row.bottom() - 0.5] {
+                    let hit = w.pressed_row(x, y);
+                    assert!(hit.is_none_or(|h| h.control == p.control), "{}", p.label);
+                }
+                let mid = (p.target.top() + p.target.bottom()) / 2.0;
+                assert!(
+                    w.pressed_row(x, mid)
+                        .is_some_and(|h| h.control == p.control)
+                );
+                // Left of a pop-up's value is just the page.
+                if p.control.is_choice() {
+                    assert!(p.target.width() < CHOICE.0);
+                    assert!(w.pressed_row(p.target.left() - 20.0, mid).is_none());
+                }
             }
         }
     }
