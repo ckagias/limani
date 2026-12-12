@@ -14,25 +14,29 @@
 #![allow(non_snake_case)]
 
 use std::ffi::c_void;
+use std::io::Read;
 
 use tiny_skia::Pixmap;
 use windows::Win32::Foundation::{HWND, PROPERTYKEY};
 use windows::Win32::Storage::EnhancedStorage::{
     PKEY_AppUserModel_IsDestListSeparator, PKEY_Link_Arguments, PKEY_Title,
 };
-use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
+use windows::Win32::System::Com::{
+    CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree, IPersistStream, STREAM_SEEK_SET,
+};
+use windows::Win32::System::Ole::OleInitialize;
 use windows::Win32::UI::Shell::Common::IObjectArray;
 use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
 use windows::Win32::UI::Shell::{
     CMF_DEFAULTONLY, CMINVOKECOMMANDINFO, DestinationList, IContextMenu, IShellItem, IShellLinkW,
     SEE_MASK_FLAG_LOG_USAGE, SEE_MASK_IDLIST, SEE_MASK_NOASYNC, SHCreateItemFromIDList,
-    SHDefExtractIconW, SHELLEXECUTEINFOW, SHGetIDListFromObject, SHLoadIndirectString, SIGDN,
-    SIGDN_DESKTOPABSOLUTEPARSING, SIGDN_FILESYSPATH, SIGDN_NORMALDISPLAY, ShellExecuteExW,
-    ShellLink,
+    SHCreateMemStream, SHDefExtractIconW, SHELLEXECUTEINFOW, SHGetIDListFromObject,
+    SHLoadIndirectString, SIGDN, SIGDN_DESKTOPABSOLUTEPARSING, SIGDN_FILESYSPATH,
+    SIGDN_NORMALDISPLAY, ShellExecuteExW, ShellLink,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreatePopupMenu, DestroyIcon, DestroyMenu, GET_MENU_DEFAULT_ITEM_FLAGS, GetMenuDefaultItem,
-    HICON, SW_SHOWNORMAL,
+    CreatePopupMenu, DestroyIcon, DestroyMenu, DestroyWindow, GET_MENU_DEFAULT_ITEM_FLAGS,
+    GetMenuDefaultItem, HICON, SW_SHOWNORMAL,
 };
 use windows::core::{BOOL, GUID, HRESULT, HSTRING, IUnknown, Interface, PCSTR, PCWSTR, PWSTR};
 
@@ -505,48 +509,117 @@ fn link_icon(link: &IShellLinkW, size: u32) -> Option<Pixmap> {
 pub fn open(opens: &Opens, program: Option<&str>) {
     match opens {
         Opens::Item(item) => open_item(item, program),
+        // From a copy of Limani made for it, so the app it starts isn't left under this one.
         Opens::Link(link) => {
-            if let Ok(menu) = link.cast::<IContextMenu>() {
-                invoke_default(&menu);
+            if !save(link).is_some_and(crate::launch::task_helper) {
+                invoke_default(link, HWND::default(), 0);
             }
         }
     }
 }
 
-fn open_item(item: &IShellItem, program: Option<&str>) {
-    let file = item_path(item).filter(|path| std::path::Path::new(path).is_file());
-    let mut info = SHELLEXECUTEINFOW {
-        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
-        fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_LOG_USAGE,
-        nShow: SW_SHOWNORMAL.0,
-        ..Default::default()
-    };
-    let (exe_text, file_text): (HSTRING, HSTRING);
-    let id_list = unsafe { SHGetIDListFromObject(item) }.ok();
-    match (program.filter(|p| p.to_lowercase().ends_with(".exe")), file) {
-        (Some(exe), Some(file)) => {
-            exe_text = HSTRING::from(exe);
-            file_text = HSTRING::from(format!("\"{file}\""));
-            info.lpFile = PCWSTR(exe_text.as_ptr());
-            info.lpParameters = PCWSTR(file_text.as_ptr());
-        }
-        _ => {
-            let Some(id_list) = id_list else { return };
-            info.fMask |= SEE_MASK_IDLIST;
-            info.lpIDList = id_list.cast();
-        }
+/// That copy's work: runs the task on standard input.
+pub fn run_task() {
+    // OLE, as some of a shortcut's handlers need it.
+    let _ = unsafe { OleInitialize(None) };
+    let mut task = Vec::new();
+    if std::io::stdin().read_to_end(&mut task).is_err() {
+        return;
     }
+    let Some(link) = load(&task) else { return };
+    let owner = crate::launch::front_window();
+    // The copy ends right after, so the task has to be under way first.
+    invoke_default(&link, owner, SEE_MASK_NOASYNC);
+    let _ = unsafe { DestroyWindow(owner) };
+}
+
+/// All of a shortcut, as it's written to a file.
+fn save(link: &IShellLinkW) -> Option<Vec<u8>> {
     unsafe {
-        let _ = ShellExecuteExW(&mut info);
-        if let Some(id_list) = id_list {
-            CoTaskMemFree(Some(id_list as *const c_void));
+        let stream = SHCreateMemStream(None)?;
+        link.cast::<IPersistStream>()
+            .ok()?
+            .Save(&stream, true)
+            .ok()?;
+        stream.Seek(0, STREAM_SEEK_SET, None).ok()?;
+        let (mut bytes, mut part) = (Vec::new(), [0u8; 4096]);
+        loop {
+            let mut read = 0;
+            stream
+                .Read(part.as_mut_ptr().cast(), part.len() as u32, Some(&mut read))
+                .ok()
+                .ok()?;
+            if read == 0 {
+                return Some(bytes);
+            }
+            bytes.extend_from_slice(&part[..read as usize]);
         }
     }
 }
 
+fn load(bytes: &[u8]) -> Option<IShellLinkW> {
+    unsafe {
+        let stream = SHCreateMemStream(Some(bytes))?;
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+        link.cast::<IPersistStream>().ok()?.Load(&stream).ok()?;
+        Some(link)
+    }
+}
+
+fn open_item(item: &IShellItem, program: Option<&str>) {
+    let file = item_path(item).filter(|path| std::path::Path::new(path).is_file());
+    if let (Some(exe), Some(file)) = (program.filter(|p| p.to_lowercase().ends_with(".exe")), file)
+    {
+        run(exe.into(), Some(format!("\"{file}\"").into()));
+        return;
+    }
+    match name(item, SIGDN_DESKTOPABSOLUTEPARSING).filter(|n| !n.starts_with("::")) {
+        Some(name) => run(name.into(), None),
+        None => {
+            let Ok(id_list) = (unsafe { SHGetIDListFromObject(item) }) else {
+                return;
+            };
+            let mut info = execute_info();
+            info.fMask |= SEE_MASK_IDLIST;
+            info.lpIDList = id_list.cast();
+            unsafe {
+                let _ = ShellExecuteExW(&mut info);
+                CoTaskMemFree(Some(id_list as *const c_void));
+            }
+        }
+    }
+}
+
+fn execute_info() -> SHELLEXECUTEINFOW {
+    SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_LOG_USAGE,
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    }
+}
+
+/// Starts `file` through Explorer, or from here if it can't be reached.
+fn run(file: HSTRING, arguments: Option<HSTRING>) {
+    let (name, parameters) = (file.clone(), arguments.clone());
+    crate::launch::open(file, arguments, None, move || {
+        let mut info = execute_info();
+        info.lpFile = PCWSTR(name.as_ptr());
+        if let Some(parameters) = &parameters {
+            info.lpParameters = PCWSTR(parameters.as_ptr());
+        }
+        unsafe {
+            let _ = ShellExecuteExW(&mut info);
+        }
+    });
+}
+
 /// Runs the default command of a shortcut's menu: how the taskbar opens a task, so Store
 /// apps' tasks open in their app too.
-fn invoke_default(menu: &IContextMenu) {
+fn invoke_default(link: &IShellLinkW, owner: HWND, wait: u32) {
+    let Ok(menu) = link.cast::<IContextMenu>() else {
+        return;
+    };
     unsafe {
         let Ok(popup) = CreatePopupMenu() else { return };
         if menu
@@ -557,6 +630,8 @@ fn invoke_default(menu: &IContextMenu) {
             if id != u32::MAX && id != 0 {
                 let info = CMINVOKECOMMANDINFO {
                     cbSize: size_of::<CMINVOKECOMMANDINFO>() as u32,
+                    fMask: wait,
+                    hwnd: owner,
                     lpVerb: PCSTR((id - 1) as usize as *const u8),
                     nShow: SW_SHOWNORMAL.0,
                     ..Default::default()
@@ -638,6 +713,22 @@ mod tests {
 
     fn item(label: &str) -> (String, Entry) {
         (label.to_owned(), Entry::Separator)
+    }
+
+    #[test]
+    fn a_task_is_handed_over_whole() {
+        let _ = unsafe { OleInitialize(None) };
+        let link: IShellLinkW =
+            unsafe { CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER) }.unwrap();
+        unsafe {
+            link.SetPath(&HSTRING::from(r"C:\Windows\System32\cmd.exe"))
+                .unwrap();
+            link.SetArguments(&HSTRING::from("/c exit")).unwrap();
+        }
+        let copy = load(&save(&link).unwrap()).unwrap();
+        let mut arguments = [0u16; 64];
+        unsafe { copy.GetArguments(&mut arguments) }.unwrap();
+        assert_eq!(String::from_utf16_lossy(&arguments[..7]), "/c exit");
     }
 
     #[test]

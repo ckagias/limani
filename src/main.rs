@@ -29,6 +29,7 @@ mod icons;
 mod jumplist;
 mod label;
 mod language;
+mod launch;
 mod lens;
 mod media;
 mod menu;
@@ -2250,6 +2251,16 @@ fn main() -> windows::core::Result<()> {
     // A helper loading icons for Apps: it touches nothing else, so it comes first.
     if let Some(size) = icon_helper::requested() {
         icon_helper::run(size);
+        return Ok(());
+    }
+    // A helper running one thing as administrator: it too touches nothing else.
+    if let Some(target) = launch::admin_requested() {
+        spotlight::elevate(&target);
+        return Ok(());
+    }
+    // And one running a jump list's task.
+    if launch::task_requested() {
+        jumplist::run_task();
         return Ok(());
     }
 

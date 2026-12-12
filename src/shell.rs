@@ -505,7 +505,9 @@ pub fn press_win_key(key: u8) {
 
 /// Opens a file, program or link the way double-clicking it would.
 pub fn open(target: PCWSTR) {
-    unsafe { ShellExecuteW(None, w!("open"), target, None, None, SW_SHOWNORMAL) };
+    let target = HSTRING::from_wide(unsafe { target.as_wide() });
+    let name = target.clone();
+    crate::launch::open(name, None, None, move || crate::launch::here(&target));
 }
 
 /// Opens file or folder `path` with its default app.
@@ -516,16 +518,22 @@ pub fn open_path(path: impl AsRef<std::ffi::OsStr>) {
 /// Opens a File Explorer window with `file` selected.
 pub fn show_in_explorer(file: &str) {
     let arguments = HSTRING::from(format!("/select,\"{file}\""));
-    unsafe {
-        ShellExecuteW(
-            None,
-            w!("open"),
-            w!("explorer.exe"),
-            &arguments,
-            None,
-            SW_SHOWNORMAL,
-        )
-    };
+    let parameters = arguments.clone();
+    crate::launch::open(
+        "explorer.exe".into(),
+        Some(arguments),
+        None,
+        move || unsafe {
+            ShellExecuteW(
+                None,
+                w!("open"),
+                w!("explorer.exe"),
+                &parameters,
+                None,
+                SW_SHOWNORMAL,
+            );
+        },
+    );
 }
 
 /// Empties the Recycle Bin, with Windows' own confirmation, progress and sound.

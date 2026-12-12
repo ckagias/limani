@@ -20,16 +20,55 @@ use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
 use windows::Win32::UI::Shell::{
     FOLDERID_Downloads, IShellItem, IShellItem2, IShellLinkW, IStartMenuPinnedList,
-    KF_FLAG_DEFAULT, SEE_MASK_FLAG_NO_UI, SEE_MASK_IDLIST, SHCreateItemFromIDList,
-    SHCreateItemFromParsingName, SHELLEXECUTEINFOW, SHGetKnownFolderPath, SHQUERYRBINFO,
-    SHQueryRecycleBinW, SIGDN, SIGDN_FILESYSPATH, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING,
-    ShellExecuteExW, ShellLink, StartMenuPin,
+    KF_FLAG_DEFAULT, SEE_MASK_FLAG_NO_UI, SEE_MASK_IDLIST, SEE_MASK_NOASYNC,
+    SHCreateItemFromIDList, SHCreateItemFromParsingName, SHELLEXECUTEINFOW, SHGetKnownFolderPath,
+    SHGetNameFromIDList, SHQUERYRBINFO, SHQueryRecycleBinW, SIGDN, SIGDN_DESKTOPABSOLUTEPARSING,
+    SIGDN_FILESYSPATH, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING, ShellExecuteExW,
+    ShellLink, StartMenuPin,
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{HSTRING, Interface, PCWSTR, w};
 
 use crate::dock_list::Kept;
 use crate::running::{Window, file_name};
+
+/// Starts `target` from Limani's own process.
+fn execute(target: &Target, arguments: Option<&HSTRING>, wait: u32) {
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_FLAG_NO_UI | wait,
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    if let Some(arguments) = arguments {
+        info.lpParameters = PCWSTR(arguments.as_ptr());
+    }
+    let parsing;
+    match target {
+        Target::Pin(id_list) => {
+            info.fMask |= SEE_MASK_IDLIST;
+            info.lpIDList = id_list.as_ptr() as *mut _;
+        }
+        Target::Parsing(name) => {
+            parsing = HSTRING::from(name);
+            info.lpFile = PCWSTR(parsing.as_ptr());
+        }
+    }
+    unsafe {
+        let _ = ShellExecuteExW(&mut info);
+    }
+}
+
+/// The path or `::` name of the shell item `id_list` points at.
+fn parsing_name(id_list: &[u8]) -> Option<HSTRING> {
+    unsafe {
+        let name =
+            SHGetNameFromIDList(id_list.as_ptr().cast(), SIGDN_DESKTOPABSOLUTEPARSING).ok()?;
+        let text = HSTRING::from_wide(name.as_wide());
+        CoTaskMemFree(Some(name.0 as *const _));
+        Some(text)
+    }
+}
 
 pub const TASKBAND_KEY: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Taskband");
 
@@ -151,28 +190,20 @@ impl App {
     /// Starts the app, passing it `arguments` if given.
     fn launch_with(&self, arguments: Option<&str>) {
         let arguments = arguments.map(HSTRING::from);
-        let mut info = SHELLEXECUTEINFOW {
-            cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
-            fMask: SEE_MASK_FLAG_NO_UI,
-            nShow: SW_SHOWNORMAL.0,
-            ..Default::default()
-        };
-        if let Some(arguments) = &arguments {
-            info.lpParameters = PCWSTR(arguments.as_ptr());
-        }
-        let parsing;
-        match &self.target {
+        let name = match &self.target {
+            Target::Parsing(name) => Some(HSTRING::from(name)),
+            // Store apps and the like have no path; they open by their ID list, below.
             Target::Pin(id_list) => {
-                info.fMask |= SEE_MASK_IDLIST;
-                info.lpIDList = id_list.as_ptr() as *mut _;
+                parsing_name(id_list).filter(|n| !n.starts_with(&[b':' as u16]))
             }
-            Target::Parsing(name) => {
-                parsing = HSTRING::from(name);
-                info.lpFile = PCWSTR(parsing.as_ptr());
-            }
-        }
-        unsafe {
-            let _ = ShellExecuteExW(&mut info);
+        };
+        let target = self.target.clone();
+        match name {
+            // The thread the fallback runs on ends at once, so it waits for the launch.
+            Some(name) => crate::launch::open(name, arguments.clone(), None, move || {
+                execute(&target, arguments.as_ref(), SEE_MASK_NOASYNC)
+            }),
+            None => execute(&target, arguments.as_ref(), 0),
         }
     }
 
