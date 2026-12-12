@@ -539,6 +539,9 @@ const SWITCH: (f32, f32) = (38.0, 22.0);
 const SLIDER: (f32, f32) = (256.0, 28.0);
 /// The room the slider leaves for its value at its right.
 const SLIDER_VALUE: f32 = 52.0;
+/// A slider's knob, shaped as macOS's, and its track's thickness.
+const KNOB: (f32, f32) = (20.0, 14.0);
+const TRACK: f32 = 6.0;
 const CHOICE: (f32, f32) = (170.0, 24.0);
 const BUTTON: (f32, f32) = (160.0, 24.0);
 
@@ -1187,7 +1190,7 @@ impl Window {
         else {
             return After::Nothing;
         };
-        let inset = 9.0 * self.scale;
+        let inset = KNOB.0 / 2.0 * self.scale;
         let before = self.values;
         self.set_fraction(
             control,
@@ -1517,61 +1520,50 @@ impl Window {
         );
     }
 
-    /// A flat track with a dot for each tenth, filled up to a short upright handle.
+    /// A thin track filled up to a knob wider than it is tall, a dot under it for each tenth.
     fn draw_slider(&self, canvas: &mut Pixmap, area: Rect, fraction: f32, opacity: f32) {
         let s = self.scale;
-        let (x, y, w, h) = (area.left(), area.top(), area.width(), area.height());
-        let inset = 9.0 * s;
-        let at = x + inset + (w - 2.0 * inset) * fraction;
-        let Some(track) = rounded_rect(x, y, w, h, 9.0 * s) else {
-            return;
-        };
-        let fade = |c: Color| {
-            let mut c = c;
+        let (x, w) = (area.left(), area.width());
+        let mid = (area.top() + area.bottom()) / 2.0;
+        let (kw, kh, h) = (KNOB.0 * s, KNOB.1 * s, TRACK * s);
+        // The knob's middle travels between the track's ends, half a knob in from each.
+        let travel = w - kw;
+        let at = x + kw / 2.0 + travel * fraction;
+        let fade = |mut c: Color| {
             c.apply_opacity(opacity);
-            crate::render::paint(c)
+            c
         };
-        canvas.fill_shape(&track, &fade(ink(0.06)));
-        // The fill: round at the left like the track, cut straight at the handle. The handle
-        // never comes nearer an end than the rounding, so the fill always clears it.
-        let r = inset;
-        let mut fill = PathBuilder::new();
-        fill.move_to(x + r, y);
-        fill.line_to(at, y);
-        fill.line_to(at, y + h);
-        fill.line_to(x + r, y + h);
-        fill.quad_to(x, y + h, x, y + h - r);
-        fill.line_to(x, y + r);
-        fill.quad_to(x, y, x + r, y);
-        fill.close();
-        if let Some(fill) = fill.finish() {
-            canvas.fill_path(
-                &fill,
-                &fade(crate::theme::accent_switch(255)),
-                FillRule::Winding,
-                Transform::identity(),
-                None,
-            );
-        }
-        canvas.stroke_shape(&track, &fade(ink(0.09)), &Stroke::default());
-        let mid = y + h / 2.0;
         for i in 0..=10 {
-            let dot = x + inset + (w - 2.0 * inset) * i as f32 / 10.0;
-            let mut c = ink(0.28);
-            c.apply_opacity(opacity);
-            crate::render::circle(canvas, dot, mid, 1.5 * s, c);
+            let dot = x + kw / 2.0 + travel * i as f32 / 10.0;
+            let c = crate::theme::rgba([255, 255, 255, 82], [0, 0, 0, 66]);
+            crate::render::circle(canvas, dot, mid + 8.0 * s, s, fade(c));
         }
-        let mut handle = crate::theme::rgba([245, 245, 247, 255], [120, 120, 128, 255]);
-        handle.apply_opacity(opacity);
+        let mut bar = |to: f32, colour: Color| {
+            let top = mid - h / 2.0;
+            crate::render::fill_rounded(canvas, x, top, to - x, h, h / 2.0, fade(colour));
+        };
+        bar(
+            x + w,
+            crate::theme::rgba([255, 255, 255, 51], [0, 0, 0, 16]),
+        );
+        bar(at, crate::theme::accent_switch(255));
+        let (left, top) = (at - kw / 2.0, mid - kh / 2.0);
+        let shadow = Color::from_rgba8(0, 0, 0, 40);
         crate::render::fill_rounded(
             canvas,
-            at - 2.0 * s,
-            mid - 7.0 * s,
-            4.0 * s,
-            14.0 * s,
-            2.0 * s,
-            handle,
+            left - 0.6 * s,
+            top + 0.2 * s,
+            kw + 1.2 * s,
+            kh + 1.2 * s,
+            kh / 2.0 + 0.6 * s,
+            fade(shadow),
         );
+        let knob = crate::theme::rgba([231, 232, 233, 255], [252, 253, 254, 255]);
+        crate::render::fill_rounded(canvas, left, top, kw, kh, kh / 2.0, fade(knob));
+        if let Some(rim) = rounded_rect(left + 0.5, top + 0.5, kw - 1.0, kh - 1.0, kh / 2.0) {
+            let c = crate::theme::rgba([255, 255, 255, 255], [0, 0, 0, 24]);
+            canvas.stroke_shape(&rim, &crate::render::paint(fade(c)), &Stroke::default());
+        }
     }
 
     /// A switch in the accent colour when on, grey when off, its white knob at the side it's set to.
