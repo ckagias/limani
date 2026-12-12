@@ -100,6 +100,8 @@ enum Control {
     Appearance,
     /// The accent colour, chosen from a row of dots.
     Accent,
+    /// The button that opens the clock's own page.
+    ClockOptions,
     /// The button that uninstalls Limani.
     Uninstall,
     /// The button that looks for a newer Limani.
@@ -143,8 +145,34 @@ impl Control {
 
     /// A push button.
     fn is_button(self) -> bool {
-        matches!(self, Control::Uninstall | Control::Update)
+        matches!(
+            self,
+            Control::Uninstall | Control::Update | Control::ClockOptions
+        )
     }
+}
+
+/// The menu bar items that are shown only while `MenuBarStatus` is also on. That feature has
+/// no row of its own: an item's checkbox stands for both.
+const STATUS_ITEMS: [Feature; 3] = [
+    Feature::MenuBarVolume,
+    Feature::MenuBarNetwork,
+    Feature::MenuBarBattery,
+];
+
+/// The icon beside a menu bar item in the list of them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Sign {
+    Clock,
+    ControlCenter,
+    Sound,
+    Network,
+    Wifi,
+    Battery,
+    Language,
+    Playing,
+    Privacy,
+    Tray,
 }
 
 struct Row {
@@ -153,6 +181,9 @@ struct Row {
     caption: Option<&'static str>,
     /// Hangs under the row above, and folds away while what it depends on is off.
     sub: bool,
+    /// Makes the row a line of a list, as System Settings' list of menu bar items: a
+    /// checkbox in place of a switch, then this icon and the name.
+    sign: Option<Sign>,
 }
 
 impl Row {
@@ -163,6 +194,15 @@ impl Row {
             label,
             caption: None,
             sub: false,
+            sign: None,
+        }
+    }
+
+    /// The same row, as a line of a list with `sign` for its icon.
+    const fn item(self, sign: Sign) -> Row {
+        Row {
+            sign: Some(sign),
+            ..self
         }
     }
 
@@ -222,7 +262,7 @@ struct Page {
     cards: &'static [Card],
 }
 
-const PAGES: [Page; 7] = [
+const PAGES: [Page; 8] = [
     Page {
         name: "General",
         glyph: Glyph::Gear,
@@ -394,50 +434,39 @@ const PAGES: [Page; 7] = [
                     .note("Off: see-through, as macOS's, with text to suit the wallpaper."),
             ]),
             card(
-                "Status",
+                "Menu bar items",
                 &[
-                    switch(Feature::MenuBarStatus, "Show network, volume and battery"),
-                    switch(Feature::MenuBarVolume, "Show the volume").sub(),
-                    switch(Feature::SoundMenu, "Clicking the speaker opens the Sound menu")
-                        .note("Volume and where sound plays, as on macOS.")
-                        .sub(),
-                    switch(Feature::MenuBarNetwork, "Show the network").sub(),
-                    switch(Feature::EthernetMenu, "On a cable, open the Ethernet menu")
-                        .note("Click the network icon for the connection and IP address.")
-                        .sub(),
-                    switch(Feature::WifiMenu, "Show Wi-Fi and its menu")
-                        .note("Its own icon, as on macOS, on a PC with Wi-Fi.")
-                        .sub(),
-                    switch(Feature::MenuBarBattery, "Show the battery")
+                    Row::new(Control::ClockOptions, "Clock").item(Sign::Clock),
+                    switch(Feature::ControlCenter, "Control Center")
+                        .note("Wi-Fi, Bluetooth, brightness, sound and what's playing.")
+                        .item(Sign::ControlCenter),
+                    switch(Feature::MenuBarVolume, "Sound").item(Sign::Sound),
+                    switch(Feature::MenuBarNetwork, "Network").item(Sign::Network),
+                    switch(Feature::WifiMenu, "Wi-Fi")
+                        .note("Its own icon and menu, as on macOS, on a PC with Wi-Fi.")
+                        .item(Sign::Wifi),
+                    switch(Feature::MenuBarBattery, "Battery")
                         .note("On a PC with a battery.")
-                        .sub(),
-                    switch(Feature::MenuBarTray, "Show apps' tray icons"),
-                    switch(Feature::MenuBarLanguage, "Show the keyboard language")
-                        .note("Click it to switch languages, as the input menu on macOS."),
-                    switch(Feature::PrivacyDots, "Show microphone and camera dots")
-                        .note("Orange while an app uses the mic, green for the camera."),
-                    switch(Feature::NowPlaying, "Show Now Playing")
-                        .note("What's playing, with play, pause and skip."),
-                    switch(Feature::ControlCenter, "Show Control Center")
-                        .note("Wi-Fi, Bluetooth, brightness, sound and what's playing."),
+                        .item(Sign::Battery),
+                    switch(Feature::MenuBarLanguage, "Keyboard language")
+                        .note("Click it to switch languages, as the input menu on macOS.")
+                        .item(Sign::Language),
+                    switch(Feature::NowPlaying, "Now Playing")
+                        .note("What's playing, with play, pause and skip.")
+                        .item(Sign::Playing),
+                    switch(Feature::PrivacyDots, "Microphone and camera dots")
+                        .note("Orange while an app uses the mic, green for the camera.")
+                        .item(Sign::Privacy),
+                    switch(Feature::MenuBarTray, "Apps' tray icons").item(Sign::Tray),
                 ],
             ),
             card(
-                "Clock",
+                "Menus",
                 &[
-                    switch(Feature::MenuBarDate, "Show the date"),
-                    switch(Feature::ClockWeekday, "Show the day of the week").sub(),
-                    switch(Feature::ClockSeconds, "Show seconds"),
-                    switch(Feature::Clock24Hour, "Use a 24-hour clock")
-                        .note("Off follows Windows' own time format."),
-                    switch(
-                        Feature::NotificationCenter,
-                        "Clicking the clock opens Notification Center",
-                    )
-                    .note("Widgets and a calendar, as on macOS. Off: Windows' own."),
-                    switch(Feature::Widgets, "Show widgets in Notification Center")
-                        .note("System, storage, calendar and clock. Off: a calendar.")
-                        .sub(),
+                    switch(Feature::SoundMenu, "Clicking the speaker opens the Sound menu")
+                        .note("Volume and where sound plays, as on macOS."),
+                    switch(Feature::EthernetMenu, "On a cable, open the Ethernet menu")
+                        .note("Click the network icon for the connection and IP address."),
                 ],
             ),
             card(
@@ -527,7 +556,42 @@ const PAGES: [Page; 7] = [
             Row::new(Control::Corner(3), "Bottom right").sub(),
         ])],
     },
+    // Not in the sidebar: the Clock Options button on Menu Bar leads here.
+    Page {
+        name: "Clock",
+        glyph: Glyph::MenuBar,
+        tile: ((255, 159, 69), (240, 100, 10)),
+        cards: &[
+            untitled(&[
+                switch(Feature::MenuBarDate, "Show the date"),
+                switch(Feature::ClockWeekday, "Show the day of the week").sub(),
+                switch(Feature::ClockSeconds, "Show seconds"),
+                switch(Feature::Clock24Hour, "Use a 24-hour clock")
+                    .note("Off follows Windows' own time format."),
+            ]),
+            untitled(&[
+                switch(
+                    Feature::NotificationCenter,
+                    "Clicking the clock opens Notification Center",
+                )
+                .note("Widgets and a calendar, as on macOS. Off: Windows' own."),
+                switch(Feature::Widgets, "Show widgets in Notification Center")
+                    .note("System, storage, calendar and clock. Off: a calendar.")
+                    .sub(),
+            ]),
+        ],
+    },
 ];
+
+/// How many of the pages the sidebar lists: the first ones.
+const LISTED: usize = 7;
+const MENU_BAR: usize = 3;
+const CLOCK: usize = 7;
+
+/// The page the sidebar lights while `page` is shown.
+fn listed(page: usize) -> usize {
+    if page == CLOCK { MENU_BAR } else { page }
+}
 
 /// The pages that start a group in the sidebar, set apart by a gap, as System Settings' are.
 const GROUPS: [usize; 2] = [1, 5];
@@ -577,6 +641,12 @@ const ARROWS_TOP: f32 = 9.0;
 const ARROWS: (f32, f32) = (64.0, 30.0);
 /// The controls' sizes.
 const SWITCH: (f32, f32) = (36.0, 18.0);
+/// In a list of items: the checkbox's side, the icon's, and where the icon and the name
+/// stand in from the card's edge.
+const CHECK: f32 = 16.0;
+const SIGN: f32 = 20.0;
+const SIGN_INDENT: f32 = INDENT + CHECK + 10.0;
+const ITEM_INDENT: f32 = SIGN_INDENT + SIGN + 8.0;
 const SLIDER: (f32, f32) = (256.0, 28.0);
 /// The room the slider leaves for its value at its right.
 const SLIDER_VALUE: f32 = 52.0;
@@ -596,6 +666,7 @@ const CHOICE: (f32, f32) = (170.0, 22.0);
 /// What a pop-up takes besides its value: the chevrons' disc and the space around the two.
 const CHOICE_EXTRA: f32 = 30.0;
 const BUTTON: (f32, f32) = (160.0, 22.0);
+const OPTIONS_BUTTON: (f32, f32) = (130.0, 22.0);
 
 /// The appearance picker: each choice's cell, the picture in it, and the room above it.
 const LOOK_CELL: f32 = 86.0;
@@ -836,29 +907,38 @@ struct Nav {
 
 /// The pages and settings that have every word of `query`, each page before what's found on
 /// it, the pages whose name has them all first. A setting is found by its name, explanation and section; its page's name helps, but
-/// isn't enough by itself.
+/// isn't enough by itself, except for a setting on a page it leads to.
 fn matches(query: &str) -> Vec<(Entry, &'static str)> {
     let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
     let (mut named, mut others) = (Vec::new(), Vec::new());
     if words.is_empty() {
         return named;
     }
-    for (i, page) in PAGES.iter().enumerate() {
+    for (i, page) in PAGES.iter().enumerate().take(LISTED) {
         let name = page.name.to_lowercase();
         let mut rows = Vec::new();
-        for card in page.cards {
-            for row in card.rows {
-                let text = [
-                    card.title.unwrap_or_default(),
-                    row.label,
-                    row.caption.unwrap_or_default(),
-                ]
-                .join(" ")
-                .to_lowercase();
-                if words.iter().any(|w| text.contains(w))
-                    && words.iter().all(|w| text.contains(w) || name.contains(w))
-                {
-                    rows.push((Entry::Setting(i, row.control), row.label));
+        // A page's own settings, and those on a page it leads to.
+        for on in (0..PAGES.len()).filter(|&on| listed(on) == i) {
+            let under = PAGES[on].name.to_lowercase();
+            for card in PAGES[on].cards {
+                for row in card.rows {
+                    let text = [
+                        card.title.unwrap_or_default(),
+                        row.label,
+                        row.caption.unwrap_or_default(),
+                    ]
+                    .join(" ")
+                    .to_lowercase();
+                    // The name of a page led to is enough, as a card's title is.
+                    if words
+                        .iter()
+                        .any(|w| text.contains(w) || (on != i && under.contains(w)))
+                        && words
+                            .iter()
+                            .all(|w| text.contains(w) || name.contains(w) || under.contains(w))
+                    {
+                        rows.push((Entry::Setting(on, row.control), row.label));
+                    }
                 }
             }
         }
@@ -960,7 +1040,9 @@ struct Placed {
     target: Rect,
     /// The row's place in its card: 0 is the first.
     index: usize,
-    sub: bool,
+    /// How far the name stands in from the card's edge, at 100%.
+    indent: f32,
+    sign: Option<Sign>,
     label: &'static str,
     /// The width the name and caption have, left of the control.
     room: u32,
@@ -1121,8 +1203,7 @@ impl Window {
             }
             Control::BarHides
             | Control::Feature(
-                Feature::MenuBarStatus
-                | Feature::MenuBarTray
+                Feature::MenuBarTray
                 | Feature::MenuBarDate
                 | Feature::ClockSeconds
                 | Feature::Clock24Hour
@@ -1136,9 +1217,8 @@ impl Window {
                 | Feature::NotificationCenter,
             ) => bar,
             Control::Feature(Feature::ClockWeekday) => bar && features.has(Feature::MenuBarDate),
-            Control::Feature(
-                Feature::MenuBarVolume | Feature::MenuBarNetwork | Feature::MenuBarBattery,
-            ) => bar && features.has(Feature::MenuBarStatus),
+            Control::ClockOptions => bar,
+            Control::Feature(feature) if STATUS_ITEMS.contains(&feature) => bar,
             Control::Feature(Feature::SoundMenu) => {
                 bar && features.has(Feature::MenuBarStatus) && features.has(Feature::MenuBarVolume)
             }
@@ -1216,7 +1296,8 @@ impl Window {
                         row: Rect::from_ltrb(left, y, right, y + h).unwrap(),
                         target: Rect::from_xywh(x, top, width, high).unwrap(),
                         index,
-                        sub: row.sub,
+                        indent: INDENT,
+                        sign: None,
                         label: row.label,
                         room: width as u32,
                         lines: Vec::new(),
@@ -1256,19 +1337,31 @@ impl Window {
                     let most = (CHOICE.0 - CHOICE_EXTRA) * s;
                     let used = text::render(value, &style, most as u32).map_or(0, |(_, w)| w);
                     target((used as f32 / s + CHOICE_EXTRA, CHOICE.1))
+                } else if row.control == Control::ClockOptions {
+                    target(OPTIONS_BUTTON)
                 } else if row.control.is_button() {
                     target(BUTTON)
+                } else if row.sign.is_some() {
+                    let side = CHECK * s;
+                    Rect::from_xywh(left + INDENT * s, mid - side / 2.0, side, side).unwrap()
                 } else {
                     target(SWITCH)
                 };
-                let indent = if row.sub { SUB_INDENT } else { INDENT } * s;
+                let indent = match (row.sign, row.sub) {
+                    (Some(_), _) => ITEM_INDENT,
+                    (None, true) => SUB_INDENT,
+                    (None, false) => INDENT,
+                };
                 // A caption doesn't rewrap when a pop-up's value changes its width.
                 let edge = if row.control.is_choice() {
                     end - CHOICE.0 * s
+                } else if target.left() < left + indent * s {
+                    // A checkbox is left of the name, which then has the rest of the row.
+                    right
                 } else {
                     target.left()
                 };
-                let room = (edge - left - indent - 16.0 * s).max(1.0) as u32;
+                let room = (edge - left - indent * s - 16.0 * s).max(1.0) as u32;
                 let lines = row
                     .caption
                     .map(|caption| self.wrapped(caption, room))
@@ -1290,7 +1383,8 @@ impl Window {
                     row: Rect::from_ltrb(left, y, right, y + h).unwrap(),
                     target,
                     index,
-                    sub: row.sub,
+                    indent,
+                    sign: row.sign,
                     label: row.label,
                     room,
                     lines,
@@ -1368,7 +1462,7 @@ impl Window {
         self.dragging = None;
         self.found = None;
         self.picked = None;
-        LAST_PAGE.set(page);
+        LAST_PAGE.set(listed(page));
         self.redraw();
     }
 
@@ -1393,7 +1487,7 @@ impl Window {
         let entries: Vec<(Entry, &'static str)> = if searching {
             self.results.clone()
         } else {
-            (0..PAGES.len())
+            (0..LISTED)
                 .map(|i| (Entry::Page(i), PAGES[i].name))
                 .collect()
         };
@@ -1557,10 +1651,11 @@ impl Window {
     /// The Up or Down arrow: the page, or the thing found, before or after this one.
     fn step(&mut self, down: bool) {
         if !self.searching() {
+            let from = listed(self.page);
             let page = if down {
-                self.page + 1
+                (from + 1).min(LISTED - 1)
             } else {
-                self.page.saturating_sub(1)
+                from.saturating_sub(1)
             };
             self.show_page(page);
             return;
@@ -1735,7 +1830,16 @@ impl Window {
             Control::BarHides => self.values.settings.hide_menu_bar,
             Control::MaximizedHides => self.values.settings.hide_over_maximized,
             Control::Login => self.values.settings.start_at_login,
-            Control::Feature(feature) => self.values.settings.features.has(feature),
+            Control::Feature(feature) => {
+                let features = &self.values.settings.features;
+                let status = features.has(Feature::MenuBarStatus);
+                features.has(feature)
+                    && match feature {
+                        // Wi-Fi's icon only shows along with the network's.
+                        Feature::WifiMenu => status && features.has(Feature::MenuBarNetwork),
+                        _ => status || !STATUS_ITEMS.contains(&feature),
+                    }
+            }
             _ => false,
         }
     }
@@ -1749,10 +1853,18 @@ impl Window {
                 v.settings.hide_over_maximized = !v.settings.hide_over_maximized
             }
             Control::Login => v.settings.start_at_login = !v.settings.start_at_login,
-            Control::Feature(feature) => v
-                .settings
-                .features
-                .set(feature, !v.settings.features.has(feature)),
+            Control::Feature(feature) => {
+                let features = &mut v.settings.features;
+                if STATUS_ITEMS.contains(&feature) && !features.has(Feature::MenuBarStatus) {
+                    // None of them showed; only the one ticked should now.
+                    features.set(Feature::MenuBarStatus, true);
+                    for item in STATUS_ITEMS {
+                        features.set(item, item == feature);
+                    }
+                } else {
+                    features.set(feature, !features.has(feature));
+                }
+            }
             _ => {}
         }
     }
@@ -1830,6 +1942,10 @@ impl Window {
             return After::Nothing;
         };
         if !self.enabled(hit.control) {
+            return After::Nothing;
+        }
+        if hit.control == Control::ClockOptions {
+            self.show_page(CLOCK);
             return After::Nothing;
         }
         if hit.control.is_choice() || hit.control.is_button() {
@@ -2167,7 +2283,7 @@ impl Window {
             let chosen = if searching {
                 self.picked == Some(i)
             } else {
-                n.entry == Entry::Page(self.page)
+                n.entry == Entry::Page(listed(self.page))
             };
             if chosen {
                 let fill = crate::theme::accent(255);
@@ -2314,7 +2430,7 @@ impl Window {
             }
         }
         for p in &laid.rows {
-            let indent = if p.sub { SUB_INDENT } else { INDENT } * s;
+            let indent = p.indent * s;
             // Half of a paired row lights and names only its own side.
             let (from, across) = match p.control.half() {
                 Some(_) => (p.target.left() - 9.0 * s, p.target.width() + 18.0 * s),
@@ -2333,11 +2449,16 @@ impl Window {
             }
             if p.index > 0 {
                 // A hairline between rows, short of the card's edges; a sub row's starts
-                // where its name does.
+                // where its name does, and one in a list at the icon.
+                let from = if p.sign.is_some() {
+                    SIGN_INDENT * s
+                } else {
+                    indent
+                };
                 if let Some(line) = Rect::from_xywh(
-                    p.row.left() + indent,
+                    p.row.left() + from,
                     top + p.row.top(),
-                    p.row.width() - indent - INDENT * s,
+                    p.row.width() - from - INDENT * s,
                     1.0,
                 ) {
                     canvas.fill_rect(line, &crate::render::paint(ink(0.09)), id, None);
@@ -2372,6 +2493,10 @@ impl Window {
                 p.target.height(),
             );
             let Some(target) = target else { continue };
+            if let Some(sign) = p.sign {
+                let (x, side) = (p.row.left() + SIGN_INDENT * s, SIGN * s);
+                draw_sign(canvas, sign, x, mid - side / 2.0, side, dim);
+            }
             match p.control {
                 c if c.half().is_some() => {
                     self.draw_slider(canvas, target, self.fraction(c), dim);
@@ -2408,6 +2533,15 @@ impl Window {
                     false,
                     dim,
                 ),
+                Control::ClockOptions => self.draw_button(
+                    canvas,
+                    target,
+                    "Clock Options…",
+                    ink(if hot { 0.2 } else { 0.11 }),
+                    false,
+                    dim,
+                ),
+                c if p.sign.is_some() => self.draw_check(canvas, target, self.switched_on(c), dim),
                 c => self.draw_switch(canvas, target, self.switched_on(c), dim),
             }
         }
@@ -2630,6 +2764,38 @@ impl Window {
         crate::render::fill_rounded(canvas, x, y, w, h, h / 2.0, fade(Color::WHITE));
     }
 
+    /// A checkbox: ticked on the accent colour, or an empty rounded square.
+    fn draw_check(&self, canvas: &mut Pixmap, area: Rect, on: bool, opacity: f32) {
+        let s = self.scale;
+        let mut fill = if on {
+            crate::theme::accent_switch(255)
+        } else {
+            ink(0.14)
+        };
+        fill.apply_opacity(opacity);
+        let (x, y, side) = (area.left(), area.top(), area.width());
+        crate::render::fill_rounded(canvas, x, y, side, side, 4.0 * s, fill);
+        if !on {
+            ring(canvas, x, y, side, side, 4.0 * s, 1.0, ink(0.14 * opacity));
+            return;
+        }
+        let mut tick = PathBuilder::new();
+        tick.move_to(x + side * 0.24, y + side * 0.53);
+        tick.line_to(x + side * 0.43, y + side * 0.71);
+        tick.line_to(x + side * 0.76, y + side * 0.31);
+        let stroke = Stroke {
+            width: 1.9 * s,
+            line_cap: LineCap::Round,
+            line_join: LineJoin::Round,
+            ..Stroke::default()
+        };
+        if let Some(tick) = tick.finish() {
+            let mut colour = Color::WHITE;
+            colour.apply_opacity(opacity);
+            canvas.stroke_shape(&tick, &crate::render::paint(colour), &stroke);
+        }
+    }
+
     /// A push button with `text` centred in it: white on a coloured `fill`, otherwise in ink.
     #[allow(clippy::too_many_arguments)]
     fn draw_button(
@@ -2781,27 +2947,146 @@ fn write_white(canvas: &mut Pixmap, text: &str, size: f32, x: f32, mid: f32, max
     }
 }
 
-/// A page's icon: its white sign on a rounded tile shaded from one colour to another, as
-/// System Settings draws them.
-fn draw_tile(canvas: &mut Pixmap, page: &Page, x: f32, y: f32, side: f32) {
+/// A rounded tile shaded from one colour to another, under a white sign.
+fn draw_back(
+    canvas: &mut Pixmap,
+    (top, bottom): ((u8, u8, u8), (u8, u8, u8)),
+    x: f32,
+    y: f32,
+    side: f32,
+    opacity: f32,
+) {
     let Some(tile) = rounded_rect(x, y, side, side, side * 5.5 / 24.0) else {
         return;
     };
-    let (top, bottom) = page.tile;
+    let fade = |colour| {
+        let mut colour = rgb(colour);
+        colour.apply_opacity(opacity);
+        colour
+    };
     let mut paint = Paint::default();
     paint.anti_alias = true;
     paint.shader = LinearGradient::new(
         Point::from_xy(x, y),
         Point::from_xy(x, y + side),
         vec![
-            GradientStop::new(0.0, rgb(top)),
-            GradientStop::new(1.0, rgb(bottom)),
+            GradientStop::new(0.0, fade(top)),
+            GradientStop::new(1.0, fade(bottom)),
         ],
         SpreadMode::Pad,
         Transform::identity(),
     )
-    .unwrap_or_else(|| tiny_skia::Shader::SolidColor(rgb(bottom)));
+    .unwrap_or_else(|| tiny_skia::Shader::SolidColor(fade(bottom)));
     canvas.fill_shape(&tile, &paint);
+}
+
+/// A menu bar item's icon, its sign drawn on a 24-point grid as the pages' are.
+fn draw_sign(canvas: &mut Pixmap, sign: Sign, x: f32, y: f32, side: f32, opacity: f32) {
+    const GREY: ((u8, u8, u8), (u8, u8, u8)) = ((161, 161, 166), (110, 110, 115));
+    let tile = match sign {
+        Sign::Clock | Sign::ControlCenter | Sign::Language => GREY,
+        Sign::Sound => ((255, 107, 138), (224, 36, 79)),
+        Sign::Network | Sign::Wifi => ((74, 163, 255), (10, 108, 240)),
+        Sign::Battery => ((99, 214, 112), (36, 168, 62)),
+        Sign::Playing => ((255, 105, 97), (222, 49, 49)),
+        Sign::Privacy => ((255, 159, 69), (240, 100, 10)),
+        Sign::Tray => ((125, 122, 255), (75, 71, 214)),
+    };
+    draw_back(canvas, tile, x, y, side, opacity);
+
+    let k = side / 24.0;
+    let (cx, cy) = (x + 12.0 * k, y + 12.0 * k);
+    let white = white(opacity);
+    let mut dark = rgb(tile.1);
+    dark.apply_opacity(opacity);
+    let fill = |canvas: &mut Pixmap, px: f32, py: f32, w: f32, h: f32, r: f32, colour: Color| {
+        crate::render::fill_rounded(canvas, x + px * k, y + py * k, w * k, h * k, r * k, colour);
+    };
+    let line = |canvas: &mut Pixmap, points: &[(f32, f32)], width: f32, colour: Color| {
+        let mut path = PathBuilder::new();
+        for (i, &(px, py)) in points.iter().enumerate() {
+            let (px, py) = (x + px * k, y + py * k);
+            if i == 0 {
+                path.move_to(px, py);
+            } else {
+                path.line_to(px, py);
+            }
+        }
+        let stroke = Stroke {
+            width: width * k,
+            line_cap: LineCap::Round,
+            line_join: LineJoin::Round,
+            ..Stroke::default()
+        };
+        if let Some(path) = path.finish() {
+            canvas.stroke_shape(&path, &crate::render::paint(colour), &stroke);
+        }
+    };
+    match sign {
+        Sign::Clock => {
+            crate::render::circle(canvas, cx, cy, 8.0 * k, white);
+            line(
+                canvas,
+                &[(12.0, 7.0), (12.0, 12.0), (15.5, 14.0)],
+                1.8,
+                dark,
+            );
+        }
+        Sign::ControlCenter => crate::glyphs::switches(canvas, cx, cy, k * 1.05, white),
+        Sign::Sound => {
+            crate::glyphs::speaker(canvas, x + 4.5 * k, cy, k, white, 2, false);
+        }
+        Sign::Network => crate::glyphs::wired(canvas, cx, cy, k * 0.95, white),
+        Sign::Wifi => crate::glyphs::wifi(canvas, cx, cy, k, 3, white, white),
+        Sign::Battery => {
+            if let Some(body) = rounded_rect(x + 3.5 * k, y + 7.5 * k, 15.0 * k, 9.0 * k, 2.5 * k) {
+                let stroke = Stroke {
+                    width: 1.4 * k,
+                    ..Stroke::default()
+                };
+                canvas.stroke_shape(&body, &crate::render::paint(white), &stroke);
+            }
+            fill(canvas, 5.5, 9.5, 9.0, 5.0, 1.0, white);
+            fill(canvas, 19.5, 10.0, 1.8, 4.0, 0.9, white);
+        }
+        Sign::Language => {
+            fill(canvas, 4.0, 4.5, 16.0, 15.0, 3.5, white);
+            line(canvas, &[(8.5, 16.0), (12.0, 8.0), (15.5, 16.0)], 1.8, dark);
+            line(canvas, &[(10.0, 13.2), (14.0, 13.2)], 1.6, dark);
+        }
+        Sign::Playing => {
+            for (i, height) in [6.0, 12.0, 9.0, 15.0, 7.0].into_iter().enumerate() {
+                let px = 5.0 + 3.0 * i as f32;
+                fill(canvas, px, 12.0 - height / 2.0, 2.0, height, 1.0, white);
+            }
+        }
+        Sign::Privacy => {
+            // A microphone on its stand.
+            fill(canvas, 9.0, 3.5, 6.0, 11.0, 3.0, white);
+            let cradle = [
+                (6.5, 11.0),
+                (7.2, 14.6),
+                (9.4, 16.8),
+                (12.0, 17.5),
+                (14.6, 16.8),
+                (16.8, 14.6),
+                (17.5, 11.0),
+            ];
+            line(canvas, &cradle, 1.6, white);
+            line(canvas, &[(12.0, 17.5), (12.0, 20.0)], 1.6, white);
+        }
+        Sign::Tray => {
+            for (px, py) in [(5.0, 5.0), (13.0, 5.0), (5.0, 13.0), (13.0, 13.0)] {
+                fill(canvas, px, py, 6.0, 6.0, 1.8, white);
+            }
+        }
+    }
+}
+
+/// A page's icon: its white sign on a rounded tile shaded from one colour to another, as
+/// System Settings draws them.
+fn draw_tile(canvas: &mut Pixmap, page: &Page, x: f32, y: f32, side: f32) {
+    draw_back(canvas, page.tile, x, y, side, 1.0);
 
     // The sign, drawn on a 24-point grid.
     let k = side / 24.0;
@@ -3681,10 +3966,84 @@ mod tests {
     }
 
     #[test]
+    fn a_checkbox_shows_and_sets_what_is_in_the_bar() {
+        let mut w = window();
+        let sound = Control::Feature(Feature::MenuBarVolume);
+        let network = Control::Feature(Feature::MenuBarNetwork);
+        let battery = Control::Feature(Feature::MenuBarBattery);
+        // Turned off as a group, from the settings file, none shows and each can be ticked.
+        w.values
+            .settings
+            .features
+            .set(Feature::MenuBarStatus, false);
+        for item in [sound, network, battery] {
+            assert!(!w.switched_on(item) && w.enabled(item));
+        }
+        w.flip(network);
+        assert!(w.switched_on(network) && !w.switched_on(sound) && !w.switched_on(battery));
+        w.flip(sound);
+        assert!(w.switched_on(network) && w.switched_on(sound));
+        w.flip(sound);
+        assert!(!w.switched_on(sound) && w.switched_on(network));
+        // Wi-Fi's box is ticked only while its icon can show.
+        let wifi = Control::Feature(Feature::WifiMenu);
+        assert!(w.switched_on(wifi));
+        w.flip(network);
+        assert!(!w.switched_on(wifi) && !w.enabled(wifi));
+        w.flip(network);
+        assert!(w.switched_on(wifi));
+        // A click on the box does it.
+        w.page = MENU_BAR;
+        let row = w.layout().rows.into_iter().find(|p| p.control == battery);
+        let target = row.unwrap().target;
+        let y = HEADER + (target.top() + target.bottom()) / 2.0;
+        w.press(target.left() + 2.0, y);
+        assert!(w.switched_on(battery));
+    }
+
+    #[test]
+    fn clock_options_is_a_page_under_menu_bar() {
+        let mut w = window();
+        w.show_page(MENU_BAR);
+        let row = w.layout().rows.into_iter();
+        let target = row
+            .filter(|p| p.control == Control::ClockOptions)
+            .map(|p| p.target)
+            .next()
+            .unwrap();
+        let y = HEADER + (target.top() + target.bottom()) / 2.0;
+        w.press(target.left() + 2.0, y);
+        assert_eq!((w.page, PAGES[w.page].name), (CLOCK, "Clock"));
+        assert_eq!(PAGES[MENU_BAR].name, "Menu Bar");
+        assert!(w.choice_menu.is_none() && w.nav().len() == LISTED);
+        // The sidebar's keys start from Menu Bar, and the back arrow returns to it.
+        w.step(true);
+        assert_eq!(w.page, MENU_BAR + 1);
+        w.go(true);
+        w.go(true);
+        assert_eq!(w.page, MENU_BAR);
+        w.page = LISTED - 1;
+        w.step(true);
+        assert_eq!(w.page, LISTED - 1);
+        // A search finds what's there, listed under Menu Bar, by the page's name too.
+        let found: Vec<&str> = matches("clock").into_iter().map(|m| m.1).collect();
+        assert!(found.contains(&"Show the date") && found.contains(&"Show seconds"));
+        type_in(&mut w, "show seconds");
+        assert_eq!(w.results[0].0, Entry::Page(MENU_BAR));
+        w.enter();
+        assert_eq!(w.page, CLOCK);
+        assert_eq!(w.found, Some(Control::Feature(Feature::ClockSeconds)));
+    }
+
+    #[test]
     fn every_feature_has_a_switch() {
         for info in &crate::settings::FEATURES {
             // These two are one pop-up, Minimized window animation.
-            if matches!(info.feature, Feature::MinimizeAnimation | Feature::Genie) {
+            // MenuBarStatus has none either: the checkboxes of `STATUS_ITEMS` stand for it.
+            if matches!(
+                info.feature,
+                Feature::MinimizeAnimation | Feature::Genie | Feature::MenuBarStatus
+            ) {
                 continue;
             }
             let control = Control::Feature(info.feature);
