@@ -641,7 +641,7 @@ impl MenuBar {
             crate::glyphs::switches(canvas, x + wide / 2.0, mid, s, ink);
         }
         if let Some(status) = self.status.filter(|_| self.parts.status) {
-            if let Some(volume) = status.volume {
+            if let Some(volume) = status.volume.filter(|_| self.parts.volume) {
                 let wide = crate::glyphs::SPEAKER * s;
                 let x = self.slot(canvas, Item::Sound, &mut right, wide);
                 draw_volume(canvas, x, mid, s, volume);
@@ -649,11 +649,11 @@ impl MenuBar {
             // Wi-Fi has its own icon, and the cable's shows beside it while one's plugged in.
             let wifi = self.wifi_icon(&status);
             let mut networks = Vec::new();
-            if !wifi || status.wired {
+            if self.parts.network && (!wifi || status.wired) {
                 let shown = if wifi { Network::Wired } else { status.network };
                 networks.push((Item::Network, shown));
             }
-            if wifi {
+            if self.parts.network && wifi {
                 let shown = match status.wifi {
                     Some(Some(quality)) => Network::WiFi(quality),
                     _ => Network::Offline,
@@ -668,7 +668,7 @@ impl MenuBar {
                 let x = self.slot(canvas, item, &mut right, wide);
                 draw_network(canvas, x + wide / 2.0, mid, s, shown);
             }
-            let battery = status.battery.and_then(|b| {
+            let battery = status.battery.filter(|_| self.parts.battery).and_then(|b| {
                 let (text, used) = self.text(&format!("{}%", b.percent), false)?;
                 Some((b, text, used))
             });
@@ -959,8 +959,12 @@ fn draw_battery(canvas: &mut Pixmap, x: f32, mid: f32, s: f32, battery: Battery)
 /// Which parts of the bar show, and how the clock reads.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Parts {
-    /// The battery, network and volume icons.
+    /// The battery, network and volume icons; each also has its own part below.
     pub status: bool,
+    pub volume: bool,
+    /// The cable's and Wi-Fi's icons.
+    pub network: bool,
+    pub battery: bool,
     /// An icon for Wi-Fi beside the cable's.
     pub wifi: bool,
     /// The apps' tray icons.
@@ -983,6 +987,9 @@ impl Default for Parts {
     fn default() -> Self {
         Self {
             status: true,
+            volume: true,
+            network: true,
+            battery: true,
             wifi: true,
             tray: true,
             date: true,
@@ -1139,6 +1146,48 @@ mod hiding_tests {
         assert_eq!(white_text(Some(false), Some(130.0)), Some(true));
         // Nothing to go by keeps the colour.
         assert_eq!(white_text(Some(false), None), Some(false));
+    }
+
+    #[test]
+    fn each_status_icon_can_be_left_out() {
+        let status = Status {
+            network: Network::WiFi(90),
+            wifi: Some(Some(90)),
+            wired: true,
+            volume: Some(crate::status::Volume {
+                level: 0.5,
+                muted: false,
+            }),
+            battery: Some(Battery {
+                percent: 50,
+                charging: false,
+            }),
+        };
+        let shown = |parts: Parts| {
+            let mut bar = MenuBar::new(HWND::default(), 1.0);
+            bar.status = Some(status);
+            bar.parts = parts;
+            bar.paint(&mut Pixmap::new(600, 28).unwrap());
+            [Item::Sound, Item::Network, Item::Wifi, Item::Battery]
+                .map(|item| bar.items.iter().any(|&(i, ..)| i == item))
+        };
+        let parts = Parts::default();
+        assert_eq!(shown(parts), [true, true, true, true]);
+        let without = Parts {
+            volume: false,
+            ..parts
+        };
+        assert_eq!(shown(without), [false, true, true, true]);
+        let without = Parts {
+            network: false,
+            ..parts
+        };
+        assert_eq!(shown(without), [true, false, false, true]);
+        let without = Parts {
+            battery: false,
+            ..parts
+        };
+        assert_eq!(shown(without), [true, true, true, false]);
     }
 
     /// Draws the bar's right end four times, with nothing, the status icons, the language and

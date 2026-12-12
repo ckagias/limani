@@ -356,14 +356,19 @@ const PAGES: [Page; 7] = [
                 "Status",
                 &[
                     switch(Feature::MenuBarStatus, "Show network, volume and battery"),
+                    switch(Feature::MenuBarVolume, "Show the volume").sub(),
                     switch(Feature::SoundMenu, "Clicking the speaker opens the Sound menu")
                         .note("Volume and where sound plays, as on macOS.")
                         .sub(),
+                    switch(Feature::MenuBarNetwork, "Show the network").sub(),
                     switch(Feature::EthernetMenu, "On a cable, open the Ethernet menu")
                         .note("Click the network icon for the connection and IP address.")
                         .sub(),
                     switch(Feature::WifiMenu, "Show Wi-Fi and its menu")
                         .note("Its own icon, as on macOS, on a PC with Wi-Fi.")
+                        .sub(),
+                    switch(Feature::MenuBarBattery, "Show the battery")
+                        .note("On a PC with a battery.")
                         .sub(),
                     switch(Feature::MenuBarTray, "Show apps' tray icons"),
                     switch(Feature::MenuBarLanguage, "Show the keyboard language")
@@ -815,8 +820,14 @@ impl Window {
                 | Feature::NotificationCenter,
             ) => bar,
             Control::Feature(Feature::ClockWeekday) => bar && features.has(Feature::MenuBarDate),
-            Control::Feature(Feature::SoundMenu | Feature::EthernetMenu | Feature::WifiMenu) => {
-                bar && features.has(Feature::MenuBarStatus)
+            Control::Feature(
+                Feature::MenuBarVolume | Feature::MenuBarNetwork | Feature::MenuBarBattery,
+            ) => bar && features.has(Feature::MenuBarStatus),
+            Control::Feature(Feature::SoundMenu) => {
+                bar && features.has(Feature::MenuBarStatus) && features.has(Feature::MenuBarVolume)
+            }
+            Control::Feature(Feature::EthernetMenu | Feature::WifiMenu) => {
+                bar && features.has(Feature::MenuBarStatus) && features.has(Feature::MenuBarNetwork)
             }
             Control::Feature(Feature::Widgets) => bar && features.has(Feature::NotificationCenter),
             // Without glass the bar is solid either way.
@@ -2364,6 +2375,19 @@ mod tests {
         w.flip(Control::Feature(Feature::ShowMenuBar));
         assert!(!w.values.settings.features.has(Feature::ShowMenuBar));
         assert!(!w.enabled(Control::Feature(Feature::MenuBarTray)));
+        assert!(!w.enabled(Control::Feature(Feature::MenuBarBattery)));
+    }
+
+    #[test]
+    fn a_hidden_status_icon_folds_away_what_it_opens() {
+        let mut w = window();
+        w.flip(Control::Feature(Feature::MenuBarVolume));
+        assert!(!w.enabled(Control::Feature(Feature::SoundMenu)));
+        assert!(w.enabled(Control::Feature(Feature::WifiMenu)));
+        w.flip(Control::Feature(Feature::MenuBarNetwork));
+        assert!(!w.enabled(Control::Feature(Feature::EthernetMenu)));
+        assert!(!w.enabled(Control::Feature(Feature::WifiMenu)));
+        assert!(w.enabled(Control::Feature(Feature::MenuBarBattery)));
     }
 
     #[test]

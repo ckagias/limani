@@ -49,6 +49,9 @@ pub enum Feature {
     NumberHotkeys,
     ShowMenuBar,
     MenuBarStatus,
+    MenuBarVolume,
+    MenuBarNetwork,
+    MenuBarBattery,
     MenuBarTray,
     MenuBarDate,
     ClockWeekday,
@@ -119,7 +122,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 61] = [
+pub const FEATURES: [FeatureInfo; 64] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -215,6 +218,21 @@ pub const FEATURES: [FeatureInfo; 61] = [
         Feature::MenuBarStatus,
         "menu_bar_status",
         "network, volume and battery in the menu bar",
+    ),
+    on(
+        Feature::MenuBarVolume,
+        "menu_bar_volume",
+        "the speaker among them",
+    ),
+    on(
+        Feature::MenuBarNetwork,
+        "menu_bar_network",
+        "the network and Wi-Fi icons among them",
+    ),
+    on(
+        Feature::MenuBarBattery,
+        "menu_bar_battery",
+        "the battery among them, on a PC with one",
     ),
     on(
         Feature::MenuBarTray,
@@ -902,6 +920,13 @@ impl Drop for SettingsWatch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_feature_sits_at_its_own_index() {
+        for (i, info) in FEATURES.iter().enumerate() {
+            assert_eq!(info.feature as usize, i, "{}", info.key);
+        }
+    }
 
     #[test]
     fn saved_settings_read_back_the_same() {
