@@ -5075,7 +5075,7 @@ fn language_menu(hwnd: HWND) {
     }
 }
 
-/// Opens Control Center under the menu bar `item` that was clicked.
+/// Opens Control Center, with the menu bar `item` that was clicked lit.
 fn control_center(item: menubar::Item) {
     win::take_pressed_outside();
     let Some((anchor, info)) = with_dock(|d| {
@@ -5085,7 +5085,7 @@ fn control_center(item: menubar::Item) {
             wifi_name: d.status.wifi_name(),
             screenshot: d.settings.has(Feature::ControlCenterScreenshot),
         };
-        (d.menubar.control_point(item), info)
+        (d.menubar.menu_point_right(item), info)
     }) else {
         return;
     };

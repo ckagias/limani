@@ -183,9 +183,10 @@ const PANEL_W: f32 = 4.0 * UNIT + 5.0 * PAD;
 const SLIDER_TILE_H: f32 = 62.0;
 const TILE_RADIUS: f32 = 22.0;
 const MARGIN: f32 = 20.0;
+/// How far the panel stays from the screen's right edge, which puts its tiles 16 from it, as
+/// on macOS.
+const EDGE: f32 = 4.0;
 
-/// Shows Control Center hanging from the menu bar, its right edge at `anchor` (the bottom
-/// right corner of the menu bar item that opened it).
 /// How the panel was left.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Left {
@@ -198,7 +199,9 @@ pub enum Left {
     Screenshot,
 }
 
-/// Shows the panel until it's put away, and says how it was left.
+/// Shows the panel until it's put away, and says how it was left. As on macOS, it hangs at
+/// the right end of the menu bar whichever item opened it: `anchor` says which screen's, and
+/// where the bar ends.
 pub fn show(anchor: POINT, info: Info) -> Left {
     if STATE.with_borrow(|s| s.is_some()) {
         return Left::Closed;
@@ -420,12 +423,9 @@ impl State {
         self.size = ((width + 2.0 * m).round() as i32, height.round() as i32);
 
         let screen = crate::shell::screen_at(self.anchor).monitor;
-        let left = self.anchor.x - self.size.0 + m.round() as i32;
+        let left = screen.right - self.size.0 + (m - self.px(EDGE)).round() as i32;
         self.position = POINT {
-            x: left.clamp(
-                screen.left - m.round() as i32,
-                (screen.right - self.size.0 + m.round() as i32).max(screen.left),
-            ),
+            x: left.max(screen.left - m.round() as i32),
             y: self.anchor.y + self.px(5.0).round() as i32 - m.round() as i32,
         };
         let size_changed = self

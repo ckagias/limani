@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- Control Center opens in the top right corner of the screen, as on macOS, whichever menu bar icon opens it.
+
 ## [0.9.10] - 2026-12-12
 
 ### Added
