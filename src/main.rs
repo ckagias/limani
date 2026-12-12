@@ -1559,6 +1559,12 @@ impl Dock {
         let resized = apps.len() != self.apps.len()
             || breaks != self.breaks
             || slot_widths(&apps) != slot_widths(&self.apps);
+        // The front app's icon may have moved: find it again, so nothing that acts on the
+        // front app, Force Quit above all, gets its neighbour.
+        self.front = self.front.and_then(|i| self.apps.get(i)).and_then(|front| {
+            let key = front.key();
+            apps.iter().position(|app| app.key() == key)
+        });
         self.apps = apps;
         self.breaks = breaks;
         self.docked_end = pinned;
@@ -5017,6 +5023,16 @@ fn pass_press_to_bar(from: menubar::Item) {
 fn system_menu(hwnd: HWND) {
     use menu::Icon;
     let mut menu = menu::Menu::new();
+    // The app in front as the menu opens is the one Force Quit names.
+    let front = with_dock(|d| {
+        let index = d.front?;
+        let icon = d
+            .icons
+            .get(index)
+            .and_then(|icon| icon.large.clone().or_else(|| icon.small.clone()));
+        Some((d.apps[index].name.clone(), icon, d.app_windows(index)))
+    })
+    .flatten();
     let icons = with_dock(|d| d.settings.has(Feature::MenuIcons)).unwrap_or(true);
     let items: [(usize, &str, Icon); 13] = [
         (MENU_ABOUT, "About This PC", Icon::Computer),
@@ -5064,7 +5080,11 @@ fn system_menu(hwnd: HWND) {
         }
         if id == MENU_TASK_MANAGER && force_quit {
             menu.separator();
-            let item = menu.add(MENU_FORCE_QUIT, "Force Quit…");
+            let text = front.as_ref().map_or_else(
+                || "Force Quit…".to_owned(),
+                |(name, ..)| format!("Force Quit {}", menu_text(name)),
+            );
+            let item = menu.add(MENU_FORCE_QUIT, text);
             if icons {
                 item.icon(Icon::ForceQuit);
             }
@@ -5089,7 +5109,10 @@ fn system_menu(hwnd: HWND) {
         MENU_RECENT_CLEAR => {
             with_dock(|d| d.recent_items.clear());
         }
-        MENU_FORCE_QUIT => open_force_quit(),
+        MENU_FORCE_QUIT => match front {
+            Some((name, icon, windows)) => forcequit::ask_and_quit(&name, icon, &windows),
+            None => open_force_quit(),
+        },
         MENU_ABOUT if with_dock(|d| d.settings.has(Feature::AboutWindow)).unwrap_or(false) => {
             about::show();
         }

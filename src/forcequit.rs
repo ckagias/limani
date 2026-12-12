@@ -91,7 +91,24 @@ pub fn show(gather: fn() -> Vec<Entry>) {
     crate::dialog::close(hwnd);
 }
 
-/// Asks, as macOS does, before ending app `index`; then ends it and reads the list again.
+/// Asks, as macOS does, before ending the app with `windows`, and ends it on a yes. Shows its
+/// own window and loop, so nothing may be borrowed.
+pub fn ask_and_quit(name: &str, icon: Option<Pixmap>, windows: &[HWND]) {
+    let yes = crate::alert::ask(crate::alert::Alert {
+        title: format!("Do you want to force “{name}” to quit?"),
+        message: Box::new(|_| "You will lose any unsaved changes.".to_owned()),
+        confirm: "Force Quit",
+        cancel: Some("Cancel"),
+        other: None,
+        countdown: None,
+        icon,
+    });
+    if yes {
+        crate::running::force_quit(windows);
+    }
+}
+
+/// Asks before ending app `index`; then ends it and reads the list again.
 fn confirm_and_quit(index: usize) {
     let Some((name, icon, windows, hwnd)) = with(|s| {
         let app = s.apps.get(index)?;
@@ -106,18 +123,7 @@ fn confirm_and_quit(index: usize) {
     .flatten() else {
         return;
     };
-    let yes = crate::alert::ask(crate::alert::Alert {
-        title: format!("Do you want to force “{name}” to quit?"),
-        message: Box::new(|_| "You will lose any unsaved changes.".to_owned()),
-        confirm: "Force Quit",
-        cancel: Some("Cancel"),
-        other: None,
-        countdown: None,
-        icon,
-    });
-    if yes {
-        crate::running::force_quit(&windows);
-    }
+    ask_and_quit(&name, icon, &windows);
     let gather = with(|s| {
         s.asking = false;
         s.gather
