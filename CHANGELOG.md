@@ -16,6 +16,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - A magnifying glass in the menu bar, left of Control Center as on macOS: click it to open Spotlight, and again to close it. Switch it off in Settings → Menu Bar.
 - Headphones take the menu bar speaker's place while sound plays on them, as on macOS. Where Windows takes them for speakers, tick These Are Headphones in the Sound menu. Switch it off in Settings → Menu Bar.
 - Show Emoji & Symbols and Show Keyboard Viewer in the keyboard language menu, as on macOS: they open Windows' emoji panel and on-screen keyboard. Switch them off in Settings → Menu Bar.
+- Keyboard shortcuts beside the system menu's items, and your name beside Log Out, as on macOS. Each has a switch in Settings → Menu Bar.
+- Settings → Menu Bar chooses how many apps and documents Recent Items lists: 5, 10, 15 or 20.
+- Text highlight colour and Sidebar icon size in Settings → General, as on macOS.
+- The settings window takes a little of your wallpaper's colour, as on macOS. Switch it off in Settings → General.
+- Click the wallpaper to show the desktop, and again to bring your windows back. Off until you switch it on in Settings → Dock.
 
 ### Changed
 

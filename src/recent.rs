@@ -8,8 +8,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::dock_list::Kept;
 
-/// How many apps and documents the menu lists, as macOS does by default.
-pub const MAX: usize = 10;
+/// The most apps and documents kept to list; the menu shows as many as the setting says.
+pub const MAX: usize = 20;
 
 #[derive(Default)]
 pub struct Recent {
