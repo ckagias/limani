@@ -590,7 +590,19 @@ const PAGES: [Page; 8] = [
                 .note("Text you copy, in memory only. Passwords are never kept."),
             Row::new(Control::DeleteHistory, "Delete Search History")
                 .note("To rank what you open most, Limani keeps on this PC what you open from Spotlight and Apps, files and folders included, and how often. It never keeps what you type."),
-        ])],
+        ]),
+        card(
+            "Show results from",
+            &[
+                switch(Feature::SpotlightApps, "Applications"),
+                switch(Feature::SpotlightSettings, "System Settings")
+                    .note("Limani's own settings are always found."),
+                switch(Feature::SpotlightFolders, "Folders"),
+                switch(Feature::SpotlightDocuments, "Documents"),
+                switch(Feature::SpotlightCalculator, "Calculator"),
+                switch(Feature::SpotlightWeb, "Web search"),
+            ],
+        )],
     },
     Page {
         name: "Shortcuts & Switcher",

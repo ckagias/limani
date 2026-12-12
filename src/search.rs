@@ -212,21 +212,61 @@ pub enum Line {
     Hit(Hit),
 }
 
+/// Which results Spotlight lists, each with a switch in Settings.
+#[derive(Clone, Copy, Debug)]
+pub struct Sources {
+    pub apps: bool,
+    pub settings: bool,
+    pub folders: bool,
+    pub documents: bool,
+    pub calculator: bool,
+    pub web: bool,
+}
+
+impl Sources {
+    pub const ALL: Self = Self {
+        apps: true,
+        settings: true,
+        folders: true,
+        documents: true,
+        calculator: true,
+        web: true,
+    };
+
+    fn lists(self, entry: &Entry) -> bool {
+        match entry.kind {
+            Kind::App => self.apps,
+            // Limani's own settings are the way back to these switches.
+            Kind::Setting => self.settings || entry.target == LIMANI_SETTINGS,
+            Kind::Folder => self.folders,
+            Kind::File => self.documents,
+        }
+    }
+}
+
 /// What Spotlight shows for `query`: the best match as the Top Hit, then the rest by kind, and
 /// last a web search.
-pub fn find(entries: &[Entry], query: &str, uses: &HashMap<String, u32>) -> Vec<Line> {
+pub fn find(
+    entries: &[Entry],
+    query: &str,
+    uses: &HashMap<String, u32>,
+    sources: Sources,
+) -> Vec<Line> {
     let query = query.trim();
     if query.is_empty() {
         return Vec::new();
     }
     let lower = query.to_lowercase();
     let mut lines = Vec::new();
-    if let Some(answer) = calculate(query) {
+    if sources.calculator
+        && let Some(answer) = calculate(query)
+    {
         lines.push(Line::Heading("Calculator"));
         lines.push(Line::Hit(Hit::Sum(answer)));
     }
     let mut scored: Vec<(i32, &Entry)> = entries
         .iter()
+        .filter(|e| sources.lists(e))
         .map(|e| (score(e, &lower, uses), e))
         .filter(|(s, _)| *s > 0)
         .collect();
@@ -256,8 +296,10 @@ pub fn find(entries: &[Entry], query: &str, uses: &HashMap<String, u32>) -> Vec<
             );
         }
     }
-    lines.push(Line::Heading("Web"));
-    lines.push(Line::Hit(Hit::Web(query.to_owned())));
+    if sources.web {
+        lines.push(Line::Heading("Web"));
+        lines.push(Line::Hit(Hit::Web(query.to_owned())));
+    }
     lines
 }
 
@@ -785,7 +827,7 @@ mod tests {
         // Only a last resort, and only for apps.
         assert!(name_score("chrome", "chrom") > name_score("chrome", "chrme"));
         let entries = [entry("Chrome", Kind::App), entry("Chrome", Kind::File)];
-        let lines = find(&entries, "chrme", &HashMap::new());
+        let lines = find(&entries, "chrme", &HashMap::new(), Sources::ALL);
         assert_eq!(hits(&lines), ["Chrome"]);
     }
 
@@ -797,7 +839,7 @@ mod tests {
             entry("Steam screenshots", Kind::Folder),
             entry("Notepad", Kind::App),
         ];
-        let lines = find(&entries, "steam", &HashMap::new());
+        let lines = find(&entries, "steam", &HashMap::new(), Sources::ALL);
         assert_eq!(lines[0], Line::Heading("Top Hit"));
         assert_eq!(
             hits(&lines),
@@ -807,17 +849,57 @@ mod tests {
     }
 
     #[test]
+    fn switched_off_results_are_left_out() {
+        let entries = [
+            entry("Sound Recorder", Kind::App),
+            entry("Sounds", Kind::Folder),
+            entry("sound.txt", Kind::File),
+        ];
+        let none = Sources {
+            apps: false,
+            settings: false,
+            folders: false,
+            documents: false,
+            calculator: false,
+            web: false,
+        };
+        assert!(find(&entries, "sound", &HashMap::new(), none).is_empty());
+        assert!(find(&entries, "2+2", &HashMap::new(), none).is_empty());
+        let folders = Sources {
+            folders: true,
+            ..none
+        };
+        assert_eq!(
+            hits(&find(&entries, "sound", &HashMap::new(), folders)),
+            ["Sounds"]
+        );
+        let limani = find(&settings_entries(), "limani", &HashMap::new(), none);
+        assert_eq!(hits(&limani), ["Limani Settings"]);
+    }
+
+    #[test]
     fn opening_something_often_moves_it_up() {
         let entries = vec![entry("Paint", Kind::App), entry("Paint 3D", Kind::App)];
         let mut uses = HashMap::new();
-        assert_eq!(hits(&find(&entries, "pain", &uses))[0], "Paint");
+        assert_eq!(
+            hits(&find(&entries, "pain", &uses, Sources::ALL))[0],
+            "Paint"
+        );
         uses.insert("Paint 3D".to_owned(), 5);
-        assert_eq!(hits(&find(&entries, "pain", &uses))[0], "Paint 3D");
+        assert_eq!(
+            hits(&find(&entries, "pain", &uses, Sources::ALL))[0],
+            "Paint 3D"
+        );
     }
 
     #[test]
     fn keywords_find_settings() {
-        let lines = find(&settings_entries(), "wallpaper", &HashMap::new());
+        let lines = find(
+            &settings_entries(),
+            "wallpaper",
+            &HashMap::new(),
+            Sources::ALL,
+        );
         assert_eq!(hits(&lines)[0], "Background");
     }
 
@@ -827,7 +909,7 @@ mod tests {
         assert_eq!(name_score("change mouse pointer speed", "mouse zebra"), 0);
         let mut dark = entry("Choose your mode", Kind::Setting);
         dark.keywords = "theme; dark mode; light mode".into();
-        let lines = find(&[dark], "dark mode", &HashMap::new());
+        let lines = find(&[dark], "dark mode", &HashMap::new(), Sources::ALL);
         assert_eq!(hits(&lines), ["Choose your mode"]);
     }
 
@@ -846,7 +928,7 @@ mod tests {
             "hdr",
             "default browser",
         ] {
-            let found: Vec<String> = find(&entries, query, &HashMap::new())
+            let found: Vec<String> = find(&entries, query, &HashMap::new(), Sources::ALL)
                 .into_iter()
                 .filter_map(|l| match l {
                     Line::Hit(Hit::Entry(e)) => Some(format!("{} ({})", e.name, e.detail)),
