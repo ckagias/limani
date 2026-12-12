@@ -47,6 +47,7 @@ pub const WIRED: f32 = 18.5;
 pub const SPEAKER: f32 = 17.9;
 pub const SWITCHES: f32 = 15.0;
 pub const CHEVRON: f32 = 7.0;
+pub const MAGNIFIER: f32 = 15.0;
 
 /// A thin arrowhead around `(cx, cy)`, pointing left or right.
 pub fn chevron(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, ink: Color, left: bool) {
@@ -56,6 +57,17 @@ pub fn chevron(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, ink: Color, left: 
     arrow.line_to(cx + side * 2.75 * s, cy);
     arrow.line_to(cx - side * 2.75 * s, cy + 5.0 * s);
     stroke(canvas, arrow, ink, 1.5 * s);
+}
+
+/// A magnifying glass, Spotlight's mark, ring and handle together centred on `(cx, cy)`.
+pub fn magnifier(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, ink: Color) {
+    let (x, y, r) = (cx - 1.5 * s, cy - 1.5 * s, 5.25 * s);
+    let mut glass = PathBuilder::new();
+    glass.push_circle(x, y, r);
+    let edge = r * std::f32::consts::FRAC_1_SQRT_2;
+    glass.move_to(x + edge, y + edge);
+    glass.line_to(x + 8.25 * s, y + 8.25 * s);
+    stroke(canvas, glass, ink, 1.5 * s);
 }
 
 /// Wi-Fi as a solid fan: a wedge and two thick arcs above it, `bars` of the three lit from the

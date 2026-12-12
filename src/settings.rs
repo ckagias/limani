@@ -62,6 +62,7 @@ pub enum Feature {
     PrivacyDots,
     MenuBarLanguage,
     ControlCenter,
+    MenuBarSpotlight,
     ControlCenterScreenshot,
     MenuIcons,
     StoreInMenu,
@@ -124,7 +125,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 66] = [
+pub const FEATURES: [FeatureInfo; 67] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -285,6 +286,11 @@ pub const FEATURES: [FeatureInfo; 66] = [
         Feature::ControlCenter,
         "menu_bar_control_center",
         "Control Center in the menu bar: Wi-Fi, Bluetooth, brightness, sound and what's playing",
+    ),
+    on(
+        Feature::MenuBarSpotlight,
+        "menu_bar_spotlight",
+        "a magnifying glass in the menu bar that opens Spotlight",
     ),
     on(
         Feature::ControlCenterScreenshot,

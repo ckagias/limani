@@ -175,7 +175,7 @@ The Dock shows the same pinned and running apps as the taskbar, and hides the ta
 <summary><b>Menu bar and Control Center</b></summary>
 <br>
 
-A bar along the top of the screen with the name of the app in front, the clock, status icons, the keyboard language and the apps' tray icons, which can be tucked behind an arrow. It shows on the desktop, and slides down over apps when the pointer reaches the top. The clock can show the weekday and seconds, in 12- or 24-hour time.
+A bar along the top of the screen with the name of the app in front, the clock, status icons, the keyboard language, a magnifying glass for Spotlight and the apps' tray icons, which can be tucked behind an arrow. It shows on the desktop, and slides down over apps when the pointer reaches the top. The clock can show the weekday and seconds, in 12- or 24-hour time.
 
 With Windows' Transparency effects and Limani's Glass on, the bar is see-through, as on macOS: your wallpaper shows under a soft shade, and the text turns black or white to suit it. Over apps it's solid. Settings → Menu Bar → Menu bar background gives it a blurred background instead. Apps' tray icons keep their own colour, so a white one is hard to see on a very light wallpaper.
 
@@ -236,7 +236,7 @@ A tap of the Windows key, or the Apps icon in the Dock, shows every installed ap
 <summary><b>Spotlight and clipboard history</b></summary>
 <br>
 
-Opens with Win+S (Ctrl+Esc still opens Start, and Settings can make a tap of the Windows key open Spotlight instead of Apps). It finds apps (even with a letter left out, as `chrme`), individual Windows settings, and files and folders, works out sums as you type, and searches the web. Return opens the result marked, and results you open often rank higher. Ctrl+Shift+Enter or Ctrl+Shift+click runs an app as administrator, and right-clicking a result offers Open, Run as administrator, Show in File Explorer and Copy Path.
+Opens with Win+S or the menu bar's magnifying glass (Ctrl+Esc still opens Start, and Settings can make a tap of the Windows key open Spotlight instead of Apps). It finds apps (even with a letter left out, as `chrme`), individual Windows settings, and files and folders, works out sums as you type, and searches the web. Return opens the result marked, and results you open often rank higher. Ctrl+Shift+Enter or Ctrl+Shift+click runs an app as administrator, and right-clicking a result offers Open, Run as administrator, Show in File Explorer and Copy Path.
 
 - **Ctrl+1** switches to Apps with what you've typed, as Cmd+1 does on macOS.
 - **Ctrl+4** shows your clipboard history, as Cmd+4 does on macOS Tahoe: the text you copied lately, newest first, filtered as you type. Return copies the one marked back to the clipboard. The history is kept in memory only, so it's gone when Limani quits, and it never holds what apps mark as private, such as passwords copied from a password manager.

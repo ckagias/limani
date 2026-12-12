@@ -46,6 +46,8 @@ pub enum Item {
     Privacy,
     /// Two switches, opening Control Center.
     ControlCenter,
+    /// The magnifying glass, opening Spotlight.
+    Spotlight,
     /// The keyboard language, like "EN", opening the input menu.
     Language,
 }
@@ -653,6 +655,12 @@ impl MenuBar {
             let ink = crate::theme::ink(235);
             crate::glyphs::switches(canvas, x + wide / 2.0, mid, s, ink);
         }
+        if self.parts.spotlight {
+            let wide = crate::glyphs::MAGNIFIER * s;
+            let x = self.slot(canvas, Item::Spotlight, &mut right, wide);
+            let ink = crate::theme::ink(235);
+            crate::glyphs::magnifier(canvas, x + wide / 2.0, mid, s, ink);
+        }
         if let Some(status) = self.status.filter(|_| self.parts.status) {
             if let Some(volume) = status.volume.filter(|_| self.parts.volume) {
                 let wide = crate::glyphs::SPEAKER * s;
@@ -1002,6 +1010,8 @@ pub struct Parts {
     pub privacy: bool,
     /// The Control Center item; with it, the status icons open Control Center too.
     pub control_center: bool,
+    /// The magnifying glass that opens Spotlight.
+    pub spotlight: bool,
     /// The keyboard language.
     pub language: bool,
     /// A blurred background under the bar; without it the bar is see-through.
@@ -1023,6 +1033,7 @@ impl Default for Parts {
             now_playing: true,
             privacy: true,
             control_center: true,
+            spotlight: true,
             language: true,
             background: false,
         }
@@ -1149,7 +1160,7 @@ mod hiding_tests {
             .iter()
             .filter(|(item, ..)| !matches!(item, Item::System | Item::App))
             .collect();
-        assert_eq!(right_of_app.len(), 11);
+        assert_eq!(right_of_app.len(), 12);
         for &&(item, left, right) in &right_of_app {
             let columns = left.ceil() as u32..right.floor() as u32;
             let first = columns.clone().find(|&x| drawn(x)).unwrap();
