@@ -443,6 +443,11 @@ const PAGES: [Page; 8] = [
                     "Show the battery percentage inside its icon",
                 )
                 .note("On a PC with a battery. Off, it's written beside the icon."),
+                switch(
+                    Feature::MenuBarHeadphones,
+                    "Show headphones in place of the speaker",
+                )
+                .note("If Windows takes yours for speakers, tick it in the Sound menu."),
             ]),
             card(
                 "Menu bar items",
@@ -1245,7 +1250,7 @@ impl Window {
             Control::Feature(Feature::MenuBarBatteryInside) => {
                 bar && features.has(Feature::MenuBarStatus) && features.has(Feature::MenuBarBattery)
             }
-            Control::Feature(Feature::SoundMenu) => {
+            Control::Feature(Feature::MenuBarHeadphones | Feature::SoundMenu) => {
                 bar && features.has(Feature::MenuBarStatus) && features.has(Feature::MenuBarVolume)
             }
             Control::Feature(Feature::EthernetMenu | Feature::WifiMenu) => {
@@ -3988,6 +3993,7 @@ mod tests {
         let mut w = window();
         w.flip(Control::Feature(Feature::MenuBarVolume));
         assert!(!w.enabled(Control::Feature(Feature::SoundMenu)));
+        assert!(!w.enabled(Control::Feature(Feature::MenuBarHeadphones)));
         assert!(w.enabled(Control::Feature(Feature::WifiMenu)));
         w.flip(Control::Feature(Feature::MenuBarNetwork));
         assert!(!w.enabled(Control::Feature(Feature::EthernetMenu)));

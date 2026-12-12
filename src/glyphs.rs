@@ -48,6 +48,7 @@ pub const SPEAKER: f32 = 17.9;
 pub const SWITCHES: f32 = 15.0;
 pub const CHEVRON: f32 = 7.0;
 pub const MAGNIFIER: f32 = 15.0;
+pub const HEADPHONES: f32 = 14.4;
 pub const BATTERY: f32 = 27.5;
 
 /// A thin arrowhead around `(cx, cy)`, pointing left or right.
@@ -143,6 +144,49 @@ pub fn speaker(
         crate::render::arc(&mut arc, left + 8.0 * s, cy, radius * s, -47.0, 47.0, 20);
         stroke(canvas, arc, ink, 1.35 * s);
     }
+}
+
+/// Headphones, a band over two ear cups, centred on `(cx, cy)`, and struck through when
+/// `muted`.
+pub fn headphones(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, ink: Color, muted: bool) {
+    let (w, h) = (HEADPHONES * s, 14.0 * s);
+    let Some((mut picture, x, y)) = scratch(w, h, cx, cy) else {
+        return;
+    };
+    let (cx, cy) = (cx - x, cy - y);
+    let line = 1.5 * s;
+    let mut band = PathBuilder::new();
+    let (radius, middle) = ((w - line) / 2.0, cy);
+    crate::render::arc(&mut band, cx, middle, radius, 0.0, 180.0, 24);
+    stroke(&mut picture, band, ink, line);
+    for left in [cx - w / 2.0, cx + w / 2.0 - 4.0 * s] {
+        if let Some(cup) = rounded_rect(left, cy - 0.5 * s, 4.0 * s, 7.0 * s, 1.8 * s) {
+            picture.fill_path(
+                &cup,
+                &paint(ink),
+                FillRule::Winding,
+                Transform::identity(),
+                None,
+            );
+        }
+    }
+    if muted {
+        let mut slash = PathBuilder::new();
+        slash.move_to(cx - 6.0 * s, cy - 6.5 * s);
+        slash.line_to(cx + 6.0 * s, cy + 6.5 * s);
+        // A gap first, so the line stands out from the cups it crosses.
+        if let Some(gap) = slash.clone().finish() {
+            let mut clear = paint(ink);
+            clear.blend_mode = BlendMode::Clear;
+            let wide = Stroke {
+                width: 3.5 * s,
+                ..Stroke::default()
+            };
+            picture.stroke_path(&gap, &clear, &wide, Transform::identity(), None);
+        }
+        stroke(&mut picture, slash, ink, line);
+    }
+    place(canvas, &picture, x, y);
 }
 
 /// A scratch picture `width` by `height` for a symbol with a hole in it, so that cutting the

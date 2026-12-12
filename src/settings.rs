@@ -50,6 +50,7 @@ pub enum Feature {
     ShowMenuBar,
     MenuBarStatus,
     MenuBarVolume,
+    MenuBarHeadphones,
     MenuBarNetwork,
     MenuBarBattery,
     MenuBarBatteryInside,
@@ -126,7 +127,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 68] = [
+pub const FEATURES: [FeatureInfo; 69] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -227,6 +228,11 @@ pub const FEATURES: [FeatureInfo; 68] = [
         Feature::MenuBarVolume,
         "menu_bar_volume",
         "the speaker among them",
+    ),
+    on(
+        Feature::MenuBarHeadphones,
+        "menu_bar_headphones",
+        "headphones in the speaker's place while sound plays on them, as on macOS",
     ),
     on(
         Feature::MenuBarNetwork,
