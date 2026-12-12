@@ -142,7 +142,7 @@ The Dock shows the same pinned and running apps as the taskbar, and hides the ta
 - A dot marks running apps, and a wider, brighter one the app in front
 - Hovering a running app shows live previews of its windows
 - Apps bounce while they launch, and an app that needs your attention bounces until you switch to it, where the taskbar would flash it
-- Windows shrink into their icon when minimized from the Dock. With the genie effect on (Settings → Dock) they pour into it instead, whether minimized from the Dock, their title bar, Win+Down or Hide, and flow back out when you click the icon
+- Windows shrink into their icon when minimized from the Dock. With the genie effect picked (Settings → Dock → Minimized window animation) they pour into it instead, whether minimized from the Dock, their title bar, Win+Down or Hide, and flow back out when you click the icon
 - Minimized windows can get tiles of their own past the divider, showing the window, as macOS does (Settings → Dock)
 - Icons of apps with every window minimized fade, as hidden apps do on macOS
 - Apps' taskbar badges, such as Discord's unread count, and progress bars, such as a download's, show on their icons
@@ -314,7 +314,7 @@ Shaking the mouse makes the pointer big for a moment, as on macOS, then puts it 
 <summary><b>Settings</b></summary>
 <br>
 
-The settings window looks like a macOS app, with traffic lights and a sidebar of pages in groups: General; Dock, Windows & Animations, Menu Bar and Spotlight; Shortcuts & Switcher and Hot Corners. The search field above them (or Ctrl+F) finds any setting by its name or explanation, and a click on one shows its page with that row lit. It makes Limani light or dark or has it follow Windows' mode, picks the accent colour (macOS's colours or your Windows one), turns Glass on or off, sets the Dock's size, magnification and the space between its icons, hides the Dock or the menu bar automatically (with how long the pointer waits at the edge and how fast the Dock slides in), chooses what a tap of the Windows key opens (Apps, Spotlight or the Start menu) and what each hot corner does, starts Limani at login, updates it, and uninstalls it. Every feature has its own switch.
+The settings window looks like a macOS app, with traffic lights and a sidebar of pages in groups: General; Dock, Windows & Animations, Menu Bar and Spotlight; Shortcuts & Switcher and Hot Corners. The search field above them (or Ctrl+F) finds any setting by its name or explanation, and a click on one shows its page with that row lit. It makes Limani light or dark or has it follow Windows' mode, picks the accent colour (macOS's colours or your Windows one), turns Glass on or off, sets the Dock's size, magnification and the space between its icons, hides the Dock or the menu bar automatically (with how long the pointer waits at the edge and how fast the Dock slides in), chooses what a tap of the Windows key opens (Apps, Spotlight or the Start menu) and what each hot corner does, starts Limani at login, updates it, and uninstalls it. Every feature can be turned off.
 
 ![Settings, on its Dock page](docs/settings.webp)
 

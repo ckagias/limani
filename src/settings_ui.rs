@@ -48,8 +48,8 @@ use crate::field::{Change, Field, Place};
 use crate::render::Canvas;
 use crate::render::rounded_rect;
 use crate::settings::{
-    Accent, Appearance, DELAY_RANGE, Feature, MAGNIFY_RANGE, SIZE_RANGE, SLIDE_RANGE,
-    SPACING_RANGE, Settings,
+    Accent, Appearance, DELAY_RANGE, Feature, MAGNIFY_RANGE, MinimizeEffect, SIZE_RANGE,
+    SLIDE_RANGE, SPACING_RANGE, Settings,
 };
 use crate::text;
 use crate::traffic::{self, Light};
@@ -75,8 +75,8 @@ pub struct Host {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Control {
     Size,
+    /// How large the icons under the pointer grow, or not at all.
     Magnify,
-    Amount,
     DockHides,
     BarHides,
     MaximizedHides,
@@ -90,6 +90,8 @@ enum Control {
     Corner(usize),
     /// How the Downloads stack opens, chosen from a menu.
     DownloadsView,
+    /// How a window goes into the Dock, chosen from a menu.
+    MinimizeEffect,
     /// How long the pointer waits at the edge before a hidden Dock comes.
     RevealDelay,
     /// How long a hidden Dock takes to slide in.
@@ -110,7 +112,7 @@ impl Control {
             self,
             Control::Size
                 | Control::Spacing
-                | Control::Amount
+                | Control::Magnify
                 | Control::RevealDelay
                 | Control::RevealSpeed
         )
@@ -120,8 +122,18 @@ impl Control {
     fn is_choice(self) -> bool {
         matches!(
             self,
-            Control::Corner(_) | Control::DownloadsView | Control::WinKey
+            Control::Corner(_) | Control::DownloadsView | Control::WinKey | Control::MinimizeEffect
         )
+    }
+
+    /// Size and magnification stand side by side, each over its own track, as in System
+    /// Settings: 0 is the left half of the row and 1 the right.
+    fn half(self) -> Option<usize> {
+        match self {
+            Control::Size => Some(0),
+            Control::Magnify => Some(1),
+            _ => None,
+        }
     }
 
     /// Choices laid out as pictures, each picked with one click.
@@ -246,16 +258,23 @@ const PAGES: [Page; 7] = [
         glyph: Glyph::Dock,
         tile: ((74, 163, 255), (10, 108, 240)),
         cards: &[
-            card(
-                "Size",
-                &[
-                    Row::new(Control::Size, "Size"),
-                    Row::new(Control::Spacing, "Space between icons"),
-                    Row::new(Control::Magnify, "Magnification")
-                        .note("Icons grow as the pointer passes over them."),
-                    Row::new(Control::Amount, "Magnified size").sub(),
-                ],
-            ),
+            untitled(&[
+                Row::new(Control::Size, "Size"),
+                Row::new(Control::Magnify, "Magnification"),
+                Row::new(Control::Spacing, "Space between icons"),
+            ]),
+            untitled(&[
+                Row::new(Control::MinimizeEffect, "Minimized window animation")
+                    .note("The genie effect pours the window into its icon; the scale effect shrinks it."),
+                switch(Feature::TitleBarGenie, "Genie from the title bar too")
+                    .note("However a window is minimized. Turns Windows' own animation off.")
+                    .sub(),
+                switch(
+                    Feature::MinimizedTiles,
+                    "Minimized windows get their own tiles",
+                )
+                .note("Past the divider, showing the window. Off: into the app's icon."),
+            ]),
             card(
                 "Showing and hiding",
                 &[
@@ -344,11 +363,6 @@ const PAGES: [Page; 7] = [
                         "Scroll on an icon to see its windows",
                     )
                     .note("Up shows them at once; down puts them away."),
-                    switch(
-                        Feature::MinimizedTiles,
-                        "Minimized windows get their own tiles",
-                    )
-                    .note("Past the divider, showing the window. Off: into the app's icon."),
                 ],
             ),
             card(
@@ -360,16 +374,6 @@ const PAGES: [Page; 7] = [
                         "Bounce apps that need your attention",
                     )
                     .note("Until you switch to them, where the taskbar would flash them."),
-                    switch(
-                        Feature::MinimizeAnimation,
-                        "Animate minimizing into the Dock",
-                    ),
-                    switch(Feature::Genie, "Use the genie effect")
-                        .note("The window pours into its icon. Off, it shrinks instead.")
-                        .sub(),
-                    switch(Feature::TitleBarGenie, "Genie from the title bar too")
-                        .note("However a window is minimized. Turns Windows' own animation off.")
-                        .sub(),
                 ],
             ),
         ],
@@ -576,6 +580,14 @@ const SWITCH: (f32, f32) = (36.0, 18.0);
 const SLIDER: (f32, f32) = (256.0, 28.0);
 /// The room the slider leaves for its value at its right.
 const SLIDER_VALUE: f32 = 52.0;
+/// The row of two sliders side by side: the space between them, its height, and where in it
+/// the tracks and the marks under them are.
+const PAIR_GAP: f32 = 24.0;
+const PAIR_ROW: f32 = 68.0;
+const PAIR_TRACK: f32 = 34.0;
+const PAIR_MARKS: f32 = 54.0;
+/// How far along Magnification's track the smallest size is; Off is at its start.
+const MAGNIFY_FROM: f32 = 0.2;
 /// A slider's knob, shaped as macOS's, and its track's thickness.
 const KNOB: (f32, f32) = (20.0, 14.0);
 const TRACK: f32 = 6.0;
@@ -892,6 +904,8 @@ struct Window {
     wrapped: RefCell<Wrapped>,
     /// The slider being dragged.
     dragging: Option<Control>,
+    /// The magnified size when the drag began.
+    magnified_before: f32,
     last_live: Instant,
     /// How far the page is scrolled down, in pixels, when it's taller than the window.
     scroll: f32,
@@ -1080,6 +1094,7 @@ pub fn open(host: Host) {
             nav_scroll: 0.0,
             wrapped: RefCell::default(),
             dragging: None,
+            magnified_before: values.settings.magnification,
             last_live: Instant::now(),
             scroll: 0.0,
             choice_menu: None,
@@ -1101,8 +1116,6 @@ impl Window {
         let features = &self.values.settings.features;
         let bar = features.has(Feature::ShowMenuBar);
         match control {
-            Control::Amount => self.values.settings.magnify,
-            Control::Feature(Feature::Genie) => features.has(Feature::MinimizeAnimation),
             Control::Feature(Feature::TitleBarGenie) => {
                 features.has(Feature::MinimizeAnimation) && features.has(Feature::Genie)
             }
@@ -1191,6 +1204,28 @@ impl Window {
             let mut index = 0;
             for row in card.rows {
                 if row.sub && !self.enabled(row.control) {
+                    continue;
+                }
+                if let Some(half) = row.control.half() {
+                    let width = (right - left - (2.0 * INDENT + PAIR_GAP) * s) / 2.0;
+                    let x = left + INDENT * s + half as f32 * (width + PAIR_GAP * s);
+                    let (h, high) = (PAIR_ROW * s, SLIDER.1 * s);
+                    let top = y + PAIR_TRACK * s - high / 2.0;
+                    rows.push(Placed {
+                        control: row.control,
+                        row: Rect::from_ltrb(left, y, right, y + h).unwrap(),
+                        target: Rect::from_xywh(x, top, width, high).unwrap(),
+                        index,
+                        sub: row.sub,
+                        label: row.label,
+                        room: width as u32,
+                        lines: Vec::new(),
+                    });
+                    // The right half ends the row.
+                    if half == 1 {
+                        index += 1;
+                        y += h;
+                    }
                     continue;
                 }
                 // The control stays level with the name, however long the caption.
@@ -1607,11 +1642,15 @@ impl Window {
 
     /// The row whose control is pressed at `(x, y)`, `y` counted from the top of the page.
     /// Only within its own row, so one slider's reach never covers its neighbour's.
+    /// A paired slider's name is just above its track, so its reach starts at the knob.
     fn pressed_row(&self, x: f32, y: f32) -> Option<Placed> {
-        self.layout()
-            .rows
-            .into_iter()
-            .find(|p| y >= p.row.top() && y < p.row.bottom() && grabs(&p.target, x, y, self.scale))
+        let knob = (PAIR_TRACK - KNOB.1 / 2.0 - 1.0) * self.scale;
+        self.layout().rows.into_iter().find(|p| {
+            y >= p.row.top()
+                && y < p.row.bottom()
+                && (p.control.half().is_none() || y >= p.row.top() + knob)
+                && grabs(&p.target, x, y, self.scale)
+        })
     }
 
     /// The button or choice in the page at `(x, y)`.
@@ -1633,14 +1672,30 @@ impl Window {
             .map(|p| p.control)
     }
 
-    /// A slider's value as a fraction of its range, and back.
+    /// A slider's value as a fraction of its track, and back.
     fn fraction(&self, control: Control) -> f32 {
         let mut settings = self.values.settings;
         let (value, (low, high), _) = slider(&mut settings, control);
-        ((*value - low) / (high - low)).clamp(0.0, 1.0)
+        let fraction = ((*value - low) / (high - low)).clamp(0.0, 1.0);
+        match control {
+            Control::Magnify if !settings.magnify => 0.0,
+            Control::Magnify => MAGNIFY_FROM + (1.0 - MAGNIFY_FROM) * fraction,
+            _ => fraction,
+        }
     }
 
-    fn set_fraction(&mut self, control: Control, fraction: f32) {
+    fn set_fraction(&mut self, control: Control, mut fraction: f32) {
+        if control == Control::Magnify {
+            let on = fraction >= MAGNIFY_FROM / 2.0;
+            self.values.settings.magnify = on;
+            if !on {
+                // Off keeps the size there was, for when it's turned on again, not the
+                // small one the knob passed on its way here.
+                self.values.settings.magnification = self.magnified_before;
+                return;
+            }
+            fraction = (fraction - MAGNIFY_FROM) / (1.0 - MAGNIFY_FROM);
+        }
         let (value, (low, high), steps) = slider(&mut self.values.settings, control);
         let exact = low + (high - low) * fraction.clamp(0.0, 1.0);
         *value = (exact * steps).round() / steps;
@@ -1650,13 +1705,11 @@ impl Window {
     fn slider_text(&self, control: Control) -> String {
         let s = &self.values.settings;
         match control {
-            Control::Size => format!("{} px", s.icon_size.round()),
             // In pixels at the icons' size, as the Dock lays them out at 100%.
             Control::Spacing => format!(
                 "{} px",
                 (s.icon_size.round() * 10.0 / 48.0 * s.icon_spacing).round()
             ),
-            Control::Amount => format!("{} px", (s.icon_size * s.magnification).round()),
             Control::RevealDelay if s.reveal_delay <= 0.0 => "None".into(),
             Control::RevealDelay => format!("{:.2} s", s.reveal_delay),
             Control::RevealSpeed => format!("{:.2} s", s.reveal_seconds),
@@ -1671,13 +1724,13 @@ impl Window {
             Control::Corner(corner) => s.corners[corner].label(),
             Control::DownloadsView => s.downloads_view.label(),
             Control::WinKey => s.win_key.label(),
+            Control::MinimizeEffect => MinimizeEffect::of(&s.features).label(),
             _ => return None,
         })
     }
 
     fn switched_on(&self, control: Control) -> bool {
         match control {
-            Control::Magnify => self.values.settings.magnify,
             Control::DockHides => self.values.dock_hides,
             Control::BarHides => self.values.settings.hide_menu_bar,
             Control::MaximizedHides => self.values.settings.hide_over_maximized,
@@ -1690,7 +1743,6 @@ impl Window {
     fn flip(&mut self, control: Control) {
         let v = &mut self.values;
         match control {
-            Control::Magnify => v.settings.magnify = !v.settings.magnify,
             Control::DockHides => v.dock_hides = !v.dock_hides,
             Control::BarHides => v.settings.hide_menu_bar = !v.settings.hide_menu_bar,
             Control::MaximizedHides => {
@@ -1805,6 +1857,7 @@ impl Window {
         }
         if hit.control.is_slider() {
             self.dragging = Some(hit.control);
+            self.magnified_before = self.values.settings.magnification;
             unsafe { SetCapture(self.hwnd) };
             return self.drag(x);
         }
@@ -2262,12 +2315,17 @@ impl Window {
         }
         for p in &laid.rows {
             let indent = if p.sub { SUB_INDENT } else { INDENT } * s;
+            // Half of a paired row lights and names only its own side.
+            let (from, across) = match p.control.half() {
+                Some(_) => (p.target.left() - 9.0 * s, p.target.width() + 18.0 * s),
+                None => (p.row.left(), p.row.width()),
+            };
             if self.found == Some(p.control) {
                 crate::render::fill_rounded(
                     canvas,
-                    p.row.left() + 3.0 * s,
+                    from + 3.0 * s,
                     top + p.row.top() + 3.0 * s,
-                    p.row.width() - 6.0 * s,
+                    across - 6.0 * s,
                     p.row.height() - 6.0 * s,
                     7.0 * s,
                     crate::theme::accent_row(80),
@@ -2289,7 +2347,10 @@ impl Window {
             let dim = if enabled { 1.0 } else { 0.4 };
             // A button or choice under the pointer lights up.
             let hot = enabled && self.hover == Hover::Control(p.control);
-            let x = p.row.left() + indent;
+            let x = match p.control.half() {
+                Some(_) => p.target.left(),
+                None => p.row.left() + indent,
+            };
             let mid = top + p.row.top() + ROW / 2.0 * s;
             write(canvas, p.label, 13.0 * s, false, x, mid, 0.92 * dim, p.room);
             for (i, line) in p.lines.iter().enumerate() {
@@ -2312,6 +2373,10 @@ impl Window {
             );
             let Some(target) = target else { continue };
             match p.control {
+                c if c.half().is_some() => {
+                    self.draw_slider(canvas, target, self.fraction(c), dim);
+                    self.draw_marks(canvas, c, target, top + p.row.top() + PAIR_MARKS * s);
+                }
                 c if c.is_slider() => {
                     self.draw_slider(canvas, target, self.fraction(c), dim);
                     write(
@@ -2477,6 +2542,55 @@ impl Window {
             let c = crate::theme::rgba([255, 255, 255, 255], [0, 0, 0, 24]);
             canvas.stroke_shape(&rim, &crate::render::paint(fade(c)), &Stroke::default());
         }
+    }
+
+    /// What the ends of a paired slider stand for, under its track at `mid`; Magnification's
+    /// track starts at Off, with the smallest size a little along.
+    fn draw_marks(&self, canvas: &mut Pixmap, control: Control, track: Rect, mid: f32) {
+        let s = self.scale;
+        let (size, faint) = (11.0 * s, 0.55);
+        let (left, right) = (track.left(), track.right());
+        let style = text::Style { size, bold: false };
+        let wide = |text: &str| {
+            text::render(text, &style, track.width() as u32).map_or(0.0, |(_, w)| w as f32)
+        };
+        let small = if control == Control::Magnify {
+            write(
+                canvas,
+                "Off",
+                size,
+                false,
+                left,
+                mid,
+                faint,
+                track.width() as u32,
+            );
+            let inset = KNOB.0 / 2.0 * s;
+            left + inset + (track.width() - 2.0 * inset) * MAGNIFY_FROM - wide("Small") / 2.0
+        } else {
+            left
+        };
+        write(
+            canvas,
+            "Small",
+            size,
+            false,
+            small,
+            mid,
+            faint,
+            track.width() as u32,
+        );
+        let large = right - wide("Large");
+        write(
+            canvas,
+            "Large",
+            size,
+            false,
+            large,
+            mid,
+            faint,
+            track.width() as u32,
+        );
     }
 
     /// A switch in the accent colour when on, grey when off, its white knob at the side it's set to.
@@ -2986,7 +3100,8 @@ unsafe extern "system" fn settings_proc(
                     below,
                     &Action::ALL,
                     Action::label,
-                    |s| &mut s.corners[corner],
+                    |s| s.corners[corner],
+                    |s, v| s.corners[corner] = v,
                     Some(Action::Nothing),
                 ),
                 Some((Control::DownloadsView, below)) => choose(
@@ -2994,7 +3109,8 @@ unsafe extern "system" fn settings_proc(
                     below,
                     &crate::stack::View::ALL,
                     crate::stack::View::label,
-                    |s| &mut s.downloads_view,
+                    |s| s.downloads_view,
+                    |s, v| s.downloads_view = v,
                     None,
                 ),
                 Some((Control::WinKey, below)) => choose(
@@ -3002,7 +3118,17 @@ unsafe extern "system" fn settings_proc(
                     below,
                     &crate::settings::WinTap::ALL,
                     crate::settings::WinTap::label,
-                    |s| &mut s.win_key,
+                    |s| s.win_key,
+                    |s, v| s.win_key = v,
+                    None,
+                ),
+                Some((Control::MinimizeEffect, below)) => choose(
+                    hwnd,
+                    below,
+                    &MinimizeEffect::ALL,
+                    MinimizeEffect::label,
+                    |s| MinimizeEffect::of(&s.features),
+                    |s, v| v.set(&mut s.features),
                     None,
                 ),
                 Some((Control::Uninstall, _)) => {
@@ -3166,18 +3292,19 @@ fn slider(settings: &mut Settings, control: Control) -> (&mut f32, (f32, f32), f
     }
 }
 
-/// Shows the choices `all` in a menu below `below`, the one in `field` of the settings
+/// Shows the choices `all` in a menu below `below`, the one `get` finds in the settings
 /// ticked, with a line after `line_after`; returns the values to apply if one was chosen.
 fn choose<T: Copy + PartialEq>(
     hwnd: HWND,
     below: POINT,
     all: &[T],
     label: fn(T) -> &'static str,
-    field: impl Fn(&mut Settings) -> &mut T,
+    get: impl Fn(&Settings) -> T,
+    set: impl Fn(&mut Settings, T),
     line_after: Option<T>,
 ) -> Option<(Values, bool)> {
-    let mut settings = WINDOW.with_borrow(|w| w.as_ref().map(|w| w.values.settings))?;
-    let current = *field(&mut settings);
+    let settings = WINDOW.with_borrow(|w| w.as_ref().map(|w| w.values.settings))?;
+    let current = get(&settings);
     let mut menu = crate::menu::Menu::new();
     for (i, &choice) in all.iter().enumerate() {
         menu.add(i + 1, label(choice)).checked(choice == current);
@@ -3197,7 +3324,9 @@ fn choose<T: Copy + PartialEq>(
     let choice = *all.get(chosen.checked_sub(1)?)?;
     WINDOW.with_borrow_mut(|w| {
         let w = w.as_mut()?;
-        *field(&mut w.values.settings) = choice;
+        set(&mut w.values.settings, choice);
+        // A choice can fold rows away, and the page grow shorter than where it's scrolled.
+        w.clamp_scroll();
         w.redraw();
         Some((w.values, true))
     })
@@ -3269,6 +3398,7 @@ mod tests {
             nav_scroll: 0.0,
             wrapped: RefCell::default(),
             dragging: None,
+            magnified_before: Settings::default().magnification,
             last_live: Instant::now(),
             scroll: 0.0,
             choice_menu: None,
@@ -3304,8 +3434,8 @@ mod tests {
         assert_eq!(
             names("GENIE"),
             [
-                "Windows & Animations",
-                "Use the genie effect",
+                "Dock",
+                "Minimized window animation",
                 "Genie from the title bar too"
             ]
         );
@@ -3365,7 +3495,7 @@ mod tests {
         w.step(true);
         w.step(true);
         assert_eq!(w.picked, Some(1));
-        assert_eq!(w.found, Some(Control::Feature(Feature::Genie)));
+        assert_eq!(w.found, Some(Control::MinimizeEffect));
         w.step(true);
         w.step(true);
         assert_eq!(w.picked, Some(2));
@@ -3412,8 +3542,86 @@ mod tests {
         assert_eq!(w.values.settings.icon_size, SIZE_RANGE.0);
         w.set_fraction(Control::Size, 2.0);
         assert_eq!(w.values.settings.icon_size, SIZE_RANGE.1);
-        w.set_fraction(Control::Amount, 0.5);
-        assert!((w.fraction(Control::Amount) - 0.5).abs() < 0.01);
+        for at in [MAGNIFY_FROM, 0.6, 1.0] {
+            w.set_fraction(Control::Magnify, at);
+            assert!(w.values.settings.magnify);
+            assert!((w.fraction(Control::Magnify) - at).abs() < 0.01);
+        }
+    }
+
+    #[test]
+    fn magnification_turns_off_at_its_start_and_keeps_its_size() {
+        let mut w = window();
+        w.page = page("Dock");
+        let track = |w: &Window| {
+            let rows = w.layout().rows;
+            let of = |c| rows.iter().find(|p| p.control == c).unwrap().target;
+            (of(Control::Size), of(Control::Magnify))
+        };
+        let (size, magnify) = track(&w);
+        let y = HEADER + (magnify.top() + magnify.bottom()) / 2.0;
+        let before = w.values.settings;
+        // Pressed at its start, it goes off and the icons' size stays.
+        w.press(magnify.left() + 1.0, y);
+        assert!(!w.values.settings.magnify && w.fraction(Control::Magnify) == 0.0);
+        assert_eq!(w.values.settings.magnification, before.magnification);
+        assert_eq!(w.values.settings.icon_size, before.icon_size);
+        w.dragging = None;
+        // Dragged there through the small sizes, it keeps the size it had.
+        w.press(magnify.right() - 1.0, y);
+        assert_eq!(w.values.settings.magnification, MAGNIFY_RANGE.1);
+        w.dragging = None;
+        w.press(magnify.right() - 1.0, y);
+        w.drag(magnify.left() + magnify.width() * MAGNIFY_FROM);
+        w.drag(magnify.left());
+        assert!(!w.values.settings.magnify);
+        assert_eq!(w.values.settings.magnification, MAGNIFY_RANGE.1);
+        w.dragging = None;
+        // The left half is Size's alone, up to where Magnification's track starts.
+        let magnification = w.values.settings.magnification;
+        w.press(size.right(), y);
+        assert_eq!(w.dragging, Some(Control::Size));
+        assert_eq!(w.values.settings.magnification, magnification);
+        assert!(!w.values.settings.magnify);
+    }
+
+    #[test]
+    fn a_click_on_a_paired_slider_name_moves_nothing() {
+        let mut w = window();
+        w.page = page("Dock");
+        for scale in [1.0, 1.5] {
+            w.scale = scale;
+            w.width = WIDTH * scale;
+            w.height = HEIGHT * scale;
+            let before = w.values;
+            for p in w.layout().rows {
+                if p.control.half().is_none() {
+                    continue;
+                }
+                // The name's lines, from its top to under its descenders.
+                for down in [11.0, 18.0, 25.0] {
+                    let x = p.target.left() + 2.0 * scale;
+                    let y = HEADER * scale + p.row.top() + down * scale;
+                    assert!(!w.clickable_at(x, y));
+                    w.press(x, y);
+                    assert!(w.dragging.is_none() && w.values == before);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn one_pop_up_picks_the_genie_the_scale_or_no_animation() {
+        let mut w = window();
+        w.page = page("Dock");
+        let title_bar = Control::Feature(Feature::TitleBarGenie);
+        for effect in MinimizeEffect::ALL {
+            effect.set(&mut w.values.settings.features);
+            assert_eq!(MinimizeEffect::of(&w.values.settings.features), effect);
+            assert_eq!(w.chosen(Control::MinimizeEffect), Some(effect.label()));
+            let shown = w.layout().rows.iter().any(|p| p.control == title_bar);
+            assert_eq!(shown, effect == MinimizeEffect::Genie);
+        }
     }
 
     #[test]
@@ -3450,14 +3658,8 @@ mod tests {
     }
 
     #[test]
-    fn switches_flip_and_magnification_off_folds_its_slider_away() {
+    fn switches_flip_and_fold_away_what_hangs_on_them() {
         let mut w = window();
-        w.page = page("Dock");
-        assert!(w.layout().rows.iter().any(|p| p.control == Control::Amount));
-        w.flip(Control::Magnify);
-        assert!(!w.values.settings.magnify);
-        assert!(!w.enabled(Control::Amount));
-        assert!(!w.layout().rows.iter().any(|p| p.control == Control::Amount));
         w.flip(Control::Login);
         assert!(!w.values.settings.start_at_login);
         w.flip(Control::Feature(Feature::ShowMenuBar));
@@ -3481,6 +3683,10 @@ mod tests {
     #[test]
     fn every_feature_has_a_switch() {
         for info in &crate::settings::FEATURES {
+            // These two are one pop-up, Minimized window animation.
+            if matches!(info.feature, Feature::MinimizeAnimation | Feature::Genie) {
+                continue;
+            }
             let control = Control::Feature(info.feature);
             assert!(
                 all_rows().any(|row| row.control == control),
