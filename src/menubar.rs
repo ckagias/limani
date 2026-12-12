@@ -37,6 +37,8 @@ pub enum Item {
     Sound,
     /// An app's tray icon, by its place among the icons shown.
     Tray(usize),
+    /// The arrow the tray icons are tucked behind.
+    TrayArrow,
     Clock,
     /// What's playing, with a play or pause mark.
     NowPlaying,
@@ -60,6 +62,8 @@ pub struct MenuBar {
     tray: Vec<Pixmap>,
     /// Each tray icon's tooltip, in the same order.
     tips: Vec<String>,
+    /// Tucked tray icons are out, until the arrow is clicked again.
+    tray_open: bool,
     clock: String,
     /// Each item's left and right edge, as last drawn.
     items: Vec<(Item, f32, f32)>,
@@ -107,6 +111,7 @@ impl MenuBar {
             status: None,
             tray: Vec::new(),
             tips: Vec::new(),
+            tray_open: false,
             clock: clock_text(true, ClockFormat::default()),
             items: Vec::new(),
             open: None,
@@ -199,6 +204,8 @@ impl MenuBar {
     /// Which parts of the bar show, and how the clock reads.
     pub fn set_parts(&mut self, parts: Parts) {
         if parts != self.parts {
+            // Switching the arrow on starts with the icons behind it.
+            self.tray_open &= parts.tray_arrow == self.parts.tray_arrow;
             self.parts = parts;
             self.clock = clock_text(parts.date, parts.clock);
             self.draw();
@@ -423,6 +430,12 @@ impl MenuBar {
             self.clock = clock;
             self.draw();
         }
+    }
+
+    /// Brings the tucked tray icons out, or puts them back.
+    pub fn toggle_tray(&mut self) {
+        self.tray_open = !self.tray_open;
+        self.draw();
     }
 
     pub fn set_open(&mut self, item: Option<Item>) {
@@ -707,7 +720,17 @@ impl MenuBar {
         // The apps' tray icons, right to left so the first added sits nearest the status.
         let size = self.tray_icon_size() as f32;
         let tray = std::mem::take(&mut self.tray);
-        let shown = if self.parts.tray { tray.len() } else { 0 };
+        let mut shown = if self.parts.tray { tray.len() } else { 0 };
+        // The arrow stands right of the icons, so it stays put as they come and go.
+        if self.parts.tray_arrow && shown > 0 {
+            let wide = crate::glyphs::CHEVRON * s;
+            let x = self.slot(canvas, Item::TrayArrow, &mut right, wide);
+            let ink = crate::theme::ink(235);
+            crate::glyphs::chevron(canvas, x + wide / 2.0, mid, s, ink, !self.tray_open);
+            if !self.tray_open {
+                shown = 0;
+            }
+        }
         for (i, picture) in tray.iter().take(shown).enumerate() {
             if right - size - spacing < width / 2.0 {
                 break;
@@ -969,6 +992,8 @@ pub struct Parts {
     pub wifi: bool,
     /// The apps' tray icons.
     pub tray: bool,
+    /// An arrow the tray icons are tucked behind.
+    pub tray_arrow: bool,
     /// The date by the clock.
     pub date: bool,
     pub clock: ClockFormat,
@@ -992,6 +1017,7 @@ impl Default for Parts {
             battery: true,
             wifi: true,
             tray: true,
+            tray_arrow: false,
             date: true,
             clock: ClockFormat::default(),
             now_playing: true,
@@ -1110,6 +1136,8 @@ mod hiding_tests {
         let mut icon = Pixmap::new(size, size).unwrap();
         icon.fill(Color::WHITE);
         bar.tray = vec![icon.clone(), icon];
+        bar.parts.tray_arrow = true;
+        bar.tray_open = true;
         let mut canvas = Pixmap::new(2400, (HEIGHT * scale) as u32).unwrap();
         bar.paint(&mut canvas);
 
@@ -1121,7 +1149,7 @@ mod hiding_tests {
             .iter()
             .filter(|(item, ..)| !matches!(item, Item::System | Item::App))
             .collect();
-        assert_eq!(right_of_app.len(), 10);
+        assert_eq!(right_of_app.len(), 11);
         for &&(item, left, right) in &right_of_app {
             let columns = left.ceil() as u32..right.floor() as u32;
             let first = columns.clone().find(|&x| drawn(x)).unwrap();
@@ -1132,6 +1160,39 @@ mod hiding_tests {
                 "{item:?}: {before} before and {after} after, for {half}"
             );
         }
+    }
+
+    #[test]
+    fn tucked_tray_icons_come_out_when_the_arrow_is_clicked() {
+        let scale = 2.0;
+        let mut bar = MenuBar::new(HWND::default(), scale);
+        bar.parts.tray_arrow = true;
+        let shown = |bar: &mut MenuBar| {
+            bar.paint(&mut Pixmap::new(1200, (HEIGHT * scale) as u32).unwrap());
+            let of = |wanted: Item| bar.items.iter().find(|&&(i, ..)| i == wanted).copied();
+            (of(Item::TrayArrow), of(Item::Tray(0)))
+        };
+        // No icons, nothing to tuck away.
+        assert_eq!(shown(&mut bar), (None, None));
+        let size = bar.tray_icon_size();
+        bar.tray = vec![Pixmap::new(size, size).unwrap()];
+        let (Some(arrow), None) = shown(&mut bar) else {
+            panic!("the icon should be tucked behind the arrow");
+        };
+        bar.toggle_tray();
+        let (Some(open), Some(icon)) = shown(&mut bar) else {
+            panic!("the icon should be out");
+        };
+        assert_eq!(open, arrow);
+        assert_eq!(icon.2, arrow.1);
+        // Switched off and on again, they're tucked once more.
+        let parts = bar.parts;
+        bar.set_parts(Parts {
+            tray_arrow: false,
+            ..parts
+        });
+        bar.set_parts(parts);
+        assert!(matches!(shown(&mut bar), (Some(_), None)));
     }
 
     #[test]
