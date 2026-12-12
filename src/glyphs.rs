@@ -2,8 +2,8 @@
 //! `s` is the screen's scale, and each is sized for a menu bar at 100%.
 
 use tiny_skia::{
-    BlendMode, Color, FillRule, LineCap, LineJoin, Paint, PathBuilder, Pixmap, PixmapPaint, Stroke,
-    Transform,
+    BlendMode, Color, FillRule, LineCap, LineJoin, Mask, Paint, PathBuilder, Pixmap, PixmapPaint,
+    Rect, Stroke, Transform,
 };
 
 use crate::render::{circle, rounded_rect};
@@ -48,6 +48,7 @@ pub const SPEAKER: f32 = 17.9;
 pub const SWITCHES: f32 = 15.0;
 pub const CHEVRON: f32 = 7.0;
 pub const MAGNIFIER: f32 = 15.0;
+pub const BATTERY: f32 = 27.5;
 
 /// A thin arrowhead around `(cx, cy)`, pointing left or right.
 pub fn chevron(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, ink: Color, left: bool) {
@@ -204,6 +205,80 @@ pub fn switches(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, ink: Color) {
             None,
         );
     }
+    place(canvas, &picture, x, y);
+}
+
+/// The battery as macOS shows its percentage: a solid pill lit as far as `level`, from 0 to 1,
+/// and dim beyond, with the number cut out of it. `number` is a mask of the text and how wide
+/// the text is within it. The pill's left edge is at `left`.
+pub fn battery(
+    canvas: &mut Pixmap,
+    left: f32,
+    s: f32,
+    level: f32,
+    (lit, dim): (Color, Color),
+    (number, used): (&Pixmap, f32),
+) {
+    let (body, h) = (25.0 * s, 13.0 * s);
+    let w = BATTERY * s;
+    let middle = canvas.height() as f32 / 2.0;
+    let Some((mut picture, x, y)) = scratch(w, h, left + w / 2.0, middle) else {
+        return;
+    };
+    let (start, top) = (left - x, middle - y - h / 2.0);
+    let Some(shape) = rounded_rect(start, top, body, h, 4.0 * s) else {
+        return;
+    };
+    picture.fill_path(
+        &shape,
+        &paint(dim),
+        FillRule::Winding,
+        Transform::identity(),
+        None,
+    );
+    // The same shape again, showing only as far as the charge reaches.
+    let charged = Rect::from_xywh(start, top, body * level.clamp(0.1, 1.0), h);
+    if let (Some(charged), Some(mut mask)) = (charged, Mask::new(picture.width(), picture.height()))
+    {
+        let area = PathBuilder::from_rect(charged);
+        mask.fill_path(&area, FillRule::Winding, true, Transform::identity());
+        picture.fill_path(
+            &shape,
+            &paint(lit),
+            FillRule::Winding,
+            Transform::identity(),
+            Some(&mask),
+        );
+    }
+    if let Some(nub) = rounded_rect(
+        start + body + s,
+        top + h / 2.0 - 2.25 * s,
+        1.5 * s,
+        4.5 * s,
+        0.7 * s,
+    ) {
+        let ink = if level >= 1.0 { lit } else { dim };
+        picture.fill_path(
+            &nub,
+            &paint(ink),
+            FillRule::Winding,
+            Transform::identity(),
+            None,
+        );
+    }
+    let text_x = (left + (body - used) / 2.0).round() - x;
+    let text_y = ((canvas.height() as f32 - number.height() as f32) / 2.0).floor() - y;
+    picture.draw_pixmap(
+        text_x as i32,
+        text_y as i32,
+        number.as_ref(),
+        &PixmapPaint {
+            blend_mode: BlendMode::DestinationOut,
+            ..PixmapPaint::default()
+        },
+        Transform::identity(),
+        None,
+    );
     place(canvas, &picture, x, y);
 }
 

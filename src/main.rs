@@ -1702,6 +1702,7 @@ impl Dock {
             volume: s.has(Feature::MenuBarVolume),
             network: s.has(Feature::MenuBarNetwork),
             battery: s.has(Feature::MenuBarBattery),
+            battery_inside: s.has(Feature::MenuBarBatteryInside),
             wifi: s.has(Feature::WifiMenu),
             tray: s.has(Feature::MenuBarTray),
             tray_arrow: s.has(Feature::MenuBarTrayArrow),

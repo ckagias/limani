@@ -689,15 +689,8 @@ impl MenuBar {
                 let x = self.slot(canvas, item, &mut right, wide);
                 draw_network(canvas, x + wide / 2.0, mid, s, shown);
             }
-            let battery = status.battery.filter(|_| self.parts.battery).and_then(|b| {
-                let (text, used) = self.text(&format!("{}%", b.percent), false)?;
-                Some((b, text, used))
-            });
-            if let Some((battery, text, used)) = battery {
-                let wide = used + 6.0 * s + 24.0 * s;
-                let x = self.slot(canvas, Item::Battery, &mut right, wide);
-                draw_text(canvas, &text, x, height);
-                draw_battery(canvas, x + used + 6.0 * s, mid, s, battery);
+            if let Some(battery) = status.battery.filter(|_| self.parts.battery) {
+                self.paint_battery(canvas, &mut right, battery);
             }
         }
 
@@ -749,6 +742,32 @@ impl MenuBar {
         self.tray = tray;
     }
 
+    /// The charge: the percentage inside the battery, or written beside it.
+    fn paint_battery(&mut self, canvas: &mut Pixmap, right: &mut f32, battery: Battery) {
+        let s = self.scale;
+        let height = canvas.height() as f32;
+        if self.parts.battery_inside {
+            let number = self.text_at(&battery.percent.to_string(), 10.0, true);
+            let Some((number, used)) = number else {
+                return;
+            };
+            let wide = crate::glyphs::BATTERY * s;
+            let x = self.slot(canvas, Item::Battery, right, wide);
+            let level = battery.percent as f32 / 100.0;
+            let colours = (charge_colour(battery), crate::theme::ink(110));
+            crate::glyphs::battery(canvas, x, s, level, colours, (&number, used));
+        } else {
+            let number = self.text(&format!("{}%", battery.percent), false);
+            let Some((number, used)) = number else {
+                return;
+            };
+            let wide = used + 6.0 * s + 24.0 * s;
+            let x = self.slot(canvas, Item::Battery, right, wide);
+            draw_text(canvas, &number, x, height);
+            draw_battery(canvas, x + used + 6.0 * s, height / 2.0, s, battery);
+        }
+    }
+
     /// Records `item`'s place and highlights it if its menu is open.
     fn add_item(&mut self, canvas: &mut Pixmap, item: Item, left: f32, right: f32) {
         self.items.push((item, left, right));
@@ -786,11 +805,16 @@ impl MenuBar {
     }
 
     fn text(&self, text: &str, bold: bool) -> Option<(Pixmap, f32)> {
+        self.text_at(text, 13.0, bold)
+    }
+
+    /// `text` at `size`, as measured on a screen at 100%.
+    fn text_at(&self, text: &str, size: f32, bold: bool) -> Option<(Pixmap, f32)> {
         if text.is_empty() {
             return None;
         }
         let style = text::Style {
-            size: 13.0 * self.scale,
+            size: size * self.scale,
             bold,
         };
         let (pixmap, used) = text::render(text, &style, (400.0 * self.scale) as u32)?;
@@ -952,7 +976,18 @@ fn draw_volume(canvas: &mut Pixmap, left: f32, mid: f32, s: f32, volume: Volume)
     crate::glyphs::speaker(canvas, left, mid, s, ink, waves, false);
 }
 
-/// A battery outline filled to the charge: green while charging, red when nearly empty.
+/// Green while charging, red when nearly empty, otherwise the colour of text.
+fn charge_colour(battery: Battery) -> Color {
+    if battery.charging {
+        Color::from_rgba8(90, 210, 110, 255)
+    } else if battery.percent <= 20 {
+        Color::from_rgba8(255, 85, 75, 255)
+    } else {
+        crate::theme::ink(235)
+    }
+}
+
+/// A battery outline filled to the charge, in `charge_colour`.
 fn draw_battery(canvas: &mut Pixmap, x: f32, mid: f32, s: f32, battery: Battery) {
     let (width, height) = (21.0 * s, 11.0 * s);
     let top = mid - height / 2.0;
@@ -971,11 +1006,7 @@ fn draw_battery(canvas: &mut Pixmap, x: f32, mid: f32, s: f32, battery: Battery)
     let inset = 2.0 * s;
     let level = (battery.percent as f32 / 100.0).clamp(0.05, 1.0);
     let mut paint = ink(235);
-    if battery.charging {
-        paint.set_color(Color::from_rgba8(90, 210, 110, 255));
-    } else if battery.percent <= 20 {
-        paint.set_color(Color::from_rgba8(255, 85, 75, 255));
-    }
+    paint.set_color(charge_colour(battery));
     if let Some(fill) = rounded_rect(
         x + inset,
         top + inset,
@@ -996,6 +1027,8 @@ pub struct Parts {
     /// The cable's and Wi-Fi's icons.
     pub network: bool,
     pub battery: bool,
+    /// The battery's percentage inside its icon rather than beside it.
+    pub battery_inside: bool,
     /// An icon for Wi-Fi beside the cable's.
     pub wifi: bool,
     /// The apps' tray icons.
@@ -1025,6 +1058,7 @@ impl Default for Parts {
             volume: true,
             network: true,
             battery: true,
+            battery_inside: true,
             wifi: true,
             tray: true,
             tray_arrow: false,
@@ -1260,6 +1294,75 @@ mod hiding_tests {
             ..parts
         };
         assert_eq!(shown(without), [true, true, true, false]);
+    }
+
+    #[test]
+    fn the_percentage_goes_inside_the_battery_or_beside_it() {
+        let scale = 2.0;
+        let mut bar = MenuBar::new(HWND::default(), scale);
+        let wide = |bar: &mut MenuBar| {
+            bar.paint(&mut Pixmap::new(1200, (HEIGHT * scale) as u32).unwrap());
+            let found = bar.items.iter().find(|&&(i, ..)| i == Item::Battery);
+            found.map(|&(_, left, right)| right - left).unwrap()
+        };
+        bar.status = Some(Status {
+            network: Network::Offline,
+            wifi: None,
+            wired: false,
+            volume: None,
+            battery: Some(Battery {
+                percent: 100,
+                charging: false,
+            }),
+        });
+        let inside = wide(&mut bar);
+        assert_eq!(inside, (crate::glyphs::BATTERY + SPACING) * scale);
+        bar.parts.battery_inside = false;
+        assert!(wide(&mut bar) > inside);
+    }
+
+    /// Draws the battery at several charges, at 100% and 200% in the dark and light looks, to
+    /// see that the number reads.
+    #[test]
+    #[ignore = "writes menubar-battery-<n>.png"]
+    fn preview_battery() {
+        let charges = [
+            (5, false),
+            (20, false),
+            (50, false),
+            (97, false),
+            (100, false),
+            (62, true),
+        ];
+        for (n, (scale, dark)) in [(1.0, true), (1.0, false), (2.0, true), (2.0, false)]
+            .into_iter()
+            .enumerate()
+        {
+            let (width, height) = (360 * scale as u32, (HEIGHT * scale) as u32);
+            let mut sheet = Pixmap::new(width, height * charges.len() as u32).unwrap();
+            for (row, (percent, charging)) in charges.into_iter().enumerate() {
+                let mut bar = MenuBar::new(HWND::default(), scale);
+                bar.status = Some(Status {
+                    network: Network::Wired,
+                    wifi: None,
+                    wired: true,
+                    volume: None,
+                    battery: Some(Battery { percent, charging }),
+                });
+                bar.clock = "Fri 4 Dec 23:45".to_owned();
+                let mut canvas = Pixmap::new(width, height).unwrap();
+                crate::theme::in_look(dark, || bar.paint(&mut canvas));
+                sheet.draw_pixmap(
+                    0,
+                    (row as u32 * height) as i32,
+                    canvas.as_ref(),
+                    &PixmapPaint::default(),
+                    Transform::identity(),
+                    None,
+                );
+            }
+            sheet.save_png(format!("menubar-battery-{n}.png")).unwrap();
+        }
     }
 
     /// Draws the bar's right end four times, with nothing, the status icons, the language and

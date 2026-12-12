@@ -438,6 +438,11 @@ const PAGES: [Page; 8] = [
                     "Tuck apps' tray icons behind an arrow",
                 )
                 .note("Click the arrow to show them, and again to put them away."),
+                switch(
+                    Feature::MenuBarBatteryInside,
+                    "Show the battery percentage inside its icon",
+                )
+                .note("On a PC with a battery. Off, it's written beside the icon."),
             ]),
             card(
                 "Menu bar items",
@@ -1237,6 +1242,9 @@ impl Window {
             }
             Control::ClockOptions => bar,
             Control::Feature(feature) if STATUS_ITEMS.contains(&feature) => bar,
+            Control::Feature(Feature::MenuBarBatteryInside) => {
+                bar && features.has(Feature::MenuBarStatus) && features.has(Feature::MenuBarBattery)
+            }
             Control::Feature(Feature::SoundMenu) => {
                 bar && features.has(Feature::MenuBarStatus) && features.has(Feature::MenuBarVolume)
             }
