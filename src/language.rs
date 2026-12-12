@@ -7,16 +7,35 @@ use windows::Win32::Globalization::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardLayout, GetKeyboardLayoutList, HKL};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, GetWindowThreadProcessId, PostMessageW, WM_INPUTLANGCHANGEREQUEST,
+    GUITHREADINFO, GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId, PostMessageW,
+    WM_INPUTLANGCHANGEREQUEST,
 };
 use windows::core::PCWSTR;
 
-/// The keyboard layout of the window in front, which is what typing uses.
-pub fn current() -> HKL {
-    unsafe {
-        let thread = GetWindowThreadProcessId(GetForegroundWindow(), None);
-        GetKeyboardLayout(thread)
+/// The window inside `window` that has the keyboard, which in some apps belongs to another
+/// thread than the frame around it; `window` itself where none says.
+pub fn typing(window: HWND) -> HWND {
+    let mut info = GUITHREADINFO {
+        cbSize: size_of::<GUITHREADINFO>() as u32,
+        ..Default::default()
+    };
+    let thread = unsafe { GetWindowThreadProcessId(window, None) };
+    let found = thread != 0 && unsafe { GetGUIThreadInfo(thread, &mut info) }.is_ok();
+    if found && !info.hwndFocus.is_invalid() {
+        info.hwndFocus
+    } else {
+        window
     }
+}
+
+/// The keyboard layout typing into `window` uses.
+pub fn of(window: HWND) -> HKL {
+    unsafe { GetKeyboardLayout(GetWindowThreadProcessId(typing(window), None)) }
+}
+
+/// The keyboard layout of the window in front.
+pub fn current() -> HKL {
+    of(unsafe { GetForegroundWindow() })
 }
 
 /// Every keyboard layout the user has added, in Windows' order.
@@ -70,7 +89,8 @@ pub fn name(layout: HKL) -> String {
 }
 
 /// Asks `window` to type in `layout` from now on; with Windows' default of one language for
-/// every app, that switches it everywhere.
+/// every app, that switches it everywhere. It has to be in front: asked from behind, the change
+/// is lost when the app comes forward again.
 pub fn switch(window: HWND, layout: HKL) {
     unsafe {
         let _ = PostMessageW(

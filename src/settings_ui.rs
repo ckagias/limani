@@ -491,6 +491,11 @@ const PAGES: [Page; 8] = [
                         "Screenshot button in Control Center",
                     )
                     .note("As on macOS. Off, Windows' Quick Settings button is there."),
+                    switch(
+                        Feature::MenuBarInputTools,
+                        "Emoji and Keyboard Viewer in the language menu",
+                    )
+                    .note("Windows' emoji panel and on-screen keyboard."),
                 ],
             ),
             card(
@@ -1255,6 +1260,9 @@ impl Window {
             }
             Control::Feature(Feature::EthernetMenu | Feature::WifiMenu) => {
                 bar && features.has(Feature::MenuBarStatus) && features.has(Feature::MenuBarNetwork)
+            }
+            Control::Feature(Feature::MenuBarInputTools) => {
+                bar && features.has(Feature::MenuBarLanguage)
             }
             Control::Feature(Feature::Widgets) => bar && features.has(Feature::NotificationCenter),
             Control::Feature(Feature::ControlCenterScreenshot) => {
