@@ -571,7 +571,104 @@ pub struct Settings {
     pub sidebar: SidebarSize,
     /// How many apps, and how many documents, Recent Items lists.
     pub recent_count: u8,
+    /// When each of the menu bar's extra items shows, in the order of `Extra::ALL`.
+    pub extras: [Shown; 5],
 }
+
+/// A menu bar item that's there always, while it has something to say, or not at all, as
+/// macOS's are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Extra {
+    Focus,
+    Bluetooth,
+    Display,
+    Mirroring,
+    Timer,
+}
+
+impl Extra {
+    pub const ALL: [Extra; 5] = [
+        Extra::Focus,
+        Extra::Bluetooth,
+        Extra::Display,
+        Extra::Mirroring,
+        Extra::Timer,
+    ];
+
+    /// Its name in the settings file.
+    pub fn key(self) -> &'static str {
+        match self {
+            Extra::Focus => "menu_bar_focus",
+            Extra::Bluetooth => "menu_bar_bluetooth",
+            Extra::Display => "menu_bar_display",
+            Extra::Mirroring => "menu_bar_mirroring",
+            Extra::Timer => "menu_bar_timer",
+        }
+    }
+
+    pub fn comment(self) -> &'static str {
+        match self {
+            Extra::Focus => "Do Not Disturb in the menu bar; active while it's on",
+            Extra::Bluetooth => "Bluetooth in the menu bar; active while it's on",
+            Extra::Display => {
+                "Display in the menu bar: brightness; active with more than one screen"
+            }
+            Extra::Mirroring => {
+                "Screen Mirroring in the menu bar; active while the screens show the same"
+            }
+            Extra::Timer => "a timer in the menu bar; active while one runs",
+        }
+    }
+
+    /// The choices offered. A timer is started from its own item, so one shown only while it
+    /// runs could never be started.
+    pub fn choices(self) -> &'static [Shown] {
+        match self {
+            Extra::Timer => &[Shown::Never, Shown::Always],
+            _ => &[Shown::Never, Shown::WhenActive, Shown::Always],
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Shown {
+    #[default]
+    Never,
+    WhenActive,
+    Always,
+}
+
+impl Shown {
+    pub fn key(self) -> &'static str {
+        match self {
+            Shown::Never => "never",
+            Shown::WhenActive => "active",
+            Shown::Always => "always",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Shown::Never => "Don't Show",
+            Shown::WhenActive => "Show When Active",
+            Shown::Always => "Always Show",
+        }
+    }
+
+    /// Whether an item set so shows while it's `active` or not.
+    pub fn shows(self, active: bool) -> bool {
+        self == Shown::Always || self == Shown::WhenActive && active
+    }
+}
+
+/// Focus and Screen Mirroring show while they're on, as on macOS; the rest are asked for.
+const EXTRAS: [Shown; 5] = [
+    Shown::WhenActive,
+    Shown::Never,
+    Shown::Never,
+    Shown::WhenActive,
+    Shown::Never,
+];
 
 /// The choices of `Settings::highlight`: the accent's own, or a colour.
 pub const HIGHLIGHTS: [Option<Accent>; 10] = [
@@ -851,6 +948,7 @@ impl Default for Settings {
             highlight: None,
             sidebar: SidebarSize::Medium,
             recent_count: 10,
+            extras: EXTRAS,
         }
     }
 }
@@ -933,6 +1031,13 @@ impl Settings {
             if key.trim() == "sidebar_icons" {
                 if let Some(size) = SidebarSize::from_key(value.trim()) {
                     settings.sidebar = size;
+                }
+                continue;
+            }
+            if let Some(extra) = Extra::ALL.into_iter().find(|e| e.key() == key.trim()) {
+                let choice = extra.choices().iter().find(|c| c.key() == value.trim());
+                if let Some(&choice) = choice {
+                    settings.extras[extra as usize] = choice;
                 }
                 continue;
             }
@@ -1062,6 +1167,16 @@ impl Settings {
              recent_items_count = {}\n",
             self.recent_count
         ));
+        for extra in Extra::ALL {
+            let choices: Vec<&str> = extra.choices().iter().map(|c| c.key()).collect();
+            text.push_str(&format!(
+                "\n# {}: {}.\n{} = {}\n",
+                extra.comment(),
+                choices.join(", "),
+                extra.key(),
+                self.extras[extra as usize].key()
+            ));
+        }
         text.push_str("\n# Features: 1 turns each on, 0 off.\n");
         for info in &FEATURES {
             text.push_str(&format!(
@@ -1166,6 +1281,13 @@ mod tests {
             highlight: Some(Accent::Pink),
             sidebar: SidebarSize::Large,
             recent_count: 15,
+            extras: [
+                Shown::Always,
+                Shown::WhenActive,
+                Shown::Never,
+                Shown::Always,
+                Shown::Always,
+            ],
         };
         assert_eq!(Settings::parse(&settings.to_text()), settings);
     }

@@ -12,6 +12,7 @@ use windows::core::{PCWSTR, w};
 
 use crate::render::Canvas;
 use crate::render::rounded_rect;
+use crate::settings::Extra;
 use crate::status::{Battery, Network, Status, Volume};
 use crate::surface::Surface;
 use crate::text;
@@ -50,6 +51,18 @@ pub enum Item {
     Spotlight,
     /// The keyboard language, like "EN", opening the input menu.
     Language,
+    /// One of the items shown always or only while active, such as Bluetooth.
+    Extra(Extra),
+}
+
+/// How one of the extra items looks just now.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExtraLook {
+    pub extra: Extra,
+    /// Off items, such as Bluetooth switched off, are drawn faint.
+    pub on: bool,
+    /// Written beside the sign: the time left on the timer.
+    pub text: Option<String>,
 }
 
 pub struct MenuBar {
@@ -60,6 +73,8 @@ pub struct MenuBar {
     /// The front app's name, in bold after the system menu.
     app_name: String,
     status: Option<Status>,
+    /// The extra items showing now, right to left.
+    extras: Vec<ExtraLook>,
     /// The apps' tray icons, in the order shown.
     tray: Vec<Pixmap>,
     /// Each tray icon's tooltip, in the same order.
@@ -111,6 +126,7 @@ impl MenuBar {
             canvas: None,
             app_name: String::new(),
             status: None,
+            extras: Vec::new(),
             tray: Vec::new(),
             tips: Vec::new(),
             tray_open: false,
@@ -368,6 +384,13 @@ impl MenuBar {
 
     pub fn privacy(&self) -> &crate::privacy::InUse {
         &self.privacy
+    }
+
+    pub fn set_extras(&mut self, extras: Vec<ExtraLook>) {
+        if self.extras != extras {
+            self.extras = extras;
+            self.draw();
+        }
     }
 
     pub fn set_status(&mut self, status: Status) {
@@ -706,6 +729,10 @@ impl MenuBar {
             }
         }
 
+        for look in self.extras.clone() {
+            self.paint_extra(canvas, &mut right, &look);
+        }
+
         // The keyboard language, as macOS's input menu: a letter cut out of a box.
         if self.parts.language
             && !self.language.is_empty()
@@ -814,6 +841,33 @@ impl MenuBar {
         self.add_item(canvas, item, left, *right);
         *right = left;
         left + half
+    }
+
+    fn paint_extra(&mut self, canvas: &mut Pixmap, right: &mut f32, look: &ExtraLook) {
+        let s = self.scale;
+        let mid = canvas.height() as f32 / 2.0;
+        let sign = s * match look.extra {
+            Extra::Focus => 12.4,
+            Extra::Bluetooth => 8.0,
+            Extra::Display => crate::glyphs::DISPLAY,
+            Extra::Mirroring => 15.6,
+            Extra::Timer => crate::glyphs::TIMER,
+        };
+        let text = look.text.as_deref().and_then(|t| self.text(t, false));
+        let wide = sign + text.as_ref().map_or(0.0, |(_, used)| 5.0 * s + used);
+        let x = self.slot(canvas, Item::Extra(look.extra), right, wide);
+        let ink = crate::theme::ink(if look.on { 235 } else { 90 });
+        let cx = x + sign / 2.0;
+        match look.extra {
+            Extra::Focus => crate::control::draw_moon(canvas, cx, mid, 0.95 * s, ink),
+            Extra::Bluetooth => crate::control::draw_bluetooth(canvas, cx, mid, 0.9 * s, ink),
+            Extra::Display => crate::glyphs::display(canvas, cx, mid, s, ink),
+            Extra::Mirroring => crate::control::draw_mirroring(canvas, cx, mid, 0.92 * s, ink),
+            Extra::Timer => crate::glyphs::timer(canvas, cx, mid, s, ink),
+        }
+        if let Some((picture, _)) = text {
+            draw_text(canvas, &picture, x + sign + 5.0 * s, canvas.height() as f32);
+        }
     }
 
     fn text(&self, text: &str, bold: bool) -> Option<(Pixmap, f32)> {
@@ -1206,12 +1260,20 @@ mod hiding_tests {
         let mut icon = Pixmap::new(size, size).unwrap();
         icon.fill(Color::WHITE);
         bar.tray = vec![icon.clone(), icon];
+        bar.extras = Extra::ALL
+            .into_iter()
+            .map(|extra| ExtraLook {
+                extra,
+                on: true,
+                text: (extra == Extra::Timer).then(|| "4:59".to_owned()),
+            })
+            .collect();
         bar.parts.tray_arrow = true;
         bar.tray_open = true;
-        let mut canvas = Pixmap::new(2400, (HEIGHT * scale) as u32).unwrap();
+        let mut canvas = Pixmap::new(3200, (HEIGHT * scale) as u32).unwrap();
         bar.paint(&mut canvas);
 
-        let background = canvas.pixel(1200, 0).unwrap();
+        let background = canvas.pixel(1600, 0).unwrap();
         let drawn = |x: u32| (0..canvas.height()).any(|y| canvas.pixel(x, y) != Some(background));
         let half = SPACING * scale / 2.0;
         let right_of_app: Vec<_> = bar
@@ -1219,7 +1281,7 @@ mod hiding_tests {
             .iter()
             .filter(|(item, ..)| !matches!(item, Item::System | Item::App))
             .collect();
-        assert_eq!(right_of_app.len(), 12);
+        assert_eq!(right_of_app.len(), 17);
         for &&(item, left, right) in &right_of_app {
             let columns = left.ceil() as u32..right.floor() as u32;
             let first = columns.clone().find(|&x| drawn(x)).unwrap();

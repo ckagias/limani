@@ -136,6 +136,8 @@ struct State {
     /// The slider being dragged.
     dragging: Option<Target>,
     info: Info,
+    /// Do Not Disturb; None where Windows won't say.
+    focus: Option<bool>,
     /// None until read.
     radios: Option<Radios>,
     /// Windows is in its dark mode.
@@ -226,6 +228,7 @@ pub fn show(anchor: POINT, info: Info) -> Left {
         radios: None,
         windows_dark: crate::theme::windows_dark(),
         sharing: nearby_sharing(),
+        focus: crate::focus::on(),
         music: [0.0; 4],
         displays: Vec::new(),
         volume: status::volume(),
@@ -515,9 +518,14 @@ impl State {
                 }
                 None => self.close_then(After::Open(w!("ms-settings:bluetooth"))),
             },
-            // Windows has no way for other apps to turn Do Not Disturb on, so this opens the
-            // notification centre, where its switch is.
-            Target::DoNotDisturb => self.close_then(After::WinKey(b'N')),
+            Target::DoNotDisturb => match self.focus {
+                Some(on) if crate::focus::set(!on) => {
+                    self.focus = Some(!on);
+                    crate::devices::note_focus(!on);
+                }
+                // Where Windows won't have it, its own switch is in the notification centre.
+                _ => self.close_then(After::WinKey(b'N')),
+            },
             Target::QuickSettings => self.close_then(After::WinKey(b'A')),
             Target::Screenshot => self.close_then(After::Screenshot),
             Target::BluetoothRow => self.close_then(After::Open(w!("ms-settings:bluetooth"))),
@@ -599,6 +607,12 @@ impl State {
         } else {
             status::volume()
         };
+        // It can be switched elsewhere while the panel is open.
+        let focus = crate::focus::on();
+        if focus != self.focus {
+            self.focus = focus;
+            self.draw();
+        }
         let now = media::now_playing();
         if (volume, &now) != (self.volume, &self.now) {
             let tiles_changed =
@@ -803,8 +817,21 @@ impl State {
                 area.left as f32 + 14.0 * s + side / 2.0,
                 (area.top + area.bottom) as f32 / 2.0,
             );
-            circle(canvas_ref, cx, cy, side / 2.0, crate::theme::ink(40));
-            draw_moon(canvas_ref, cx, cy, 1.1 * s, crate::theme::ink(255));
+            let half = side / 2.0;
+            let round = RECT {
+                left: (cx - half).round() as i32,
+                top: (cy - half).round() as i32,
+                right: (cx + half).round() as i32,
+                bottom: (cy + half).round() as i32,
+            };
+            // Lit as the other switches are while it's on.
+            let ink = self.disc(
+                canvas_ref,
+                &round,
+                self.focus == Some(true),
+                self.hovered == Some(Target::DoNotDisturb),
+            );
+            draw_moon(canvas_ref, cx, cy, 1.1 * s, ink);
             let text_x = cx + side / 2.0 + 8.0 * s;
             let room = area.right as f32 - text_x - 10.0 * s;
             self.label(canvas_ref, "Do Not", true, text_x, cy - 18.0 * s, room, 1.0);
@@ -1039,7 +1066,7 @@ fn draw_wired(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, ink: Color) {
 }
 
 /// A screen in front of another, for mirroring to one.
-fn draw_mirroring(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, ink: Color) {
+pub fn draw_mirroring(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, ink: Color) {
     let mut behind = PathBuilder::new();
     behind.move_to(cx - 5.0 * s, cy + 2.5 * s);
     behind.line_to(cx - 8.0 * s, cy + 2.5 * s);
@@ -1064,7 +1091,7 @@ fn draw_dark_mode(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, ink: Color) {
 }
 
 /// The Bluetooth rune.
-fn draw_bluetooth(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, ink: Color) {
+pub fn draw_bluetooth(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, ink: Color) {
     let (a, b) = (4.0 * s, 8.0 * s);
     let mut path = PathBuilder::new();
     path.move_to(cx - a, cy - a);
@@ -1078,7 +1105,7 @@ fn draw_bluetooth(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, ink: Color) {
 
 /// A crescent moon: a disc with a bite cleared out of it. Drawn on its own first, so the bite
 /// takes nothing from the button under it, which glass shows through.
-fn draw_moon(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, ink: Color) {
+pub fn draw_moon(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, ink: Color) {
     let side = (18.0 * s).ceil() as u32;
     let Some(mut moon) = Pixmap::new(side, side) else {
         return;
@@ -1264,6 +1291,14 @@ pub fn set_wifi(on: bool) {
     std::thread::spawn(move || {
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
         switch_radios(RadioKind::WiFi, on);
+    });
+}
+
+/// Turns Bluetooth on or off, without waiting for it.
+pub fn set_bluetooth(on: bool) {
+    std::thread::spawn(move || {
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        switch_radios(RadioKind::Bluetooth, on);
     });
 }
 
@@ -1496,6 +1531,21 @@ fn read_brightness(hwnd: HWND) {
     });
 }
 
+/// Each monitor whose brightness can be set, left to right: its index for `set_brightness`,
+/// its name and its level from 0 to 1. Monitors are slow to answer, so the wait is bounded.
+pub fn brightness() -> Vec<(usize, String, f32)> {
+    let (answer, answered) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = answer.send(displays());
+    });
+    answered
+        .recv_timeout(std::time::Duration::from_millis(1500))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|d| (d.index, d.name, d.level))
+        .collect()
+}
+
 /// The brightness waiting to be set for each monitor (by its index), and whether a thread
 /// is setting it.
 static WANTED_BRIGHTNESS: Mutex<Vec<(usize, f32)>> = Mutex::new(Vec::new());
@@ -1503,7 +1553,7 @@ static SETTING_BRIGHTNESS: AtomicBool = AtomicBool::new(false);
 
 /// Sets the monitor at `index` to `value`, from 0 to 1. Setting takes a while, so a slider
 /// dragged quickly only sends the latest value once the last one is done.
-fn set_brightness(index: usize, value: f32) {
+pub fn set_brightness(index: usize, value: f32) {
     if let Ok(mut wanted) = WANTED_BRIGHTNESS.lock() {
         wanted.retain(|(i, _)| *i != index);
         wanted.push((index, value));
@@ -1660,6 +1710,7 @@ mod tests {
             tiles: Vec::new(),
             hovered: None,
             dragging: None,
+            focus: Some(true),
             info: Info {
                 network: Network::Wired,
                 wifi_name: None,

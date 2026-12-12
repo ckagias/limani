@@ -48,9 +48,9 @@ use crate::field::{Change, Field, Place};
 use crate::render::Canvas;
 use crate::render::rounded_rect;
 use crate::settings::{
-    Accent, Appearance, DELAY_RANGE, Feature, HIGHLIGHTS, MAGNIFY_RANGE, MinimizeEffect,
-    RECENT_COUNTS, SIZE_RANGE, SLIDE_RANGE, SPACING_RANGE, Settings, SidebarSize, highlight_label,
-    recent_label,
+    Accent, Appearance, DELAY_RANGE, Extra, Feature, HIGHLIGHTS, MAGNIFY_RANGE, MinimizeEffect,
+    RECENT_COUNTS, SIZE_RANGE, SLIDE_RANGE, SPACING_RANGE, Settings, Shown, SidebarSize,
+    highlight_label, recent_label,
 };
 use crate::text;
 use crate::traffic::{self, Light};
@@ -107,6 +107,8 @@ enum Control {
     SidebarSize,
     /// How many apps and documents Recent Items lists, chosen from a menu.
     RecentCount,
+    /// When an extra item shows in the menu bar, chosen from a menu.
+    BarExtra(Extra),
     /// The button that opens the clock's own page.
     ClockOptions,
     /// The button that uninstalls Limani.
@@ -138,6 +140,7 @@ impl Control {
                 | Control::Highlight
                 | Control::SidebarSize
                 | Control::RecentCount
+                | Control::BarExtra(_)
         )
     }
 
@@ -187,6 +190,11 @@ enum Sign {
     Playing,
     Privacy,
     Tray,
+    Focus,
+    Bluetooth,
+    Display,
+    Mirroring,
+    Timer,
 }
 
 struct Row {
@@ -488,6 +496,21 @@ const PAGES: [Page; 8] = [
                     switch(Feature::WifiMenu, "Wi-Fi")
                         .note("Its own icon and menu, as on macOS, on a PC with Wi-Fi.")
                         .item(Sign::Wifi),
+                    Row::new(Control::BarExtra(Extra::Focus), "Focus")
+                        .note("Do Not Disturb. Active while it's on.")
+                        .item(Sign::Focus),
+                    Row::new(Control::BarExtra(Extra::Bluetooth), "Bluetooth")
+                        .note("Active while Bluetooth is on.")
+                        .item(Sign::Bluetooth),
+                    Row::new(Control::BarExtra(Extra::Display), "Display")
+                        .note("Brightness. Active with more than one screen.")
+                        .item(Sign::Display),
+                    Row::new(Control::BarExtra(Extra::Mirroring), "Screen Mirroring")
+                        .note("Active while your screens show the same picture.")
+                        .item(Sign::Mirroring),
+                    Row::new(Control::BarExtra(Extra::Timer), "Timer")
+                        .note("Start one from its menu. The time left shows beside it.")
+                        .item(Sign::Timer),
                     switch(Feature::MenuBarBattery, "Battery")
                         .note("On a PC with a battery.")
                         .item(Sign::Battery),
@@ -1330,6 +1353,7 @@ impl Window {
                 features.has(Feature::ShowDownloads) || features.has(Feature::FolderStacks)
             }
             Control::Corner(_) => features.has(Feature::HotCorners),
+            Control::BarExtra(_) => features.has(Feature::ShowMenuBar),
             Control::RecentCount => {
                 features.has(Feature::ShowMenuBar) && features.has(Feature::RecentItems)
             }
@@ -1931,6 +1955,7 @@ impl Window {
             Control::Highlight => highlight_label(s.highlight),
             Control::SidebarSize => s.sidebar.label(),
             Control::RecentCount => recent_label(s.recent_count),
+            Control::BarExtra(extra) => s.extras[extra as usize].label(),
             _ => return None,
         })
     }
@@ -3104,6 +3129,11 @@ fn draw_sign(canvas: &mut Pixmap, sign: Sign, x: f32, y: f32, side: f32, opacity
         Sign::Playing => ((255, 105, 97), (222, 49, 49)),
         Sign::Privacy => ((255, 159, 69), (240, 100, 10)),
         Sign::Tray => ((125, 122, 255), (75, 71, 214)),
+        Sign::Focus => ((125, 122, 255), (75, 71, 214)),
+        Sign::Bluetooth => ((74, 163, 255), (10, 108, 240)),
+        Sign::Display => ((90, 200, 250), (30, 140, 220)),
+        Sign::Mirroring => GREY,
+        Sign::Timer => ((255, 159, 69), (240, 100, 10)),
     };
     draw_back(canvas, tile, x, y, side, opacity);
 
@@ -3189,6 +3219,11 @@ fn draw_sign(canvas: &mut Pixmap, sign: Sign, x: f32, y: f32, side: f32, opacity
             line(canvas, &cradle, 1.6, white);
             line(canvas, &[(12.0, 17.5), (12.0, 20.0)], 1.6, white);
         }
+        Sign::Focus => crate::control::draw_moon(canvas, cx, cy, k * 1.05, white),
+        Sign::Bluetooth => crate::control::draw_bluetooth(canvas, cx, cy, k * 0.95, white),
+        Sign::Display => crate::glyphs::display(canvas, cx, cy, k, white),
+        Sign::Mirroring => crate::control::draw_mirroring(canvas, cx, cy, k * 0.95, white),
+        Sign::Timer => crate::glyphs::timer(canvas, cx, cy, k * 1.05, white),
         Sign::Tray => {
             for (px, py) in [(5.0, 5.0), (13.0, 5.0), (5.0, 13.0), (13.0, 13.0)] {
                 fill(canvas, px, py, 6.0, 6.0, 1.8, white);
@@ -3555,6 +3590,15 @@ unsafe extern "system" fn settings_proc(
                     recent_label,
                     |s| s.recent_count,
                     |s, v| s.recent_count = v,
+                    None,
+                ),
+                Some((Control::BarExtra(extra), below)) => choose(
+                    hwnd,
+                    below,
+                    extra.choices(),
+                    Shown::label,
+                    move |s| s.extras[extra as usize],
+                    move |s, v| s.extras[extra as usize] = v,
                     None,
                 ),
                 Some((Control::Uninstall, _)) => {
