@@ -168,7 +168,9 @@ fn ask_uninstall() -> Answer {
     crate::alert::choose(Alert {
         title: "Are you sure you want to uninstall Limani?".to_owned(),
         message: Box::new(|_| {
-            "The Windows taskbar comes back, and Limani and its settings are deleted.".to_owned()
+            "The Windows taskbar comes back, and Limani and its settings are deleted. A note \
+             you've written stays."
+                .to_owned()
         }),
         confirm: "Uninstall",
         cancel: Some("Cancel"),
@@ -339,7 +341,7 @@ impl Places {
             }
         };
         delete(&self.shortcut, std::fs::remove_file(&self.shortcut));
-        delete(&self.data, retry(|| std::fs::remove_dir_all(&self.data)));
+        delete(&self.data, retry(|| delete_data(&self.data)));
         let mut own_too = false;
         for copy in copies {
             if same_path(copy, own) {
@@ -359,6 +361,27 @@ impl Places {
             (own_too, Err(failed.join(" ")))
         }
     }
+}
+
+/// Deletes Limani's folder of settings, all but a note that has something in it: that is the
+/// user's own writing.
+fn delete_data(folder: &Path) -> io::Result<()> {
+    let note = folder.join("notes.txt");
+    if !std::fs::metadata(&note).is_ok_and(|n| n.len() > 0) {
+        return std::fs::remove_dir_all(folder);
+    }
+    for entry in std::fs::read_dir(folder)? {
+        let entry = entry?;
+        if entry.path() == note {
+            continue;
+        }
+        if entry.file_type()?.is_dir() {
+            std::fs::remove_dir_all(entry.path())?;
+        } else {
+            std::fs::remove_file(entry.path())?;
+        }
+    }
+    Ok(())
 }
 
 fn install_and_start(places: &Places) -> Result<(), String> {
@@ -540,6 +563,24 @@ fn known_folder(id: &GUID) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn uninstalling_keeps_a_note_that_says_something() {
+        let folder = std::env::temp_dir().join(format!("limani-data-{}", std::process::id()));
+        std::fs::create_dir_all(folder.join("icons")).unwrap();
+        std::fs::write(folder.join("settings.ini"), "a = 1").unwrap();
+        std::fs::write(folder.join("notes.txt"), "milk").unwrap();
+        delete_data(&folder).unwrap();
+        let left: Vec<_> = std::fs::read_dir(&folder)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(left, ["notes.txt"]);
+        // An empty one goes with the rest.
+        std::fs::write(folder.join("notes.txt"), "").unwrap();
+        delete_data(&folder).unwrap();
+        assert!(!folder.exists());
+    }
 
     #[test]
     fn the_name_or_an_argument_says_what_to_do() {
