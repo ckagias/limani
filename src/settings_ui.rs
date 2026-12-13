@@ -674,6 +674,9 @@ const PAGES: [Page; 8] = [
                 switch(Feature::Widgets, "Show widgets in Notification Center")
                     .note("System, storage, calendar and clock. Off: a calendar.")
                     .sub(),
+                switch(Feature::WidgetsEdit, "Edit Widgets button")
+                    .note("Add, remove and move widgets, as on macOS.")
+                    .sub(),
             ]),
         ],
     },
@@ -1357,6 +1360,9 @@ impl Window {
                 bar && features.has(Feature::MenuBarLanguage)
             }
             Control::Feature(Feature::Widgets) => bar && features.has(Feature::NotificationCenter),
+            Control::Feature(Feature::WidgetsEdit) => {
+                bar && features.has(Feature::NotificationCenter) && features.has(Feature::Widgets)
+            }
             Control::Feature(Feature::ControlCenterEdit) => {
                 bar && features.has(Feature::ControlCenter)
             }

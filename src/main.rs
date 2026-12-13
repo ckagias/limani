@@ -7,6 +7,7 @@ mod about;
 mod alert;
 mod apps;
 mod apps_view;
+mod arrangement;
 mod badges;
 mod clipboard;
 mod compositor;
@@ -5152,13 +5153,27 @@ fn notification_center() {
         return;
     };
     // Runs its own message loop, so nothing may be borrowed meanwhile.
-    let options = with_dock(|d| notifications::Options {
+    let Some(options) = with_dock(|d| notifications::Options {
         widgets: d.settings.has(Feature::Widgets),
         hour24: d.settings.has(Feature::Clock24Hour),
-    })
-    .unwrap_or_default();
+        order: d.settings.widgets,
+        can_edit: d.settings.has(Feature::WidgetsEdit),
+    }) else {
+        return;
+    };
     let app = with_dock(|d| d.menubar.hwnd).map(app_in_front);
-    let opened = notifications::show(anchor, options);
+    let (opened, widgets) = notifications::show(anchor, options);
+    // Edit Widgets may have changed what it shows.
+    let changed = with_dock(|d| {
+        (d.settings.widgets != widgets).then(|| {
+            d.settings.widgets = widgets;
+            d.settings
+        })
+    })
+    .flatten();
+    if let Some(settings) = changed {
+        settings.save();
+    }
     with_dock(|d| {
         d.menubar.set_open(None);
         d.keep_bar_stepping();

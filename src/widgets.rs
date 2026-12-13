@@ -13,6 +13,7 @@ use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTAT
 use windows::Win32::System::Threading::GetSystemTimes;
 use windows::core::{HSTRING, PCWSTR};
 
+use crate::arrangement::{Arrangement, Item};
 use crate::render::{blit, blit_text, blit_text_on, circle, rounded_rect, tinted};
 use crate::text;
 
@@ -23,6 +24,53 @@ const RED: (u8, u8, u8) = (255, 69, 58);
 const GREEN: (u8, u8, u8) = (48, 209, 88);
 const ORANGE: (u8, u8, u8) = (255, 159, 10);
 const GB: f64 = 1024.0 * 1024.0 * 1024.0;
+
+/// A widget Notification Center can show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Widget {
+    System,
+    Storage,
+    Calendar,
+    Clock,
+}
+
+impl Widget {
+    /// Its name where it's offered for adding.
+    pub fn name(self) -> &'static str {
+        match self {
+            Widget::System => "System",
+            Widget::Storage => "Storage",
+            Widget::Calendar => "Calendar",
+            Widget::Clock => "Clock",
+        }
+    }
+}
+
+impl Item for Widget {
+    const ALL: &'static [Self] = &[
+        Widget::System,
+        Widget::Storage,
+        Widget::Calendar,
+        Widget::Clock,
+    ];
+
+    fn key(self) -> &'static str {
+        match self {
+            Widget::System => "system",
+            Widget::Storage => "storage",
+            Widget::Calendar => "calendar",
+            Widget::Clock => "clock",
+        }
+    }
+}
+
+/// The widgets shown, in order.
+pub type Widgets = Arrangement<Widget, 4>;
+
+/// All of them: the system and storage above, the calendar and clock below.
+pub fn default_widgets() -> Widgets {
+    Widgets::of(Widget::ALL)
+}
 
 /// How long the processor has been idle and how long it has run at all, since Windows started.
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -1,6 +1,8 @@
 //! Which controls Control Center shows and in what order, as Edit Controls arranges them.
 //! The controls fill a grid four round buttons wide, each in the first place it fits.
 
+use crate::arrangement::{Arrangement, Item};
+
 /// Something Control Center can show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -86,107 +88,20 @@ impl Kind {
     }
 }
 
+impl Item for Kind {
+    const ALL: &'static [Self] = &ALL;
+
+    fn key(self) -> &'static str {
+        self.key()
+    }
+}
+
 /// The controls shown, in order.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Arrangement {
-    /// The first `len` are the ones shown; the rest are never looked at.
-    items: [Kind; ALL.len()],
-    len: usize,
-}
+pub type Controls = Arrangement<Kind, { ALL.len() }>;
 
-impl Default for Arrangement {
-    /// Everything but Windows' Quick Settings, laid out as macOS Tahoe's.
-    fn default() -> Self {
-        Self::of(&ALL[..ALL.len() - 1])
-    }
-}
-
-impl Arrangement {
-    fn of(kinds: &[Kind]) -> Self {
-        let mut arrangement = Self { items: ALL, len: 0 };
-        for &kind in kinds {
-            arrangement.add(kind);
-        }
-        // So that two with the same controls are equal.
-        arrangement.clear_rest();
-        arrangement
-    }
-
-    fn clear_rest(&mut self) {
-        self.items[self.len..].fill(Kind::Wifi);
-    }
-
-    pub fn shown(&self) -> &[Kind] {
-        &self.items[..self.len]
-    }
-
-    /// The ones that can be added.
-    pub fn hidden(&self) -> Vec<Kind> {
-        ALL.into_iter()
-            .filter(|kind| !self.shown().contains(kind))
-            .collect()
-    }
-
-    /// Puts `kind` at the end, unless it's shown already.
-    pub fn add(&mut self, kind: Kind) {
-        if !self.shown().contains(&kind) {
-            self.items[self.len] = kind;
-            self.len += 1;
-        }
-    }
-
-    pub fn remove(&mut self, kind: Kind) {
-        if let Some(at) = self.shown().iter().position(|&k| k == kind) {
-            self.items.copy_within(at + 1..self.len, at);
-            self.len -= 1;
-            self.clear_rest();
-        }
-    }
-
-    /// Moves `kind` to where `to` is: after it when it came from before it, and before it
-    /// when it came from after.
-    pub fn move_to(&mut self, kind: Kind, to: Kind) {
-        let at = |k| self.shown().iter().position(|&other| other == k);
-        let (Some(from), Some(to)) = (at(kind), at(to)) else {
-            return;
-        };
-        if from < to {
-            self.items[from..=to].rotate_left(1);
-        } else {
-            self.items[to..=from].rotate_right(1);
-        }
-    }
-
-    pub fn move_to_end(&mut self, kind: Kind) {
-        if self.shown().contains(&kind) {
-            self.remove(kind);
-            self.add(kind);
-        }
-    }
-
-    /// Swaps one control for another in the same place.
-    pub fn replace(&mut self, old: Kind, new: Kind) {
-        if !self.shown().contains(&new)
-            && let Some(at) = self.shown().iter().position(|&k| k == old)
-        {
-            self.items[at] = new;
-        }
-    }
-
-    /// As the settings file has it: the names, comma-separated.
-    pub fn to_text(self) -> String {
-        let names: Vec<&str> = self.shown().iter().map(|k| k.key()).collect();
-        names.join(", ")
-    }
-
-    /// Reads `to_text`'s names, passing over unknown and repeated ones.
-    pub fn parse(text: &str) -> Self {
-        let kinds: Vec<Kind> = text
-            .split(',')
-            .filter_map(|name| ALL.into_iter().find(|k| k.key() == name.trim()))
-            .collect();
-        Self::of(&kinds)
-    }
+/// Everything but Windows' Quick Settings, laid out as macOS Tahoe's.
+pub fn default_controls() -> Controls {
+    Controls::of(&ALL[..ALL.len() - 1])
 }
 
 /// Where each of `spans` (columns, rows) goes in the grid, as (column, row): in turn, the
@@ -224,7 +139,7 @@ mod tests {
 
     #[test]
     fn the_default_packs_as_macos_has_it() {
-        let shown = Arrangement::default();
+        let shown = default_controls();
         // Without the sliders, which have rows to themselves.
         let spans: Vec<_> = shown.shown()[..9].iter().map(|k| k.span()).collect();
         assert_eq!(
@@ -246,7 +161,7 @@ mod tests {
 
     #[test]
     fn controls_are_removed_added_and_moved() {
-        let mut shown = Arrangement::parse("wifi, sound, dark_mode");
+        let mut shown = Controls::parse("wifi, sound, dark_mode");
         shown.remove(Kind::Sound);
         assert_eq!(shown.shown(), [Kind::Wifi, Kind::DarkMode]);
         shown.add(Kind::Sound);
@@ -264,13 +179,10 @@ mod tests {
 
     #[test]
     fn the_saved_list_reads_back_and_skips_what_it_does_not_know() {
-        let mut shown = Arrangement::default();
+        let mut shown = default_controls();
         shown.remove(Kind::Music);
-        assert_eq!(Arrangement::parse(&shown.to_text()), shown);
-        assert_eq!(
-            Arrangement::parse("wifi, teapot, wifi").shown(),
-            [Kind::Wifi]
-        );
-        assert!(Arrangement::parse("").shown().is_empty());
+        assert_eq!(Controls::parse(&shown.to_text()), shown);
+        assert_eq!(Controls::parse("wifi, teapot, wifi").shown(), [Kind::Wifi]);
+        assert!(Controls::parse("").shown().is_empty());
     }
 }

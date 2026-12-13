@@ -219,7 +219,7 @@ The menu at the top left has About This PC, System Settings, Microsoft Store, Li
 <summary><b>Notification Center</b></summary>
 <br>
 
-Clicking the clock opens Notification Center, with four widgets as on macOS: the processor and memory, the system drive's free space, the month's calendar, marked in your accent colour, and a clock. Click one to open Task Manager, Storage settings, Windows' own calendar and notifications, or Date & time settings. With widgets off in Settings, it shows the calendar alone. Limani doesn't read your notifications; Windows keeps showing them as before.
+Clicking the clock opens Notification Center, with four widgets as on macOS: the processor and memory, the system drive's free space, the month's calendar, marked in your accent colour, and a clock. Click one to open Task Manager, Storage settings, Windows' own calendar and notifications, or Date & time settings. **Edit Widgets**, under them, changes which show: ⊖ removes a widget, dragging moves one, and the + buttons add removed ones back. Reset puts them back as they came. With widgets off in Settings, it shows the calendar alone. Limani doesn't read your notifications; Windows keeps showing them as before.
 
 ![Notification Center](docs/notification-center.webp)
 
