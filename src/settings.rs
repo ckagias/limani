@@ -1,7 +1,9 @@
 //! The user's dock settings, kept in `%APPDATA%\Limani\settings.ini` as `key = value` lines.
 //! The file can be edited by hand; the dock watches it and applies changes as they're saved.
 
-use crate::control_layout::{Arrangement, Kind};
+use crate::arrangement::Item;
+use crate::control_layout::{Controls, Kind, default_controls};
+use crate::widgets::{Widget, Widgets, default_widgets};
 use std::path::PathBuf;
 
 use windows::Win32::Foundation::HANDLE;
@@ -75,6 +77,7 @@ pub enum Feature {
     ClickWallpaper,
     StoreInMenu,
     Widgets,
+    WidgetsEdit,
     SoundMenu,
     EthernetMenu,
     WifiMenu,
@@ -139,7 +142,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 80] = [
+pub const FEATURES: [FeatureInfo; 81] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -360,6 +363,11 @@ pub const FEATURES: [FeatureInfo; 80] = [
         Feature::Widgets,
         "notification_widgets",
         "widgets in Notification Center: system, storage, calendar and clock",
+    ),
+    on(
+        Feature::WidgetsEdit,
+        "notification_widgets_edit",
+        "an Edit Widgets button in Notification Center, as on macOS, to add, remove and move its widgets",
     ),
     on(
         Feature::SoundMenu,
@@ -611,7 +619,9 @@ pub struct Settings {
     /// When each of the menu bar's extra items shows, in the order of `Extra::ALL`.
     pub extras: [Shown; 5],
     /// The controls Control Center shows, in order.
-    pub controls: Arrangement,
+    pub controls: Controls,
+    /// The widgets Notification Center shows, in order.
+    pub widgets: Widgets,
 }
 
 /// A menu bar item that's there always, while it has something to say, or not at all, as
@@ -988,7 +998,8 @@ impl Default for Settings {
             sidebar: SidebarSize::Medium,
             recent_count: 10,
             extras: EXTRAS,
-            controls: Arrangement::default(),
+            controls: default_controls(),
+            widgets: default_widgets(),
         }
     }
 }
@@ -1084,8 +1095,12 @@ impl Settings {
                 }
                 continue;
             }
+            if key.trim() == "widgets" {
+                settings.widgets = Widgets::parse(value);
+                continue;
+            }
             if key.trim() == "control_center" {
-                settings.controls = Arrangement::parse(value);
+                settings.controls = Controls::parse(value);
                 controls_given = true;
                 continue;
             }
@@ -1237,6 +1252,13 @@ impl Settings {
             crate::control_layout::ALL.map(Kind::key).join(", "),
             self.controls.to_text()
         ));
+        let all: Vec<&str> = Widget::ALL.iter().map(|w| w.key()).collect();
+        text.push_str(&format!(
+            "\n# The widgets Notification Center shows, in order; Edit Widgets changes them.\n\
+             # {}.\nwidgets = {}\n",
+            all.join(", "),
+            self.widgets.to_text()
+        ));
         text.push_str("\n# Features: 1 turns each on, 0 off.\n");
         for info in &FEATURES {
             text.push_str(&format!(
@@ -1348,7 +1370,8 @@ mod tests {
                 Shown::Always,
                 Shown::Always,
             ],
-            controls: Arrangement::parse("sound, wifi, quick_settings"),
+            controls: Controls::parse("sound, wifi, quick_settings"),
+            widgets: Widgets::parse("clock, system"),
         };
         assert_eq!(Settings::parse(&settings.to_text()), settings);
     }

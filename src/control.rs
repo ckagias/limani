@@ -39,7 +39,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{PCWSTR, w};
 
-use crate::control_layout::{self, Arrangement, Kind};
+use crate::control_layout::{self, Controls, Kind, default_controls};
 use crate::focus::State as FocusState;
 use crate::media::{self, NowPlaying};
 use crate::render::Canvas;
@@ -55,7 +55,7 @@ pub struct Info {
     /// The Wi-Fi network the computer is on.
     pub wifi_name: Option<String>,
     /// The controls to show, in order.
-    pub controls: Arrangement,
+    pub controls: Controls,
     /// The Edit Controls button shows.
     pub can_edit: bool,
 }
@@ -240,8 +240,23 @@ pub enum Left {
     Screenshot,
 }
 
-/// The height of the buttons under the panel.
+/// The height of the buttons of editing.
 const BUTTON_H: f32 = 30.0;
+/// The button that starts editing, Notification Center's too: small, as macOS's, and only
+/// as wide as its words and the room at their ends.
+pub const EDIT_H: f32 = 23.0;
+pub const EDIT_TEXT: f32 = 11.0;
+const EDIT_END: f32 = 11.0;
+
+/// How wide the button that starts editing is with `words` on it, at screen scale `s`.
+pub fn edit_width(words: &str, s: f32) -> f32 {
+    let style = text::Style {
+        size: EDIT_TEXT * s,
+        bold: true,
+    };
+    let used = text::render(words, &style, 1024).map_or(0, |(_, used)| used);
+    used as f32 + 2.0 * EDIT_END * s
+}
 /// A remove badge's radius.
 const BADGE: f32 = 9.0;
 /// A row of Nearby Sharing's choices, the room above and below them all, and the gap with a
@@ -256,7 +271,7 @@ const SHARING: [&str; 3] = ["Off", "My devices only", "Everyone nearby"];
 /// then. As on macOS, it hangs at
 /// the right end of the menu bar whichever item opened it: `anchor` says which screen's, and
 /// where the bar ends.
-pub fn show(anchor: POINT, info: Info) -> (Left, Arrangement) {
+pub fn show(anchor: POINT, info: Info) -> (Left, Controls) {
     let mut controls = info.controls;
     if STATE.with_borrow(|s| s.is_some()) {
         return (Left::Closed, controls);
@@ -547,10 +562,11 @@ impl State {
                 targets.push((Target::Remove(kind), area));
             }
         } else if self.info.can_edit {
-            let area = [m + (width - wide) / 2.0, top, wide, button];
-            targets.push((Target::Edit, rect(area[0], top, wide, button)));
-            tile(area, button / 2.0, Some(Target::Edit));
-            top += button + pad;
+            let (narrow, low) = (edit_width("Edit Controls", self.scale), self.px(EDIT_H));
+            let area = [(m + (width - narrow) / 2.0).round(), top, narrow, low];
+            targets.push((Target::Edit, rect(area[0], top, narrow, low)));
+            tile(area, low / 2.0, Some(Target::Edit));
+            top += low + pad;
         }
 
         (self.targets, self.tiles, self.music, self.placed) = (targets, tiles, music, placed);
@@ -797,7 +813,7 @@ impl State {
             Target::Edit => return self.set_editing(true),
             Target::Done => return self.set_editing(false),
             Target::Reset => {
-                self.info.controls = Arrangement::default();
+                self.info.controls = default_controls();
                 self.lay_out();
             }
             Target::Remove(kind) => {
@@ -1177,8 +1193,13 @@ impl State {
                 Target::Add(kind) => format!("+  {}", kind.name()),
                 _ => continue,
             };
+            let size = if target == Target::Edit {
+                EDIT_TEXT
+            } else {
+                12.0
+            };
             let style = text::Style {
-                size: 12.0 * s,
+                size: size * s,
                 bold: true,
             };
             let room = (area.right - area.left) as u32;
@@ -2145,7 +2166,7 @@ mod tests {
             info: Info {
                 network: Network::Wired,
                 wifi_name: None,
-                controls: Arrangement::default(),
+                controls: default_controls(),
                 can_edit: true,
             },
             windows_dark: true,
@@ -2273,7 +2294,7 @@ mod tests {
         state.click(Target::Add(Kind::Music));
         assert!(state.music.is_some());
         state.click(Target::Reset);
-        assert_eq!(state.info.controls, Arrangement::default());
+        assert_eq!(state.info.controls, default_controls());
         state.click(Target::Done);
         assert!(state.area(Target::Done).is_none() && state.area(Target::Edit).is_some());
     }
@@ -2323,7 +2344,7 @@ mod tests {
     #[test]
     fn a_panel_with_every_control_removed_still_offers_them_back() {
         let mut state = panel(&[0.5], None);
-        state.info.controls = Arrangement::parse("");
+        state.info.controls = Controls::parse("");
         state.lay_out();
         assert!(state.area(Target::Edit).is_some());
         state.click(Target::Edit);

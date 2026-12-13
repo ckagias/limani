@@ -10,6 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Switches in Settings › Spotlight for the results it shows: applications, system settings, folders, documents, calculator and web search.
 - Delete Search History in Settings › Spotlight: forgets what you've opened often, so it stops ranking higher in Spotlight and Apps.
+- Edit Widgets under Notification Center's widgets, as on macOS: remove, move and add them back, or reset them. Its button can be turned off in Settings › Menu Bar › Clock Options.
 - Edit Controls under Control Center, as on macOS: remove, move and add back its controls, or reset them. Its button can be turned off in Settings › Menu Bar.
 
 ### Changed
