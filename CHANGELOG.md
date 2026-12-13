@@ -8,10 +8,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
-- Rest on a window's preview above the Dock to peek at that window, minimized ones too, with the others turned to outlines, as Windows' taskbar does. Settings → Windows & Animations can turn it off.
+- Rest on a window's preview above the Dock to peek at that window, minimized ones too, with the others turned to outlines, as Windows' taskbar does. Settings › Windows & Animations can turn it off.
 - Settings › Windows & Animations picks which apps show window previews on hover: every app, only those with several windows, or none.
 - Settings › Windows & Animations can make a click on an app with several windows show their previews to pick one, as the taskbar does. It starts off.
-- Apps and windows on other virtual desktops show in the Dock, its previews and the app switcher, and choosing one goes to its desktop, as macOS does with Spaces. Settings → Windows & Animations can turn it off.
+- Apps and windows on other virtual desktops show in the Dock, its previews and the app switcher, and choosing one goes to its desktop, as macOS does with Spaces. Settings › Windows & Animations can turn it off.
 
 ### Fixed
 
