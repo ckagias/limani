@@ -443,6 +443,8 @@ const PAGES: [Page; 8] = [
                         "Scroll on an icon to see its windows",
                     )
                     .note("Up shows them at once; down puts them away."),
+                    switch(Feature::ClickPicksWindow, "Click an icon to pick a window")
+                        .note("With several windows, shows their previews, as on the taskbar."),
                 ],
             ),
             card(

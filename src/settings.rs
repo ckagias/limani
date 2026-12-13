@@ -116,6 +116,7 @@ pub enum Feature {
     CustomIcons,
     PeekPreviews,
     PreviewSingle,
+    ClickPicksWindow,
 }
 
 /// Each feature's key in the settings file, whether it starts on, and the file's comment.
@@ -144,7 +145,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 83] = [
+pub const FEATURES: [FeatureInfo; 84] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -560,6 +561,11 @@ pub const FEATURES: [FeatureInfo; 83] = [
         Feature::PreviewSingle,
         "preview_single_window",
         "with show_previews on, apps with one window show a preview too; off, only apps with several windows do",
+    ),
+    off(
+        Feature::ClickPicksWindow,
+        "click_shows_windows",
+        "clicking the icon of an app with several windows shows their previews to pick one, as on the taskbar; off, they all come forward, as on macOS",
     ),
 ];
 

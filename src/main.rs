@@ -2121,6 +2121,27 @@ impl Dock {
         }
     }
 
+    /// With picking on, a click on an app with several windows shows their previews to
+    /// choose from, as the taskbar does. Returns whether it did.
+    fn pick_window(&mut self, index: usize) -> bool {
+        if !self.settings.has(Feature::ClickPicksWindow)
+            || self
+                .apps
+                .get(index)
+                .is_none_or(|app| app.kind != apps::Kind::App)
+            || self.app_windows(index).len() < 2
+        {
+            return false;
+        }
+        self.stop_timer(PREVIEW_SHOW_TIMER);
+        self.stop_timer(PREVIEW_HIDE_TIMER);
+        // Resting on the icon may have opened them already.
+        if self.preview.app != Some(index) {
+            self.open_preview(index, true);
+        }
+        true
+    }
+
     fn hide_preview(&mut self) {
         self.stop_timer(PREVIEW_SHOW_TIMER);
         self.stop_timer(PREVIEW_HIDE_TIMER);
@@ -3200,7 +3221,12 @@ fn click_icon(lparam: LPARAM, new_window: bool) {
     let (x, y) = win::point(lparam);
     let index = with_dock(|d| d.shown().then(|| d.layout.hit(&d.frame, x, y)).flatten()).flatten();
     match index {
-        Some(index) => open_icon(index, new_window),
+        Some(index) => {
+            let picking = !new_window && with_dock(|d| d.pick_window(index)) == Some(true);
+            if !picking {
+                open_icon(index, new_window);
+            }
+        }
         None => {
             with_dock(|d| d.hide_preview());
         }

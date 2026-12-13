@@ -140,7 +140,7 @@ The Dock shows the same pinned and running apps as the taskbar, and hides the ta
 
 - Icons grow as the pointer passes over them, with the app's name above
 - A dot marks running apps, and a wider, brighter one the app in front
-- Hovering a running app shows live previews of its windows; rest on one to peek at that window in its place. Settings can keep previews to apps with several windows, or turn them off
+- Hovering a running app shows live previews of its windows; rest on one to peek at that window in its place. Settings can keep previews to apps with several windows, or turn them off, and can make a click on an app with several windows show its previews to pick one
 - Apps bounce while they launch, and an app that needs your attention bounces until you switch to it, where the taskbar would flash it
 - Windows shrink into their icon when minimized from the Dock. With the genie effect picked (Settings → Dock → Minimized window animation) they pour into it instead, whether minimized from the Dock, their title bar, Win+Down or Hide, and flow back out when you click the icon
 - Minimized windows can get tiles of their own past the divider, showing the window, as macOS does (Settings → Dock)
