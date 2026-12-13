@@ -39,6 +39,7 @@ mod lens;
 mod media;
 mod menu;
 mod menubar;
+mod mirrors;
 mod network;
 mod notifications;
 mod peek;
@@ -54,7 +55,7 @@ mod screenshot;
 mod search;
 mod search_sources;
 mod settings;
-use settings::{Extra, Feature, PreviewWhen, Settings, Shown};
+use settings::{DockOn, Extra, Feature, PreviewWhen, Settings, Shown};
 mod settings_ui;
 mod setup;
 mod shake;
@@ -311,6 +312,8 @@ struct Dock {
     /// Invisible strips along the bottom of the other screens: pushing the pointer against
     /// one moves the dock there.
     follow: Vec<HWND>,
+    /// Pictures of the Dock for the other screens, when it's to be on every one.
+    mirrors: Vec<mirrors::Mirror>,
     /// Live previews of the hovered app's windows.
     preview: preview::Preview,
     /// The hovered preview's window, shown in place over a dimmed screen.
@@ -720,16 +723,8 @@ impl Dock {
 
     /// Where icon `index` is on screen right now.
     fn icon_rect(&self, index: usize) -> Option<RECT> {
-        let left = *self.frame.lefts.get(index)?;
-        let size = *self.frame.sizes.get(index)?;
         let drop = (1.0 - self.reveal.eased()) * self.layout.hidden_drop();
-        let bottom = self.layout.height() as f32 + drop - self.layout.pad as f32;
-        Some(RECT {
-            left: self.position.x + left.round() as i32,
-            top: self.position.y + (bottom - size).round() as i32,
-            right: self.position.x + (left + size).round() as i32,
-            bottom: self.position.y + bottom.round() as i32,
-        })
+        icon_place(&self.layout, &self.frame, self.position, drop, index)
     }
 
     /// Shrinks `window` into icon `index`; the caller minimizes it right after.
@@ -1224,6 +1219,10 @@ impl Dock {
         self.sync_tiles();
         self.sync_glass(drop);
         self.update_label();
+        // Magnified or sliding, nothing the pictures show is changing.
+        if self.magnify.eased() == 0.0 && self.reveal.settled() {
+            self.draw_mirrors();
+        }
     }
 
     /// Puts the glass under the bar where it's drawn now, `drop` pixels down as it hides.
@@ -1242,14 +1241,98 @@ impl Dock {
 
     /// Where `render::draw` puts the bar's shape, `drop` pixels down as it hides.
     fn bar(&self, drop: f32) -> glass::Bar {
-        let (left, top, right, bottom) = self.layout.bar_bounds(&self.frame);
-        let inset = 0.5;
-        glass::Bar {
-            left: left + inset,
-            top: top + drop + inset,
-            width: right - left - 2.0 * inset,
-            height: bottom - top - 2.0 * inset,
-            radius: self.layout.radius(),
+        bar_shape(&self.layout, &self.frame, drop)
+    }
+
+    /// Says which screens want a picture of the Dock: those without it, where it wouldn't be
+    /// hiding. They're drawn with the Dock's next frame.
+    fn sync_mirrors(&mut self) {
+        let mut wanted = Vec::new();
+        if self.settings.dock_on == DockOn::Every && !self.autohide {
+            let here = self.screen().monitor;
+            for screen in shell::screens() {
+                let monitor = screen.monitor;
+                let covered = (self.settings.hide_over_maximized
+                    && self.front_maximized.contains(&monitor))
+                    || self.fullscreen == Some(monitor)
+                    || running::front_app_window_on(monitor).is_some_and(running::is_fullscreen);
+                if monitor != here && !covered {
+                    wanted.push(monitor);
+                }
+            }
+        }
+        let mut changed = false;
+        for (i, mirror) in self.mirrors.iter_mut().enumerate() {
+            let monitor = wanted.get(i).copied();
+            changed |= mirror.monitor != monitor;
+            mirror.monitor = monitor;
+            if monitor.is_none() {
+                mirror.hide();
+            }
+        }
+        if changed {
+            self.dirty = true;
+            self.start_animating();
+        }
+    }
+
+    /// Draws the Dock at rest on every screen that has a picture of it.
+    fn draw_mirrors(&mut self) {
+        if self.mirrors.iter().all(|mirror| mirror.monitor.is_none()) {
+            return;
+        }
+        let frame = self.layout.frame(0.0, 0.0);
+        let indicators = self.settings.has(Feature::ShowIndicators);
+        let active: Vec<f32> = (self.active.iter())
+            .map(|a| if indicators { a.eased() } else { 0.0 })
+            .collect();
+        let none_running = vec![false; self.running.len()];
+        let lifts = vec![0.0; self.apps.len()];
+        let badges = self.badges();
+        let progress: Vec<_> = (self.apps.iter())
+            .map(|app| badges::progress(|w| app.kind == apps::Kind::App && app.owns(w)))
+            .collect();
+        let sweep = (self.started.elapsed().as_millis() % SWEEP_MS) as f32 / SWEEP_MS as f32;
+        let (width, height) = (self.canvas.width(), self.canvas.height());
+        for mirror in &mut self.mirrors {
+            let Some(monitor) = mirror.monitor else {
+                continue;
+            };
+            let Some(mut canvas) = Pixmap::new(width, height) else {
+                continue;
+            };
+            let work = shell::screen_at(shell::centre(&monitor)).work;
+            let position = POINT {
+                x: work.left + (work.right - work.left - self.layout.width() as i32) / 2,
+                y: monitor.bottom - self.layout.window_height() as i32,
+            };
+            let scene = render::Scene {
+                icons: &self.icons,
+                running: if indicators {
+                    &self.running
+                } else {
+                    &none_running
+                },
+                active: &active,
+                lifts: &lifts,
+                faded: &self.faded,
+                badges: &badges,
+                progress: &progress,
+                sweep,
+                drop: 0.0,
+                edge_strip: false,
+                hidden: None,
+                glass: mirror.glass.shows() && !mirror.lens.solid(),
+            };
+            render::draw(&mut canvas, &self.layout, &frame, &scene);
+            let slots: Vec<(HWND, RECT)> = (0..self.apps.len())
+                .filter_map(|i| {
+                    let window = self.apps[i].tile_window()?;
+                    Some((window, icon_place(&self.layout, &frame, position, 0.0, i)?))
+                })
+                .collect();
+            let bar = bar_shape(&self.layout, &frame, 0.0);
+            mirror.present(position, canvas, bar, &slots);
         }
     }
 
@@ -1298,6 +1381,12 @@ impl Dock {
             for bar in self.menubar.all_mut() {
                 bar.lens.stop();
             }
+            for mirror in &mut self.mirrors {
+                mirror.lens.stop();
+            }
+        }
+        for mirror in &mut self.mirrors {
+            mirror.stale();
         }
         self.dirty = true;
     }
@@ -1319,11 +1408,28 @@ impl Dock {
             }
             tick
         });
+        let mut redraw_mirrors = false;
+        let pictures: Vec<_> = (self.mirrors.iter_mut())
+            .map(|mirror| {
+                let (window, bar) = mirror.shown()?;
+                let (redraw, tick) = mirror.lens.watch(window, bar, false);
+                if redraw {
+                    mirror.stale();
+                    redraw_mirrors = true;
+                }
+                Some(tick)
+            })
+            .collect();
+        if redraw_mirrors {
+            self.draw_mirrors();
+        }
         // All the bars' wallpaper comes from one read.
         let menus = (self.menubar.all_mut().zip(menus))
             .filter_map(|(bar, tick)| tick.map(|tick| (&mut bar.lens, tick)));
         let dock = dock.map(|tick| (&mut self.lens, tick));
-        lens::ask(menus.chain(dock), self.hwnd, WM_LENS);
+        let pictures = (self.mirrors.iter_mut().zip(pictures))
+            .filter_map(|(mirror, tick)| tick.map(|tick| (&mut mirror.lens, tick)));
+        lens::ask(menus.chain(dock).chain(pictures), self.hwnd, WM_LENS);
     }
 
     /// Reads afresh what the extra items in the bar show, where one is asked for.
@@ -2318,6 +2424,7 @@ impl Dock {
     fn sync_hiding(&mut self) {
         self.sync_bar_screens();
         self.keep_bar_stepping();
+        self.sync_mirrors();
         let hides = self.hides();
         if hides == self.hiding {
             return;
@@ -2362,6 +2469,38 @@ impl Dock {
             }
         }
         self.start_animating();
+    }
+}
+
+/// The screen place of icon `index` in `frame`, `drop` pixels down as the Dock hides.
+fn icon_place(
+    layout: &render::Layout,
+    frame: &render::Frame,
+    position: POINT,
+    drop: f32,
+    index: usize,
+) -> Option<RECT> {
+    let left = *frame.lefts.get(index)?;
+    let size = *frame.sizes.get(index)?;
+    let bottom = layout.height() as f32 + drop - layout.pad as f32;
+    Some(RECT {
+        left: position.x + left.round() as i32,
+        top: position.y + (bottom - size).round() as i32,
+        right: position.x + (left + size).round() as i32,
+        bottom: position.y + bottom.round() as i32,
+    })
+}
+
+/// The bar's shape inside the Dock's window.
+fn bar_shape(layout: &render::Layout, frame: &render::Frame, drop: f32) -> glass::Bar {
+    let (left, top, right, bottom) = layout.bar_bounds(frame);
+    let inset = 0.5;
+    glass::Bar {
+        left: left + inset,
+        top: top + drop + inset,
+        width: right - left - 2.0 * inset,
+        height: bottom - top - 2.0 * inset,
+        radius: layout.radius(),
     }
 }
 
@@ -2531,6 +2670,7 @@ fn main() -> windows::core::Result<()> {
             (w!("LimaniEdge"), edge_proc as WindowProc),
             (w!("LimaniBarEdge"), bar_edge_proc as WindowProc),
             (w!("LimaniFollow"), follow_proc as WindowProc),
+            (w!("LimaniMirror"), mirror_proc as WindowProc),
             (w!("LimaniPreview"), preview_proc as WindowProc),
         ] {
             register(class(name, procedure));
@@ -2688,6 +2828,7 @@ fn main() -> windows::core::Result<()> {
                 autohide: shell::taskbar_autohides(),
                 home: POINT::default(),
                 follow: Vec::new(),
+                mirrors: Vec::new(),
                 fullscreen: None,
                 told_fullscreen: None,
                 front_maximized: Vec::new(),
@@ -2901,8 +3042,15 @@ fn maximized_screens(front: Option<HWND>) -> Vec<RECT> {
 /// claims the bottom of the screen for itself instead and maximized windows stop above it.
 fn fit_to_screen(hwnd: HWND) {
     lay_menu_bars();
+    make_mirrors();
+    with_dock(|d| {
+        if let Some(n) = d.settings.dock_on.fixed() {
+            d.home = shell::centre(&nth_screen(n));
+        }
+    });
     let autohide = shell::taskbar_autohides();
     let primary = shell::primary_screen();
+    let every = with_dock(|d| d.settings.dock_on == DockOn::Every).unwrap_or(false);
     let Some((home, reserved, top_reserved, width, height, reserving, retries, give_room)) =
         with_dock(|d| {
             if d.last_work_area_set.elapsed().as_secs() >= 5 {
@@ -2946,7 +3094,7 @@ fn fit_to_screen(hwnd: HWND) {
         let is_dock = each.monitor == screen.monitor;
         let taken = top_reserved.iter().find(|(m, _)| *m == each.monitor);
         let wanted_top = each.monitor.top + taken.map_or(0, |&(_, height)| height);
-        let wanted_bottom = if is_dock {
+        let wanted_bottom = if is_dock || every {
             if autohide && !reserving {
                 each.work.bottom
             } else if autohide || give_room {
@@ -3053,11 +3201,84 @@ fn lay_menu_bars() {
     });
 }
 
+/// The screen `n` places after the main one, counting the others from the left; the main one
+/// if there aren't that many.
+fn nth_screen(n: usize) -> RECT {
+    let primary = shell::primary_screen().monitor;
+    let mut others: Vec<RECT> = (shell::screens().into_iter())
+        .map(|screen| screen.monitor)
+        .filter(|&monitor| monitor != primary)
+        .collect();
+    others.sort_by_key(|monitor| (monitor.left, monitor.top));
+    let chosen = n.checked_sub(1).and_then(|i| others.get(i).copied());
+    chosen.unwrap_or(primary)
+}
+
+/// Makes the windows the Dock's pictures need: one for each screen but the Dock's own.
+fn make_mirrors() {
+    let Some((every, made)) = with_dock(|d| (d.settings.dock_on == DockOn::Every, d.mirrors.len()))
+    else {
+        return;
+    };
+    let wanted = if every {
+        shell::screens().len().saturating_sub(1)
+    } else {
+        0
+    };
+    // Made with nothing borrowed: creating a window sends it messages.
+    let topmost = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE;
+    for _ in made..wanted {
+        let picture = crate::win::popup(topmost | WS_EX_LAYERED, w!("LimaniMirror"), w!("Limani"));
+        let tiles = crate::win::popup(
+            topmost | WS_EX_NOREDIRECTIONBITMAP,
+            w!("LimaniTiles"),
+            w!("Limani"),
+        );
+        let (Ok(picture), Ok(tiles)) = (picture, tiles) else {
+            break;
+        };
+        with_dock(|d| d.mirrors.push(mirrors::Mirror::new(picture, tiles)));
+    }
+}
+
+/// The pointer reached a picture of the Dock: the Dock comes to that screen, already up.
+fn bring_dock_here(point: POINT) {
+    let free = with_dock(|d| {
+        (d.drag.is_none() && d.press.is_none() && d.resizing.is_none()).then_some(d.hwnd)
+    });
+    let Some(hwnd) = free.flatten() else {
+        return;
+    };
+    with_dock(|d| {
+        d.hide_preview();
+        d.home = point;
+        d.tracking = false;
+        d.magnify.value = 0.0;
+        d.magnify.target = 0.0;
+        d.reveal.value = 1.0;
+        d.reveal.target = 1.0;
+    });
+    fit_to_screen(hwnd);
+    show_for_fullscreen(hwnd);
+}
+
+unsafe extern "system" fn mirror_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    if message == WM_MOUSEMOVE {
+        bring_dock_here(crate::win::cursor());
+        return LRESULT(0);
+    }
+    unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+}
+
 /// Lines the bottom of every screen but the dock's with a strip that moves the dock there.
 fn place_follow_strips(screens: &[shell::Screen], dock: &RECT) {
     let (follow, fullscreen) =
-        with_dock(|d| (d.settings.has(Feature::FollowPointer), d.fullscreen))
-            .unwrap_or((true, None));
+        with_dock(|d| (d.settings.dock_on.fixed().is_none(), d.fullscreen)).unwrap_or((true, None));
     // Not over a full-screen game or video: the Dock would only be hidden there.
     let others: Vec<RECT> = screens
         .iter()
@@ -3107,6 +3328,7 @@ fn show_for_fullscreen(hwnd: HWND) {
         d.hide_preview();
         d.sync_bar_screens();
         d.keep_bar_stepping();
+        d.sync_mirrors();
         (d.fullscreen_here(), d.fullscreen.is_some())
     }) else {
         return;
@@ -4514,6 +4736,16 @@ unsafe extern "system" fn window_proc(
                 }
                 for bar in d.menubar.all_mut() {
                     bar.lens_received();
+                }
+                let mut received = false;
+                for mirror in &mut d.mirrors {
+                    if mirror.lens.receive() {
+                        mirror.stale();
+                        received = true;
+                    }
+                }
+                if received {
+                    d.draw_mirrors();
                 }
             });
             LRESULT(0)

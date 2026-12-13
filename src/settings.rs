@@ -48,7 +48,6 @@ pub enum Feature {
     ShowRecycleBin,
     AllApps,
     RecentApps,
-    FollowPointer,
     NumberHotkeys,
     ShowMenuBar,
     MenuBarAllScreens,
@@ -147,7 +146,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 86] = [
+pub const FEATURES: [FeatureInfo; 85] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -223,11 +222,6 @@ pub const FEATURES: [FeatureInfo; 86] = [
         Feature::RecentApps,
         "show_recent_apps",
         "up to three apps you used recently and closed stay in the Dock, past the divider",
-    ),
-    on(
-        Feature::FollowPointer,
-        "follow_pointer",
-        "with more than one screen, the Dock moves to the screen the pointer goes to the bottom of",
     ),
     on(
         Feature::NumberHotkeys,
@@ -630,6 +624,7 @@ pub struct Settings {
     pub start_at_login: bool,
     /// What a tap of the Windows key alone opens.
     pub win_key: WinTap,
+    pub dock_on: DockOn,
     /// The features that can be turned on and off.
     pub features: Features,
     /// What each hot corner does, in the order of `corners::NAMES`.
@@ -1006,6 +1001,67 @@ impl MinimizeEffect {
     }
 }
 
+/// Which screen the Dock is on, when there's more than one.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum DockOn {
+    /// It moves to the screen whose bottom edge the pointer goes to.
+    #[default]
+    Pointer,
+    Every,
+    Main,
+    Second,
+    Third,
+}
+
+impl DockOn {
+    pub const ALL: [DockOn; 5] = [
+        DockOn::Pointer,
+        DockOn::Every,
+        DockOn::Main,
+        DockOn::Second,
+        DockOn::Third,
+    ];
+
+    /// The choices with `screens` screens connected.
+    pub fn choices(screens: usize) -> &'static [DockOn] {
+        &Self::ALL[..2 + screens.clamp(1, 3)]
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            DockOn::Pointer => "Screen With the Pointer",
+            DockOn::Every => "Every Screen",
+            DockOn::Main => "Main Screen",
+            DockOn::Second => "Second Screen",
+            DockOn::Third => "Third Screen",
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            DockOn::Pointer => "pointer",
+            DockOn::Every => "every",
+            DockOn::Main => "main",
+            DockOn::Second => "second",
+            DockOn::Third => "third",
+        }
+    }
+
+    fn from_key(key: &str) -> Option<DockOn> {
+        Self::ALL.into_iter().find(|on| on.key() == key)
+    }
+
+    /// The one screen it stays on, if it does: how many screens after the main one.
+    pub fn fixed(self) -> Option<usize> {
+        match self {
+            DockOn::Pointer | DockOn::Every => None,
+            DockOn::Main => Some(0),
+            DockOn::Second => Some(1),
+            DockOn::Third => Some(2),
+        }
+    }
+}
+
 /// Which apps show previews of their windows when the pointer rests on their icon. The
 /// settings window chooses it as one thing; the file keeps it as two features.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1068,6 +1124,7 @@ impl Default for Settings {
             hide_over_maximized: true,
             start_at_login: true,
             win_key: WinTap::Apps,
+            dock_on: DockOn::Pointer,
             features: Features::default(),
             corners: crate::corners::DEFAULT,
             downloads_view: crate::stack::View::Fan,
@@ -1120,6 +1177,8 @@ impl Settings {
         // Before there was a choice, a switch: off meant Start.
         let mut old_win_key: Option<bool> = None;
         let mut win_key_given = false;
+        let mut old_follow: Option<bool> = None;
+        let mut dock_on_given = false;
         // Before the controls could be chosen, a switch: off meant Quick Settings.
         let mut old_screenshot: Option<bool> = None;
         let mut controls_given = false;
@@ -1134,6 +1193,13 @@ impl Settings {
             if let Some(corner) = NAMES.iter().position(|(name, _)| *name == key.trim()) {
                 if let Some(action) = Action::from_key(value.trim()) {
                     settings.corners[corner] = action;
+                }
+                continue;
+            }
+            if key.trim() == "dock_screen" {
+                if let Some(on) = DockOn::from_key(value.trim()) {
+                    settings.dock_on = on;
+                    dock_on_given = true;
                 }
                 continue;
             }
@@ -1216,6 +1282,8 @@ impl Settings {
                 }
                 "start_at_login" => settings.start_at_login = value != 0.0,
                 "spotlight_win_key" => old_win_key = Some(value != 0.0),
+                // Before the Dock's screen could be chosen, this was all there was to say.
+                "follow_pointer" => old_follow = Some(value != 0.0),
                 "control_center_screenshot" => old_screenshot = Some(value != 0.0),
                 key => {
                     if let Some(info) = FEATURES.iter().find(|info| info.key == key) {
@@ -1223,6 +1291,9 @@ impl Settings {
                     }
                 }
             }
+        }
+        if !dock_on_given && old_follow == Some(false) {
+            settings.dock_on = DockOn::Main;
         }
         if !win_key_given && old_win_key == Some(false) {
             settings.win_key = WinTap::Start;
@@ -1268,7 +1339,9 @@ impl Settings {
              \n\
              # What a tap of the Windows key alone opens: apps, spotlight or start.\n\
              # Win+S opens Spotlight and Ctrl+Esc opens Start either way.\n\
-             win_key = {}\n",
+             win_key = {}\n\
+             \n# The screen the Dock is on: pointer (it follows), every, main, second or third.\n\
+             dock_screen = {}\n",
             self.icon_size,
             self.icon_spacing,
             self.magnification,
@@ -1278,7 +1351,8 @@ impl Settings {
             u8::from(self.hide_menu_bar),
             u8::from(self.hide_over_maximized),
             u8::from(self.start_at_login),
-            self.win_key.key()
+            self.win_key.key(),
+            self.dock_on.key()
         );
         text.push_str(
             "\n# What each hot corner does: nothing, desktop, task_view, notifications,\n\
@@ -1424,6 +1498,7 @@ mod tests {
             hide_over_maximized: false,
             start_at_login: false,
             win_key: WinTap::Spotlight,
+            dock_on: DockOn::Third,
             features: {
                 let mut features = Features::default();
                 features.set(Feature::AttentionBounce, false);
@@ -1480,6 +1555,14 @@ mod tests {
             WinTap::Spotlight
         );
         assert_eq!(Settings::parse("").win_key, WinTap::Apps);
+        assert_eq!(Settings::parse("").dock_on, DockOn::Pointer);
+        let parsed = |text| Settings::parse(text).dock_on;
+        assert_eq!(parsed("follow_pointer = 0"), DockOn::Main);
+        assert_eq!(parsed("follow_pointer = 1"), DockOn::Pointer);
+        assert_eq!(
+            parsed("follow_pointer = 0\ndock_screen = every"),
+            DockOn::Every
+        );
     }
 
     #[test]

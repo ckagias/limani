@@ -159,7 +159,7 @@ The Dock shows the same pinned and running apps as the taskbar, and hides the ta
 - Spacers and small spacers separate groups of icons (an icon's Options menu adds them)
 - Drag the divider up or down to resize the Dock, and set the space between its icons in Settings → Dock
 - Win+1…9 and Win+0 open the Dock's apps, like the taskbar's shortcuts
-- On more than one screen, the Dock follows the pointer to the screen it's on
+- On more than one screen, the Dock follows the pointer to the screen it's on. Settings → Dock can put it on every screen instead, or keep it on the main, second or third one
 - The Dock and menu bar slide out of the way over maximized apps, and come back at the screen's edge
 - Click the wallpaper to show the desktop, and again to bring your windows back, as on macOS. Off until you switch it on in Settings → Dock
 
@@ -359,7 +359,7 @@ Right-click an empty part of the Dock and choose **Quit Limani**. The taskbar is
 While a full-screen game or video is in front, Limani leaves every key to Windows, except Ctrl+Alt+Esc for Force Quit. Hot corners do nothing either.
 
 **Does it work with more than one screen?**<br>
-Yes. Each screen has its own menu bar, and the Dock moves to whichever screen you take the pointer to the bottom of.
+Yes. Each screen has its own menu bar, and the Dock moves to whichever screen you take the pointer to the bottom of. Settings → Dock can also keep it on one screen, or put it on every screen (while the Dock is set to hide automatically, it stays on one at a time).
 
 **Is it heavy?**<br>
 No. It uses about 25 MB of memory and close to 0% of the processor while idle.

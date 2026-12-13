@@ -48,9 +48,9 @@ use crate::field::{Change, Field, Place};
 use crate::render::Canvas;
 use crate::render::rounded_rect;
 use crate::settings::{
-    Accent, Appearance, DELAY_RANGE, Extra, Feature, HIGHLIGHTS, MAGNIFY_RANGE, MinimizeEffect,
-    PreviewWhen, RECENT_COUNTS, SIZE_RANGE, SLIDE_RANGE, SPACING_RANGE, Settings, Shown,
-    SidebarSize, highlight_label, recent_label,
+    Accent, Appearance, DELAY_RANGE, DockOn, Extra, Feature, HIGHLIGHTS, MAGNIFY_RANGE,
+    MinimizeEffect, PreviewWhen, RECENT_COUNTS, SIZE_RANGE, SLIDE_RANGE, SPACING_RANGE, Settings,
+    Shown, SidebarSize, highlight_label, recent_label,
 };
 use crate::text;
 use crate::traffic::{self, Light};
@@ -95,6 +95,8 @@ enum Control {
     MinimizeEffect,
     /// Which apps show window previews on hover, chosen from a menu.
     PreviewWhen,
+    /// Which screen the Dock is on, chosen from a menu.
+    DockScreen,
     /// How long the pointer waits at the edge before a hidden Dock comes.
     RevealDelay,
     /// How long a hidden Dock takes to slide in.
@@ -142,6 +144,7 @@ impl Control {
                 | Control::WinKey
                 | Control::MinimizeEffect
                 | Control::PreviewWhen
+                | Control::DockScreen
                 | Control::Highlight
                 | Control::SidebarSize
                 | Control::RecentCount
@@ -364,11 +367,10 @@ const PAGES: [Page; 8] = [
                     .note("They come back at the screen's edge."),
                     Row::new(Control::RevealDelay, "Delay before it shows").sub(),
                     Row::new(Control::RevealSpeed, "Time to slide in").sub(),
-                    switch(
-                        Feature::FollowPointer,
-                        "Move the Dock to the screen with the pointer",
-                    )
-                    .note("With more than one screen, at the bottom edge of another."),
+                    Row::new(Control::DockScreen, "Show the Dock on").note(
+                        "With more than one screen. Following the pointer, push it against \
+                         the bottom edge of another.",
+                    ),
                 ],
             ),
             card(
@@ -1987,6 +1989,7 @@ impl Window {
             Control::WinKey => s.win_key.label(),
             Control::MinimizeEffect => MinimizeEffect::of(&s.features).label(),
             Control::PreviewWhen => PreviewWhen::of(&s.features).label(),
+            Control::DockScreen => s.dock_on.label(),
             Control::Highlight => highlight_label(s.highlight),
             Control::SidebarSize => s.sidebar.label(),
             Control::RecentCount => recent_label(s.recent_count),
@@ -3622,6 +3625,15 @@ unsafe extern "system" fn settings_proc(
                     |s| MinimizeEffect::of(&s.features),
                     |s, v| v.set(&mut s.features),
                     None,
+                ),
+                Some((Control::DockScreen, below)) => choose(
+                    hwnd,
+                    below,
+                    DockOn::choices(crate::shell::screens().len()),
+                    DockOn::label,
+                    |s| s.dock_on,
+                    |s, v| s.dock_on = v,
+                    Some(DockOn::Every),
                 ),
                 Some((Control::PreviewWhen, below)) => choose(
                     hwnd,

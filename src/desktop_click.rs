@@ -141,7 +141,7 @@ pub fn on_bare_desktop(at: POINT) -> bool {
         || crate::running::is_own(front)
             && !matches!(
                 crate::running::class_name(front).as_str(),
-                "LimaniSettings" | "LimaniDock" | "LimaniMenuBar"
+                "LimaniSettings" | "LimaniDock" | "LimaniMirror" | "LimaniMenuBar"
             );
     if held || panel || crate::running::is_start_or_search(front) || menu_open(front) {
         return false;
