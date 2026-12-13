@@ -53,6 +53,7 @@ enum Target {
     System,
     Storage,
     Clock,
+    Notes,
     /// The button under the widgets that starts editing.
     Edit,
     /// The buttons that end it, and put the widgets back as they came.
@@ -120,6 +121,8 @@ struct State {
     behind: Option<crate::lens::Picture>,
     options: Options,
     stats: widgets::Stats,
+    /// The note's first lines.
+    note: Vec<String>,
     /// The processor's times at the last look.
     cpu_before: Option<widgets::CpuTimes>,
     /// Where each widget shown is, in the window, as last drawn.
@@ -254,12 +257,13 @@ impl State {
             Target::System => After::Run(w!("taskmgr.exe")),
             Target::Storage => After::Run(w!("ms-settings:storagesense")),
             Target::Clock => After::Run(w!("ms-settings:dateandtime")),
+            Target::Notes => After::Note,
         };
         self.after = Some(after);
         self.done = true;
     }
 
-    /// Takes another look at the processor, memory and the drive.
+    /// Takes another look at the processor, memory, the drive and the note.
     fn sample(&mut self) {
         let now = widgets::cpu_times();
         if let (Some(before), Some(now)) = (self.cpu_before, now) {
@@ -267,12 +271,15 @@ impl State {
         }
         self.cpu_before = now;
         self.stats.read();
+        self.note = widgets::read_note();
     }
 }
 
 enum After {
     Run(PCWSTR),
     WindowsPanel,
+    /// The note, in Notepad.
+    Note,
 }
 
 thread_local! {
@@ -315,6 +322,7 @@ pub fn show(anchor: POINT, options: Options) -> (bool, Widgets) {
         behind: None,
         options,
         stats: widgets::Stats::default(),
+        note: Vec::new(),
         cpu_before: None,
         placed: Vec::new(),
         editing: false,
@@ -383,9 +391,25 @@ pub fn show(anchor: POINT, options: Options) -> (bool, Widgets) {
     match after {
         Some(After::WindowsPanel) => crate::shell::press_win_key(b'N'),
         Some(After::Run(target)) => crate::shell::open(target),
+        Some(After::Note) => open_note(),
         None => return (false, order),
     }
     (true, order)
+}
+
+/// Opens the note in Notepad, making an empty one first where there's none.
+fn open_note() {
+    let Some(path) = widgets::note_path() else {
+        return;
+    };
+    if let Some(folder) = path.parent() {
+        let _ = std::fs::create_dir_all(folder);
+    }
+    let _ = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path);
+    crate::shell::edit_in_notepad(&path);
 }
 
 fn ms_to_next_minute() -> u32 {
@@ -553,6 +577,7 @@ impl State {
                     Widget::Storage => Target::Storage,
                     Widget::Calendar => Target::Calendar,
                     Widget::Clock => Target::Clock,
+                    Widget::Notes => Target::Notes,
                 };
                 let lit = if self.editing {
                     self.moving == Some(widget)
@@ -568,6 +593,7 @@ impl State {
                         let time = crate::menubar::time_text(self.options.hour24);
                         widgets::clock(&mut canvas, x, top, s, &time);
                     }
+                    Widget::Notes => widgets::notes(&mut canvas, x, top, s, &self.note),
                     Widget::Calendar => widgets::calendar(
                         &mut canvas,
                         x,
@@ -887,6 +913,7 @@ mod tests {
                 can_edit: true,
             },
             stats: widgets::Stats::default(),
+            note: Vec::new(),
             cpu_before: None,
             placed: Vec::new(),
             editing: false,
@@ -926,7 +953,10 @@ mod tests {
         state.click(Target::Remove(Widget::Storage));
         painted(&mut state);
         assert_eq!(state.placed.len(), 3);
-        assert_eq!(state.options.order.hidden(), [Widget::Storage]);
+        assert_eq!(
+            state.options.order.hidden(),
+            [Widget::Storage, Widget::Notes]
+        );
         state.click(Target::Add(Widget::Storage));
         painted(&mut state);
         assert_eq!(state.options.order.shown().last(), Some(&Widget::Storage));
@@ -972,6 +1002,15 @@ mod tests {
         editing.stats = plain.stats;
         editing.click(Target::Edit);
         editing.click(Target::Remove(Widget::Storage));
+        editing.click(Target::Add(Widget::Notes));
+        editing.note = [
+            "Shopping",
+            "milk and eggs",
+            "",
+            "call the plumber about the sink",
+        ]
+        .map(str::to_owned)
+        .to_vec();
         let images = [painted(&mut plain), painted(&mut editing)];
         let w = images[0].width();
         let h = images.iter().map(Pixmap::height).max().unwrap();
