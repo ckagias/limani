@@ -114,6 +114,7 @@ pub enum Feature {
     ShakePointer,
     JumpLists,
     CustomIcons,
+    PeekPreviews,
 }
 
 /// Each feature's key in the settings file, whether it starts on, and the file's comment.
@@ -142,7 +143,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 81] = [
+pub const FEATURES: [FeatureInfo; 82] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -548,6 +549,11 @@ pub const FEATURES: [FeatureInfo; 81] = [
         Feature::CustomIcons,
         "custom_icons",
         "apps given their own icon with Options, Change Icon… in their Dock menu show it instead of the app's",
+    ),
+    on(
+        Feature::PeekPreviews,
+        "peek_previews",
+        "resting on a window's preview shows that window where it stands, with the others turned to outlines",
     ),
 ];
 

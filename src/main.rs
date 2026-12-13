@@ -41,6 +41,7 @@ mod menu;
 mod menubar;
 mod network;
 mod notifications;
+mod peek;
 mod preview;
 mod privacy;
 mod quicklook;
@@ -140,6 +141,9 @@ const PREVIEW_HIDE_TIMER: usize = 7;
 const PREVIEW_HIDE_MS: u32 = 300;
 /// Defined in Win32_UI_Controls in the windows crate; declared here to avoid that feature.
 const SETTINGS_TIMER: usize = 8;
+/// How long the pointer rests on a window preview before that window is peeked at.
+const PEEK_TIMER: usize = 62;
+const PEEK_MS: u32 = 400;
 /// Editors often save in several steps, so the file is read once they've finished.
 const SETTINGS_MS: u32 = 200;
 const MENU_AUTOHIDE: usize = 2;
@@ -308,6 +312,8 @@ struct Dock {
     follow: Vec<HWND>,
     /// Live previews of the hovered app's windows.
     preview: preview::Preview,
+    /// The hovered preview's window, shown in place over a dimmed screen.
+    peek: peek::Peek,
     /// The icon under the pointer, if any.
     hovered_icon: Option<usize>,
     /// The hovered app's name, above its icon.
@@ -2064,6 +2070,7 @@ impl Dock {
             || !(asked || self.settings.has(Feature::ShowPreviews))
         {
             self.preview.hide();
+            self.update_peek();
             return;
         }
         let (Some(&left), Some(&size)) = (self.frame.lefts.get(index), self.frame.sizes.get(index))
@@ -2083,6 +2090,12 @@ impl Dock {
         }
         self.preview
             .show(index, &windows, icon.as_ref(), anchor_x, bottom, &screen);
+        // Redrawn under a resting pointer, as when a window's title changes.
+        if self.tracking_preview {
+            let (x, y) = win::cursor_in(self.preview.hwnd);
+            self.preview.hover(x, y, icon.as_ref());
+        }
+        self.update_peek();
         self.update_label();
     }
 
@@ -2106,9 +2119,29 @@ impl Dock {
     fn hide_preview(&mut self) {
         self.stop_timer(PREVIEW_SHOW_TIMER);
         self.stop_timer(PREVIEW_HIDE_TIMER);
+        self.stop_timer(PEEK_TIMER);
+        self.peek.hide();
         self.preview.hide();
         self.tracking_preview = false;
         self.update_label();
+    }
+
+    /// Follows the hovered preview: once peeking, switches to its window straight away,
+    /// otherwise peeks after the pointer rests a moment. Stops with no preview under it.
+    fn update_peek(&mut self) {
+        match self.preview.hovered_window() {
+            Some(window) if self.settings.has(Feature::PeekPreviews) => {
+                if self.peek.showing() {
+                    self.peek.show(window, self.preview.hwnd);
+                } else {
+                    self.start_timer(PEEK_TIMER, PEEK_MS);
+                }
+            }
+            _ => {
+                self.stop_timer(PEEK_TIMER);
+                self.peek.hide();
+            }
+        }
     }
 
     /// The running apps for the app switcher, most recently used first, each with its
@@ -2504,6 +2537,7 @@ fn main() -> windows::core::Result<()> {
                 bar_edge,
                 bar_edge_at: None,
                 preview,
+                peek: peek::Peek::default(),
                 hovered_icon: None,
                 label: label::Label::new(label_window, scale),
                 lifts: Vec::new(),
@@ -4208,6 +4242,15 @@ unsafe extern "system" fn window_proc(
             });
             LRESULT(0)
         }
+        WM_TIMER if wparam.0 == PEEK_TIMER => {
+            with_dock(|d| {
+                d.stop_timer(PEEK_TIMER);
+                if let (true, Some(window)) = (d.tracking_preview, d.preview.hovered_window()) {
+                    d.peek.show(window, d.preview.hwnd);
+                }
+            });
+            LRESULT(0)
+        }
         WM_TIMER if wparam.0 == SETTINGS_TIMER => {
             crate::win::stop_timer(hwnd, SETTINGS_TIMER);
             reload_settings(hwnd);
@@ -4450,7 +4493,9 @@ unsafe extern "system" fn preview_proc(
             let start_tracking = with_dock(|d| {
                 d.stop_timer(PREVIEW_HIDE_TIMER);
                 let icon = d.preview_icon();
-                d.preview.hover(x, y, icon.as_ref());
+                if d.preview.hover(x, y, icon.as_ref()) {
+                    d.update_peek();
+                }
                 !std::mem::replace(&mut d.tracking_preview, true)
             })
             .unwrap_or(false);
@@ -4471,6 +4516,7 @@ unsafe extern "system" fn preview_proc(
                 d.tracking_preview = false;
                 let icon = d.preview_icon();
                 d.preview.unhover(icon.as_ref());
+                d.update_peek();
                 if d.preview.visible() {
                     d.start_timer(PREVIEW_HIDE_TIMER, PREVIEW_HIDE_MS);
                 }

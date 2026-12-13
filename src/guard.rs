@@ -53,6 +53,8 @@ pub fn run(dock: u32) {
     if quit {
         return;
     }
+    // It may have been peeking at a window.
+    crate::peek::end();
     // It may have been big, being shaken.
     shake::restore_pointers();
     std::thread::sleep(RESTART);

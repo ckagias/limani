@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- Rest on a window's preview above the Dock to peek at that window, minimized ones too, with the others turned to outlines, as Windows' taskbar does. Settings → Windows & Animations can turn it off.
+
 ## [0.9.11] - 2026-12-13
 
 ### Added

@@ -433,6 +433,8 @@ const PAGES: [Page; 8] = [
                 "Windows",
                 &[
                     switch(Feature::ShowPreviews, "Show window previews on hover"),
+                    switch(Feature::PeekPreviews, "Peek at a window from its preview")
+                        .note("Rest on a preview to see that window in its place."),
                     switch(
                         Feature::ScrollPreviews,
                         "Scroll on an icon to see its windows",

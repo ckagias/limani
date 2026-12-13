@@ -215,14 +215,20 @@ impl Preview {
         self.glass.borrow_mut().hide();
     }
 
-    /// Highlights the card under the pointer.
-    pub fn hover(&mut self, x: i32, y: i32, icon: Option<&Pixmap>) {
+    /// Highlights the card under the pointer; true if that changed.
+    pub fn hover(&mut self, x: i32, y: i32, icon: Option<&Pixmap>) -> bool {
         let hovered = self.card_at(x as f32, y as f32);
         if hovered == self.hovered {
-            return;
+            return false;
         }
         self.hovered = hovered;
         self.draw(icon);
+        true
+    }
+
+    /// The window whose card is under the pointer.
+    pub fn hovered_window(&self) -> Option<HWND> {
+        self.cards.get(self.hovered?).map(|card| card.window)
     }
 
     pub fn unhover(&mut self, icon: Option<&Pixmap>) {
