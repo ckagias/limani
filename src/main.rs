@@ -761,6 +761,9 @@ impl Dock {
         if self.genie.restoring() == Some(window) {
             return true;
         }
+        if running::on_other_desktop(window) {
+            return false;
+        }
         let Some(place) = running::restored_place(window) else {
             return false;
         };
@@ -1086,7 +1089,10 @@ impl Dock {
     /// `window` started to minimize outside the Dock (its title bar, Win+Down, Hide): pours
     /// it into its app's icon, as macOS does however a window is minimized.
     fn title_bar_genie(&mut self, window: HWND) {
-        if self.title_genie.is_none() || self.genie.target() == Some(window) {
+        if self.title_genie.is_none()
+            || self.genie.target() == Some(window)
+            || running::on_other_desktop(window)
+        {
             return;
         }
         let Some(seen) = self.windows.iter().find(|w| w.hwnd == window) else {
@@ -1545,7 +1551,7 @@ impl Dock {
             let all_apps = docked.remove(at);
             docked.insert(0, all_apps);
         }
-        self.windows = running::taskbar_windows();
+        self.windows = running::taskbar_windows(self.settings.has(Feature::OtherDesktops));
         self.genie.tidy();
         let mut apps = apps::arrange(&docked, &self.windows, &mut self.unpinned_order);
         let pinned = docked.len();
@@ -1849,6 +1855,7 @@ impl Dock {
             Feature::ShowRecycleBin,
             Feature::RecentApps,
             Feature::AllApps,
+            Feature::OtherDesktops,
         ]
         .iter()
         .any(|&f| settings.has(f) != self.settings.has(f));
@@ -1898,6 +1905,7 @@ impl Dock {
             .filter(|window| app.owns(window))
             .map(|window| window.hwnd)
             .collect();
+        running::keep_here(&mut windows);
         if new_window || windows.is_empty() {
             return Some(Click::Launch(app.clone()));
         }
@@ -2156,7 +2164,11 @@ impl Dock {
     /// otherwise peeks after the pointer rests a moment. Stops with no preview under it.
     fn update_peek(&mut self) {
         match self.preview.hovered_window() {
-            Some(window) if self.settings.has(Feature::PeekPreviews) => {
+            // Windows has nothing to show of a window on another desktop.
+            Some(window)
+                if self.settings.has(Feature::PeekPreviews)
+                    && !running::on_other_desktop(window) =>
+            {
                 if self.peek.showing() {
                     self.peek.show(window, self.preview.hwnd);
                 } else {
@@ -2175,7 +2187,8 @@ impl Dock {
     fn switcher_entries(&self) -> Vec<switcher::Entry> {
         let mut keys: Vec<String> = Vec::new();
         let mut entries: Vec<switcher::Entry> = Vec::new();
-        for window in running::taskbar_windows() {
+        let all_desktops = self.settings.has(Feature::OtherDesktops);
+        for window in running::taskbar_windows(all_desktops) {
             // Limani's own windows stay out, but for Settings, a window like any app's.
             if running::is_own(window.hwnd) && running::class_name(window.hwnd) != "LimaniSettings"
             {
@@ -3260,7 +3273,9 @@ fn modifier_click(lparam: LPARAM, ctrl: bool, alt: bool) -> bool {
         if !alt {
             return Some(Plan::ShowFile(app));
         }
-        let showing = |w: &&running::Window| !running::is_minimized(w.hwnd);
+        let showing = |w: &&running::Window| {
+            !running::is_minimized(w.hwnd) && !running::on_other_desktop(w.hwnd)
+        };
         let windows_of = |owner: &apps::App| -> Vec<HWND> {
             d.windows
                 .iter()
@@ -3286,7 +3301,9 @@ fn modifier_click(lparam: LPARAM, ctrl: bool, alt: bool) -> bool {
                 .unwrap_or_default()
         };
         // Windows are listed front to back, so the app's first is the one to bring forward.
-        let bring = d.windows.iter().find(|w| app.owns(w)).map(|w| w.hwnd);
+        let mut mine = d.app_windows(index);
+        running::keep_here(&mut mine);
+        let bring = mine.first().copied();
         Some(Plan::SwitchTo(app, index, bring, hide))
     })
     .flatten();
@@ -5949,7 +5966,7 @@ fn hide_front_app() {
 fn hide_others() {
     let windows = with_dock(|d| {
         let front = d.front.and_then(|i| d.apps.get(i)).cloned();
-        running::taskbar_windows()
+        running::taskbar_windows(false)
             .into_iter()
             .filter(|w| !running::is_own(w.hwnd))
             .filter(|w| front.as_ref().is_none_or(|app| !app.owns(w)))
@@ -5987,7 +6004,7 @@ fn cycle_windows(backwards: bool) {
     let Some(windows) = with_dock(|d| {
         let app = d.apps.get(d.front?)?.clone();
         Some(
-            running::taskbar_windows()
+            running::taskbar_windows(false)
                 .into_iter()
                 .filter(|w| app.owns(w) && !running::is_minimized(w.hwnd))
                 .map(|w| w.hwnd)

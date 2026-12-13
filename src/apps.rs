@@ -853,7 +853,7 @@ mod tests {
                 app.name, app.aumid, app.exe, app.exe_names
             );
         }
-        let windows = crate::running::taskbar_windows();
+        let windows = crate::running::taskbar_windows(false);
         for window in &windows {
             println!(
                 "WIN  aumid={:?} exe={:?} -> {:?}",

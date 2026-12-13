@@ -5,7 +5,8 @@ use std::collections::HashMap;
 
 use windows::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
-    DWMWA_CLOAKED, DWMWA_TRANSITIONS_FORCEDISABLED, DwmGetWindowAttribute, DwmSetWindowAttribute,
+    DWM_CLOAKED_SHELL, DWMWA_CLOAKED, DWMWA_TRANSITIONS_FORCEDISABLED, DwmGetWindowAttribute,
+    DwmSetWindowAttribute,
 };
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
@@ -13,6 +14,7 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::Storage::Packaging::Appx::{
     APPLICATION_USER_MODEL_ID_MAX_LENGTH, GetApplicationUserModelId,
 };
+use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
 use windows::Win32::System::ProcessStatus::EnumProcesses;
 use windows::Win32::System::Threading::{
     OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
@@ -20,6 +22,7 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
+use windows::Win32::UI::Shell::{IVirtualDesktopManager, VirtualDesktopManager};
 use windows::Win32::UI::WindowsAndMessaging::{
     EVENT_OBJECT_CLOAKED, EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, EVENT_OBJECT_LOCATIONCHANGE,
     EVENT_OBJECT_UNCLOAKED, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND,
@@ -30,7 +33,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SW_RESTORE, SetForegroundWindow, ShowWindowAsync, WINEVENT_OUTOFCONTEXT,
     WINEVENT_SKIPOWNPROCESS, WM_CLOSE, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
-use windows::core::{BOOL, PWSTR, w};
+use windows::core::{BOOL, GUID, PWSTR, w};
 
 /// Shell windows that look like app windows but are part of Windows itself.
 const SHELL_CLASSES: [&str; 4] = [
@@ -318,9 +321,13 @@ pub fn window(hwnd: HWND) -> Window {
     }
 }
 
-/// Windows that have a taskbar button, front to back.
-pub fn taskbar_windows() -> Vec<Window> {
-    let mut found = Search::default();
+/// Windows that have a taskbar button, front to back; with `all_desktops`, those on other
+/// virtual desktops too.
+pub fn taskbar_windows(all_desktops: bool) -> Vec<Window> {
+    let mut found = Search {
+        all_desktops,
+        ..Search::default()
+    };
     unsafe {
         let _ = EnumWindows(Some(visit), LPARAM((&raw mut found) as isize));
     }
@@ -329,6 +336,7 @@ pub fn taskbar_windows() -> Vec<Window> {
 
 #[derive(Default)]
 struct Search {
+    all_desktops: bool,
     windows: Vec<Window>,
     exes: HashMap<u32, Option<String>>,
     /// The app ID of each process that has one.
@@ -337,7 +345,7 @@ struct Search {
 
 unsafe extern "system" fn visit(hwnd: HWND, search: LPARAM) -> BOOL {
     let search = unsafe { &mut *(search.0 as *mut Search) };
-    if !is_taskbar_window(hwnd) {
+    if !has_button(hwnd) || !(cloak(hwnd) == 0 || search.all_desktops && on_other_desktop(hwnd)) {
         return true.into();
     }
     let class = class_name(hwnd);
@@ -400,22 +408,62 @@ fn process_app_id(pid: u32) -> Option<String> {
     }
 }
 
-/// Roughly the rule the taskbar uses: visible, not cloaked, not a tool window, and either
-/// unowned or explicitly marked as an app window. Untitled windows are helpers, not apps.
+/// Whether the taskbar of the desktop on show would have a button for `hwnd`.
 pub fn is_taskbar_window(hwnd: HWND) -> bool {
-    unsafe {
-        if !IsWindowVisible(hwnd).as_bool() || GetWindowTextLengthW(hwnd) == 0 {
-            return false;
-        }
-        let mut cloaked = 0u32;
-        let cloak_known = DwmGetWindowAttribute(
+    has_button(hwnd) && cloak(hwnd) == 0
+}
+
+/// Why Windows is keeping `hwnd` off the screen though it's visible; 0 if it isn't.
+fn cloak(hwnd: HWND) -> u32 {
+    let mut cloaked = 0u32;
+    let known = unsafe {
+        DwmGetWindowAttribute(
             hwnd,
             DWMWA_CLOAKED,
             (&raw mut cloaked).cast(),
             size_of::<u32>() as u32,
         )
-        .is_ok();
-        if cloak_known && cloaked != 0 {
+    };
+    if known.is_ok() { cloaked } else { 0 }
+}
+
+/// Whether `hwnd` is on another virtual desktop. Windows cloaks such a window, as it does
+/// the frames of suspended Store apps, which are on no desktop.
+pub fn on_other_desktop(hwnd: HWND) -> bool {
+    if cloak(hwnd) != DWM_CLOAKED_SHELL {
+        return false;
+    }
+    // Made each time: one kept would stop answering when Explorer restarts.
+    let desktops: windows::core::Result<IVirtualDesktopManager> =
+        unsafe { CoCreateInstance(&VirtualDesktopManager, None, CLSCTX_ALL) };
+    desktops.is_ok_and(|desktops| unsafe {
+        desktops
+            .IsWindowOnCurrentVirtualDesktop(hwnd)
+            .is_ok_and(|current| !current.as_bool())
+            && desktops
+                .GetWindowDesktopId(hwnd)
+                .is_ok_and(|id| id != GUID::zeroed())
+    })
+}
+
+/// Keeps the windows on the desktop on show, or all of them when none is: an app is gone to
+/// on another desktop only when it has nothing here.
+pub fn keep_here(windows: &mut Vec<HWND>) {
+    let away: Vec<HWND> = windows
+        .iter()
+        .copied()
+        .filter(|&w| on_other_desktop(w))
+        .collect();
+    if away.len() < windows.len() {
+        windows.retain(|w| !away.contains(w));
+    }
+}
+
+/// Roughly the rule the taskbar uses, cloaking aside: visible, not a tool window, and either
+/// unowned or explicitly marked as an app window. Untitled windows are helpers, not apps.
+fn has_button(hwnd: HWND) -> bool {
+    unsafe {
+        if !IsWindowVisible(hwnd).as_bool() || GetWindowTextLengthW(hwnd) == 0 {
             return false;
         }
         let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
@@ -564,6 +612,8 @@ pub fn activate_app(windows: &[HWND]) {
     use windows::Win32::UI::WindowsAndMessaging::{
         SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SetWindowPos,
     };
+    let mut windows = windows.to_vec();
+    keep_here(&mut windows);
     let open: Vec<HWND> = windows
         .iter()
         .copied()

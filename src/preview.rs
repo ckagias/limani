@@ -483,7 +483,7 @@ mod tests {
                 w!("demo"),
             )
             .unwrap();
-            let windows = crate::running::taskbar_windows();
+            let windows = crate::running::taskbar_windows(false);
             let wanted = std::env::var("LIMANI_DEMO_EXE").unwrap_or_else(|_| "code.exe".into());
             let mine: Vec<HWND> = windows
                 .iter()
