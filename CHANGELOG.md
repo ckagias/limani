@@ -9,10 +9,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 
 - Rest on a window's preview above the Dock to peek at that window, minimized ones too, with the others turned to outlines, as Windows' taskbar does. Settings → Windows & Animations can turn it off.
+- Settings › Windows & Animations picks which apps show window previews on hover: every app, only those with several windows, or none.
 
 ### Fixed
 
 - A hiding Dock stayed up after switching to a window from its preview.
+- With window previews on hover turned off, previews opened by scrolling on an icon could close on their own when a window changed.
 
 ## [0.9.11] - 2026-12-13
 
