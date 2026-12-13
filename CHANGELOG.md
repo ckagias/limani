@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.9.12] - 2026-12-13
+
 ### Added
 
 - Rest on a window's preview above the Dock to peek at that window, minimized ones too, with the others turned to outlines, as Windows' taskbar does. Settings › Windows & Animations can turn it off.
@@ -272,7 +274,8 @@ The first release, a pre-release: every main feature is in, and some are new. Pl
 
 - A settings window with a switch for every feature, kept in `%APPDATA%\Limani\settings.ini`
 
-[Unreleased]: https://github.com/ckagias/limani/compare/v0.9.11...HEAD
+[Unreleased]: https://github.com/ckagias/limani/compare/v0.9.12...HEAD
+[0.9.12]: https://github.com/ckagias/limani/compare/v0.9.11...v0.9.12
 [0.9.11]: https://github.com/ckagias/limani/compare/v0.9.10...v0.9.11
 [0.9.10]: https://github.com/ckagias/limani/compare/v0.9.9...v0.9.10
 [0.9.9]: https://github.com/ckagias/limani/compare/v0.9.8...v0.9.9
