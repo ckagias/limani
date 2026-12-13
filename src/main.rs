@@ -2171,7 +2171,7 @@ impl Dock {
             {
                 if self.peek.showing() {
                     self.peek.show(window, self.preview.hwnd);
-                } else {
+                } else if self.peek.wait_for(window) {
                     self.start_timer(PEEK_TIMER, PEEK_MS);
                 }
             }
@@ -3071,6 +3071,8 @@ fn check(hwnd: HWND) {
 }
 
 fn shut_down(hwnd: HWND) {
+    // Quitting may come in the middle of a peek, which would stay on.
+    with_dock(|d| d.peek.hide());
     shake::set_on(false);
     // A window on its way out of the Dock still comes back.
     let restore = with_dock(|d| {
@@ -4293,8 +4295,9 @@ unsafe extern "system" fn window_proc(
         WM_TIMER if wparam.0 == PEEK_TIMER => {
             with_dock(|d| {
                 d.stop_timer(PEEK_TIMER);
-                if let (true, Some(window)) = (d.tracking_preview, d.preview.hovered_window()) {
-                    d.peek.show(window, d.preview.hwnd);
+                match (d.tracking_preview, d.preview.hovered_window()) {
+                    (true, Some(window)) => d.peek.show(window, d.preview.hwnd),
+                    _ => d.peek.hide(),
                 }
             });
             LRESULT(0)

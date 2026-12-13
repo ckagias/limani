@@ -37,6 +37,8 @@ fn live_preview() -> Option<LivePreview> {
 pub struct Peek {
     /// The window on show.
     shown: Option<HWND>,
+    /// The window to show once the pointer has rested on its preview.
+    waiting: Option<HWND>,
 }
 
 impl Peek {
@@ -44,8 +46,15 @@ impl Peek {
         self.shown.is_some()
     }
 
+    /// The pointer rests on `window`'s preview. Returns whether the wait for it starts now:
+    /// the previews are drawn again whenever windows change, which mustn't start it over.
+    pub fn wait_for(&mut self, window: HWND) -> bool {
+        self.waiting.replace(window) != Some(window)
+    }
+
     /// Shows `window` as it stands, leaving `previews` and Limani's other windows on top.
     pub fn show(&mut self, window: HWND, previews: HWND) {
+        self.waiting = None;
         if self.shown == Some(window) {
             return;
         }
@@ -68,6 +77,7 @@ impl Peek {
     }
 
     pub fn hide(&mut self) {
+        self.waiting = None;
         if self.shown.take().is_some() {
             end();
         }
@@ -169,6 +179,17 @@ mod tests {
             ReleaseDC(None, screen);
             colour
         }
+    }
+
+    #[test]
+    fn drawing_the_previews_again_leaves_the_wait_running() {
+        let (one, other) = (HWND(1 as _), HWND(2 as _));
+        let mut peek = Peek::default();
+        assert!(peek.wait_for(one));
+        assert!(!peek.wait_for(one));
+        assert!(peek.wait_for(other));
+        peek.hide();
+        assert!(peek.wait_for(other));
     }
 
     /// Peeks at a red window, first covered by a blue one and then minimized behind it, and
