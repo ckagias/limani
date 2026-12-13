@@ -115,6 +115,7 @@ pub enum Feature {
     JumpLists,
     CustomIcons,
     PeekPreviews,
+    PreviewSingle,
 }
 
 /// Each feature's key in the settings file, whether it starts on, and the file's comment.
@@ -143,7 +144,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 82] = [
+pub const FEATURES: [FeatureInfo; 83] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -554,6 +555,11 @@ pub const FEATURES: [FeatureInfo; 82] = [
         Feature::PeekPreviews,
         "peek_previews",
         "resting on a window's preview shows that window where it stands, with the others turned to outlines",
+    ),
+    on(
+        Feature::PreviewSingle,
+        "preview_single_window",
+        "with show_previews on, apps with one window show a preview too; off, only apps with several windows do",
     ),
 ];
 
@@ -978,6 +984,55 @@ impl MinimizeEffect {
         features.set(Feature::MinimizeAnimation, self != MinimizeEffect::Off);
         if self != MinimizeEffect::Off {
             features.set(Feature::Genie, self == MinimizeEffect::Genie);
+        }
+    }
+}
+
+/// Which apps show previews of their windows when the pointer rests on their icon. The
+/// settings window chooses it as one thing; the file keeps it as two features.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PreviewWhen {
+    Every,
+    Several,
+    Never,
+}
+
+impl PreviewWhen {
+    pub const ALL: [PreviewWhen; 3] =
+        [PreviewWhen::Every, PreviewWhen::Several, PreviewWhen::Never];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            PreviewWhen::Every => "Every App",
+            PreviewWhen::Several => "Several Windows Only",
+            PreviewWhen::Never => "Never",
+        }
+    }
+
+    pub fn of(features: &Features) -> PreviewWhen {
+        if !features.has(Feature::ShowPreviews) {
+            PreviewWhen::Never
+        } else if features.has(Feature::PreviewSingle) {
+            PreviewWhen::Every
+        } else {
+            PreviewWhen::Several
+        }
+    }
+
+    /// Never leaves the choice between the other two as it was in the file.
+    pub fn set(self, features: &mut Features) {
+        features.set(Feature::ShowPreviews, self != PreviewWhen::Never);
+        if self != PreviewWhen::Never {
+            features.set(Feature::PreviewSingle, self == PreviewWhen::Every);
+        }
+    }
+
+    /// Whether resting on an app with `windows` windows shows them.
+    pub fn opens(self, windows: usize) -> bool {
+        match self {
+            PreviewWhen::Every => windows > 0,
+            PreviewWhen::Several => windows > 1,
+            PreviewWhen::Never => false,
         }
     }
 }
@@ -1407,6 +1462,19 @@ mod tests {
             WinTap::Spotlight
         );
         assert_eq!(Settings::parse("").win_key, WinTap::Apps);
+    }
+
+    #[test]
+    fn previews_open_for_every_app_several_windows_or_never() {
+        let mut features = Features::default();
+        assert_eq!(PreviewWhen::of(&features), PreviewWhen::Every);
+        for when in PreviewWhen::ALL {
+            when.set(&mut features);
+            assert_eq!(PreviewWhen::of(&features), when);
+        }
+        assert!(PreviewWhen::Every.opens(1) && !PreviewWhen::Every.opens(0));
+        assert!(!PreviewWhen::Several.opens(1) && PreviewWhen::Several.opens(2));
+        assert!(!PreviewWhen::Never.opens(2));
     }
 
     #[test]

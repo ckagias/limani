@@ -49,8 +49,8 @@ use crate::render::Canvas;
 use crate::render::rounded_rect;
 use crate::settings::{
     Accent, Appearance, DELAY_RANGE, Extra, Feature, HIGHLIGHTS, MAGNIFY_RANGE, MinimizeEffect,
-    RECENT_COUNTS, SIZE_RANGE, SLIDE_RANGE, SPACING_RANGE, Settings, Shown, SidebarSize,
-    highlight_label, recent_label,
+    PreviewWhen, RECENT_COUNTS, SIZE_RANGE, SLIDE_RANGE, SPACING_RANGE, Settings, Shown,
+    SidebarSize, highlight_label, recent_label,
 };
 use crate::text;
 use crate::traffic::{self, Light};
@@ -93,6 +93,8 @@ enum Control {
     DownloadsView,
     /// How a window goes into the Dock, chosen from a menu.
     MinimizeEffect,
+    /// Which apps show window previews on hover, chosen from a menu.
+    PreviewWhen,
     /// How long the pointer waits at the edge before a hidden Dock comes.
     RevealDelay,
     /// How long a hidden Dock takes to slide in.
@@ -139,6 +141,7 @@ impl Control {
                 | Control::DownloadsView
                 | Control::WinKey
                 | Control::MinimizeEffect
+                | Control::PreviewWhen
                 | Control::Highlight
                 | Control::SidebarSize
                 | Control::RecentCount
@@ -432,7 +435,7 @@ const PAGES: [Page; 8] = [
             card(
                 "Windows",
                 &[
-                    switch(Feature::ShowPreviews, "Show window previews on hover"),
+                    Row::new(Control::PreviewWhen, "Show window previews on hover"),
                     switch(Feature::PeekPreviews, "Peek at a window from its preview")
                         .note("Rest on a preview to see that window in its place."),
                     switch(
@@ -1977,6 +1980,7 @@ impl Window {
             Control::DownloadsView => s.downloads_view.label(),
             Control::WinKey => s.win_key.label(),
             Control::MinimizeEffect => MinimizeEffect::of(&s.features).label(),
+            Control::PreviewWhen => PreviewWhen::of(&s.features).label(),
             Control::Highlight => highlight_label(s.highlight),
             Control::SidebarSize => s.sidebar.label(),
             Control::RecentCount => recent_label(s.recent_count),
@@ -3613,6 +3617,15 @@ unsafe extern "system" fn settings_proc(
                     |s, v| v.set(&mut s.features),
                     None,
                 ),
+                Some((Control::PreviewWhen, below)) => choose(
+                    hwnd,
+                    below,
+                    &PreviewWhen::ALL,
+                    PreviewWhen::label,
+                    |s| PreviewWhen::of(&s.features),
+                    |s, v| v.set(&mut s.features),
+                    None,
+                ),
                 Some((Control::Highlight, below)) => choose(
                     hwnd,
                     below,
@@ -4307,11 +4320,16 @@ mod tests {
     #[test]
     fn every_feature_has_a_switch() {
         for info in &crate::settings::FEATURES {
-            // These two are one pop-up, Minimized window animation.
+            // The first two are one pop-up, Minimized window animation, and the previews'
+            // two are another, Show window previews on hover.
             // MenuBarStatus has none either: the checkboxes of `STATUS_ITEMS` stand for it.
             if matches!(
                 info.feature,
-                Feature::MinimizeAnimation | Feature::Genie | Feature::MenuBarStatus
+                Feature::MinimizeAnimation
+                    | Feature::Genie
+                    | Feature::ShowPreviews
+                    | Feature::PreviewSingle
+                    | Feature::MenuBarStatus
             ) {
                 continue;
             }

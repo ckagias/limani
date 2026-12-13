@@ -54,7 +54,7 @@ mod screenshot;
 mod search;
 mod search_sources;
 mod settings;
-use settings::{Extra, Feature, Settings, Shown};
+use settings::{Extra, Feature, PreviewWhen, Settings, Shown};
 mod settings_ui;
 mod setup;
 mod shake;
@@ -1618,7 +1618,8 @@ impl Dock {
             && breaks == self.breaks;
         if let Some(index) = self.preview.app {
             if same_apps {
-                self.show_preview(index);
+                // They stay open, however they were opened and however many windows are left.
+                self.open_preview(index, true);
             } else {
                 self.hide_preview();
                 self.hide_unless_pointer_near();
@@ -2062,14 +2063,12 @@ impl Dock {
         self.open_preview(index, false);
     }
 
-    /// Opens the previews for icon `index`; `asked` opens them even with hover previews off,
-    /// as when scrolling on the icon.
+    /// Opens the previews for icon `index`; `asked` opens them even where hovering wouldn't,
+    /// as when scrolling on the icon, or when they're already open.
     fn open_preview(&mut self, index: usize, asked: bool) {
         let windows = self.app_windows(index);
-        if windows.is_empty()
-            || !self.shown()
-            || !(asked || self.settings.has(Feature::ShowPreviews))
-        {
+        let hover = PreviewWhen::of(&self.settings.features);
+        if windows.is_empty() || !self.shown() || !(asked || hover.opens(windows.len())) {
             let was_open = self.preview.visible();
             self.preview.hide();
             self.update_peek();
