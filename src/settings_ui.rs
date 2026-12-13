@@ -445,6 +445,8 @@ const PAGES: [Page; 8] = [
                     .note("Up shows them at once; down puts them away."),
                     switch(Feature::ClickPicksWindow, "Click an icon to pick a window")
                         .note("With several windows, shows their previews, as on the taskbar."),
+                    switch(Feature::OtherDesktops, "Show windows from other desktops")
+                        .note("Virtual desktops. Picking one of their windows goes there."),
                 ],
             ),
             card(

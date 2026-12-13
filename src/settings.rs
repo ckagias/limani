@@ -117,6 +117,7 @@ pub enum Feature {
     PeekPreviews,
     PreviewSingle,
     ClickPicksWindow,
+    OtherDesktops,
 }
 
 /// Each feature's key in the settings file, whether it starts on, and the file's comment.
@@ -145,7 +146,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 84] = [
+pub const FEATURES: [FeatureInfo; 85] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -566,6 +567,11 @@ pub const FEATURES: [FeatureInfo; 84] = [
         Feature::ClickPicksWindow,
         "click_shows_windows",
         "clicking the icon of an app with several windows shows their previews to pick one, as on the taskbar; off, they all come forward, as on macOS",
+    ),
+    on(
+        Feature::OtherDesktops,
+        "other_desktops",
+        "apps and windows on your other virtual desktops show in the Dock, its previews and the app switcher too, and choosing one goes there",
     ),
 ];
 
