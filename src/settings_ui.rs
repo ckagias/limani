@@ -536,10 +536,10 @@ const PAGES: [Page; 8] = [
                     switch(Feature::EthernetMenu, "On a cable, open the Ethernet menu")
                         .note("Click the network icon for the connection and IP address."),
                     switch(
-                        Feature::ControlCenterScreenshot,
-                        "Screenshot button in Control Center",
+                        Feature::ControlCenterEdit,
+                        "Edit Controls button in Control Center",
                     )
-                    .note("As on macOS. Off, Windows' Quick Settings button is there."),
+                    .note("Add, remove and move its controls, as on macOS."),
                     switch(
                         Feature::MenuBarInputTools,
                         "Emoji and Keyboard Viewer in the language menu",
@@ -1357,7 +1357,7 @@ impl Window {
                 bar && features.has(Feature::MenuBarLanguage)
             }
             Control::Feature(Feature::Widgets) => bar && features.has(Feature::NotificationCenter),
-            Control::Feature(Feature::ControlCenterScreenshot) => {
+            Control::Feature(Feature::ControlCenterEdit) => {
                 bar && features.has(Feature::ControlCenter)
             }
             // Without glass the bar is solid either way.

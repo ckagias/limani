@@ -11,6 +11,7 @@ mod badges;
 mod clipboard;
 mod compositor;
 mod control;
+mod control_layout;
 mod corners;
 mod custom_icons;
 mod desktop_click;
@@ -5091,7 +5092,8 @@ fn control_center(item: menubar::Item) {
         let info = control::Info {
             network: d.status.read().network,
             wifi_name: d.status.wifi_name(),
-            screenshot: d.settings.has(Feature::ControlCenterScreenshot),
+            controls: d.settings.controls,
+            can_edit: d.settings.has(Feature::ControlCenterEdit),
         };
         (d.menubar.menu_point_right(item), info)
     }) else {
@@ -5099,7 +5101,18 @@ fn control_center(item: menubar::Item) {
     };
     let app = with_dock(|d| d.menubar.hwnd).map(app_in_front);
     // Runs its own message loop, so nothing may be borrowed meanwhile.
-    let left = control::show(anchor, info);
+    let (left, controls) = control::show(anchor, info);
+    // Edit Controls may have changed what it shows.
+    let changed = with_dock(|d| {
+        (d.settings.controls != controls).then(|| {
+            d.settings.controls = controls;
+            d.settings
+        })
+    })
+    .flatten();
+    if let Some(settings) = changed {
+        settings.save();
+    }
     let screenshot = left == control::Left::Screenshot;
     with_dock(|d| {
         d.menubar.set_open(None);
