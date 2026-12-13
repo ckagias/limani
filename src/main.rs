@@ -438,7 +438,8 @@ struct Dock {
     /// misses; Windows doesn't always say when it's over (not once the Dock has moved to
     /// another screen), so it lapses as soon as the window moves or another comes to the front.
     told_fullscreen: Option<(HWND, RECT)>,
-    /// The screens whose frontmost app window is maximized. Each screen counts on its own:
+    /// The screens whose frontmost app window is maximized, or that windows fill between
+    /// them. Each screen counts on its own:
     /// working on another screen doesn't uncover a maximized app on the dock's.
     front_maximized: Vec<RECT>,
     /// The screen of the app last in front; the other screens' menu bars are dimmed.
@@ -3014,7 +3015,8 @@ fn refresh(hwnd: HWND) {
     }
 }
 
-/// The screens whose frontmost app window is maximized. `front` is the window in front
+/// The screens whose frontmost app window is maximized, or that windows fill between them,
+/// snapped side by side or one above the other. `front` is the window in front
 /// (None for the desktop) and decides for its own screen, since it may be a dialog of a
 /// maximized app; every other screen goes by its frontmost app window.
 fn maximized_screens(front: Option<HWND>) -> Vec<RECT> {
@@ -3025,15 +3027,17 @@ fn maximized_screens(front: Option<HWND>) -> Vec<RECT> {
     });
     shell::screens()
         .into_iter()
-        .map(|screen| screen.monitor)
-        .filter(|&monitor| {
+        .filter(|screen| {
+            let monitor = screen.monitor;
             let window = if front_screen == Some(monitor) {
                 front
             } else {
                 running::front_app_window_on(monitor)
             };
             window.and_then(running::maximized_on) == Some(monitor)
+                || running::windows_fill(monitor, screen.work)
         })
+        .map(|screen| screen.monitor)
         .collect()
 }
 

@@ -5,8 +5,8 @@ use std::collections::HashMap;
 
 use windows::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
-    DWM_CLOAKED_SHELL, DWMWA_CLOAKED, DWMWA_TRANSITIONS_FORCEDISABLED, DwmGetWindowAttribute,
-    DwmSetWindowAttribute,
+    DWM_CLOAKED_SHELL, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DWMWA_TRANSITIONS_FORCEDISABLED,
+    DwmGetWindowAttribute, DwmSetWindowAttribute,
 };
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
@@ -43,13 +43,17 @@ const SHELL_CLASSES: [&str; 4] = [
     "Shell_SecondaryTrayWnd",
 ];
 
+/// Maximized, full screen, and the window's rectangle.
+type FrontShape = (bool, bool, [i32; 4]);
+
 thread_local! {
     /// The window to tell, the message for windows coming and going, and the message for
     /// the foreground window changing.
     static NOTIFY: Cell<Option<(HWND, u32, u32)>> = const { Cell::new(None) };
-    /// Whether the front window was maximized, and whether it filled its screen as a
-    /// full-screen game or video does, when last seen, so only a change is reported.
-    static FRONT_SHAPE: Cell<(bool, bool)> = const { Cell::new((false, false)) };
+    /// Whether the front window was maximized, whether it filled its screen as a
+    /// full-screen game or video does, and where it was, when last seen, so only a change is
+    /// reported.
+    static FRONT_SHAPE: Cell<FrontShape> = const { Cell::new((false, false, [0; 4])) };
     /// The message posted, with the window in wParam, when a window starts to minimize.
     static MINIMIZE_NOTIFY: Cell<Option<u32>> = const { Cell::new(None) };
     /// Where each top-level window last was on screen while not minimized, for the genie
@@ -144,8 +148,8 @@ unsafe extern "system" fn on_window_event(
         _ => {}
     }
     if event == EVENT_OBJECT_LOCATIONCHANGE {
-        // Windows move all the time; only the front one being maximized or restored, or
-        // going full screen or coming back, matters.
+        // Windows move all the time; only the front one moving, resizing, being maximized or
+        // restored, or going full screen or coming back, matters.
         if window != front {
             return;
         }
@@ -253,6 +257,99 @@ pub fn front_app_window() -> Option<HWND> {
 /// `front_app_window` does; a window belongs to the screen holding its centre.
 pub fn front_app_window_on(monitor: RECT) -> Option<HWND> {
     first_app_window(Some(monitor))
+}
+
+/// The most two snapped windows may leave between them, or short of an edge, and still count
+/// as filling the screen: twice this many pixels.
+const SNAP_SLACK: i32 = 4;
+
+/// Whether the app windows showing on the screen `monitor` cover its work area `work` between
+/// them, as snapped windows do. A maximized one ends the search, so it and what's behind it
+/// don't count: whether it's in front is judged by `maximized_on`.
+pub fn windows_fill(monitor: RECT, work: RECT) -> bool {
+    struct Search {
+        monitor: RECT,
+        frames: Vec<RECT>,
+    }
+    unsafe extern "system" fn visit_fill(hwnd: HWND, search: LPARAM) -> BOOL {
+        let search = unsafe { &mut *(search.0 as *mut Search) };
+        if is_desktop_view(hwnd) {
+            return false.into();
+        }
+        if !is_taskbar_window(hwnd)
+            || unsafe { IsIconic(hwnd).as_bool() }
+            || is_own(hwnd)
+            || SHELL_CLASSES.contains(&class_name(hwnd).as_str())
+        {
+            return true.into();
+        }
+        // The frame as seen: the window's own rectangle has invisible borders around it.
+        let mut frame = RECT::default();
+        let seen = unsafe {
+            DwmGetWindowAttribute(
+                hwnd,
+                DWMWA_EXTENDED_FRAME_BOUNDS,
+                (&raw mut frame).cast(),
+                size_of::<RECT>() as u32,
+            )
+        };
+        if seen.is_err()
+            || crate::shell::screen_at(crate::shell::centre(&frame)).monitor != search.monitor
+        {
+            return true.into();
+        }
+        if unsafe { IsZoomed(hwnd).as_bool() } {
+            return false.into();
+        }
+        search.frames.push(frame);
+        true.into()
+    }
+    let mut search = Search {
+        monitor,
+        frames: Vec::new(),
+    };
+    unsafe {
+        let _ = EnumWindows(Some(visit_fill), LPARAM((&raw mut search) as isize));
+    }
+    covered(work, &search.frames)
+}
+
+/// Whether `frames`, each `SNAP_SLACK` wider all round, leave none of `area` bare.
+fn covered(area: RECT, frames: &[RECT]) -> bool {
+    let frames: Vec<RECT> = frames
+        .iter()
+        .map(|f| RECT {
+            left: f.left - SNAP_SLACK,
+            top: f.top - SNAP_SLACK,
+            right: f.right + SNAP_SLACK,
+            bottom: f.bottom + SNAP_SLACK,
+        })
+        .collect();
+    // The area cut along every frame's edges: each piece is wholly inside a frame or outside it.
+    let cuts = |low: i32, high: i32, edges: Vec<i32>| {
+        let mut cuts: Vec<i32> = edges.into_iter().map(|e| e.clamp(low, high)).collect();
+        cuts.extend([low, high]);
+        cuts.sort_unstable();
+        cuts.dedup();
+        cuts
+    };
+    let xs = cuts(
+        area.left,
+        area.right,
+        frames.iter().flat_map(|f| [f.left, f.right]).collect(),
+    );
+    let ys = cuts(
+        area.top,
+        area.bottom,
+        frames.iter().flat_map(|f| [f.top, f.bottom]).collect(),
+    );
+    xs.windows(2).all(|x| {
+        ys.windows(2).all(|y| {
+            frames
+                .iter()
+                .any(|f| f.left <= x[0] && f.right >= x[1] && f.top <= y[0] && f.bottom >= y[1])
+        })
+    })
 }
 
 fn first_app_window(on: Option<RECT>) -> Option<HWND> {
@@ -517,9 +614,16 @@ pub fn is_start_or_search(hwnd: HWND) -> bool {
         })
 }
 
-/// Whether `window` is maximized, and whether it's full screen.
-fn front_shape(window: HWND) -> (bool, bool) {
-    (unsafe { IsZoomed(window).as_bool() }, is_fullscreen(window))
+/// Whether `window` is maximized, whether it's full screen, and where it is: moved or snapped,
+/// it may fill its screen along with others, or stop doing so.
+fn front_shape(window: HWND) -> FrontShape {
+    let mut r = RECT::default();
+    let _ = unsafe { GetWindowRect(window, &mut r) };
+    (
+        unsafe { IsZoomed(window).as_bool() },
+        is_fullscreen(window),
+        [r.left, r.top, r.right, r.bottom],
+    )
 }
 
 /// Whether `hwnd` fills its whole screen as a full-screen game or video does: not the desktop,
@@ -896,6 +1000,25 @@ mod tests {
     };
 
     /// A window whose thread is busy for two seconds, as a frozen app's is.
+    #[test]
+    fn snapped_windows_fill_a_screen_between_them() {
+        let rect = |left, top, right, bottom| RECT {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        let (top, bottom) = (rect(0, 0, 1920, 540), rect(0, 540, 1920, 1080));
+        assert!(covered(SCREEN, &[top, bottom]));
+        assert!(covered(
+            SCREEN,
+            &[rect(0, 0, 959, 1080), rect(961, 0, 1920, 1080)]
+        ));
+        assert!(!covered(SCREEN, &[top]));
+        assert!(!covered(SCREEN, &[top, rect(0, 540, 960, 1080)]));
+        assert!(!covered(SCREEN, &[]));
+    }
+
     #[test]
     fn minimizing_does_not_wait_for_a_busy_app() {
         use std::time::{Duration, Instant};

@@ -160,7 +160,7 @@ The Dock shows the same pinned and running apps as the taskbar, and hides the ta
 - Drag the divider up or down to resize the Dock, and set the space between its icons in Settings → Dock
 - Win+1…9 and Win+0 open the Dock's apps, like the taskbar's shortcuts
 - On more than one screen, the Dock follows the pointer to the screen it's on. Settings → Dock can put it on every screen instead, or keep it on the main, second or third one
-- The Dock and menu bar slide out of the way over maximized apps, and come back at the screen's edge
+- The Dock and menu bar slide out of the way over maximized apps, and over snapped windows that fill a screen between them, and come back at the screen's edge
 - Click the wallpaper to show the desktop, and again to bring your windows back, as on macOS. Off until you switch it on in Settings → Dock
 
 ![Magnification and app names](docs/dock-magnification.webp)
