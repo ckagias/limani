@@ -123,6 +123,11 @@ enum Target {
     /// The buttons that end it, and put the controls back as they came.
     Done,
     Reset,
+    /// The way back from Nearby Sharing's choices, a choice (as in `State::sharing`), and
+    /// its settings page.
+    Back,
+    Share(u32),
+    SharingSettings,
     /// A control's remove badge, and the button that adds a removed one back.
     Remove(Kind),
     Add(Kind),
@@ -176,6 +181,8 @@ struct State {
     placed: Vec<(Kind, [f32; 4])>,
     /// The controls are being added, removed and moved.
     editing: bool,
+    /// Nearby Sharing's choices are showing in the controls' place.
+    sharing_open: bool,
     /// The control being dragged to another place.
     moving: Option<Kind>,
     /// The control it last changed places with, until the pointer is off it: without this
@@ -237,6 +244,13 @@ pub enum Left {
 const BUTTON_H: f32 = 30.0;
 /// A remove badge's radius.
 const BADGE: f32 = 9.0;
+/// A row of Nearby Sharing's choices, the room above and below them all, and the gap with a
+/// line across it before the settings row.
+const ROW_H: f32 = 34.0;
+const CARD_END: f32 = 8.0;
+const LINE_GAP: f32 = 9.0;
+/// Nearby Sharing's choices, by the number Windows keeps for each.
+const SHARING: [&str; 3] = ["Off", "My devices only", "Everyone nearby"];
 
 /// Shows the panel until it's put away, and says how it was left and which controls it has
 /// then. As on macOS, it hangs at
@@ -277,6 +291,7 @@ pub fn show(anchor: POINT, info: Info) -> (Left, Arrangement) {
         music: None,
         placed: Vec::new(),
         editing: false,
+        sharing_open: false,
         moving: None,
         swapped: None,
         displays: Vec::new(),
@@ -374,6 +389,9 @@ impl State {
     /// Works out where every tile goes and where the window sits. Called again when the
     /// panel gains or loses a tile.
     fn lay_out(&mut self) {
+        if self.sharing_open {
+            return self.lay_out_sharing();
+        }
         let m = self.px(MARGIN);
         let pad = self.px(PAD);
         let width = self.px(PANEL_W);
@@ -536,6 +554,44 @@ impl State {
         }
 
         (self.targets, self.tiles, self.music, self.placed) = (targets, tiles, music, placed);
+        self.place(top);
+    }
+
+    /// Nearby Sharing's choices, on one tile in the controls' place.
+    fn lay_out_sharing(&mut self) {
+        let m = self.px(MARGIN);
+        let pad = self.px(PAD);
+        let left = m + pad;
+        let full = self.px(PANEL_W) - 2.0 * pad;
+        let row = self.px(ROW_H);
+        let mut y = m + pad + self.px(CARD_END);
+        let mut targets = Vec::new();
+        let rows = [Target::Back]
+            .into_iter()
+            .chain((0..SHARING.len() as u32).map(Target::Share))
+            .chain([Target::SharingSettings]);
+        for target in rows {
+            if target == Target::SharingSettings {
+                y += self.px(LINE_GAP);
+            }
+            targets.push((target, rect(left, y, full, row)));
+            y += row;
+        }
+        let height = y + self.px(CARD_END) - (m + pad);
+        self.tiles = vec![Tile {
+            area: [left, m + pad, full, height],
+            radius: self.px(TILE_RADIUS),
+            lit_by: None,
+        }];
+        (self.targets, self.music, self.placed) = (targets, None, Vec::new());
+        self.place(m + pad + height + pad);
+    }
+
+    /// Sizes the window to tiles that end at `top` less the room between them, and places it.
+    fn place(&mut self, top: f32) {
+        let m = self.px(MARGIN);
+        let pad = self.px(PAD);
+        let width = self.px(PANEL_W);
         let height = top.max(m + 2.0 * pad) + m;
         self.size = ((width + 2.0 * m).round() as i32, height.round() as i32);
 
@@ -598,6 +654,14 @@ impl State {
             self.lay_out();
             self.draw();
         }
+    }
+
+    /// Shows Nearby Sharing's choices, or goes back to the controls.
+    fn show_sharing(&mut self, open: bool) {
+        self.sharing_open = open;
+        self.hovered = None;
+        self.lay_out();
+        self.draw();
     }
 
     /// Starts or ends editing.
@@ -705,7 +769,14 @@ impl State {
             Target::QuickSettings => self.close_then(After::WinKey(b'A')),
             Target::Screenshot => self.close_then(After::Screenshot),
             Target::BluetoothRow => self.close_then(After::Open(w!("ms-settings:bluetooth"))),
-            Target::NearbySharing => self.close_then(After::Open(w!("ms-settings:crossdevice"))),
+            Target::NearbySharing => return self.show_sharing(true),
+            Target::Back => return self.show_sharing(false),
+            Target::Share(who) => {
+                set_nearby_sharing(who);
+                self.sharing = nearby_sharing();
+                return self.show_sharing(false);
+            }
+            Target::SharingSettings => self.close_then(After::Open(w!("ms-settings:crossdevice"))),
             // Win+Tab.
             Target::TaskView => self.close_then(After::WinKey(0x09)),
             // Windows' own Cast panel.
@@ -1027,7 +1098,72 @@ impl State {
 
         self.draw_sliders(canvas_ref);
         self.draw_editing(canvas_ref);
+        self.draw_choices(canvas_ref);
         Some(canvas)
+    }
+
+    /// Nearby Sharing's choices: a way back, the three with a tick on the one in force, and
+    /// under a line its settings.
+    fn draw_choices(&self, canvas: &mut Pixmap) {
+        if !self.sharing_open {
+            return;
+        }
+        let s = self.scale;
+        for &(target, area) in &self.targets {
+            let (left, right) = (area.left as f32, area.right as f32);
+            let (_, cy) = centre(&area);
+            if self.hovered == Some(target) {
+                let (x, w) = (left + 6.0 * s, right - left - 12.0 * s);
+                let h = (area.bottom - area.top) as f32;
+                fill_rounded(
+                    canvas,
+                    x,
+                    area.top as f32,
+                    w,
+                    h,
+                    8.0 * s,
+                    crate::theme::ink(30),
+                );
+            }
+            let text_x = left + 18.0 * s;
+            let room = right - text_x - 36.0 * s;
+            let words = |canvas: &mut Pixmap, words: &str, bold: bool, x: f32| {
+                self.label(canvas, words, bold, x, cy - 9.0 * s, room, 1.0);
+            };
+            match target {
+                Target::Back => {
+                    let ink = crate::theme::ink(255);
+                    crate::glyphs::chevron(canvas, text_x + 3.0 * s, cy, s, ink, true);
+                    words(canvas, "Nearby Sharing", true, text_x + 16.0 * s);
+                }
+                Target::Share(who) => {
+                    words(canvas, SHARING[who as usize], false, text_x);
+                    if who == self.sharing {
+                        let x = right - 24.0 * s;
+                        let mut tick = PathBuilder::new();
+                        tick.move_to(x - 5.0 * s, cy);
+                        tick.line_to(x - 1.5 * s, cy + 3.5 * s);
+                        tick.line_to(x + 5.0 * s, cy - 4.0 * s);
+                        stroke_with(canvas, tick, crate::theme::accent(255), 2.0 * s);
+                    }
+                }
+                Target::SharingSettings => {
+                    let y = area.top as f32 - LINE_GAP / 2.0 * s;
+                    let (x, w) = (text_x, right - left - 36.0 * s);
+                    fill_rounded(
+                        canvas,
+                        x,
+                        y.floor(),
+                        w,
+                        s.max(1.0),
+                        0.0,
+                        crate::theme::ink(40),
+                    );
+                    words(canvas, "Nearby Sharing Settings…", false, text_x);
+                }
+                _ => {}
+            }
+        }
     }
 
     /// The buttons under the panel, and while editing a remove badge on each control.
@@ -1595,6 +1731,32 @@ fn nearby_sharing() -> u32 {
     who
 }
 
+/// Sets who Nearby Sharing takes files from, numbered as `nearby_sharing` reads it, writing
+/// what Settings does: the choice, and while it's on two copies of it, which switching it
+/// off leaves as they were.
+fn set_nearby_sharing(who: u32) {
+    let cdp = w!(r"Software\Microsoft\Windows\CurrentVersion\CDP");
+    let page = w!(r"Software\Microsoft\Windows\CurrentVersion\CDP\SettingsPage");
+    let choice = w!("NearShareChannelUserAuthzPolicy");
+    let mut writes = vec![(cdp, choice)];
+    if who != 0 {
+        writes.push((cdp, w!("CdpSessionUserAuthzPolicy")));
+        writes.push((page, choice));
+    }
+    for (key, name) in writes {
+        let _ = unsafe {
+            RegSetKeyValueW(
+                HKEY_CURRENT_USER,
+                key,
+                name,
+                REG_DWORD.0,
+                Some((&raw const who).cast()),
+                size_of::<u32>() as u32,
+            )
+        };
+    }
+}
+
 /// Puts Windows, apps and taskbar alike, in its dark mode or its light one, as Settings →
 /// Personalization → Colors does, then tells the panel at `hwnd`.
 fn set_windows_dark(hwnd: HWND, dark: bool) {
@@ -1923,7 +2085,9 @@ unsafe extern "system" fn control_proc(
         }
         WM_KEYDOWN if wparam.0 as u16 == VK_ESCAPE.0 => {
             with(|s| {
-                if s.editing {
+                if s.sharing_open {
+                    s.show_sharing(false);
+                } else if s.editing {
                     s.set_editing(false);
                 } else {
                     s.done = true;
@@ -1989,6 +2153,7 @@ mod tests {
             music: None,
             placed: Vec::new(),
             editing: false,
+            sharing_open: false,
             moving: None,
             swapped: None,
             radios: Some(Radios {
@@ -2114,6 +2279,25 @@ mod tests {
     }
 
     #[test]
+    fn nearby_sharing_opens_its_choices_and_goes_back() {
+        let mut state = panel(&[0.5], None);
+        let bare = state.size;
+        state.click(Target::NearbySharing);
+        assert!(state.area(Target::WifiRow).is_none());
+        assert!(state.area(Target::Volume).is_none() && state.music.is_none());
+        assert_eq!(state.tiles.len(), 1);
+        for who in 0..3 {
+            let (x, y) = middle(&state, Target::Share(who));
+            assert_eq!(state.target_at(x, y), Some(Target::Share(who)));
+        }
+        assert!(state.area(Target::SharingSettings).is_some());
+        assert_eq!(state.size.0, bare.0);
+        state.click(Target::Back);
+        assert!(state.area(Target::WifiRow).is_some());
+        assert_eq!(state.size, bare);
+    }
+
+    #[test]
     fn a_dragged_control_takes_the_place_it_is_over() {
         let mut state = panel(&[], None);
         state.click(Target::Edit);
@@ -2203,10 +2387,15 @@ mod tests {
         editing.click(Target::Edit);
         editing.click(Target::Remove(Kind::Music));
         editing.click(Target::Remove(Kind::Nearby));
+        let mut choices = panel(&[0.7], None);
+        choices.sharing = 1;
+        choices.click(Target::NearbySharing);
+        choices.hovered = Some(Target::Share(2));
         let images = [
             playing.render().unwrap(),
             idle.render().unwrap(),
             editing.render().unwrap(),
+            choices.render().unwrap(),
         ];
         let w = images[0].width();
         let h = images.iter().map(Pixmap::height).max().unwrap();
