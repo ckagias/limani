@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.9.11] - 2026-12-13
+
 ### Added
 
 - Switches in Settings › Spotlight for the results it shows: applications, system settings, folders, documents, calculator and web search.
@@ -258,7 +260,8 @@ The first release, a pre-release: every main feature is in, and some are new. Pl
 
 - A settings window with a switch for every feature, kept in `%APPDATA%\Limani\settings.ini`
 
-[Unreleased]: https://github.com/ckagias/limani/compare/v0.9.10...HEAD
+[Unreleased]: https://github.com/ckagias/limani/compare/v0.9.11...HEAD
+[0.9.11]: https://github.com/ckagias/limani/compare/v0.9.10...v0.9.11
 [0.9.10]: https://github.com/ckagias/limani/compare/v0.9.9...v0.9.10
 [0.9.9]: https://github.com/ckagias/limani/compare/v0.9.8...v0.9.9
 [0.9.8]: https://github.com/ckagias/limani/compare/v0.9.7...v0.9.8
