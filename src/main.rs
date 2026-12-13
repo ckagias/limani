@@ -1621,6 +1621,7 @@ impl Dock {
                 self.show_preview(index);
             } else {
                 self.hide_preview();
+                self.hide_unless_pointer_near();
             }
         }
         if same_apps && running == self.running {
@@ -2069,8 +2070,13 @@ impl Dock {
             || !self.shown()
             || !(asked || self.settings.has(Feature::ShowPreviews))
         {
+            let was_open = self.preview.visible();
             self.preview.hide();
             self.update_peek();
+            // Its last window closed from the previews: the pointer may be far from the Dock.
+            if was_open {
+                self.hide_unless_pointer_near();
+            }
             return;
         }
         let (Some(&left), Some(&size)) = (self.frame.lefts.get(index), self.frame.sizes.get(index))
@@ -4537,7 +4543,11 @@ unsafe extern "system" fn preview_proc(
             let hit = with_dock(|d| d.preview.hit(x, y)).flatten();
             match hit {
                 Some(preview::Hit::Window(window)) => {
-                    with_dock(|d| d.hide_preview());
+                    // Nothing else says the pointer is done with a hiding Dock.
+                    with_dock(|d| {
+                        d.hide_preview();
+                        d.hide_unless_pointer_near();
+                    });
                     running::activate(window);
                 }
                 Some(preview::Hit::Close(window)) => running::close(window),
