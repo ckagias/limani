@@ -156,7 +156,12 @@ type Icon = fn(&mut Pixmap, f32, f32, f32, Color);
 
 struct State {
     hwnd: HWND,
+    /// The screen's scale, or less where the panel wouldn't fit below the menu bar.
     scale: f32,
+    /// The screen's scale.
+    full_scale: f32,
+    /// What the button went down on: it's clicked only if let go there too.
+    pressed: Option<Target>,
     surface: Option<Surface>,
     position: POINT,
     size: (i32, i32),
@@ -291,6 +296,8 @@ pub fn show(anchor: POINT, info: Info) -> (Left, Controls) {
     let mut state = State {
         hwnd,
         scale,
+        full_scale: scale,
+        pressed: None,
         surface: None,
         position: POINT::default(),
         size: (0, 0),
@@ -404,6 +411,19 @@ impl State {
     /// Works out where every tile goes and where the window sits. Called again when the
     /// panel gains or loses a tile.
     fn lay_out(&mut self) {
+        self.scale = self.full_scale;
+        self.arrange();
+        // Too tall for the screen, as on a small one while editing: everything smaller.
+        let room = (crate::shell::screen_at(self.anchor).monitor.bottom - self.anchor.y) as f32;
+        let tall = self.size.1 as f32 - 2.0 * self.px(MARGIN) + self.px(PAD);
+        if tall > room && room > 0.0 {
+            self.scale *= room / tall;
+            self.arrange();
+        }
+    }
+
+    /// Lays everything out at the present scale.
+    fn arrange(&mut self) {
         if self.sharing_open {
             return self.lay_out_sharing();
         }
@@ -2064,6 +2084,9 @@ unsafe extern "system" fn control_proc(
                     s.done = true;
                     return;
                 }
+                if message == WM_LBUTTONDOWN {
+                    s.pressed = s.target_at(x, y);
+                }
                 if s.editing {
                     if message == WM_LBUTTONDOWN && s.target_at(x, y).is_none() {
                         s.start_moving(x, y);
@@ -2083,6 +2106,7 @@ unsafe extern "system" fn control_proc(
         WM_LBUTTONUP => {
             let (x, y) = point();
             with(|s| {
+                let pressed = s.pressed.take();
                 if s.dragging.take().is_some() {
                     return;
                 }
@@ -2090,7 +2114,9 @@ unsafe extern "system" fn control_proc(
                     s.draw();
                     return;
                 }
-                if let Some(target) = s.target_at(x, y) {
+                if let Some(target) = s.target_at(x, y)
+                    && pressed == Some(target)
+                {
                     s.click(target);
                 }
             });
@@ -2155,6 +2181,8 @@ mod tests {
         let mut state = State {
             hwnd: HWND::default(),
             scale: 1.0,
+            full_scale: 1.0,
+            pressed: None,
             surface: None,
             position: POINT::default(),
             size: (0, 0),
@@ -2339,6 +2367,21 @@ mod tests {
         assert_eq!(state.info.controls, settled);
         state.move_over(to.0, 10_000);
         assert_eq!(state.info.controls.shown().last(), Some(&Kind::DarkMode));
+    }
+
+    #[test]
+    fn a_panel_too_tall_for_the_screen_is_drawn_smaller() {
+        let mut state = panel(&[0.5], None);
+        let bottom = crate::shell::screen_at(state.anchor).monitor.bottom;
+        state.anchor.y = bottom - 380;
+        state.click(Target::Edit);
+        assert!(state.scale < 1.0);
+        let done = state.area(Target::Done).unwrap();
+        assert!(state.position.y + done.bottom <= bottom);
+        // Room again, and it's its own size again.
+        state.anchor.y = 28;
+        state.lay_out();
+        assert_eq!(state.scale, 1.0);
     }
 
     #[test]

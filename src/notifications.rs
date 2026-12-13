@@ -62,6 +62,8 @@ enum Target {
     /// A widget's remove badge, and the button that adds a removed one back.
     Remove(Widget),
     Add(Widget),
+    /// Says, in the add buttons' place, that there's no room for another widget.
+    Full,
 }
 
 impl Target {
@@ -105,6 +107,8 @@ struct State {
     position: POINT,
     size: (i32, i32),
     hovered: Option<Target>,
+    /// What the button went down on: it's clicked only if let go there too.
+    pressed: Option<Target>,
     targets: Vec<(Target, [f32; 4])>,
     /// The screen's right edge and the menu bar's bottom, where the panel hangs from.
     anchor: POINT,
@@ -139,7 +143,11 @@ struct State {
 impl State {
     /// How many rows of widgets the screen has room for.
     fn room_for_rows(&self) -> usize {
-        let room = (self.monitor.bottom - self.anchor.y) as f32 - self.px(16.0);
+        let mut room = (self.monitor.bottom - self.anchor.y) as f32 - self.px(16.0);
+        // The buttons under them need room too: Edit Widgets, and while editing two rows.
+        if self.options.can_edit {
+            room -= 2.0 * self.px(BUTTON_H + GAP);
+        }
         let row = self.px(widgets::SIDE + GAP);
         (((room + self.px(GAP)) / row) as usize).max(1)
     }
@@ -167,7 +175,14 @@ impl State {
         // Where the next thing under the widgets starts.
         let mut top = m + plan.widgets.len().div_ceil(2) as f32 * (side + gap);
         if self.editing {
-            for pair in self.options.order.hidden().chunks(2) {
+            let mut hidden = self.options.order.hidden();
+            if !hidden.is_empty() && shown.len() >= 2 * self.room_for_rows() {
+                let area = [m, top, self.px(WIDTH), button];
+                plan.buttons.push((Target::Full, area));
+                top += button + gap;
+                hidden.clear();
+            }
+            for pair in hidden.chunks(2) {
                 for (i, &widget) in pair.iter().enumerate() {
                     let area = [across(i), top, side, button];
                     plan.buttons.push((Target::Add(widget), area));
@@ -248,6 +263,7 @@ impl State {
     /// the calendar once the panel is put away.
     fn click(&mut self, target: Target) {
         let after = match target {
+            Target::Full => return,
             Target::Edit => return self.set_editing(true),
             Target::Done => return self.set_editing(false),
             Target::Reset => return self.options.order = default_widgets(),
@@ -311,6 +327,7 @@ pub fn show(anchor: POINT, options: Options) -> (bool, Widgets) {
         position: POINT::default(),
         size: (0, 0),
         hovered: None,
+        pressed: None,
         targets: Vec::new(),
         anchor,
         monitor,
@@ -615,6 +632,7 @@ impl State {
                     Target::Done => "Done".to_owned(),
                     Target::Reset => "Reset".to_owned(),
                     Target::Add(widget) => format!("+  {}", widget.name()),
+                    Target::Full => "Remove a widget to make room".to_owned(),
                     _ => continue,
                 };
                 let size = if target == Target::Edit {
@@ -831,7 +849,11 @@ unsafe extern "system" fn notifications_proc(
             let (x, y) = point();
             // A click outside the cards puts the panel away; it was captured, so it came here.
             with(|s| {
-                if !s.inside(x, y) {
+                if message == WM_LBUTTONDOWN {
+                    s.pressed = s.target_at(x, y);
+                }
+                // A badge reaches a little past its card, so a press there counts too.
+                if !s.inside(x, y) && s.target_at(x, y).is_none() {
                     if message == WM_LBUTTONDOWN {
                         crate::win::pressed_outside(crate::win::cursor());
                     }
@@ -846,11 +868,14 @@ unsafe extern "system" fn notifications_proc(
         WM_LBUTTONUP => {
             let (x, y) = point();
             with(|s| {
+                let pressed = s.pressed.take();
                 if s.moving.take().is_some() {
                     s.draw();
                     return;
                 }
-                if let Some(target) = s.target_at(x, y) {
+                if let Some(target) = s.target_at(x, y)
+                    && pressed == Some(target)
+                {
                     s.click(target);
                     if !s.done {
                         s.draw();
@@ -892,6 +917,7 @@ mod tests {
             position: POINT::default(),
             size: (0, 0),
             hovered: None,
+            pressed: None,
             targets: Vec::new(),
             anchor: POINT { x: 1900, y: 28 },
             monitor: RECT {
@@ -975,6 +1001,28 @@ mod tests {
         painted(&mut state);
         assert_eq!(state.height(), bare);
         assert!(!state.done);
+    }
+
+    #[test]
+    fn a_full_screen_says_so_instead_of_offering_more() {
+        let mut state = panel();
+        // Room for two rows and the buttons, not for a third.
+        state.monitor.bottom = 560;
+        state.click(Target::Edit);
+        painted(&mut state);
+        assert_eq!(state.placed.len(), 4);
+        middle(&state, Target::Full);
+        assert!(
+            !state
+                .targets
+                .iter()
+                .any(|(t, _)| matches!(t, Target::Add(_)))
+        );
+        let done = middle(&state, Target::Done);
+        assert!(done.1 - (MARGIN as i32) < 560 - 28);
+        state.click(Target::Remove(Widget::Clock));
+        painted(&mut state);
+        middle(&state, Target::Add(Widget::Notes));
     }
 
     #[test]

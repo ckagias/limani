@@ -55,7 +55,7 @@ In Limani Settings, click **Check for Updates…** under General. If there's a n
 <summary>Uninstall</summary>
 <br>
 
-Any of these works. Each asks first, then brings the taskbar back and deletes Limani and its settings:
+Any of these works. Each asks first, then brings the taskbar back and deletes Limani and its settings. A note you've written for the Notes widget stays, in `%APPDATA%\Limani`:
 
 - In Windows Settings → Apps → Installed apps, uninstall **Limani** (if you used the setup file).
 - In Limani Settings, click **Uninstall…** under General.
@@ -368,7 +368,7 @@ No. It uses about 25 MB of memory and close to 0% of the processor while idle.
 
 ## Privacy
 
-Limani runs entirely on your PC. It goes online only when you click **Check for Updates…** in Settings, to ask GitHub for the latest release and, if you agree, download it. Web searches from Spotlight open in your browser. What it keeps is in `%APPDATA%\Limani`: your settings, the Dock's order, what you've opened from Spotlight and Apps and how often (file and folder paths included, never what you typed; Settings › Spotlight can delete it), Recent Items, the Apps view's layout, the outputs you've ticked as headphones, and your own "Show my taskbar on all displays" choice while Limani has it off, so it can be put back. The clipboard history stays in memory and is never written to disk.
+Limani runs entirely on your PC. It goes online only when you click **Check for Updates…** in Settings, to ask GitHub for the latest release and, if you agree, download it. Web searches from Spotlight open in your browser. What it keeps is in `%APPDATA%\Limani`: your settings, the Dock's order, what you've opened from Spotlight and Apps and how often (file and folder paths included, never what you typed; Settings › Spotlight can delete it), Recent Items, the Apps view's layout, the Notes widget's note, the outputs you've ticked as headphones, and your own "Show my taskbar on all displays" choice while Limani has it off, so it can be put back. The clipboard history stays in memory and is never written to disk.
 
 ## Known limitations
 
