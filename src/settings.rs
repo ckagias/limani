@@ -1,6 +1,7 @@
 //! The user's dock settings, kept in `%APPDATA%\Limani\settings.ini` as `key = value` lines.
 //! The file can be edited by hand; the dock watches it and applies changes as they're saved.
 
+use crate::control_layout::{Arrangement, Kind};
 use std::path::PathBuf;
 
 use windows::Win32::Foundation::HANDLE;
@@ -66,7 +67,7 @@ pub enum Feature {
     MenuBarInputTools,
     ControlCenter,
     MenuBarSpotlight,
-    ControlCenterScreenshot,
+    ControlCenterEdit,
     MenuIcons,
     MenuShortcuts,
     MenuUserName,
@@ -321,9 +322,9 @@ pub const FEATURES: [FeatureInfo; 80] = [
         "a magnifying glass in the menu bar that opens Spotlight",
     ),
     on(
-        Feature::ControlCenterScreenshot,
-        "control_center_screenshot",
-        "a screenshot button in Control Center, as on macOS; off, Windows' Quick Settings button is in its place",
+        Feature::ControlCenterEdit,
+        "control_center_edit",
+        "an Edit Controls button under Control Center, as on macOS, to add, remove and move its controls",
     ),
     on(
         Feature::MenuIcons,
@@ -609,6 +610,8 @@ pub struct Settings {
     pub recent_count: u8,
     /// When each of the menu bar's extra items shows, in the order of `Extra::ALL`.
     pub extras: [Shown; 5],
+    /// The controls Control Center shows, in order.
+    pub controls: Arrangement,
 }
 
 /// A menu bar item that's there always, while it has something to say, or not at all, as
@@ -985,6 +988,7 @@ impl Default for Settings {
             sidebar: SidebarSize::Medium,
             recent_count: 10,
             extras: EXTRAS,
+            controls: Arrangement::default(),
         }
     }
 }
@@ -1026,6 +1030,9 @@ impl Settings {
         // Before there was a choice, a switch: off meant Start.
         let mut old_win_key: Option<bool> = None;
         let mut win_key_given = false;
+        // Before the controls could be chosen, a switch: off meant Quick Settings.
+        let mut old_screenshot: Option<bool> = None;
+        let mut controls_given = false;
         for line in text.lines() {
             let line = line.trim();
             if line.starts_with(['#', ';', '[']) {
@@ -1077,6 +1084,11 @@ impl Settings {
                 }
                 continue;
             }
+            if key.trim() == "control_center" {
+                settings.controls = Arrangement::parse(value);
+                controls_given = true;
+                continue;
+            }
             if key.trim() == "downloads_view" {
                 if let Some(view) = crate::stack::View::from_key(value.trim()) {
                     settings.downloads_view = view;
@@ -1110,6 +1122,7 @@ impl Settings {
                 }
                 "start_at_login" => settings.start_at_login = value != 0.0,
                 "spotlight_win_key" => old_win_key = Some(value != 0.0),
+                "control_center_screenshot" => old_screenshot = Some(value != 0.0),
                 key => {
                     if let Some(info) = FEATURES.iter().find(|info| info.key == key) {
                         settings.features.set(info.feature, value != 0.0);
@@ -1119,6 +1132,11 @@ impl Settings {
         }
         if !win_key_given && old_win_key == Some(false) {
             settings.win_key = WinTap::Start;
+        }
+        if !controls_given && old_screenshot == Some(false) {
+            settings
+                .controls
+                .replace(Kind::Screenshot, Kind::QuickSettings);
         }
         settings
     }
@@ -1213,6 +1231,12 @@ impl Settings {
                 self.extras[extra as usize].key()
             ));
         }
+        text.push_str(&format!(
+            "\n# The controls Control Center shows, in order; Edit Controls changes them.\n\
+             # {}.\ncontrol_center = {}\n",
+            crate::control_layout::ALL.map(Kind::key).join(", "),
+            self.controls.to_text()
+        ));
         text.push_str("\n# Features: 1 turns each on, 0 off.\n");
         for info in &FEATURES {
             text.push_str(&format!(
@@ -1324,8 +1348,18 @@ mod tests {
                 Shown::Always,
                 Shown::Always,
             ],
+            controls: Arrangement::parse("sound, wifi, quick_settings"),
         };
         assert_eq!(Settings::parse(&settings.to_text()), settings);
+    }
+
+    #[test]
+    fn the_old_screenshot_switch_still_counts() {
+        let off = Settings::parse("control_center_screenshot = 0").controls;
+        assert!(off.shown().contains(&Kind::QuickSettings));
+        assert!(!off.shown().contains(&Kind::Screenshot));
+        let chosen = "control_center_screenshot = 0\ncontrol_center = screenshot";
+        assert_eq!(Settings::parse(chosen).controls.shown(), [Kind::Screenshot]);
     }
 
     #[test]

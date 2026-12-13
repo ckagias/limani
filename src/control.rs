@@ -1,8 +1,9 @@
 //! Control Center, as on macOS: a panel under the menu bar laid out as macOS Tahoe's, on a
 //! grid four round buttons wide. Wi-Fi, Bluetooth and Nearby Sharing down the left, what's
-//! playing beside them, Task View, Screen Mirroring, Dark Mode, Quick Settings and Do Not
-//! Disturb below, then each display's brightness and the sound volume. `show` runs
-//! until the panel is put away (a click elsewhere, Esc, or another app coming to the front).
+//! playing beside them, Task View, Screen Mirroring, Dark Mode, Screenshot and Do Not
+//! Disturb below, then each display's brightness and the sound volume. Edit Controls, under
+//! the panel, adds, removes and moves them (see `control_layout`). `show` runs until the
+//! panel is put away (a click elsewhere, Esc, or another app coming to the front).
 //!
 //! The radios and the monitors' brightness are slow to read and set, so that happens on other
 //! threads, which post `WM_READ` to the panel when they have an answer.
@@ -38,6 +39,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{PCWSTR, w};
 
+use crate::control_layout::{self, Arrangement, Kind};
 use crate::focus::State as FocusState;
 use crate::media::{self, NowPlaying};
 use crate::render::Canvas;
@@ -52,8 +54,10 @@ pub struct Info {
     pub network: Network,
     /// The Wi-Fi network the computer is on.
     pub wifi_name: Option<String>,
-    /// The screenshot button, in Quick Settings' place.
-    pub screenshot: bool,
+    /// The controls to show, in order.
+    pub controls: Arrangement,
+    /// The Edit Controls button shows.
+    pub can_edit: bool,
 }
 
 /// A radio's switch: None when the computer has no such radio.
@@ -114,6 +118,24 @@ enum Target {
     Previous,
     PlayPause,
     Next,
+    /// The button under the panel that starts editing.
+    Edit,
+    /// The buttons that end it, and put the controls back as they came.
+    Done,
+    Reset,
+    /// A control's remove badge, and the button that adds a removed one back.
+    Remove(Kind),
+    Add(Kind),
+}
+
+impl Target {
+    /// Whether it's one of the buttons of editing, which are all that answer while editing.
+    fn edits(self) -> bool {
+        matches!(
+            self,
+            Target::Done | Target::Reset | Target::Remove(_) | Target::Add(_)
+        )
+    }
 }
 
 /// What to do once the panel is put away.
@@ -123,6 +145,9 @@ enum After {
     WinKey(u8),
     Screenshot,
 }
+
+/// Draws a button's picture: centre, scale and colour.
+type Icon = fn(&mut Pixmap, f32, f32, f32, Color);
 
 struct State {
     hwnd: HWND,
@@ -145,8 +170,17 @@ struct State {
     windows_dark: bool,
     /// Who Nearby Sharing takes files from: 0 off, 1 the user's own devices, 2 everyone.
     sharing: u32,
-    /// The tile with what's playing, in the window.
-    music: [f32; 4],
+    /// The tile with what's playing, in the window, while it's shown.
+    music: Option<[f32; 4]>,
+    /// Where each control shown is, in the window.
+    placed: Vec<(Kind, [f32; 4])>,
+    /// The controls are being added, removed and moved.
+    editing: bool,
+    /// The control being dragged to another place.
+    moving: Option<Kind>,
+    /// The control it last changed places with, until the pointer is off it: without this
+    /// they would swap back and forth.
+    swapped: Option<Kind>,
     /// The monitors whose brightness can be set, left to right; empty until read, and when
     /// none can.
     displays: Vec<Display>,
@@ -199,12 +233,19 @@ pub enum Left {
     Screenshot,
 }
 
-/// Shows the panel until it's put away, and says how it was left. As on macOS, it hangs at
+/// The height of the buttons under the panel.
+const BUTTON_H: f32 = 30.0;
+/// A remove badge's radius.
+const BADGE: f32 = 9.0;
+
+/// Shows the panel until it's put away, and says how it was left and which controls it has
+/// then. As on macOS, it hangs at
 /// the right end of the menu bar whichever item opened it: `anchor` says which screen's, and
 /// where the bar ends.
-pub fn show(anchor: POINT, info: Info) -> Left {
+pub fn show(anchor: POINT, info: Info) -> (Left, Arrangement) {
+    let mut controls = info.controls;
     if STATE.with_borrow(|s| s.is_some()) {
-        return Left::Closed;
+        return (Left::Closed, controls);
     }
     register_class();
     let scale = unsafe { GetDpiForSystem() } as f32 / 96.0;
@@ -213,7 +254,7 @@ pub fn show(anchor: POINT, info: Info) -> Left {
         w!("LimaniControlCenter"),
         w!("Control Center"),
     ) else {
-        return Left::Closed;
+        return (Left::Closed, controls);
     };
     if let Ok(mut readings) = READINGS.lock() {
         *readings = Readings::default();
@@ -233,7 +274,11 @@ pub fn show(anchor: POINT, info: Info) -> Left {
         windows_dark: crate::theme::windows_dark(),
         sharing: nearby_sharing(),
         focus: focus_seen(),
-        music: [0.0; 4],
+        music: None,
+        placed: Vec::new(),
+        editing: false,
+        moving: None,
+        swapped: None,
         displays: Vec::new(),
         volume: status::volume(),
         now: media::now_playing(),
@@ -280,7 +325,12 @@ pub fn show(anchor: POINT, info: Info) -> Left {
         }
     }
     // Take the state away first: destroying the window sends it messages.
-    let after = STATE.with_borrow_mut(|s| s.take().and_then(|s| s.after));
+    let after = STATE.with_borrow_mut(|s| {
+        s.take().and_then(|s| {
+            controls = s.info.controls;
+            s.after
+        })
+    });
     unsafe {
         let _ = ReleaseCapture();
         let _ = DestroyWindow(hwnd);
@@ -288,10 +338,10 @@ pub fn show(anchor: POINT, info: Info) -> Left {
     match after {
         Some(After::Open(target)) => crate::shell::open(target),
         Some(After::WinKey(key)) => crate::shell::press_win_key(key),
-        Some(After::Screenshot) => return Left::Screenshot,
-        None => return Left::Closed,
+        Some(After::Screenshot) => return (Left::Screenshot, controls),
+        None => return (Left::Closed, controls),
     }
-    Left::Opened
+    (Left::Opened, controls)
 }
 
 fn rect(left: f32, top: f32, width: f32, height: f32) -> RECT {
@@ -312,13 +362,12 @@ impl State {
         v * self.scale
     }
 
-    /// The round button after Dark Mode: the screenshot's, as on macOS, or Windows' quick
-    /// settings while that's off.
-    fn second_button(&self) -> Target {
-        if self.info.screenshot {
-            Target::Screenshot
-        } else {
-            Target::QuickSettings
+    /// Whether there is anything to show for `kind` on this computer.
+    fn has(&self, kind: Kind) -> bool {
+        match kind {
+            Kind::Display => !self.displays.is_empty(),
+            Kind::Sound => self.volume.is_some(),
+            _ => true,
         }
     }
 
@@ -330,12 +379,9 @@ impl State {
         let width = self.px(PANEL_W);
         let unit = self.px(UNIT);
         let wide = 2.0 * unit + pad;
-        let full = width - 2.0 * pad;
         let round = unit / 2.0;
-        self.targets.clear();
-        // Where the grid's columns and rows start.
-        let column = |i: usize| m + pad + i as f32 * (unit + pad);
-        let row = |i: usize| m + pad + i as f32 * (unit + pad);
+        let corner = self.px(TILE_RADIUS);
+        let mut targets = Vec::new();
         let mut tiles = Vec::new();
         let mut tile = |area: [f32; 4], radius: f32, lit_by: Option<Target>| {
             tiles.push(Tile {
@@ -345,81 +391,152 @@ impl State {
             });
         };
 
-        // Three pills down the left: Wi-Fi and Bluetooth, whose round switch comes before the
-        // rest of the pill, and Nearby Sharing.
-        let disc = self.px(36.0);
-        let pills = [
-            (Some(Target::WifiSwitch), Target::WifiRow),
-            (Some(Target::BluetoothSwitch), Target::BluetoothRow),
-            (None, Target::NearbySharing),
-        ];
-        for (i, (switch, whole)) in pills.into_iter().enumerate() {
-            if let Some(switch) = switch {
-                let (x, y) = (column(0) + self.px(14.0), row(i) + (unit - disc) / 2.0);
-                self.targets.push((switch, rect(x, y, disc, disc)));
-            }
-            self.targets
-                .push((whole, rect(column(0), row(i), wide, unit)));
-            tile([column(0), row(i), wide, unit], round, Some(whole));
-        }
-
-        // What's playing, two rows tall, with its buttons while something is.
-        self.music = [column(2), row(0), wide, wide];
-        tile(self.music, self.px(TILE_RADIUS), None);
-        if self.now.is_some() {
-            let button = self.px(34.0);
-            let y = row(0) + self.px(112.0) - button / 2.0;
-            for (i, target) in [Target::Previous, Target::PlayPause, Target::Next]
-                .into_iter()
-                .enumerate()
-            {
-                let x = column(2) + wide / 2.0 + (i as f32 - 1.0) * self.px(41.0) - button / 2.0;
-                self.targets.push((target, rect(x, y, button, button)));
-            }
-        }
-
-        // The round buttons, and Do Not Disturb's pill beside the last two.
-        for (target, c, r) in [
-            (Target::TaskView, 2, 2),
-            (Target::ScreenMirroring, 3, 2),
-            (Target::DarkMode, 0, 3),
-            (self.second_button(), 1, 3),
-        ] {
-            self.targets
-                .push((target, rect(column(c), row(r), unit, unit)));
-            tile([column(c), row(r), unit, unit], round, Some(target));
-        }
-        self.targets
-            .push((Target::DoNotDisturb, rect(column(2), row(3), wide, unit)));
-        tile(
-            [column(2), row(3), wide, unit],
-            round,
-            Some(Target::DoNotDisturb),
-        );
-
-        // Then the sliders, each on a wide tile: a thin track between its two pictures.
-        let mut top = row(4);
-        let sliders: Vec<Target> = (0..self.displays.len())
-            .map(Target::Brightness)
-            .chain(self.volume.map(|_| Target::Volume))
+        // The controls, each in the first free place of the grid.
+        let kinds: Vec<Kind> = self
+            .info
+            .controls
+            .shown()
+            .iter()
+            .copied()
+            .filter(|&kind| self.has(kind))
             .collect();
-        for slider in sliders {
-            let tile_h = self.px(SLIDER_TILE_H);
-            let (left, cy) = (column(0), top + self.px(42.0));
-            self.targets.push((
-                slider,
-                rect(
-                    left + self.px(36.0),
-                    cy - self.px(11.0),
-                    full - self.px(72.0),
-                    self.px(22.0),
-                ),
-            ));
-            tile([left, top, full, tile_h], self.px(TILE_RADIUS), None);
-            top += tile_h + pad;
+        let spans: Vec<(usize, usize)> = kinds
+            .iter()
+            .map(|&kind| match kind {
+                Kind::Display => (control_layout::COLUMNS, self.displays.len()),
+                _ => kind.span(),
+            })
+            .collect();
+        let places = control_layout::pack(&spans);
+        // A slider's row is a little lower than the others.
+        let rows = places
+            .iter()
+            .zip(&spans)
+            .map(|(&(_, row), &(_, tall))| row + tall)
+            .max()
+            .unwrap_or(0);
+        let mut heights = vec![unit; rows];
+        for ((&kind, &(_, row)), &(_, tall)) in kinds.iter().zip(&places).zip(&spans) {
+            if matches!(kind, Kind::Display | Kind::Sound) {
+                heights[row..row + tall].fill(self.px(SLIDER_TILE_H));
+            }
         }
-        self.tiles = tiles;
-        let height = top + m;
+        let column = |i: usize| m + pad + i as f32 * (unit + pad);
+        let row = |i: usize| m + pad + heights[..i].iter().map(|h| h + pad).sum::<f32>();
+
+        let disc = self.px(36.0);
+        let mut music = None;
+        let mut placed = Vec::new();
+        for ((&kind, &(at_column, at_row)), &(across, down)) in
+            kinds.iter().zip(&places).zip(&spans)
+        {
+            let (x, y) = (column(at_column), row(at_row));
+            let size = [
+                across as f32 * (unit + pad) - pad,
+                row(at_row + down) - pad - y,
+            ];
+            let area = [x, y, size[0], size[1]];
+            placed.push((kind, area));
+            let whole = rect(x, y, size[0], size[1]);
+            // A pill: its round switch comes before the rest of it.
+            let mut pill = |switch: Option<Target>, target: Target| {
+                if let Some(switch) = switch {
+                    let (x, y) = (x + self.px(14.0), y + (unit - disc) / 2.0);
+                    targets.push((switch, rect(x, y, disc, disc)));
+                }
+                targets.push((target, whole));
+                tile(area, round, Some(target));
+            };
+            match kind {
+                Kind::Wifi => pill(Some(Target::WifiSwitch), Target::WifiRow),
+                Kind::Bluetooth => pill(Some(Target::BluetoothSwitch), Target::BluetoothRow),
+                Kind::Nearby => pill(None, Target::NearbySharing),
+                Kind::Focus => pill(None, Target::DoNotDisturb),
+                Kind::TaskView => pill(None, Target::TaskView),
+                Kind::Mirroring => pill(None, Target::ScreenMirroring),
+                Kind::DarkMode => pill(None, Target::DarkMode),
+                Kind::Screenshot => pill(None, Target::Screenshot),
+                Kind::QuickSettings => pill(None, Target::QuickSettings),
+                // What's playing, two rows tall, with its buttons while something is.
+                Kind::Music => {
+                    music = Some(area);
+                    tile(area, corner, None);
+                    if self.now.is_some() {
+                        let button = self.px(34.0);
+                        let top = y + self.px(112.0) - button / 2.0;
+                        let previous = [Target::Previous, Target::PlayPause, Target::Next];
+                        for (i, target) in previous.into_iter().enumerate() {
+                            let x =
+                                x + wide / 2.0 + (i as f32 - 1.0) * self.px(41.0) - button / 2.0;
+                            targets.push((target, rect(x, top, button, button)));
+                        }
+                    }
+                }
+                // A thin track between its two pictures, on a wide tile.
+                Kind::Display | Kind::Sound => {
+                    let sliders: Vec<Target> = if kind == Kind::Sound {
+                        vec![Target::Volume]
+                    } else {
+                        (0..self.displays.len()).map(Target::Brightness).collect()
+                    };
+                    for (i, slider) in sliders.into_iter().enumerate() {
+                        let (top, cy) = (row(at_row + i), row(at_row + i) + self.px(42.0));
+                        targets.push((
+                            slider,
+                            rect(
+                                x + self.px(36.0),
+                                cy - self.px(11.0),
+                                size[0] - self.px(72.0),
+                                self.px(22.0),
+                            ),
+                        ));
+                        tile([x, top, size[0], self.px(SLIDER_TILE_H)], corner, None);
+                    }
+                }
+            }
+        }
+
+        // Under them: the button that starts editing, or what editing offers.
+        let mut top = row(rows);
+        let button = self.px(BUTTON_H);
+        if self.editing {
+            let hidden: Vec<Kind> = self
+                .info
+                .controls
+                .hidden()
+                .into_iter()
+                .filter(|&kind| self.has(kind))
+                .collect();
+            for pair in hidden.chunks(2) {
+                for (i, &kind) in pair.iter().enumerate() {
+                    let area = [column(2 * i), top, wide, button];
+                    targets.push((Target::Add(kind), rect(area[0], top, wide, button)));
+                    tile(area, button / 2.0, Some(Target::Add(kind)));
+                }
+                top += button + pad;
+            }
+            for (i, target) in [Target::Reset, Target::Done].into_iter().enumerate() {
+                let area = [column(2 * i), top, wide, button];
+                targets.push((target, rect(area[0], top, wide, button)));
+                tile(area, button / 2.0, Some(target));
+            }
+            top += button + pad;
+            for &(kind, [x, y, ..]) in &placed {
+                let r = self.px(BADGE);
+                // A little past the badge, so it's easy to press.
+                let reach = r + self.px(3.0);
+                let area = rect(x + r - reach, y + r - reach, 2.0 * reach, 2.0 * reach);
+                targets.push((Target::Remove(kind), area));
+            }
+        } else if self.info.can_edit {
+            let area = [m + (width - wide) / 2.0, top, wide, button];
+            targets.push((Target::Edit, rect(area[0], top, wide, button)));
+            tile(area, button / 2.0, Some(Target::Edit));
+            top += button + pad;
+        }
+
+        (self.targets, self.tiles, self.music, self.placed) = (targets, tiles, music, placed);
+        let height = top.max(m + 2.0 * pad) + m;
         self.size = ((width + 2.0 * m).round() as i32, height.round() as i32);
 
         let screen = crate::shell::screen_at(self.anchor).monitor;
@@ -437,6 +554,61 @@ impl State {
         }
     }
 
+    /// The control under `(x, y)`.
+    fn control_at(&self, x: i32, y: i32) -> Option<Kind> {
+        let (x, y) = (x as f32, y as f32);
+        self.placed
+            .iter()
+            .find(|(_, [left, top, w, h])| x >= *left && x < left + w && y >= *top && y < top + h)
+            .map(|(kind, _)| *kind)
+    }
+
+    /// Takes hold of the control under `(x, y)`, to move it.
+    fn start_moving(&mut self, x: i32, y: i32) {
+        self.moving = self.control_at(x, y);
+        self.swapped = None;
+        if self.moving.is_some() {
+            self.draw();
+        }
+    }
+
+    /// Moves the held control to the place under `(x, y)`; below them all, to the end.
+    fn move_over(&mut self, x: i32, y: i32) {
+        let Some(moving) = self.moving else { return };
+        let before = self.info.controls;
+        match self.control_at(x, y) {
+            Some(over) if over == moving => self.swapped = None,
+            Some(over) if self.swapped != Some(over) => {
+                self.info.controls.move_to(moving, over);
+                self.swapped = Some(over);
+            }
+            Some(_) => {}
+            None => {
+                let bottom = self
+                    .placed
+                    .iter()
+                    .map(|(_, a)| a[1] + a[3])
+                    .fold(0.0, f32::max);
+                if y as f32 >= bottom {
+                    self.info.controls.move_to_end(moving);
+                }
+            }
+        }
+        if self.info.controls != before {
+            self.lay_out();
+            self.draw();
+        }
+    }
+
+    /// Starts or ends editing.
+    fn set_editing(&mut self, editing: bool) {
+        self.editing = editing;
+        self.moving = None;
+        self.hovered = None;
+        self.lay_out();
+        self.draw();
+    }
+
     fn area(&self, target: Target) -> Option<RECT> {
         self.targets
             .iter()
@@ -448,6 +620,7 @@ impl State {
     fn target_at(&self, x: i32, y: i32) -> Option<Target> {
         self.targets
             .iter()
+            .filter(|(t, _)| !self.editing || t.edits())
             .find(|(_, r)| contains(r, x, y))
             .map(|(t, _)| *t)
     }
@@ -550,6 +723,20 @@ impl State {
             Target::Next => media::send(media::Command::Next),
             Target::Previous => media::send(media::Command::Previous),
             Target::Brightness(_) | Target::Volume => {}
+            Target::Edit => return self.set_editing(true),
+            Target::Done => return self.set_editing(false),
+            Target::Reset => {
+                self.info.controls = Arrangement::default();
+                self.lay_out();
+            }
+            Target::Remove(kind) => {
+                self.info.controls.remove(kind);
+                self.lay_out();
+            }
+            Target::Add(kind) => {
+                self.info.controls.add(kind);
+                self.lay_out();
+            }
         }
         self.draw();
     }
@@ -714,7 +901,10 @@ impl State {
         let glass = crate::glass::on();
         for tile in &self.tiles {
             let [x, y, w, h] = tile.area;
-            let lit = tile.lit_by.is_some() && tile.lit_by == self.hovered;
+            let held = self.placed.iter().any(|&(kind, [left, top, w, h])| {
+                self.moving == Some(kind) && x >= left && y >= top && x < left + w && y < top + h
+            });
+            let lit = held || tile.lit_by.is_some() && tile.lit_by == self.hovered;
             let fill = match (glass, lit) {
                 (true, false) => Color::from_rgba8(0, 0, 0, 1),
                 (true, true) => crate::theme::ink(18),
@@ -787,18 +977,12 @@ impl State {
 
         // The round buttons. Dark Mode turns white while Windows is dark, as a switch that's
         // on does.
-        let buttons: [(Target, fn(&mut Pixmap, f32, f32, f32, Color)); 4] = [
+        let buttons: [(Target, Icon); 5] = [
             (Target::TaskView, draw_task_view),
             (Target::ScreenMirroring, draw_mirroring),
             (Target::DarkMode, draw_dark_mode),
-            (
-                self.second_button(),
-                if self.info.screenshot {
-                    draw_screenshot
-                } else {
-                    draw_tune
-                },
-            ),
+            (Target::Screenshot, draw_screenshot),
+            (Target::QuickSettings, draw_tune),
         ];
         for (target, icon) in buttons {
             let Some(area) = self.area(target) else {
@@ -842,7 +1026,49 @@ impl State {
         }
 
         self.draw_sliders(canvas_ref);
+        self.draw_editing(canvas_ref);
         Some(canvas)
+    }
+
+    /// The buttons under the panel, and while editing a remove badge on each control.
+    fn draw_editing(&self, canvas: &mut Pixmap) {
+        let s = self.scale;
+        for &(target, area) in &self.targets {
+            let words = match target {
+                Target::Edit => "Edit Controls".to_owned(),
+                Target::Done => "Done".to_owned(),
+                Target::Reset => "Reset".to_owned(),
+                Target::Add(kind) => format!("+  {}", kind.name()),
+                _ => continue,
+            };
+            let style = text::Style {
+                size: 12.0 * s,
+                bold: true,
+            };
+            let room = (area.right - area.left) as u32;
+            if let Some((image, used)) = text::render(&words, &style, room) {
+                let (cx, cy) = centre(&area);
+                let left = (cx - used as f32 / 2.0).round();
+                let top = (cy - image.height() as f32 / 2.0).round();
+                crate::render::blit_text(canvas, &image, left, top, 1.0);
+            }
+        }
+        for &(target, area) in &self.targets {
+            if !matches!(target, Target::Remove(_)) {
+                continue;
+            }
+            let (cx, cy) = centre(&area);
+            let grey = if self.hovered == Some(target) {
+                Color::from_rgba8(232, 232, 237, 255)
+            } else {
+                Color::from_rgba8(190, 190, 196, 255)
+            };
+            circle(canvas, cx, cy, BADGE * s, grey);
+            let mut minus = PathBuilder::new();
+            minus.move_to(cx - 4.0 * s, cy);
+            minus.line_to(cx + 4.0 * s, cy);
+            stroke_with(canvas, minus, Color::from_rgba8(40, 40, 44, 255), 2.0 * s);
+        }
     }
 
     /// The round part of a switch: white with a sign in the accent while it's on, faint otherwise, and
@@ -897,7 +1123,9 @@ impl State {
     /// while nothing is.
     fn draw_music(&self, canvas: &mut Pixmap) {
         let s = self.scale;
-        let [x, y, w, _] = self.music;
+        let Some([x, y, w, _]) = self.music else {
+            return;
+        };
         let (left, top, side) = (x + 14.0 * s, y + 14.0 * s, 40.0 * s);
         let art = self.now.as_ref().and_then(|now| now.art.as_ref());
         match (art, rounded_rect(left, top, side, side, 8.0 * s)) {
@@ -1630,6 +1858,10 @@ unsafe extern "system" fn control_proc(
                     s.slide(slider, x);
                     return;
                 }
+                if s.moving.is_some() {
+                    s.move_over(x, y);
+                    return;
+                }
                 let hovered = s.target_at(x, y);
                 if hovered != s.hovered {
                     s.hovered = hovered;
@@ -1649,6 +1881,12 @@ unsafe extern "system" fn control_proc(
                     s.done = true;
                     return;
                 }
+                if s.editing {
+                    if message == WM_LBUTTONDOWN && s.target_at(x, y).is_none() {
+                        s.start_moving(x, y);
+                    }
+                    return;
+                }
                 if message == WM_LBUTTONDOWN
                     && let Some(slider @ (Target::Brightness(_) | Target::Volume)) =
                         s.target_at(x, y)
@@ -1663,6 +1901,10 @@ unsafe extern "system" fn control_proc(
             let (x, y) = point();
             with(|s| {
                 if s.dragging.take().is_some() {
+                    return;
+                }
+                if s.moving.take().is_some() {
+                    s.draw();
                     return;
                 }
                 if let Some(target) = s.target_at(x, y) {
@@ -1680,7 +1922,13 @@ unsafe extern "system" fn control_proc(
             LRESULT(0)
         }
         WM_KEYDOWN if wparam.0 as u16 == VK_ESCAPE.0 => {
-            with(|s| s.done = true);
+            with(|s| {
+                if s.editing {
+                    s.set_editing(false);
+                } else {
+                    s.done = true;
+                }
+            });
             LRESULT(0)
         }
         WM_ACTIVATE if (wparam.0 & 0xFFFF) as u32 == WA_INACTIVE => {
@@ -1733,11 +1981,16 @@ mod tests {
             info: Info {
                 network: Network::Wired,
                 wifi_name: None,
-                screenshot: true,
+                controls: Arrangement::default(),
+                can_edit: true,
             },
             windows_dark: true,
             sharing: 0,
-            music: [0.0; 4],
+            music: None,
+            placed: Vec::new(),
+            editing: false,
+            moving: None,
+            swapped: None,
             radios: Some(Radios {
                 wifi: None,
                 bluetooth: Some(true),
@@ -1811,19 +2064,87 @@ mod tests {
         assert_eq!((dark.left, screenshot.right), (wifi.left, wifi.right));
         assert_eq!((focus.left, focus.right), (task_view.left, mirroring.right));
         // Nothing playing: the tile is there, its buttons aren't.
-        assert_eq!(state.music[0] as i32, task_view.left);
+        assert_eq!(state.music.map(|m| m[0] as i32), Some(task_view.left));
         assert!(state.area(Target::PlayPause).is_none());
     }
 
     #[test]
-    fn quick_settings_comes_back_where_the_screenshot_button_was() {
+    fn quick_settings_takes_the_screenshot_buttons_place() {
         let mut state = panel(&[], None);
         let screenshot = state.area(Target::Screenshot).unwrap();
         assert!(state.area(Target::QuickSettings).is_none());
-        state.info.screenshot = false;
+        state
+            .info
+            .controls
+            .replace(Kind::Screenshot, Kind::QuickSettings);
         state.lay_out();
         assert_eq!(state.area(Target::QuickSettings), Some(screenshot));
         assert!(state.area(Target::Screenshot).is_none());
+    }
+
+    fn middle(state: &State, target: Target) -> (i32, i32) {
+        let (x, y) = centre(&state.area(target).unwrap());
+        (x as i32, y as i32)
+    }
+
+    #[test]
+    fn editing_removes_and_adds_controls() {
+        let mut state = panel(&[0.5], None);
+        assert!(state.area(Target::Done).is_none());
+        let (x, y) = middle(&state, Target::Edit);
+        assert_eq!(state.target_at(x, y), Some(Target::Edit));
+        state.click(Target::Edit);
+        // The controls don't answer while editing; their badges do.
+        let (x, y) = middle(&state, Target::TaskView);
+        assert_eq!(state.target_at(x, y), None);
+        assert_eq!(state.control_at(x, y), Some(Kind::TaskView));
+        assert!(state.area(Target::Add(Kind::QuickSettings)).is_some());
+        assert!(state.area(Target::Add(Kind::Music)).is_none());
+        let (x, y) = middle(&state, Target::Remove(Kind::Music));
+        assert_eq!(state.target_at(x, y), Some(Target::Remove(Kind::Music)));
+        state.click(Target::Remove(Kind::Music));
+        assert!(state.music.is_none());
+        assert!(state.area(Target::Add(Kind::Music)).is_some());
+        state.click(Target::Add(Kind::Music));
+        assert!(state.music.is_some());
+        state.click(Target::Reset);
+        assert_eq!(state.info.controls, Arrangement::default());
+        state.click(Target::Done);
+        assert!(state.area(Target::Done).is_none() && state.area(Target::Edit).is_some());
+    }
+
+    #[test]
+    fn a_dragged_control_takes_the_place_it_is_over() {
+        let mut state = panel(&[], None);
+        state.click(Target::Edit);
+        let from = middle(&state, Target::DarkMode);
+        let to = middle(&state, Target::TaskView);
+        state.start_moving(from.0, from.1);
+        assert_eq!(state.moving, Some(Kind::DarkMode));
+        state.move_over(to.0, to.1);
+        let at = |state: &State, kind| {
+            let shown = state.info.controls.shown();
+            shown.iter().position(|&k| k == kind).unwrap()
+        };
+        assert!(at(&state, Kind::DarkMode) < at(&state, Kind::TaskView));
+        // Staying there doesn't swap them back.
+        let settled = state.info.controls;
+        state.move_over(to.0, to.1);
+        state.move_over(to.0 + 1, to.1);
+        assert_eq!(state.info.controls, settled);
+        state.move_over(to.0, 10_000);
+        assert_eq!(state.info.controls.shown().last(), Some(&Kind::DarkMode));
+    }
+
+    #[test]
+    fn a_panel_with_every_control_removed_still_offers_them_back() {
+        let mut state = panel(&[0.5], None);
+        state.info.controls = Arrangement::parse("");
+        state.lay_out();
+        assert!(state.area(Target::Edit).is_some());
+        state.click(Target::Edit);
+        assert!(state.area(Target::Add(Kind::Sound)).is_some());
+        assert!(state.area(Target::Done).is_some());
     }
 
     #[test]
@@ -1878,9 +2199,18 @@ mod tests {
         playing.windows_dark = false;
         let mut idle = panel(&[0.7], None);
         idle.hovered = Some(Target::Volume);
-        let images = [playing.render().unwrap(), idle.render().unwrap()];
-        let (w, h) = (images[0].width(), images[0].height());
-        let mut sheet = Pixmap::new(2 * w, h).unwrap();
+        let mut editing = panel(&[0.7], None);
+        editing.click(Target::Edit);
+        editing.click(Target::Remove(Kind::Music));
+        editing.click(Target::Remove(Kind::Nearby));
+        let images = [
+            playing.render().unwrap(),
+            idle.render().unwrap(),
+            editing.render().unwrap(),
+        ];
+        let w = images[0].width();
+        let h = images.iter().map(Pixmap::height).max().unwrap();
+        let mut sheet = Pixmap::new(images.len() as u32 * w, h).unwrap();
         sheet.fill(Color::from_rgba8(150, 156, 160, 255));
         for (i, image) in images.iter().enumerate() {
             blit(&mut sheet, image, i as f32 * w as f32, 0.0, 1.0);

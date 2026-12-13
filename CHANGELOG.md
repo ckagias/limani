@@ -10,11 +10,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Switches in Settings › Spotlight for the results it shows: applications, system settings, folders, documents, calculator and web search.
 - Delete Search History in Settings › Spotlight: forgets what you've opened often, so it stops ranking higher in Spotlight and Apps.
+- Edit Controls under Control Center, as on macOS: remove, move and add back its controls, or reset them. Its button can be turned off in Settings › Menu Bar.
 
 ### Changed
 
 - Control Center opens in the top right corner of the screen, as on macOS, whichever menu bar icon opens it.
 - A new app icon in place of the gear: a glass anchor standing in water, in the style of macOS Tahoe's icons.
+- Windows' Quick Settings button is added to Control Center with Edit Controls; the setting that put it in the screenshot button's place is gone, and a choice made there is kept.
 
 ## [0.9.10] - 2026-12-12
 
