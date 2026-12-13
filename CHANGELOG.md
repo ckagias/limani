@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- A menu bar on every screen, dimmed on the ones not being used. Each slides away over apps and hides for full-screen ones on its own screen. Settings › Menu Bar can keep it to the main screen.
+
 ## [0.9.12] - 2026-12-13
 
 ### Added

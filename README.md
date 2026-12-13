@@ -177,7 +177,7 @@ The Dock shows the same pinned and running apps as the taskbar, and hides the ta
 <summary><b>Menu bar and Control Center</b></summary>
 <br>
 
-A bar along the top of the screen with the name of the app in front, the clock, status icons, the keyboard language, a magnifying glass for Spotlight and the apps' tray icons, which can be tucked behind an arrow. Focus, Bluetooth, Display, Screen Mirroring and a timer can join them. It shows on the desktop, and slides down over apps when the pointer reaches the top. The clock can show the weekday and seconds, in 12- or 24-hour time.
+A bar along the top of the screen with the name of the app in front, the clock, status icons, the keyboard language, a magnifying glass for Spotlight and the apps' tray icons, which can be tucked behind an arrow. Focus, Bluetooth, Display, Screen Mirroring and a timer can join them. It shows on the desktop, and slides down over apps when the pointer reaches the top. With more than one screen, each has its own bar, dimmed on the ones you aren't using, and Settings → Menu Bar can keep it to the main screen. The clock can show the weekday and seconds, in 12- or 24-hour time.
 
 With Windows' Transparency effects and Limani's Glass on, the bar is see-through, as on macOS: your wallpaper shows under a soft shade, and the text turns black or white to suit it. Over apps it's solid. Settings → Menu Bar → Menu bar background gives it a blurred background instead. Apps' tray icons keep their own colour, so a white one is hard to see on a very light wallpaper.
 
@@ -359,7 +359,7 @@ Right-click an empty part of the Dock and choose **Quit Limani**. The taskbar is
 While a full-screen game or video is in front, Limani leaves every key to Windows, except Ctrl+Alt+Esc for Force Quit. Hot corners do nothing either.
 
 **Does it work with more than one screen?**<br>
-Yes. The Dock moves to whichever screen you take the pointer to the bottom of. The menu bar stays on the main one.
+Yes. Each screen has its own menu bar, and the Dock moves to whichever screen you take the pointer to the bottom of.
 
 **Is it heavy?**<br>
 No. It uses about 25 MB of memory and close to 0% of the processor while idle.

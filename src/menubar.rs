@@ -1,7 +1,7 @@
 //! The bar along the top of the screen, as on macOS: a system menu and the name of the app in
 //! front on the left; status icons and the clock on the right.
 
-use tiny_skia::{Color, LineCap, Paint, PathBuilder, Pixmap, Rect, Stroke, Transform};
+use tiny_skia::{Color, LineCap, Paint, PathBuilder, Pixmap, PixmapPaint, Rect, Stroke, Transform};
 use windows::Win32::Foundation::{HWND, POINT, RECT, SYSTEMTIME};
 use windows::Win32::Globalization::{
     GetDateFormatEx, GetTimeFormatEx, TIME_NOSECONDS, TIME_NOTIMEMARKER,
@@ -22,6 +22,8 @@ const HEIGHT: f32 = 28.0;
 /// The room between what one item at the bar's right draws and what the next does, as even
 /// as on macOS. Every item there takes its place through `slot`, which keeps it so.
 const SPACING: f32 = 16.0;
+/// How strongly the items show on a screen that isn't being used, as macOS dims them.
+const DIMMED: f32 = 0.45;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Item {
@@ -65,6 +67,93 @@ pub struct ExtraLook {
     pub text: Option<String>,
 }
 
+/// The menu bars: the primary screen's first, then one for every other screen when that's
+/// asked for. They show the same things, but each slides, hides and takes clicks on its own.
+pub struct MenuBars {
+    bars: Vec<MenuBar>,
+    /// How many are on a screen. The rest wait, put away, for one to be plugged in again.
+    used: usize,
+    /// The one the pointer was last on: hits and menus are about it.
+    current: usize,
+}
+
+impl MenuBars {
+    pub fn new(main: MenuBar) -> Self {
+        Self {
+            bars: vec![main],
+            used: 1,
+            current: 0,
+        }
+    }
+
+    /// The primary screen's bar, whose window runs the bars' timers and gets their messages.
+    pub fn main(&self) -> &MenuBar {
+        &self.bars[0]
+    }
+
+    pub fn current(&self) -> &MenuBar {
+        &self.bars[self.current]
+    }
+
+    pub fn current_mut(&mut self) -> &mut MenuBar {
+        &mut self.bars[self.current]
+    }
+
+    /// The bar with window `hwnd`.
+    pub fn at(&mut self, hwnd: HWND) -> Option<&mut MenuBar> {
+        self.all_mut().find(|bar| bar.hwnd == hwnd)
+    }
+
+    /// Makes the bar with window `hwnd` the current one.
+    pub fn point_at(&mut self, hwnd: HWND) {
+        let found = self.all().position(|bar| bar.hwnd == hwnd);
+        if let Some(i) = found {
+            self.current = i;
+        }
+    }
+
+    /// The bars on a screen.
+    pub fn all(&self) -> impl Iterator<Item = &MenuBar> {
+        self.bars[..self.used].iter()
+    }
+
+    pub fn all_mut(&mut self) -> impl Iterator<Item = &mut MenuBar> {
+        self.bars[..self.used].iter_mut()
+    }
+
+    /// Every bar made so far, on a screen or not.
+    pub fn made(&self) -> usize {
+        self.bars.len()
+    }
+
+    pub fn add(&mut self, mut bar: MenuBar) {
+        bar.mirror(&self.bars[0]);
+        self.bars.push(bar);
+    }
+
+    /// Lays the bars on `screens`, the primary one first, each with its display scale.
+    pub fn lay(&mut self, screens: &[(RECT, f32)]) {
+        self.used = screens.len().clamp(1, self.bars.len());
+        if self.current >= self.used {
+            self.current = 0;
+        }
+        let off = self.bars[0].off;
+        for (i, bar) in self.bars.iter_mut().enumerate() {
+            match screens.get(i) {
+                Some((monitor, scale)) => {
+                    // The primary screen's scale is the one everything else is drawn at.
+                    if i > 0 {
+                        bar.set_scale(*scale);
+                    }
+                    bar.place(monitor);
+                    bar.set_off(off);
+                }
+                None => bar.put_away(),
+            }
+        }
+    }
+}
+
 pub struct MenuBar {
     pub hwnd: HWND,
     scale: f32,
@@ -92,6 +181,8 @@ pub struct MenuBar {
     hidden: bool,
     /// Turned off in the settings.
     off: bool,
+    /// Another screen is the one being used, so this bar's items are faint.
+    dimmed: bool,
     /// Which parts show, and how the clock reads.
     parts: Parts,
     /// The keyboard language's two-letter code, like "EN".
@@ -136,6 +227,7 @@ impl MenuBar {
             hovered: None,
             hidden: false,
             off: false,
+            dimmed: false,
             parts: Parts::default(),
             language: String::new(),
             now_playing: None,
@@ -150,6 +242,59 @@ impl MenuBar {
             white_text: None,
             glass: crate::glass::Glass::new(crate::glass::MENU_BAR),
             lens: crate::lens::Lens::new(crate::lens::MENU_BAR),
+        }
+    }
+
+    /// A bar for another screen: out of sight until it's laid on one.
+    pub fn extra(hwnd: HWND, scale: f32) -> Self {
+        Self {
+            off: true,
+            window_visible: false,
+            ..Self::new(hwnd, scale)
+        }
+    }
+
+    /// Takes on what `from` shows, leaving how it sits on its own screen alone.
+    fn mirror(&mut self, from: &MenuBar) {
+        self.app_name = from.app_name.clone();
+        self.status = from.status;
+        self.extras = from.extras.clone();
+        self.tray = from.tray.clone();
+        self.tips = from.tips.clone();
+        self.tray_open = from.tray_open;
+        self.clock = from.clock.clone();
+        self.parts = from.parts;
+        self.language = from.language.clone();
+        self.now_playing = from.now_playing.clone();
+        self.privacy = from.privacy.clone();
+        self.auto_hide = from.auto_hide;
+        self.on_desktop = from.on_desktop;
+    }
+
+    /// Lets go of what a bar on no screen needs none of.
+    fn put_away(&mut self) {
+        self.off = true;
+        self.update_window();
+        self.canvas = None;
+        self.monitor = RECT::default();
+        self.pointer_near = false;
+        self.open = None;
+        self.hovered = None;
+        self.glass.put_away();
+        self.lens.stop();
+    }
+
+    fn set_scale(&mut self, scale: f32) {
+        if scale != self.scale {
+            self.scale = scale;
+            self.draw();
+        }
+    }
+
+    pub fn set_dimmed(&mut self, dimmed: bool) {
+        if dimmed != self.dimmed {
+            self.dimmed = dimmed;
+            self.draw();
         }
     }
 
@@ -203,6 +348,9 @@ impl MenuBar {
 
     /// Hides the bar while a full-screen app is in front.
     pub fn set_hidden(&mut self, hidden: bool) {
+        if hidden == self.hidden {
+            return;
+        }
         self.hidden = hidden;
         self.update_window();
         if !hidden {
@@ -300,7 +448,9 @@ impl MenuBar {
     /// more steps.
     pub fn step(&mut self, cursor: POINT) -> bool {
         let m = self.monitor;
-        let over_screen = cursor.x >= m.left && cursor.x < m.right;
+        // Screens may stand one above another.
+        let over_screen =
+            cursor.x >= m.left && cursor.x < m.right && cursor.y >= m.top && cursor.y < m.bottom;
         if !over_screen || cursor.y >= m.top + self.height() {
             self.pointer_near = false;
         } else if cursor.y <= m.top {
@@ -594,7 +744,6 @@ impl MenuBar {
     }
 
     fn paint(&mut self, canvas: &mut Pixmap) {
-        let s = self.scale;
         let (width, height) = (canvas.width() as f32, canvas.height() as f32);
         canvas.fill(Color::TRANSPARENT);
         let mut paint = Paint::default();
@@ -613,6 +762,26 @@ impl MenuBar {
         }
 
         self.items.clear();
+        // Faint items are drawn apart and then laid over the background. A menu open from
+        // this bar keeps it as it is.
+        let layer = (self.dimmed && self.open.is_none())
+            .then(|| Pixmap::new(canvas.width(), canvas.height()))
+            .flatten();
+        if let Some(mut layer) = layer {
+            self.paint_items(&mut layer);
+            let faint = PixmapPaint {
+                opacity: DIMMED,
+                ..PixmapPaint::default()
+            };
+            canvas.draw_pixmap(0, 0, layer.as_ref(), &faint, Transform::identity(), None);
+        } else {
+            self.paint_items(canvas);
+        }
+    }
+
+    fn paint_items(&mut self, canvas: &mut Pixmap) {
+        let s = self.scale;
+        let (width, height) = (canvas.width() as f32, canvas.height() as f32);
         let pad = 10.0 * s;
         let edge = 8.0 * s;
 
@@ -1215,7 +1384,6 @@ fn format_with(format: impl FnOnce(Option<&mut [u16]>) -> i32) -> String {
 #[cfg(test)]
 mod hiding_tests {
     use super::*;
-    use tiny_skia::PixmapPaint;
 
     #[test]
     fn every_item_at_the_right_stands_the_same_distance_from_its_neighbours() {
@@ -1500,6 +1668,54 @@ mod hiding_tests {
             bar.step(POINT { x, y });
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
+    }
+
+    fn area(left: i32, top: i32, width: i32, height: i32) -> RECT {
+        RECT {
+            left,
+            top,
+            right: left + width,
+            bottom: top + height,
+        }
+    }
+
+    #[test]
+    fn a_screen_unplugged_puts_its_bar_away_until_it_is_back() {
+        let main = area(0, 0, 1920, 1080);
+        let side = area(-1080, -674, 1080, 1920);
+        let mut bars = MenuBars::new(MenuBar::new(HWND::default(), 1.0));
+        bars.current_mut().app_name = "Notes".to_owned();
+        bars.add(MenuBar::extra(HWND::default(), 1.0));
+        assert_eq!(bars.bars[1].app_name, "Notes", "a new bar shows the same");
+
+        bars.lay(&[(main, 1.0), (side, 1.5)]);
+        assert_eq!(bars.all().count(), 2);
+        assert_eq!(bars.bars[1].monitor(), side);
+        assert_eq!(bars.bars[1].height(), 42, "at its own screen's scale");
+        assert!(bars.bars[1].can_show());
+
+        bars.current = 1;
+        bars.lay(&[(main, 1.0)]);
+        assert_eq!(bars.all().count(), 1);
+        assert_eq!(bars.current, 0);
+        assert!(!bars.bars[1].can_show());
+        assert!(bars.bars[1].canvas.is_none());
+
+        bars.lay(&[(main, 1.0), (side, 1.0)]);
+        assert!(bars.bars[1].can_show());
+        assert_eq!(bars.made(), 2);
+    }
+
+    #[test]
+    fn a_screen_above_doesnt_bring_down_the_bar_of_the_one_below() {
+        let mut bar = MenuBar::new(HWND::default(), 1.0);
+        bar.monitor = area(0, 0, 1920, 1080);
+        bar.set_auto_hide(true);
+        bar.set_on_desktop(false);
+        settle(&mut bar, 500, 500);
+        assert_eq!(bar.shown, 0.0);
+        settle(&mut bar, 500, -200);
+        assert_eq!(bar.shown, 0.0);
     }
 
     #[test]

@@ -303,8 +303,9 @@ struct Dock {
     edge: HWND,
     /// The invisible strip along the top of the menu bar's screen that brings a hidden menu
     /// bar down, and where it was last placed (None while hidden).
-    bar_edge: HWND,
-    bar_edge_at: Option<RECT>,
+    /// A strip along the top of each menu bar's screen, and where it is while it waits for
+    /// the pointer.
+    bar_edges: Vec<(HWND, Option<RECT>)>,
     /// A point on the screen the dock is on (the primary screen at first).
     home: POINT,
     /// Invisible strips along the bottom of the other screens: pushing the pointer against
@@ -367,7 +368,7 @@ struct Dock {
     active: Vec<Animated>,
     /// The app whose window is in front, if it's in the dock.
     front: Option<usize>,
-    menubar: menubar::MenuBar,
+    menubar: menubar::MenuBars,
     /// A tray icon's tooltip, under the menu bar.
     tooltip: label::Label,
     status: status::Reader,
@@ -437,6 +438,11 @@ struct Dock {
     /// The screens whose frontmost app window is maximized. Each screen counts on its own:
     /// working on another screen doesn't uncover a maximized app on the dock's.
     front_maximized: Vec<RECT>,
+    /// The screen of the app last in front; the other screens' menu bars are dimmed.
+    active_screen: Option<RECT>,
+    /// While the desktop is in front, the screen it was chosen on: its menu bar shows even
+    /// with windows there, and the other screens' go by their own.
+    desktop_screen: Option<RECT>,
     /// The dock slides away until the pointer reaches the bottom of the screen; what
     /// `hides` said when last looked at.
     hiding: bool,
@@ -585,7 +591,7 @@ impl Dock {
     /// Nothing is moving and nothing is waiting to be drawn.
     /// Nothing moves: neither the dock nor the menu bar.
     fn settled(&self) -> bool {
-        self.dock_settled() && !self.menubar.sliding()
+        self.dock_settled() && !self.menubar.all().any(menubar::MenuBar::sliding)
     }
 
     /// Nothing of the dock itself moves, so it needs no new frame.
@@ -1020,26 +1026,49 @@ impl Dock {
     /// bar at rest needs no timer: the strip along the top of its screen waits for the
     /// pointer instead.
     fn keep_bar_stepping(&mut self) {
-        let waiting = self.menubar.waiting();
-        let strip = (waiting && self.menubar.can_show()).then(|| self.menubar.monitor());
-        if strip != self.bar_edge_at {
-            self.bar_edge_at = strip;
-            place_strip(
-                self.bar_edge,
-                &strip.unwrap_or_default(),
-                strip.is_some(),
-                true,
-            );
+        for (i, edge) in self.bar_edges.iter_mut().enumerate() {
+            let strip = (self.menubar.all().nth(i))
+                .filter(|bar| bar.waiting() && bar.can_show())
+                .map(menubar::MenuBar::monitor);
+            if strip != edge.1 {
+                edge.1 = strip;
+                place_strip(edge.0, &strip.unwrap_or_default(), strip.is_some(), true);
+            }
         }
-        if self.menubar.sliding() {
+        let timer = self.menubar.main().hwnd;
+        if self.menubar.all().any(menubar::MenuBar::sliding) {
             // Slides one step per screen refresh, in step with the dock's own animations.
-            crate::win::stop_timer(self.menubar.hwnd, BAR_TIMER);
+            crate::win::stop_timer(timer, BAR_TIMER);
             self.start_animating();
-        } else if self.menubar.needs_steps() && !waiting {
+        } else if (self.menubar.all()).any(|bar| bar.needs_steps() && !bar.waiting()) {
             // Shown for the pointer: watches for it leaving.
-            crate::win::start_timer(self.menubar.hwnd, BAR_TIMER, 50);
+            crate::win::start_timer(timer, BAR_TIMER, 50);
         } else {
-            crate::win::stop_timer(self.menubar.hwnd, BAR_TIMER);
+            crate::win::stop_timer(timer, BAR_TIMER);
+        }
+    }
+
+    /// Slides every menu bar in or out after the pointer at `cursor`.
+    fn step_bars(&mut self, cursor: POINT) {
+        for bar in self.menubar.all_mut() {
+            bar.step(cursor);
+        }
+    }
+
+    /// Gives each menu bar what goes for its own screen: whether it shows its desktop, whether
+    /// an app is maximized or full screen there, and whether it's the screen being used.
+    fn sync_bar_screens(&mut self) {
+        for bar in self.menubar.all_mut() {
+            let monitor = bar.monitor();
+            let window = running::front_app_window_on(monitor);
+            bar.set_on_desktop(window.is_none() || self.desktop_screen == Some(monitor));
+            bar.set_over_maximized(
+                self.settings.hide_over_maximized && self.front_maximized.contains(&monitor),
+            );
+            bar.set_dimmed(self.active_screen.is_some_and(|active| active != monitor));
+            bar.set_hidden(
+                self.fullscreen == Some(monitor) || window.is_some_and(running::is_fullscreen),
+            );
         }
     }
 
@@ -1266,13 +1295,15 @@ impl Dock {
         } else {
             crate::win::stop_timer(self.hwnd, LENS_TIMER);
             self.lens.stop();
-            self.menubar.lens.stop();
+            for bar in self.menubar.all_mut() {
+                bar.lens.stop();
+            }
         }
         self.dirty = true;
     }
 
     fn watch_lens(&mut self) {
-        let menu = self.menubar.watch_lens();
+        let menus: Vec<_> = self.menubar.all_mut().map(|bar| bar.watch_lens()).collect();
         // Nothing to look at while the Dock is hidden, or behind a game's glass-less one.
         let dock = (self.shown() && self.glass.shows()).then(|| {
             let window = RECT {
@@ -1288,10 +1319,11 @@ impl Dock {
             }
             tick
         });
-        // Both bars' wallpaper comes from one read.
-        let menu = menu.map(|tick| (&mut self.menubar.lens, tick));
+        // All the bars' wallpaper comes from one read.
+        let menus = (self.menubar.all_mut().zip(menus))
+            .filter_map(|(bar, tick)| tick.map(|tick| (&mut bar.lens, tick)));
         let dock = dock.map(|tick| (&mut self.lens, tick));
-        lens::ask(menu.into_iter().chain(dock), self.hwnd, WM_LENS);
+        lens::ask(menus.chain(dock), self.hwnd, WM_LENS);
     }
 
     /// Reads afresh what the extra items in the bar show, where one is asked for.
@@ -1302,7 +1334,7 @@ impl Dock {
             mirroring: wanted(Extra::Mirroring),
             focus: wanted(Extra::Focus),
         };
-        devices::refresh(wanted, self.menubar.hwnd, WM_EXTRAS);
+        devices::refresh(wanted, self.menubar.main().hwnd, WM_EXTRAS);
         self.show_extras();
     }
 
@@ -1347,14 +1379,18 @@ impl Dock {
                 looks.push(menubar::ExtraLook { extra, on, text });
             }
         }
-        self.menubar.set_extras(looks);
+        for bar in self.menubar.all_mut() {
+            bar.set_extras(looks.clone());
+        }
     }
 
     /// Shows the keyboard language of the app in front in the menu bar.
     fn update_language(&mut self) {
         if self.settings.has(Feature::MenuBarLanguage) {
-            self.menubar
-                .set_language(&language::code(language::current()));
+            let code = language::code(language::current());
+            for bar in self.menubar.all_mut() {
+                bar.set_language(&code);
+            }
         }
     }
 
@@ -1371,7 +1407,9 @@ impl Dock {
         let name = front
             .map_or("Desktop", |i| self.apps[i].name.as_str())
             .to_owned();
-        self.menubar.set_app_name(&name);
+        for bar in self.menubar.all_mut() {
+            bar.set_app_name(&name);
+        }
         self.update_language();
         // The menu bar and Dock show on the desktop. The foreground window alone can't tell:
         // after the last app is minimized Windows may leave that window, its hidden taskbar
@@ -1387,8 +1425,16 @@ impl Dock {
         } else {
             Some(foreground)
         };
-        self.menubar.set_on_desktop(front_window.is_none());
         self.front_maximized = maximized_screens(front_window);
+        if let Some(window) = front_window {
+            self.desktop_screen = None;
+            self.active_screen = Some(shell::screen_of(window).monitor);
+        } else if self.desktop_screen.is_none() {
+            // Read once, as the desktop comes to the front: the pointer may move on after.
+            let chosen = shell::screen_at(crate::win::cursor()).monitor;
+            self.desktop_screen = Some(chosen);
+            self.active_screen = Some(chosen);
+        }
         self.sync_hiding();
         let rebuilt = self.active.len() != self.apps.len();
         if rebuilt {
@@ -1488,8 +1534,8 @@ impl Dock {
         self.last_tick = now;
         // Only the menu bar may be moving: then the dock needs no new frame.
         let dock_moving = !self.dock_settled();
-        if self.menubar.sliding() {
-            self.menubar.step(crate::win::cursor());
+        if self.menubar.all().any(menubar::MenuBar::sliding) {
+            self.step_bars(crate::win::cursor());
             self.keep_bar_stepping();
         }
         self.magnify.step(elapsed);
@@ -1784,7 +1830,7 @@ impl Dock {
             screenshots: s.has(Feature::Screenshots),
             quick_look: s.has(Feature::QuickLook),
         });
-        clipboard::set_on(self.menubar.hwnd, s.has(Feature::ClipboardHistory));
+        clipboard::set_on(self.menubar.main().hwnd, s.has(Feature::ClipboardHistory));
         shake::set_on(s.has(Feature::ShakePointer));
         desktop_click::set_on(s.has(Feature::ClickWallpaper), self.hwnd, WM_DESKTOP_CLICK);
         badges::set_on(
@@ -1802,7 +1848,7 @@ impl Dock {
             calculator: s.has(Feature::SpotlightCalculator),
             web: s.has(Feature::SpotlightWeb),
         });
-        self.menubar.set_parts(menubar::Parts {
+        let parts = menubar::Parts {
             status: s.has(Feature::MenuBarStatus),
             volume: s.has(Feature::MenuBarVolume),
             headphones: s.has(Feature::MenuBarHeadphones),
@@ -1824,16 +1870,23 @@ impl Dock {
             spotlight: s.has(Feature::MenuBarSpotlight),
             language: s.has(Feature::MenuBarLanguage),
             background: s.has(Feature::MenuBarBackground),
-        });
+        };
+        for bar in self.menubar.all_mut() {
+            bar.set_parts(parts);
+        }
         // The clock may now change every second, or every minute.
-        let next_tick = self.menubar.ms_to_next_tick();
-        crate::win::start_timer(self.menubar.hwnd, CLOCK_TIMER, next_tick);
-        self.menubar.set_off(!s.has(Feature::ShowMenuBar));
+        let next_tick = self.menubar.main().ms_to_next_tick();
+        crate::win::start_timer(self.menubar.main().hwnd, CLOCK_TIMER, next_tick);
+        for bar in self.menubar.all_mut() {
+            bar.set_off(!s.has(Feature::ShowMenuBar));
+        }
         glass::set_on(s.has(Feature::Glass));
         self.read_extras();
         self.apply_lens();
         let s = &self.settings;
-        self.menubar.draw();
+        for bar in self.menubar.all_mut() {
+            bar.draw();
+        }
         if !s.has(Feature::AttentionBounce) {
             self.attention.clear();
         }
@@ -2263,10 +2316,7 @@ impl Dock {
     /// Slides the dock and menu bar away or back after the front app was maximized or
     /// restored, or a setting changed.
     fn sync_hiding(&mut self) {
-        let primary = shell::primary_screen().monitor;
-        self.menubar.set_over_maximized(
-            self.settings.hide_over_maximized && self.front_maximized.contains(&primary),
-        );
+        self.sync_bar_screens();
         self.keep_bar_stepping();
         let hides = self.hides();
         if hides == self.hiding {
@@ -2573,8 +2623,7 @@ fn main() -> windows::core::Result<()> {
             *dock = Some(Dock {
                 hwnd,
                 edge,
-                bar_edge,
-                bar_edge_at: None,
+                bar_edges: vec![(bar_edge, None)],
                 preview,
                 peek: peek::Peek::default(),
                 hovered_icon: None,
@@ -2604,7 +2653,7 @@ fn main() -> windows::core::Result<()> {
                 running: Vec::new(),
                 active: Vec::new(),
                 front: None,
-                menubar: menubar::MenuBar::new(menubar_window, scale),
+                menubar: menubar::MenuBars::new(menubar::MenuBar::new(menubar_window, scale)),
                 tooltip: label::Label::new(tooltip_window, scale),
                 status: status::Reader::new(),
                 frame: layout.rest(),
@@ -2642,6 +2691,8 @@ fn main() -> windows::core::Result<()> {
                 fullscreen: None,
                 told_fullscreen: None,
                 front_maximized: Vec::new(),
+                active_screen: None,
+                desktop_screen: None,
                 hiding: shell::taskbar_autohides(),
                 reserving: false,
                 work_area_retries: 0,
@@ -2672,19 +2723,26 @@ fn main() -> windows::core::Result<()> {
         with_dock(|d| {
             d.sync_glass((1.0 - d.reveal.eased()) * d.layout.hidden_drop());
             let status = d.status.read();
-            d.menubar.set_status(status);
+            for bar in d.menubar.all_mut() {
+                bar.set_status(status);
+            }
         });
         let _ = ShowWindow(menubar_window, SW_SHOWNOACTIVATE);
         crate::win::start_timer(menubar_window, STATUS_TIMER, STATUS_MS);
         media::start(menubar_window, WM_NOW_PLAYING);
-        with_dock(|d| d.menubar.set_privacy(privacy::in_use()));
-        let icon_size = with_dock(|d| d.menubar.tray_icon_size()).unwrap_or(16);
+        with_dock(|d| {
+            let in_use = privacy::in_use();
+            for bar in d.menubar.all_mut() {
+                bar.set_privacy(in_use.clone());
+            }
+        });
+        let icon_size = with_dock(|d| d.menubar.main().tray_icon_size()).unwrap_or(16);
         tray::start(tray_window, menubar_window, WM_TRAY_CHANGED, icon_size);
         crate::win::start_timer(hwnd, STARTUP_HIDE_TIMER, STARTUP_HIDE_MS);
 
         // Win+number opens the dock's apps, as it does the taskbar's.
         // Win+S opens Spotlight, and a tap of the Windows key Apps (or Spotlight).
-        if let Some(bar) = with_dock(|d| d.menubar.hwnd) {
+        if let Some(bar) = with_dock(|d| d.menubar.main().hwnd) {
             hotkeys::install(hotkeys::Target {
                 hwnd: bar,
                 dock: WM_DOCK_SHORTCUT,
@@ -2750,7 +2808,12 @@ fn run_message_loop(hwnd: HWND) {
                 schedule_refresh(hwnd, true);
             } else if let Some(watch) = privacy_watch.as_ref().filter(|w| w.event == event) {
                 watch.arm();
-                with_dock(|d| d.menubar.set_privacy(privacy::in_use()));
+                with_dock(|d| {
+                    let in_use = privacy::in_use();
+                    for bar in d.menubar.all_mut() {
+                        bar.set_privacy(in_use.clone());
+                    }
+                });
             } else if let Some(watch) = &settings_watch {
                 watch.arm();
                 crate::win::start_timer(hwnd, SETTINGS_TIMER, SETTINGS_MS);
@@ -2837,6 +2900,7 @@ fn maximized_screens(front: Option<HWND>) -> Vec<RECT> {
 /// auto-hide off, the hidden taskbar still holds its strip of the work area, so the dock
 /// claims the bottom of the screen for itself instead and maximized windows stop above it.
 fn fit_to_screen(hwnd: HWND) {
+    lay_menu_bars();
     let autohide = shell::taskbar_autohides();
     let primary = shell::primary_screen();
     let Some((home, reserved, top_reserved, width, height, reserving, retries, give_room)) =
@@ -2849,15 +2913,15 @@ fn fit_to_screen(hwnd: HWND) {
                 d.layout.reserved() as i32,
                 {
                     // A menu bar that hides takes no room from apps.
-                    d.menubar.set_auto_hide(d.settings.hide_menu_bar);
-                    if d.settings.hide_menu_bar
-                        || d.settings.hide_over_maximized
-                        || !d.settings.has(Feature::ShowMenuBar)
-                    {
-                        0
-                    } else {
-                        d.menubar.height()
+                    for bar in d.menubar.all_mut() {
+                        bar.set_auto_hide(d.settings.hide_menu_bar);
                     }
+                    let takes_room = !d.settings.hide_menu_bar
+                        && !d.settings.hide_over_maximized
+                        && d.settings.has(Feature::ShowMenuBar);
+                    let bars = d.menubar.all().filter(|_| takes_room);
+                    bars.map(|bar| (bar.monitor(), bar.height()))
+                        .collect::<Vec<_>>()
                 },
                 d.layout.width() as i32,
                 d.layout.window_height() as i32,
@@ -2873,14 +2937,15 @@ fn fit_to_screen(hwnd: HWND) {
 
     let screen = shell::screen_at(home);
     let screens = shell::screens();
-    // The menu bar takes the top of the primary screen unless it hides; the dock the bottom of
+    // A menu bar takes the top of its screen unless it hides; the dock the bottom of
     // its own screen unless it hides. With auto-hide on, the shell manages the bottom of the
     // primary screen's work area: only undo what the dock took. Other screens are left whole.
     let mut set_any = false;
     for each in &screens {
         let is_primary = each.monitor == primary.monitor;
         let is_dock = each.monitor == screen.monitor;
-        let wanted_top = each.monitor.top + if is_primary { top_reserved } else { 0 };
+        let taken = top_reserved.iter().find(|(m, _)| *m == each.monitor);
+        let wanted_top = each.monitor.top + taken.map_or(0, |&(_, height)| height);
         let wanted_bottom = if is_dock {
             if autohide && !reserving {
                 each.work.bottom
@@ -2925,8 +2990,9 @@ fn fit_to_screen(hwnd: HWND) {
     }
 
     let Some((edge, edge_shown)) = with_dock(|d| {
-        d.menubar.place(&primary.monitor);
-        d.bar_edge_at = None;
+        for edge in &mut d.bar_edges {
+            edge.1 = None;
+        }
         d.keep_bar_stepping();
         d.autohide = autohide;
         d.reserving = !autohide;
@@ -2945,6 +3011,46 @@ fn fit_to_screen(hwnd: HWND) {
     crate::win::raise(hwnd, SWP_NOACTIVATE);
     // The minimized windows' pictures stay above their tiles.
     with_dock(|d| d.tiles.raise());
+}
+
+/// Puts a menu bar on the primary screen, and on every other one if that's asked for, making
+/// the windows for screens plugged in since last time.
+fn lay_menu_bars() {
+    let screens = shell::screens();
+    let primary = shell::primary_screen().monitor;
+    let Some((every, made, scale)) = with_dock(|d| {
+        let every = d.settings.has(Feature::MenuBarAllScreens);
+        (every, d.menubar.made(), d.scale)
+    }) else {
+        return;
+    };
+    let others = screens.iter().filter(|s| every && s.monitor != primary);
+    let monitors: Vec<(RECT, f32)> = std::iter::once(primary)
+        .chain(others.map(|s| s.monitor))
+        .map(|m| (m, shell::scale_at(&m)))
+        .collect();
+    // Made with nothing borrowed: creating a window sends it messages.
+    let style = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE;
+    let window = |class| crate::win::popup(style, class, w!("Limani")).ok();
+    for _ in made..monitors.len() {
+        let (Some(bar), Some(edge)) = (window(w!("LimaniMenuBar")), window(w!("LimaniBarEdge")))
+        else {
+            break;
+        };
+        with_dock(|d| {
+            d.menubar.add(menubar::MenuBar::extra(bar, scale));
+            d.bar_edges.push((edge, None));
+        });
+    }
+    with_dock(|d| {
+        d.menubar.lay(&monitors);
+        // A bar no longer on a screen leaves no strip behind.
+        for edge in d.bar_edges.iter_mut().skip(monitors.len()) {
+            edge.1 = None;
+            place_strip(edge.0, &RECT::default(), false, true);
+        }
+        d.sync_bar_screens();
+    });
 }
 
 /// Lines the bottom of every screen but the dock's with a strip that moves the dock there.
@@ -2994,13 +3100,12 @@ fn check_fullscreen(hwnd: HWND) {
     }
 }
 
-/// Hides the Dock while a full-screen app fills its screen, and the menu bar while one fills
-/// the primary screen; shows them again otherwise.
+/// Hides the Dock and each menu bar while a full-screen app fills its screen; shows them again
+/// otherwise.
 fn show_for_fullscreen(hwnd: HWND) {
     let Some((hidden, any)) = with_dock(|d| {
-        let primary = shell::primary_screen().monitor;
         d.hide_preview();
-        d.menubar.set_hidden(d.fullscreen == Some(primary));
+        d.sync_bar_screens();
         d.keep_bar_stepping();
         (d.fullscreen_here(), d.fullscreen.is_some())
     }) else {
@@ -3117,7 +3222,9 @@ fn apply_theme(settings: &settings::Settings) {
         return;
     }
     with_dock(|d| {
-        d.menubar.draw();
+        for bar in d.menubar.all_mut() {
+            bar.draw();
+        }
         d.redraw();
     });
     settings_ui::redraw();
@@ -3341,7 +3448,12 @@ fn modifier_click(lparam: LPARAM, ctrl: bool, alt: bool) -> bool {
 fn hot_corner(hwnd: HWND, corner: usize) {
     let Some((action, bar)) = with_dock(|d| {
         let on = d.settings.has(Feature::HotCorners) && d.fullscreen.is_none();
-        on.then(|| (d.settings.corners.get(corner).copied(), d.menubar.hwnd))
+        on.then(|| {
+            (
+                d.settings.corners.get(corner).copied(),
+                d.menubar.main().hwnd,
+            )
+        })
     })
     .flatten() else {
         return;
@@ -4364,8 +4476,10 @@ unsafe extern "system" fn window_proc(
                 glass::changed();
                 with_dock(|d| {
                     d.look_under_bar();
-                    d.menubar.look_under_bar();
-                    d.menubar.draw();
+                    for bar in d.menubar.all_mut() {
+                        bar.look_under_bar();
+                        bar.draw();
+                    }
                     d.dirty = true;
                     d.start_animating();
                 });
@@ -4398,7 +4512,9 @@ unsafe extern "system" fn window_proc(
                 if d.lens.receive() {
                     d.redraw();
                 }
-                d.menubar.lens_received();
+                for bar in d.menubar.all_mut() {
+                    bar.lens_received();
+                }
             });
             LRESULT(0)
         }
@@ -4517,7 +4633,7 @@ unsafe extern "system" fn bar_edge_proc(
         WM_MOUSEMOVE => {
             let cursor = crate::win::cursor();
             if with_dock(|d| {
-                d.menubar.step(cursor);
+                d.step_bars(cursor);
                 d.keep_bar_stepping();
             })
             .is_none()
@@ -4616,9 +4732,10 @@ unsafe extern "system" fn menubar_proc(
             let (x, _) = win::point(lparam);
             let hit = with_dock(|d| {
                 d.tooltip.hide();
-                let item = d.menubar.hit(x)?;
+                d.menubar.point_at(hwnd);
+                let item = d.menubar.current().hit(x)?;
                 let anchor = match item {
-                    menubar::Item::Tray(index) => Some(d.menubar.tray_anchor(index)),
+                    menubar::Item::Tray(index) => Some(d.menubar.current().tray_anchor(index)),
                     _ => None,
                 };
                 Some((item, anchor))
@@ -4652,9 +4769,11 @@ unsafe extern "system" fn menubar_proc(
         WM_MOUSEMOVE => {
             let (x, _) = win::point(lparam);
             let entered = with_dock(|d| {
-                let entered = d.menubar.hovered().is_none();
-                let item = d.menubar.hit(x);
-                if d.menubar.set_hovered(item) {
+                d.menubar.point_at(hwnd);
+                let bar = d.menubar.current_mut();
+                let entered = bar.hovered().is_none();
+                let item = bar.hit(x);
+                if bar.set_hovered(item) {
                     d.tooltip.hide();
                     if matches!(item, Some(menubar::Item::Tray(_))) {
                         crate::win::start_timer(hwnd, TOOLTIP_TIMER, TOOLTIP_MS);
@@ -4671,7 +4790,7 @@ unsafe extern "system" fn menubar_proc(
         // Spotlight closes when it loses the front, so a click on its magnifying glass must
         // not take it, or the click would open it again.
         WM_MOUSEACTIVATE
-            if with_dock(|d| d.menubar.hit(win::cursor_in(hwnd).0))
+            if with_dock(|d| d.menubar.at(hwnd)?.hit(win::cursor_in(hwnd).0))
                 .flatten()
                 .is_some_and(|item| item == menubar::Item::Spotlight) =>
         {
@@ -4680,12 +4799,15 @@ unsafe extern "system" fn menubar_proc(
         // A hand over anything that can be clicked, the arrow elsewhere.
         WM_SETCURSOR => {
             let (x, _) = win::cursor_in(hwnd);
-            let over_item = with_dock(|d| d.menubar.hit(x).is_some()).unwrap_or(false);
+            let over_item = with_dock(|d| d.menubar.at(hwnd).is_some_and(|b| b.hit(x).is_some()))
+                .unwrap_or(false);
             win::show_pointer(if over_item { IDC_HAND } else { IDC_ARROW })
         }
         WM_MOUSELEAVE => {
             let handled = with_dock(|d| {
-                d.menubar.set_hovered(None);
+                if let Some(bar) = d.menubar.at(hwnd) {
+                    bar.set_hovered(None);
+                }
                 d.tooltip.hide();
             });
             if handled.is_none() {
@@ -4697,7 +4819,7 @@ unsafe extern "system" fn menubar_proc(
         WM_TIMER if wparam.0 == BAR_TIMER => {
             let cursor = crate::win::cursor();
             if with_dock(|d| {
-                d.menubar.step(cursor);
+                d.step_bars(cursor);
                 d.keep_bar_stepping();
             })
             .is_none()
@@ -4709,15 +4831,18 @@ unsafe extern "system" fn menubar_proc(
         WM_TIMER if wparam.0 == TOOLTIP_TIMER => {
             crate::win::stop_timer(hwnd, TOOLTIP_TIMER);
             with_dock(|d| {
-                let Some(menubar::Item::Tray(index)) = d.menubar.hovered() else {
+                let Some(bar) = d.menubar.at(hwnd) else {
                     return;
                 };
-                let Some(tip) = d.menubar.tray_tip(index).map(str::to_owned) else {
+                let Some(menubar::Item::Tray(index)) = bar.hovered() else {
                     return;
                 };
-                let at = d.menubar.tray_anchor(index);
+                let Some(tip) = bar.tray_tip(index).map(str::to_owned) else {
+                    return;
+                };
+                let at = bar.tray_anchor(index);
+                let screen = bar.monitor();
                 let gap = (6.0 * d.scale).round() as i32;
-                let screen = shell::primary_screen().monitor;
                 d.tooltip.show_below(&tip, at.x, at.y + gap, &screen);
             });
             LRESULT(0)
@@ -4782,15 +4907,22 @@ unsafe extern "system" fn menubar_proc(
         }
         WM_TIMER if wparam.0 == CLOCK_TIMER => {
             let next = with_dock(|d| {
-                d.menubar.tick_clock();
-                d.menubar.ms_to_next_tick()
+                for bar in d.menubar.all_mut() {
+                    bar.tick_clock();
+                }
+                d.menubar.main().ms_to_next_tick()
             })
             .unwrap_or(60_000);
             crate::win::start_timer(hwnd, CLOCK_TIMER, next);
             LRESULT(0)
         }
         WM_NOW_PLAYING => {
-            with_dock(|d| d.menubar.set_now_playing(media::now_playing()));
+            with_dock(|d| {
+                let now = media::now_playing();
+                for bar in d.menubar.all_mut() {
+                    bar.set_now_playing(now.clone());
+                }
+            });
             LRESULT(0)
         }
         WM_LANGUAGE => {
@@ -4830,7 +4962,9 @@ unsafe extern "system" fn menubar_proc(
             with_dock(|d| {
                 d.read_extras();
                 let status = d.status.read();
-                d.menubar.set_status(status);
+                for bar in d.menubar.all_mut() {
+                    bar.set_status(status);
+                }
                 d.check_recycle_bin();
                 d.update_language();
             });
@@ -4851,7 +4985,11 @@ fn refresh_tray() {
             .collect::<Vec<_>>()
     })
     .unwrap_or_default();
-    with_dock(|d| d.menubar.set_tray(pictures));
+    with_dock(|d| {
+        for bar in d.menubar.all_mut() {
+            bar.set_tray(pictures.clone());
+        }
+    });
 }
 
 fn menubar_click(hwnd: HWND, item: menubar::Item) {
@@ -4867,13 +5005,15 @@ fn menubar_click(hwnd: HWND, item: menubar::Item) {
         }
         menubar::Item::Wifi => wifi_menu(hwnd),
         menubar::Item::Network
-            if with_dock(|d| opens_ethernet_menu(&d.settings, d.menubar.shows_cable()))
-                .unwrap_or(false) =>
+            if with_dock(|d| {
+                opens_ethernet_menu(&d.settings, d.menubar.current().shows_cable())
+            })
+            .unwrap_or(false) =>
         {
             ethernet_menu(hwnd);
         }
         menubar::Item::Battery | menubar::Item::Network | menubar::Item::Sound => {
-            if with_dock(|d| d.menubar.control_center()).unwrap_or(false) {
+            if with_dock(|d| d.menubar.current().control_center()).unwrap_or(false) {
                 control_center(item);
             } else {
                 shell::press_win_key(b'A');
@@ -4893,7 +5033,11 @@ fn menubar_click(hwnd: HWND, item: menubar::Item) {
         menubar::Item::Tray(_) => {}
         menubar::Item::Extra(extra) => extra_menu(hwnd, extra),
         menubar::Item::TrayArrow => {
-            with_dock(|d| d.menubar.toggle_tray());
+            with_dock(|d| {
+                for bar in d.menubar.all_mut() {
+                    bar.toggle_tray();
+                }
+            });
         }
         menubar::Item::NowPlaying => now_playing_menu(hwnd),
         menubar::Item::Privacy => privacy_menu(hwnd),
@@ -5190,18 +5334,18 @@ fn language_menu(hwnd: HWND) {
 fn control_center(item: menubar::Item) {
     win::take_pressed_outside();
     let Some((anchor, info)) = with_dock(|d| {
-        d.menubar.set_open(Some(item));
+        d.menubar.current_mut().set_open(Some(item));
         let info = control::Info {
             network: d.status.read().network,
             wifi_name: d.status.wifi_name(),
             controls: d.settings.controls,
             can_edit: d.settings.has(Feature::ControlCenterEdit),
         };
-        (d.menubar.menu_point_right(item), info)
+        (d.menubar.current().menu_point_right(item), info)
     }) else {
         return;
     };
-    let app = with_dock(|d| d.menubar.hwnd).map(app_in_front);
+    let app = with_dock(|d| d.menubar.current().hwnd).map(app_in_front);
     // Runs its own message loop, so nothing may be borrowed meanwhile.
     let (left, controls) = control::show(anchor, info);
     // Edit Controls may have changed what it shows.
@@ -5217,13 +5361,17 @@ fn control_center(item: menubar::Item) {
     }
     let screenshot = left == control::Left::Screenshot;
     with_dock(|d| {
-        d.menubar.set_open(None);
-        // No leftover hover highlight in the screenshot.
-        if screenshot {
-            d.menubar.set_hovered(None);
+        for bar in d.menubar.all_mut() {
+            bar.set_open(None);
+            // No leftover hover highlight in the screenshot.
+            if screenshot {
+                bar.set_hovered(None);
+            }
         }
         let status = d.status.read();
-        d.menubar.set_status(status);
+        for bar in d.menubar.all_mut() {
+            bar.set_status(status);
+        }
         // Do Not Disturb may have been switched in the panel.
         d.show_extras();
         d.keep_bar_stepping();
@@ -5248,8 +5396,8 @@ fn control_center(item: menubar::Item) {
 fn notification_center() {
     win::take_pressed_outside();
     let Some(anchor) = with_dock(|d| {
-        d.menubar.set_open(Some(menubar::Item::Clock));
-        d.menubar.menu_point_right(menubar::Item::Clock)
+        d.menubar.current_mut().set_open(Some(menubar::Item::Clock));
+        d.menubar.current().menu_point_right(menubar::Item::Clock)
     }) else {
         return;
     };
@@ -5262,7 +5410,7 @@ fn notification_center() {
     }) else {
         return;
     };
-    let app = with_dock(|d| d.menubar.hwnd).map(app_in_front);
+    let app = with_dock(|d| d.menubar.current().hwnd).map(app_in_front);
     let (opened, widgets) = notifications::show(anchor, options);
     // Edit Widgets may have changed what it shows.
     let changed = with_dock(|d| {
@@ -5276,7 +5424,9 @@ fn notification_center() {
         settings.save();
     }
     with_dock(|d| {
-        d.menubar.set_open(None);
+        for bar in d.menubar.all_mut() {
+            bar.set_open(None);
+        }
         d.keep_bar_stepping();
     });
     if !pass_press_to_bar(menubar::Item::Clock)
@@ -5289,7 +5439,7 @@ fn notification_center() {
 
 /// What's playing, and buttons to play, pause or skip it.
 fn now_playing_menu(hwnd: HWND) {
-    let Some(now) = with_dock(|d| d.menubar.now_playing().cloned()).flatten() else {
+    let Some(now) = with_dock(|d| d.menubar.main().now_playing().cloned()).flatten() else {
         return;
     };
     let mut menu = menu::Menu::new();
@@ -5311,7 +5461,7 @@ fn now_playing_menu(hwnd: HWND) {
 
 /// Which apps are using the microphone and camera, and their privacy settings.
 fn privacy_menu(hwnd: HWND) {
-    let Some(in_use) = with_dock(|d| d.menubar.privacy().clone()) else {
+    let Some(in_use) = with_dock(|d| d.menubar.main().privacy().clone()) else {
         return;
     };
     let mut menu = menu::Menu::new();
@@ -5345,8 +5495,8 @@ fn menubar_menu(
 ) -> usize {
     win::take_pressed_outside();
     let Some(at) = with_dock(|d| {
-        d.menubar.set_open(Some(item));
-        d.menubar.menu_point(item)
+        d.menubar.current_mut().set_open(Some(item));
+        d.menubar.current().menu_point(item)
     }) else {
         return 0;
     };
@@ -5361,7 +5511,9 @@ fn menubar_menu(
         },
     );
     with_dock(|d| {
-        d.menubar.set_open(None);
+        for bar in d.menubar.all_mut() {
+            bar.set_open(None);
+        }
         // A bar shown only for its menu slides away again.
         d.keep_bar_stepping();
     });
@@ -5544,7 +5696,11 @@ fn sound_menu(hwnd: HWND) {
         menu.slider(level, move |level| {
             status::set_level(&speaker, level);
             let volume = status::volume_of(&speaker);
-            with_dock(|d| d.menubar.set_volume(volume));
+            with_dock(|d| {
+                for bar in d.menubar.all_mut() {
+                    bar.set_volume(volume);
+                }
+            });
         });
     }
     let outputs = sound::outputs();
@@ -5595,7 +5751,9 @@ fn sound_menu(hwnd: HWND) {
     // The volume, and whether it's headphones now.
     with_dock(|d| {
         let status = d.status.read();
-        d.menubar.set_status(status);
+        for bar in d.menubar.all_mut() {
+            bar.set_status(status);
+        }
     });
 }
 
@@ -5609,7 +5767,19 @@ fn pass_press_to_bar(from: menubar::Item) -> bool {
     let Some(at) = win::take_pressed_outside() else {
         return false;
     };
-    let Some(bar) = with_dock(|d| d.menubar.hwnd) else {
+    // The press may have landed on another screen's bar than the one that opened the panel.
+    let under = with_dock(|d| {
+        let bars = d.menubar.all().map(|bar| bar.hwnd).collect::<Vec<_>>();
+        bars.into_iter().find(|&bar| {
+            let mut rect = RECT::default();
+            unsafe { GetWindowRect(bar, &mut rect) }.is_ok()
+                && at.x >= rect.left
+                && at.x < rect.right
+                && at.y >= rect.top
+                && at.y < rect.bottom
+        })
+    });
+    let Some(bar) = under.flatten() else {
         return false;
     };
     let mut rect = RECT::default();
@@ -5622,14 +5792,14 @@ fn pass_press_to_bar(from: menubar::Item) -> bool {
         return false;
     }
     let (x, y) = (at.x - rect.left, at.y - rect.top);
-    let Some(item) = with_dock(|d| d.menubar.hit(x)).flatten() else {
+    let Some(item) = with_dock(|d| d.menubar.at(bar)?.hit(x)).flatten() else {
         return false;
     };
     // Some of the status icons and the Control Center item open the same panel.
     let same = item == from
         || with_dock(|d| {
-            let cable = d.menubar.shows_cable();
-            d.menubar.control_center()
+            let cable = d.menubar.main().shows_cable();
+            d.menubar.main().control_center()
                 && opens_control_center(item, &d.settings, cable)
                 && opens_control_center(from, &d.settings, cable)
         })

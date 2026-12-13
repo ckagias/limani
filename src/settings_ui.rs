@@ -469,6 +469,8 @@ const PAGES: [Page; 8] = [
         cards: &[
             untitled(&[
                 switch(Feature::ShowMenuBar, "Show the menu bar"),
+                switch(Feature::MenuBarAllScreens, "Show it on every screen")
+                    .note("Dimmed on the screens you aren't using."),
                 Row::new(
                     Control::BarHides,
                     "Automatically hide and show the menu bar",

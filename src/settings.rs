@@ -51,6 +51,7 @@ pub enum Feature {
     FollowPointer,
     NumberHotkeys,
     ShowMenuBar,
+    MenuBarAllScreens,
     MenuBarStatus,
     MenuBarVolume,
     MenuBarHeadphones,
@@ -146,7 +147,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 85] = [
+pub const FEATURES: [FeatureInfo; 86] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -237,6 +238,11 @@ pub const FEATURES: [FeatureInfo; 85] = [
         Feature::ShowMenuBar,
         "show_menu_bar",
         "the menu bar at the top of the screen",
+    ),
+    on(
+        Feature::MenuBarAllScreens,
+        "menu_bar_all_screens",
+        "with more than one screen, a menu bar on each, dimmed on the ones not being used",
     ),
     on(
         Feature::MenuBarStatus,

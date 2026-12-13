@@ -257,6 +257,17 @@ fn screen(monitor: HMONITOR) -> Screen {
     }
 }
 
+/// The display scale of the screen with rectangle `monitor`: 1.0 at 100%.
+pub fn scale_at(monitor: &RECT) -> f32 {
+    use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+    let (mut x, mut y) = (96, 96);
+    unsafe {
+        let handle = MonitorFromPoint(centre(monitor), MONITOR_DEFAULTTOPRIMARY);
+        let _ = GetDpiForMonitor(handle, MDT_EFFECTIVE_DPI, &mut x, &mut y);
+    }
+    x as f32 / 96.0
+}
+
 /// Every screen connected.
 pub fn screens() -> Vec<Screen> {
     unsafe extern "system" fn add(
