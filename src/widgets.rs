@@ -1,10 +1,13 @@
 //! Notification Center's widgets, as macOS's: the system (processor and memory), storage, the
-//! month's calendar and a big clock, each a square on a card of its own. Everything is read
-//! from this PC. `s` is the screen's scale.
+//! month's calendar, a big clock and a note, each a square on a card of its own. Everything is
+//! read from this PC; the note is a text file beside the settings. `s` is the screen's scale.
+
+use std::io::Read;
+use std::path::PathBuf;
 
 use tiny_skia::{
-    Color, FillRule, FilterQuality, LineCap, Paint, PathBuilder, Pixmap, PixmapPaint, Stroke,
-    Transform,
+    Color, FillRule, FilterQuality, GradientStop, LineCap, LinearGradient, Paint, PathBuilder,
+    Pixmap, PixmapPaint, Point, SpreadMode, Stroke, Transform,
 };
 use windows::Win32::Foundation::FILETIME;
 use windows::Win32::Globalization::{GetLocaleInfoEx, LOCALE_IFIRSTDAYOFWEEK};
@@ -32,6 +35,7 @@ pub enum Widget {
     Storage,
     Calendar,
     Clock,
+    Notes,
 }
 
 impl Widget {
@@ -42,6 +46,7 @@ impl Widget {
             Widget::Storage => "Storage",
             Widget::Calendar => "Calendar",
             Widget::Clock => "Clock",
+            Widget::Notes => "Notes",
         }
     }
 }
@@ -52,6 +57,7 @@ impl Item for Widget {
         Widget::Storage,
         Widget::Calendar,
         Widget::Clock,
+        Widget::Notes,
     ];
 
     fn key(self) -> &'static str {
@@ -60,16 +66,134 @@ impl Item for Widget {
             Widget::Storage => "storage",
             Widget::Calendar => "calendar",
             Widget::Clock => "clock",
+            Widget::Notes => "notes",
         }
     }
 }
 
 /// The widgets shown, in order.
-pub type Widgets = Arrangement<Widget, 4>;
+pub type Widgets = Arrangement<Widget, 5>;
 
-/// All of them: the system and storage above, the calendar and clock below.
+/// The system and storage above, the calendar and clock below; Edit Widgets offers Notes.
 pub fn default_widgets() -> Widgets {
-    Widgets::of(Widget::ALL)
+    Widgets::of(&Widget::ALL[..4])
+}
+
+/// How much of the note's file is read, and how many of its lines the widget has room for.
+const NOTE_BYTES: u64 = 4096;
+const NOTE_LINES: usize = 6;
+
+/// The note's file, beside the settings.
+pub fn note_path() -> Option<PathBuf> {
+    Some(crate::settings::path()?.with_file_name("notes.txt"))
+}
+
+/// The lines of the note that the widget shows; none while there is no note.
+pub fn read_note() -> Vec<String> {
+    let mut bytes = Vec::new();
+    let file = note_path().and_then(|path| std::fs::File::open(path).ok());
+    if let Some(file) = file {
+        let _ = file.take(NOTE_BYTES).read_to_end(&mut bytes);
+    }
+    note_lines(&bytes)
+}
+
+/// Reads `bytes` as Notepad saves them, UTF-8 or with a mark UTF-16, from the first line that
+/// says something.
+fn note_lines(bytes: &[u8]) -> Vec<String> {
+    let wide = |rest: &[u8], unit: fn([u8; 2]) -> u16| {
+        let units: Vec<u16> = rest.chunks_exact(2).map(|p| unit([p[0], p[1]])).collect();
+        String::from_utf16_lossy(&units)
+    };
+    let text = match bytes {
+        [0xFF, 0xFE, rest @ ..] => wide(rest, u16::from_le_bytes),
+        [0xFE, 0xFF, rest @ ..] => wide(rest, u16::from_be_bytes),
+        [0xEF, 0xBB, 0xBF, rest @ ..] => String::from_utf8_lossy(rest).into_owned(),
+        _ => String::from_utf8_lossy(bytes).into_owned(),
+    };
+    text.lines()
+        .map(|line| {
+            line.replace(|c: char| c.is_control(), " ")
+                .trim_end()
+                .to_owned()
+        })
+        .skip_while(String::is_empty)
+        .take(NOTE_LINES)
+        .collect()
+}
+
+/// The note under a yellow band, as macOS's widget: its first line bold, then what follows.
+pub fn notes(canvas: &mut Pixmap, x: f32, y: f32, s: f32, lines: &[String]) {
+    let side = SIDE * s;
+    let (band, r) = (38.0 * s, 18.0 * s);
+    let mut path = PathBuilder::new();
+    path.move_to(x, y + band);
+    path.line_to(x, y + r);
+    path.quad_to(x, y, x + r, y);
+    path.line_to(x + side - r, y);
+    path.quad_to(x + side, y, x + side, y + r);
+    path.line_to(x + side, y + band);
+    path.close();
+    let yellow = LinearGradient::new(
+        Point::from_xy(x, y),
+        Point::from_xy(x, y + band),
+        vec![
+            GradientStop::new(0.0, Color::from_rgba8(255, 209, 48, 255)),
+            GradientStop::new(1.0, Color::from_rgba8(250, 170, 12, 255)),
+        ],
+        SpreadMode::Pad,
+        Transform::identity(),
+    );
+    if let (Some(path), Some(shader)) = (path.finish(), yellow) {
+        let paint = Paint {
+            shader,
+            anti_alias: true,
+            ..Paint::default()
+        };
+        canvas.fill_path(
+            &path,
+            &paint,
+            FillRule::Winding,
+            Transform::identity(),
+            None,
+        );
+    }
+    if let Some((glyphs, _)) = text::render("Notes", &style(13.0, true, s), canvas.width()) {
+        blit(
+            canvas,
+            &tinted(&glyphs, (60, 40, 0)),
+            x + 14.0 * s,
+            y + (band - glyphs.height() as f32) / 2.0,
+            1.0,
+        );
+    }
+    // The dotted line under the band.
+    let mut across = 8.0;
+    while across < SIDE - 6.0 {
+        let dot = crate::theme::ink(70);
+        circle(canvas, x + across * s, y + band + 6.0 * s, 1.0 * s, dot);
+        across += 5.0;
+    }
+    let left = x + 14.0 * s;
+    let room = (side - 28.0 * s) as u32;
+    let top = y + band + 14.0 * s;
+    if lines.is_empty() {
+        if let Some((glyphs, _)) =
+            text::render("Click to write a note", &style(12.0, false, s), room)
+        {
+            blit_text(canvas, &glyphs, left, top, 0.5);
+        }
+        return;
+    }
+    for (i, line) in lines.iter().enumerate() {
+        if line.is_empty() {
+            continue;
+        }
+        if let Some((glyphs, _)) = text::render(line, &style(12.0, i == 0, s), room) {
+            let y = top + 18.0 * s * i as f32;
+            blit_text(canvas, &glyphs, left, y, if i == 0 { 1.0 } else { 0.8 });
+        }
+    }
 }
 
 /// How long the processor has been idle and how long it has run at all, since Windows started.
@@ -483,6 +607,16 @@ mod tests {
         assert_eq!(slot(7, 2, 1), (0, 1));
         // A 31-day month starting on the last column needs a sixth row.
         assert_eq!(slot(31, 0, 1), (1, 5));
+    }
+
+    #[test]
+    fn a_note_reads_however_notepad_saved_it() {
+        let plain = note_lines(b"\n\nShopping\n\nmilk\teggs  \n");
+        assert_eq!(plain, ["Shopping", "", "milk eggs"]);
+        assert_eq!(note_lines(b"\xEF\xBB\xBFHi"), ["Hi"]);
+        assert_eq!(note_lines(b"\xFF\xFEH\0i\0"), ["Hi"]);
+        assert!(note_lines(b"").is_empty());
+        assert_eq!(note_lines("a\n".repeat(20).as_bytes()).len(), NOTE_LINES);
     }
 
     #[test]

@@ -515,6 +515,27 @@ pub fn open_path(path: impl AsRef<std::ffi::OsStr>) {
     open(PCWSTR(windows::core::HSTRING::from(path.as_ref()).as_ptr()));
 }
 
+/// Opens text file `file` in Notepad.
+pub fn edit_in_notepad(file: &std::path::Path) {
+    let arguments = HSTRING::from(format!("\"{}\"", file.display()));
+    let parameters = arguments.clone();
+    crate::launch::open(
+        "notepad.exe".into(),
+        Some(arguments),
+        None,
+        move || unsafe {
+            ShellExecuteW(
+                None,
+                w!("open"),
+                w!("notepad.exe"),
+                &parameters,
+                None,
+                SW_SHOWNORMAL,
+            );
+        },
+    );
+}
+
 /// Opens a File Explorer window with `file` selected.
 pub fn show_in_explorer(file: &str) {
     let arguments = HSTRING::from(format!("/select,\"{file}\""));
