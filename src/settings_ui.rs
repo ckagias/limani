@@ -48,7 +48,7 @@ use crate::field::{Change, Field, Place};
 use crate::render::Canvas;
 use crate::render::rounded_rect;
 use crate::settings::{
-    Accent, Appearance, DELAY_RANGE, DockOn, Extra, Feature, HIGHLIGHTS, MAGNIFY_RANGE,
+    Accent, Appearance, DELAY_RANGE, DockOn, EDGE_RANGE, Extra, Feature, HIGHLIGHTS, MAGNIFY_RANGE,
     MinimizeEffect, PreviewWhen, RECENT_COUNTS, SIZE_RANGE, SLIDE_RANGE, SPACING_RANGE, Settings,
     Shown, SidebarSize, highlight_label, recent_label,
 };
@@ -85,6 +85,8 @@ enum Control {
     WinKey,
     /// The space between the Dock's icons.
     Spacing,
+    /// The space between the Dock and the bottom of the screen.
+    EdgeDistance,
     /// A feature's on/off switch.
     Feature(Feature),
     /// What a hot corner does, chosen from a menu; its place in `corners::NAMES`.
@@ -129,6 +131,7 @@ impl Control {
             self,
             Control::Size
                 | Control::Spacing
+                | Control::EdgeDistance
                 | Control::Magnify
                 | Control::RevealDelay
                 | Control::RevealSpeed
@@ -337,6 +340,7 @@ const PAGES: [Page; 8] = [
                 Row::new(Control::Size, "Size"),
                 Row::new(Control::Magnify, "Magnification"),
                 Row::new(Control::Spacing, "Space between icons"),
+                Row::new(Control::EdgeDistance, "Distance from the screen's edge"),
             ]),
             untitled(&[
                 Row::new(Control::MinimizeEffect, "Minimized window animation")
@@ -1973,6 +1977,7 @@ impl Window {
                 "{} px",
                 (s.icon_size.round() * 10.0 / 48.0 * s.icon_spacing).round()
             ),
+            Control::EdgeDistance => format!("{} px", s.edge_distance.round()),
             Control::RevealDelay if s.reveal_delay <= 0.0 => "None".into(),
             Control::RevealDelay => format!("{:.2} s", s.reveal_delay),
             Control::RevealSpeed => format!("{:.2} s", s.reveal_seconds),
@@ -3870,6 +3875,7 @@ fn slider(settings: &mut Settings, control: Control) -> (&mut f32, (f32, f32), f
     match control {
         Control::Size => (&mut settings.icon_size, SIZE_RANGE, 1.0),
         Control::Spacing => (&mut settings.icon_spacing, SPACING_RANGE, 20.0),
+        Control::EdgeDistance => (&mut settings.edge_distance, EDGE_RANGE, 1.0),
         Control::RevealDelay => (&mut settings.reveal_delay, DELAY_RANGE, 20.0),
         Control::RevealSpeed => (&mut settings.reveal_seconds, SLIDE_RANGE, 20.0),
         _ => (&mut settings.magnification, MAGNIFY_RANGE, 100.0),

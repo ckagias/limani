@@ -2519,6 +2519,7 @@ fn new_layout(
         breaks,
     )
     .with_spacing(settings.icon_spacing)
+    .with_margin(settings.edge_distance, scale)
 }
 
 /// How wide each app's slot in the Dock is: a whole icon, or half for a small spacer.

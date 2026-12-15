@@ -24,6 +24,8 @@ pub const SIZE_RANGE: (f32, f32) = (24.0, 96.0);
 pub const MAGNIFY_RANGE: (f32, f32) = (1.15, 2.5);
 /// Space between the Dock's icons, as a part of the usual space for their size.
 pub const SPACING_RANGE: (f32, f32) = (0.25, 2.0);
+/// Space between the Dock and the screen's bottom edge, in pixels at 100% display scaling.
+pub const EDGE_RANGE: (f32, f32) = (0.0, 48.0);
 /// How long the pointer waits at the screen's edge before a hidden Dock comes, in seconds.
 pub const DELAY_RANGE: (f32, f32) = (0.0, 1.0);
 /// How long a hidden Dock takes to slide in, in seconds.
@@ -606,6 +608,9 @@ pub struct Settings {
     /// Space between the Dock's icons, as a part of the usual space for their size: 1 is
     /// the usual, which grows and shrinks with the icons.
     pub icon_spacing: f32,
+    /// Space between the Dock and the bottom of the screen, in pixels at 100% scaling. It's
+    /// also the room maximized windows leave above the Dock.
+    pub edge_distance: f32,
     /// Seconds the pointer waits at the edge before a hidden Dock comes.
     pub reveal_delay: f32,
     /// Seconds a hidden Dock takes to slide in.
@@ -1116,6 +1121,7 @@ impl Default for Settings {
         Self {
             icon_size: 40.0,
             icon_spacing: 1.0,
+            edge_distance: 8.0,
             reveal_delay: 0.0,
             reveal_seconds: 0.2,
             magnification: 1.75,
@@ -1266,6 +1272,9 @@ impl Settings {
                 "icon_spacing" => {
                     settings.icon_spacing = value.clamp(SPACING_RANGE.0, SPACING_RANGE.1)
                 }
+                "dock_edge_distance" => {
+                    settings.edge_distance = value.clamp(EDGE_RANGE.0, EDGE_RANGE.1)
+                }
                 "magnification" => settings.magnification = value.clamp(MIN_MAGNIFY, MAX_MAGNIFY),
                 "dock_reveal_delay" => {
                     settings.reveal_delay = value.clamp(DELAY_RANGE.0, DELAY_RANGE.1)
@@ -1316,6 +1325,9 @@ impl Settings {
              # Space between icons, as a part of the usual space for their size (0.25-2).\n\
              icon_spacing = {}\n\
              \n\
+             # Space between the Dock and the bottom of the screen, in pixels at 100% scaling (0-48).\n\
+             dock_edge_distance = {}\n\
+             \n\
              # Size of the icon under the pointer relative to its resting size\n\
              # ({MIN_MAGNIFY}-{MAX_MAGNIFY}), and whether magnification is on (1) or off (0).\n\
              magnification = {}\n\
@@ -1344,6 +1356,7 @@ impl Settings {
              dock_screen = {}\n",
             self.icon_size,
             self.icon_spacing,
+            self.edge_distance,
             self.magnification,
             u8::from(self.magnify),
             self.reveal_delay,
@@ -1490,6 +1503,7 @@ mod tests {
         let settings = Settings {
             icon_size: 52.0,
             icon_spacing: 1.5,
+            edge_distance: 20.0,
             reveal_delay: 0.4,
             reveal_seconds: 0.5,
             magnification: 1.35,
