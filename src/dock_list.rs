@@ -17,6 +17,37 @@ pub struct DockList {
     pub recent: Vec<Kept>,
     /// Folders added to the dock, past the divider, which open as stacks.
     pub stacks: Vec<String>,
+    /// Groups of apps, each one icon in the dock that opens a grid of its apps.
+    pub groups: Vec<Group>,
+}
+
+/// Apps put together under one icon in the dock.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Group {
+    /// Tells it from the others; its key in the dock's order is `::group:` and this.
+    pub id: String,
+    pub name: String,
+    /// Keys of its apps, in the order the group shows them.
+    pub members: Vec<String>,
+}
+
+/// The start of a group's key in the dock's order.
+pub const GROUP: &str = "::group:";
+
+impl Group {
+    pub fn key(&self) -> String {
+        format!("{GROUP}{}", self.id)
+    }
+}
+
+/// The id and name of a new group, unlike any of `groups`.
+pub fn new_group(groups: &[Group]) -> (String, String) {
+    let next = groups
+        .iter()
+        .filter_map(|g| g.id.parse::<u32>().ok())
+        .max()
+        .map_or(1, |n| n + 1);
+    (next.to_string(), format!("Group {next}"))
 }
 
 /// How many recent apps the dock remembers, as on macOS.
@@ -73,6 +104,7 @@ impl DockList {
                     .recent
                     .extend(Kept::parse(rest).filter(|k| !k.is_store_path())),
                 "stack" if !rest.is_empty() => list.stacks.push(rest.to_owned()),
+                "group" => list.groups.extend(Group::parse(rest)),
                 _ => {}
             }
         }
@@ -96,7 +128,37 @@ impl DockList {
         for folder in &self.stacks {
             text += &format!("stack {folder}\n");
         }
+        for group in &self.groups {
+            text += &format!("group {}\n", group.to_line());
+        }
         text
+    }
+}
+
+impl Group {
+    /// Reads the tab-separated fields of a `group` line: its id, its name, then its apps.
+    fn parse(fields: &str) -> Option<Self> {
+        let mut fields = fields.split('\t');
+        let id = fields.next().filter(|id| !id.is_empty())?;
+        let name = fields.next()?;
+        let members: Vec<String> = fields
+            .filter(|key| !key.is_empty())
+            .map(str::to_owned)
+            .collect();
+        (!members.is_empty()).then(|| Group {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            members,
+        })
+    }
+
+    fn to_line(&self) -> String {
+        let clean = |s: &str| s.replace(['\t', '\n', '\r'], " ");
+        let mut line = format!("{}\t{}", clean(&self.id), clean(&self.name));
+        for member in &self.members {
+            line += &format!("\t{}", clean(member));
+        }
+        line
     }
 }
 
@@ -229,6 +291,7 @@ mod tests {
             removed: keys(removed),
             recent: Vec::new(),
             stacks: Vec::new(),
+            groups: Vec::new(),
         }
     }
 
@@ -329,6 +392,11 @@ mod tests {
                 exe: None,
             }],
             stacks: vec![r"C:\Users\me\Documents".into()],
+            groups: vec![Group {
+                id: "2".into(),
+                name: "Work".into(),
+                members: keys(&["a", r"c:\program files\app one\app.exe"]),
+            }],
         };
         assert_eq!(DockList::parse(&l.to_text()), l);
     }
@@ -352,6 +420,25 @@ mod tests {
         assert_eq!(recent, vec![kept("a"), kept("b")]);
         add_recent(&mut recent, vec![kept("c"), kept("d")], key);
         assert_eq!(recent, vec![kept("d"), kept("c"), kept("a")]);
+    }
+
+    #[test]
+    fn a_new_group_gets_an_id_and_name_of_its_own() {
+        assert_eq!(new_group(&[]), ("1".into(), "Group 1".into()));
+        let groups = vec![Group {
+            id: "4".into(),
+            name: "Group 4".into(),
+            members: keys(&["a"]),
+        }];
+        assert_eq!(new_group(&groups), ("5".into(), "Group 5".into()));
+        assert_eq!(groups[0].key(), "::group:4");
+    }
+
+    #[test]
+    fn a_group_with_no_apps_is_skipped() {
+        let l = DockList::parse("group 1\tEmpty\ngroup \tNo id\ta\ngroup 2\tOne\ta\n");
+        assert_eq!(l.groups.len(), 1);
+        assert_eq!(l.groups[0].name, "One");
     }
 
     #[test]

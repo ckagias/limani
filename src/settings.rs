@@ -122,6 +122,7 @@ pub enum Feature {
     PreviewSingle,
     ClickPicksWindow,
     OtherDesktops,
+    AppGroups,
 }
 
 /// Each feature's key in the settings file, whether it starts on, and the file's comment.
@@ -150,7 +151,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 85] = [
+pub const FEATURES: [FeatureInfo; 86] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -576,6 +577,11 @@ pub const FEATURES: [FeatureInfo; 85] = [
         Feature::OtherDesktops,
         "other_desktops",
         "apps and windows on your other virtual desktops show in the Dock, its previews and the app switcher too, and choosing one goes there",
+    ),
+    on(
+        Feature::AppGroups,
+        "app_groups",
+        "dropping an app in the Dock onto another makes a group: one icon that opens a grid of its apps; off, the apps in groups show on their own",
     ),
 ];
 

@@ -1018,6 +1018,7 @@ fn launch(target: &str) {
         exe_names: Vec::new(),
         target: crate::apps::Target::Parsing(target.to_owned()),
         kind: crate::apps::Kind::App,
+        members: Vec::new(),
     }
     .launch();
 }

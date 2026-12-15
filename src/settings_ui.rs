@@ -412,6 +412,8 @@ const PAGES: [Page; 8] = [
                     switch(Feature::ShowRecycleBin, "Show the Recycle Bin"),
                     switch(Feature::RecentApps, "Show recent apps in the Dock")
                         .note("Up to three apps you closed stay past the divider."),
+                    switch(Feature::AppGroups, "Group apps")
+                        .note("Drop an app onto another to make a group; click it to see them."),
                     switch(Feature::DockSpacers, "Show spacers")
                         .note("Add one from an app's menu: Options, Add Spacer After."),
                 ],

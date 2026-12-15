@@ -156,6 +156,7 @@ The Dock shows the same pinned and running apps as the taskbar, and hides the ta
 - The Apps icon at the front opens every installed app
 - Downloads and the Recycle Bin sit at the end, past a divider; Downloads opens as a stack of its newest files, as a fan, a grid or a list
 - Any folder can join the Dock as a stack too: drag it onto the Dock, or choose Add Folder to Dock… in the Downloads menu
+- Apps can be grouped: drop one onto another in the Dock and they share one icon that opens a grid of them; right-click to ungroup (Settings → Dock)
 - Spacers and small spacers separate groups of icons (an icon's Options menu adds them)
 - Drag the divider up or down to resize the Dock, and set the space between its icons and its distance from the screen's edge in Settings → Dock
 - Win+1…9 and Win+0 open the Dock's apps, like the taskbar's shortcuts

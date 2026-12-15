@@ -74,6 +74,8 @@ pub enum Choice {
     File(usize),
     /// The folder itself, to open in File Explorer.
     Folder,
+    /// A right-click on the entry at this place, in a grid of apps.
+    Context(usize),
 }
 
 /// Something the pointer can land on.
@@ -102,6 +104,9 @@ struct State {
     targets: Vec<(Target, RECT)>,
     hovered: Option<Target>,
     answer: Option<Option<Choice>>,
+    /// It shows a group's apps rather than a folder's files: no button for opening the
+    /// folder, and a right-click is an answer.
+    apps: bool,
     /// Under the grid's panel.
     glass: RefCell<crate::glass::Glass>,
     /// What was on the screen where the grid opened, which its edge bends.
@@ -129,15 +134,7 @@ const MARGIN: f32 = 20.0;
 /// Shows the stack of `files` in `view`, rising from the dock icon whose top centre is at
 /// `anchor`, and returns what was chosen. `title` names the folder.
 pub fn show(files: &[PathBuf], title: &str, view: View, anchor: POINT) -> Option<Choice> {
-    if STATE.with_borrow(|s| s.is_some()) {
-        return None;
-    }
-    register_class();
-    let scale = unsafe { GetDpiForSystem() } as f32 / 96.0;
-    let picture_size = match view {
-        View::Grid => GRID_ICON,
-        _ => FAN_ICON,
-    } * scale;
+    let picture_size = picture_size(view);
     let entries: Vec<Entry> = files
         .iter()
         .take(view.most())
@@ -146,9 +143,48 @@ pub fn show(files: &[PathBuf], title: &str, view: View, anchor: POINT) -> Option
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default(),
-            picture: picture(path, picture_size.round() as u32),
+            picture: picture(path, picture_size),
         })
         .collect();
+    open(entries, title, view, anchor, false)
+}
+
+/// How many pixels square the pictures are in a grid.
+pub fn grid_picture_size() -> u32 {
+    picture_size(View::Grid)
+}
+
+fn picture_size(view: View) -> u32 {
+    let scale = unsafe { GetDpiForSystem() } as f32 / 96.0;
+    (match view {
+        View::Grid => GRID_ICON,
+        _ => FAN_ICON,
+    } * scale)
+        .round() as u32
+}
+
+/// Shows a grid of apps, each a name and a picture `grid_picture_size()` square, rising from
+/// the dock icon whose top centre is at `anchor`. Returns the one chosen, as a `File`, or a
+/// right-clicked one as a `Context`.
+pub fn show_apps(
+    apps: Vec<(String, Option<Pixmap>)>,
+    title: &str,
+    anchor: POINT,
+) -> Option<Choice> {
+    let entries = apps
+        .into_iter()
+        .take(View::Grid.most())
+        .map(|(name, picture)| Entry { name, picture })
+        .collect();
+    open(entries, title, View::Grid, anchor, true)
+}
+
+fn open(entries: Vec<Entry>, title: &str, view: View, anchor: POINT, apps: bool) -> Option<Choice> {
+    if STATE.with_borrow(|s| s.is_some()) {
+        return None;
+    }
+    register_class();
+    let scale = unsafe { GetDpiForSystem() } as f32 / 96.0;
     let hwnd = crate::win::popup(
         WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
         w!("LimaniStack"),
@@ -167,6 +203,7 @@ pub fn show(files: &[PathBuf], title: &str, view: View, anchor: POINT) -> Option
         targets: Vec::new(),
         hovered: None,
         answer: None,
+        apps,
         glass: RefCell::new(crate::glass::Glass::new(crate::glass::PANEL)),
         behind: None,
     };
@@ -302,7 +339,12 @@ impl State {
                 let columns = count.clamp(1, COLUMNS);
                 let rows = count.div_ceil(COLUMNS).max(1);
                 let (cell_w, cell_h) = (self.px(CELL_W), self.px(CELL_H));
-                let (header, footer, pad) = (self.px(40.0), self.px(40.0), self.px(14.0));
+                let footer = if self.apps {
+                    self.px(14.0)
+                } else {
+                    self.px(40.0)
+                };
+                let (header, pad) = (self.px(40.0), self.px(14.0));
                 let panel_w = (pad * 2.0 + columns as f32 * cell_w).max(self.px(300.0));
                 let panel_h = header + rows as f32 * cell_h + footer;
                 let grid_left = m + (panel_w - columns as f32 * cell_w) / 2.0;
@@ -319,15 +361,17 @@ impl State {
                     ));
                 }
                 let footer_top = m + header + rows as f32 * cell_h;
-                self.targets.push((
-                    Target::Folder,
-                    rect(
-                        m + pad,
-                        footer_top + self.px(6.0),
-                        panel_w - 2.0 * pad,
-                        self.px(28.0),
-                    ),
-                ));
+                if !self.apps {
+                    self.targets.push((
+                        Target::Folder,
+                        rect(
+                            m + pad,
+                            footer_top + self.px(6.0),
+                            panel_w - 2.0 * pad,
+                            self.px(28.0),
+                        ),
+                    ));
+                }
                 self.size = (
                     (panel_w + 2.0 * m).round() as i32,
                     (panel_h + 2.0 * m).round() as i32,
@@ -634,10 +678,13 @@ unsafe extern "system" fn stack_proc(
         // A press outside puts the stack away straight off; on a file, the release opens it.
         WM_LBUTTONDOWN | WM_RBUTTONDOWN => {
             let (x, y) = point();
-            with(|s| {
-                if s.target_at(x, y).is_none() {
-                    s.answer = Some(None);
+            let right = message == WM_RBUTTONDOWN;
+            with(|s| match s.target_at(x, y) {
+                None => s.answer = Some(None),
+                Some(Target::File(i)) if right && s.apps => {
+                    s.answer = Some(Some(Choice::Context(i)));
                 }
+                Some(_) => {}
             });
             LRESULT(0)
         }
@@ -722,6 +769,7 @@ mod tests {
                 targets: Vec::new(),
                 hovered: Some(Target::File(1)),
                 answer: None,
+                apps: false,
                 glass: RefCell::new(crate::glass::Glass::new(crate::glass::PANEL)),
             };
             state.lay_out(POINT { x: 960, y: 1020 });

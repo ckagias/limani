@@ -83,6 +83,8 @@ pub struct App {
     pub exe_names: Vec<String>,
     pub target: Target,
     pub kind: Kind,
+    /// The apps of a group, which owns their windows.
+    pub members: Vec<App>,
 }
 
 /// Apps, and the two folders at the end of the dock.
@@ -99,6 +101,8 @@ pub enum Kind {
     AllApps,
     /// A minimized window shown as a tile of its own past the divider; its target names it.
     Window,
+    /// Several apps under one icon, which opens a grid of them.
+    Group,
 }
 
 /// What the name of an app of the Start menu's starts with, before its ID.
@@ -132,6 +136,11 @@ impl App {
                     return format!("::stack:{}", path.to_lowercase());
                 }
             }
+            Kind::Group => {
+                if let Target::Parsing(key) = &self.target {
+                    return key.clone();
+                }
+            }
             Kind::App => {}
         }
         self.aumid
@@ -141,6 +150,9 @@ impl App {
     }
 
     pub fn owns(&self, window: &Window) -> bool {
+        if self.kind == Kind::Group {
+            return self.members.iter().any(|app| app.owns(window));
+        }
         if let (Some(mine), Some(theirs)) = (&self.aumid, &window.aumid) {
             return mine == theirs;
         }
@@ -210,6 +222,7 @@ impl App {
     /// A blank gap in the dock, known by `key`.
     pub fn spacer(key: &str) -> App {
         App {
+            members: Vec::new(),
             name: key.to_owned(),
             aumid: None,
             exe: None,
@@ -219,9 +232,23 @@ impl App {
         }
     }
 
+    /// A group of `members`, known by its key, `::group:` and the id.
+    pub fn group(key: &str, name: &str, members: Vec<App>) -> App {
+        App {
+            members,
+            name: name.to_owned(),
+            aumid: None,
+            exe: None,
+            exe_names: Vec::new(),
+            target: Target::Parsing(key.to_owned()),
+            kind: Kind::Group,
+        }
+    }
+
     /// A tile for minimized `window`, named by its title.
     pub fn window_tile(window: HWND, title: String) -> App {
         App {
+            members: Vec::new(),
             name: title,
             aumid: None,
             exe: None,
@@ -243,6 +270,7 @@ impl App {
     /// An app kept in the dock that isn't pinned to the taskbar.
     pub fn from_kept(kept: &Kept) -> App {
         App {
+            members: Vec::new(),
             name: kept.name.clone(),
             aumid: kept.aumid.clone(),
             exe: kept.exe.clone(),
@@ -351,6 +379,7 @@ impl App {
             (Target::Parsing(exe), name)
         });
         App {
+            members: Vec::new(),
             name: name.unwrap_or_default(),
             aumid: window.aumid.clone(),
             exe: window.exe.clone(),
@@ -367,6 +396,7 @@ pub const ALL_APPS_KEY: &str = "::apps";
 /// The Apps icon in the Dock, which opens every installed app.
 pub fn all_apps() -> App {
     App {
+        members: Vec::new(),
         name: "Apps".to_owned(),
         aumid: None,
         exe: None,
@@ -374,6 +404,30 @@ pub fn all_apps() -> App {
         target: Target::Parsing(String::new()),
         kind: Kind::AllApps,
     }
+}
+
+/// The groups that have apps among `pool`, as icons for the dock, and the keys of all the
+/// apps that are in a group, which the dock leaves out so they show only in it. A group's
+/// apps that aren't in the pool (a pin the taskbar has lost, say) are left out of it, and a
+/// group with none is dropped.
+pub fn grouped(groups: &[crate::dock_list::Group], pool: &[App]) -> (Vec<App>, Vec<String>) {
+    let mut icons = Vec::new();
+    let mut inside = Vec::new();
+    for group in groups {
+        let members: Vec<App> = group
+            .members
+            .iter()
+            .filter(|key| !inside.contains(*key))
+            .filter_map(|key| pool.iter().find(|app| app.key() == *key))
+            .cloned()
+            .collect();
+        if members.is_empty() {
+            continue;
+        }
+        inside.extend(members.iter().map(App::key));
+        icons.push(App::group(&group.key(), &group.name, members));
+    }
+    (icons, inside)
 }
 
 /// The taskbar's pinned apps, in taskbar order.
@@ -415,6 +469,7 @@ fn folder(parsing: String, kind: Kind, fallback: &str) -> App {
         .and_then(|item| display_name(&item, SIGDN_NORMALDISPLAY))
         .unwrap_or_else(|| fallback.to_owned());
     App {
+        members: Vec::new(),
         name,
         aumid: None,
         exe: None,
@@ -591,6 +646,7 @@ fn pinned_app(id_list: Vec<u8>) -> Option<App> {
         unsafe { SHCreateItemFromIDList(id_list.as_ptr().cast::<ITEMIDLIST>()).ok()? };
     let name = display_name(&item, SIGDN_NORMALDISPLAY).unwrap_or_default();
     let mut app = App {
+        members: Vec::new(),
         name,
         aumid: None,
         exe: None,
@@ -736,6 +792,50 @@ fn process_start(arguments: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn app(name: &str) -> App {
+        App::from_kept(&Kept {
+            name: name.into(),
+            target: name.into(),
+            aumid: Some(name.into()),
+            exe: None,
+        })
+    }
+
+    fn group(id: &str, members: &[&str]) -> crate::dock_list::Group {
+        crate::dock_list::Group {
+            id: id.into(),
+            name: format!("Group {id}"),
+            members: members.iter().map(|m| m.to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn a_group_holds_its_apps_and_leaves_them_out_of_the_dock() {
+        let pool = [app("a"), app("b"), app("c")];
+        let (groups, inside) = grouped(&[group("1", &["c", "a", "gone"])], &pool);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].key(), "::group:1");
+        assert_eq!(groups[0].kind, Kind::Group);
+        let names: Vec<_> = groups[0].members.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(names, ["c", "a"]);
+        assert_eq!(inside, ["c", "a"]);
+    }
+
+    #[test]
+    fn a_group_with_none_of_its_apps_left_shows_nothing() {
+        let (groups, inside) = grouped(&[group("1", &["gone"])], &[app("a")]);
+        assert!(groups.is_empty() && inside.is_empty());
+    }
+
+    #[test]
+    fn an_app_is_in_the_first_group_that_names_it() {
+        let pool = [app("a"), app("b")];
+        let (groups, _) = grouped(&[group("1", &["a"]), group("2", &["a", "b"])], &pool);
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[1].members.len(), 1);
+        assert_eq!(groups[1].members[0].name, "b");
+    }
 
     #[test]
     fn start_menu_apps_are_known_in_the_dock() {
