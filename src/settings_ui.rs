@@ -6,6 +6,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::time::Instant;
 
 use tiny_skia::{
@@ -951,11 +952,50 @@ fn write_centred(
     opacity: f32,
 ) {
     let style = text::Style { size, bold };
-    if let Some((glyphs, used)) = text::render(text, &style, (size * 12.0) as u32) {
+    if let Some((glyphs, used)) = render(text, &style, (size * 12.0) as u32) {
         let x = (cx - used as f32 / 2.0).min(limit - used as f32);
         let y = mid - glyphs.height() as f32 / 2.0;
         crate::render::blit_text(canvas, &glyphs, x, y, opacity);
     }
+}
+
+/// What a drawn text depends on: the text, its size and weight, its width, and light or dark.
+type TextKey = (String, u32, bool, u32, bool);
+
+/// A drawn text and the width it takes; None for one with nothing to draw.
+type Drawn = Option<(Rc<Pixmap>, u32)>;
+
+thread_local! {
+    /// The texts the window has drawn, as DirectWrite made them, while it's open: a page
+    /// drawn again for each step of a slider would otherwise render every one again.
+    static TEXTS: RefCell<HashMap<TextKey, Drawn>> =
+        RefCell::new(HashMap::new());
+}
+
+/// The most texts kept; more than a page and the sidebar have, so it only fills with searches.
+const MOST_TEXTS: usize = 400;
+
+/// `text::render`, from the texts already drawn if it's one of them.
+fn render(text: &str, style: &text::Style, max_width: u32) -> Drawn {
+    // The pictures are drawn in the colour they'll be shown in, so light and dark differ.
+    let key = (
+        text.to_owned(),
+        style.size.to_bits(),
+        style.bold,
+        max_width,
+        crate::theme::dark(),
+    );
+    if let Some(found) = TEXTS.with_borrow(|texts| texts.get(&key).cloned()) {
+        return found;
+    }
+    let made = text::render(text, style, max_width).map(|(picture, used)| (Rc::new(picture), used));
+    TEXTS.with_borrow_mut(|texts| {
+        if texts.len() >= MOST_TEXTS {
+            texts.clear();
+        }
+        texts.insert(key, made.clone());
+    });
+    made
 }
 
 /// Sent when the pointer leaves, once asked for with `TrackMouseEvent`.
@@ -1497,7 +1537,7 @@ impl Window {
                         bold: false,
                     };
                     let most = (CHOICE.0 - CHOICE_EXTRA) * s;
-                    let used = text::render(value, &style, most as u32).map_or(0, |(_, w)| w);
+                    let used = render(value, &style, most as u32).map_or(0, |(_, w)| w);
                     target((used as f32 / s + CHOICE_EXTRA, CHOICE.1))
                 } else if row.control == Control::ClockOptions {
                     target(OPTIONS_BUTTON)
@@ -2435,7 +2475,7 @@ impl Window {
             size: 11.0 * s,
             bold: false,
         };
-        if let Some((_, used)) = text::render(version, &style, (100.0 * s) as u32) {
+        if let Some((_, used)) = render(version, &style, (100.0 * s) as u32) {
             write(
                 canvas,
                 version,
@@ -2889,9 +2929,8 @@ impl Window {
         let (size, faint) = (11.0 * s, 0.55);
         let (left, right) = (track.left(), track.right());
         let style = text::Style { size, bold: false };
-        let wide = |text: &str| {
-            text::render(text, &style, track.width() as u32).map_or(0.0, |(_, w)| w as f32)
-        };
+        let wide =
+            |text: &str| render(text, &style, track.width() as u32).map_or(0.0, |(_, w)| w as f32);
         let small = if control == Control::Magnify {
             write(
                 canvas,
@@ -3020,7 +3059,7 @@ impl Window {
             size: 12.5 * s,
             bold: false,
         };
-        if let Some((glyphs, used)) = text::render(text, &style, w as u32) {
+        if let Some((glyphs, used)) = render(text, &style, w as u32) {
             let (tx, ty) = (
                 x + (w - used as f32) / 2.0,
                 y + (h - glyphs.height() as f32) / 2.0,
@@ -3043,7 +3082,7 @@ impl Window {
             bold: false,
         };
         let room = ((CHOICE.0 - CHOICE_EXTRA) * s) as u32;
-        let Some((glyphs, used)) = text::render(text, &style, room) else {
+        let Some((glyphs, used)) = render(text, &style, room) else {
             return;
         };
         let r = 8.0 * s;
@@ -3136,7 +3175,7 @@ fn write(
     max_width: u32,
 ) {
     let style = text::Style { size, bold };
-    if let Some((glyphs, _)) = text::render(text, &style, max_width.max(1)) {
+    if let Some((glyphs, _)) = render(text, &style, max_width.max(1)) {
         let y = mid - glyphs.height() as f32 / 2.0;
         crate::render::blit_text(canvas, &glyphs, x, y, opacity);
     }
@@ -3145,7 +3184,7 @@ fn write(
 /// Writes `text` in white, as `write` does, for the accent of a chosen row.
 fn write_white(canvas: &mut Pixmap, text: &str, size: f32, x: f32, mid: f32, max_width: u32) {
     let style = text::Style { size, bold: false };
-    if let Some((glyphs, _)) = text::render(text, &style, max_width.max(1)) {
+    if let Some((glyphs, _)) = render(text, &style, max_width.max(1)) {
         let y = mid - glyphs.height() as f32 / 2.0;
         crate::render::blit(canvas, &glyphs, x, y, 1.0);
     }
@@ -3817,6 +3856,7 @@ unsafe extern "system" fn settings_proc(
         WM_DESTROY => {
             FULL.set(None);
             WINDOW.with_borrow_mut(|w| *w = None);
+            TEXTS.with_borrow_mut(HashMap::clear);
             crate::running::own_window_changed();
             LRESULT(0)
         }
@@ -4339,6 +4379,23 @@ mod tests {
         w.enter();
         assert_eq!(w.page, CLOCK);
         assert_eq!(w.found, Some(Control::Feature(Feature::ClockSeconds)));
+    }
+
+    #[test]
+    fn a_text_is_drawn_once_and_kept_while_the_window_is_open() {
+        let style = text::Style {
+            size: 14.0,
+            bold: false,
+        };
+        let first = render("Space between icons", &style, 300).unwrap();
+        let again = render("Space between icons", &style, 300).unwrap();
+        assert!(Rc::ptr_eq(&first.0, &again.0));
+        let wider = render("Space between icons", &style, 400).unwrap();
+        assert!(!Rc::ptr_eq(&first.0, &wider.0));
+        for i in 0..MOST_TEXTS + 5 {
+            let _ = render(&format!("text {i}"), &style, 100);
+        }
+        assert!(TEXTS.with_borrow(|texts| texts.len()) <= MOST_TEXTS);
     }
 
     #[test]
