@@ -470,6 +470,8 @@ struct Drag {
     grab: (f32, f32),
     /// It's far enough above the dock to be removed when dropped.
     out: bool,
+    /// The icon it's held over the middle of, which dropping it there makes a group with.
+    onto: Option<usize>,
 }
 
 /// What dropping a dragged icon does, carried out once the dock is no longer borrowed.
@@ -480,6 +482,8 @@ enum DropAction {
     Keep(apps::App, usize),
     /// The kept apps are in a new order.
     Reorder,
+    /// The app joins the group of another, or makes one with it.
+    Group(apps::App, apps::App),
     /// Nothing changes; put everything back.
     Cancel,
 }
@@ -852,7 +856,7 @@ impl Dock {
             if self.apps.get(index).is_none_or(|app| {
                 !matches!(
                     app.kind,
-                    apps::Kind::App | apps::Kind::Spacer | apps::Kind::AllApps
+                    apps::Kind::App | apps::Kind::Spacer | apps::Kind::AllApps | apps::Kind::Group
                 )
             }) {
                 return;
@@ -882,6 +886,7 @@ impl Dock {
             from_docked: index < self.docked_end,
             grab,
             out: false,
+            onto: None,
         });
         if let Some(picture) = self.icons.get(index).and_then(|icon| icon.small.clone()) {
             self.floating.show(picture, POINT::default());
@@ -911,11 +916,22 @@ impl Dock {
         };
         let at = self.floating_at(drag, x, y);
         self.floating.move_to(at);
-        // Well above the bar, a kept app is taken out when dropped.
+        // Well above the bar, a kept app is taken out when dropped; a group never is.
         let bar_top = (self.layout.height() - self.layout.icon - 2 * self.layout.pad) as i32;
-        let out = y < bar_top - self.layout.icon as i32;
         let (index, from_docked) = (drag.index, drag.from_docked);
-        if from_docked && !out {
+        let is_group = self
+            .apps
+            .get(index)
+            .is_some_and(|app| app.kind == apps::Kind::Group);
+        let out = y < bar_top - self.layout.icon as i32 && !is_group;
+        // Held over the middle of another app, it doesn't move aside: dropped there, they
+        // make a group.
+        let onto = if from_docked && !out {
+            self.group_target(index, x)
+        } else {
+            None
+        };
+        if from_docked && !out && onto.is_none() {
             let to = drag::insertion(&self.docked_centres(Some(index)), x as f32);
             if to != index && to < self.docked_end {
                 drag::move_item(&mut self.apps, index, to);
@@ -929,8 +945,20 @@ impl Dock {
         }
         if let Some(drag) = self.drag.as_mut() {
             drag.out = out;
+            drag.onto = onto;
         }
-        if out && from_docked {
+        if let Some(target) = onto.and_then(|i| self.icon_rect(i).map(|r| (i, r))) {
+            let (i, icon) = target;
+            let words = if self.apps[i].kind == apps::Kind::Group {
+                "Add to group"
+            } else {
+                "Make a group"
+            };
+            let gap = (8.0 * self.scale).round() as i32;
+            let screen = self.screen().monitor;
+            self.label
+                .show(words, (icon.left + icon.right) / 2, icon.top - gap, &screen);
+        } else if out && from_docked {
             let gap = (8.0 * self.scale).round() as i32;
             let centre = at.x + self.layout.icon as i32 / 2;
             let screen = self.screen().monitor;
@@ -949,6 +977,26 @@ impl Dock {
         self.start_animating();
     }
 
+    /// The kept app `dragged` is held over the middle of, at window point `x` across, if
+    /// there's one that it can make a group with or join.
+    fn group_target(&self, dragged: usize, x: i32) -> Option<usize> {
+        if !self.settings.has(Feature::AppGroups) || self.apps.get(dragged)?.kind != apps::Kind::App
+        {
+            return None;
+        }
+        (0..self.docked_end.min(self.frame.lefts.len()))
+            .filter(|&i| i != dragged)
+            .find(|&i| {
+                let joins = match self.apps.get(i).map(|app| (app.kind, app.members.len())) {
+                    Some((apps::Kind::App, _)) => true,
+                    Some((apps::Kind::Group, members)) => members < stack::View::Grid.most(),
+                    _ => false,
+                };
+                let (left, width) = (self.frame.lefts[i], self.frame.widths[i]);
+                joins && (x as f32 - (left + width / 2.0)).abs() <= width * 0.2
+            })
+    }
+
     /// The icon was let go at window point `x` across.
     fn drop_icon(&mut self, x: i32) -> DropAction {
         let Some(drag) = self.drag.take() else {
@@ -956,7 +1004,12 @@ impl Dock {
         };
         self.label.hide();
         let app = self.apps.get(drag.index).cloned();
+        let onto = drag.onto.and_then(|i| self.apps.get(i)).cloned();
         let action = match app {
+            Some(app) if drag.from_docked && !drag.out && onto.is_some() => match onto {
+                Some(onto) => DropAction::Group(app, onto),
+                None => DropAction::Reorder,
+            },
             Some(app) if drag.from_docked && drag.out => DropAction::Remove(app),
             Some(_) if drag.from_docked => DropAction::Reorder,
             Some(app) => {
@@ -1687,15 +1740,27 @@ impl Dock {
                 }
             }
         }
-        let kept: Vec<apps::App> = self.list.kept.iter().map(apps::App::from_kept).collect();
+        let mut kept: Vec<apps::App> = self.list.kept.iter().map(apps::App::from_kept).collect();
         let mut pins = self.pins.clone();
         if self.settings.has(Feature::AllApps) {
             pins.insert(0, apps::all_apps());
         }
+        // The apps in groups leave the dock to the groups' icons.
+        let without_grouped;
+        let mut list = &self.list;
+        if self.settings.has(Feature::AppGroups) && !self.list.groups.is_empty() {
+            let pool: Vec<apps::App> = pins.iter().chain(&kept).cloned().collect();
+            let (groups, inside) = apps::grouped(&self.list.groups, &pool);
+            kept.extend(groups);
+            let mut hidden = self.list.clone();
+            hidden.removed.extend(inside);
+            without_grouped = hidden;
+            list = &without_grouped;
+        }
         let mut docked = dock_list::docked(
             pins,
             kept,
-            &self.list,
+            list,
             apps::App::key,
             apps::App::spacer,
             self.settings.has(Feature::DockSpacers),
@@ -2099,7 +2164,11 @@ impl Dock {
     /// window to the front, minimize it if it's already in front, and with several windows
     /// step through them. `new_window` (shift- or middle-click) always starts another one.
     fn click(&self, index: usize, new_window: bool) -> Option<Click> {
-        let app = self.apps.get(index)?;
+        self.click_app(self.apps.get(index)?, new_window)
+    }
+
+    /// What a click on `app` does, whether it's an icon of the Dock's or in a group.
+    fn click_app(&self, app: &apps::App, new_window: bool) -> Option<Click> {
         if app.kind == apps::Kind::Spacer {
             return None;
         }
@@ -2629,6 +2698,12 @@ fn load_icon(app: &apps::App, layout: &render::Layout, custom: bool) -> render::
         return render::Icon {
             small: None,
             large: None,
+        };
+    }
+    if app.kind == apps::Kind::Group {
+        return render::Icon {
+            small: group_tile(&app.members, layout.icon, custom),
+            large: group_tile(&app.members, layout.big, custom),
         };
     }
     if app.kind == apps::Kind::AllApps {
@@ -3811,25 +3886,43 @@ fn open_icon(index: usize, new_window: bool) {
         // Downloads and added folders open as stacks of their newest files, as on macOS.
         if matches!(
             d.apps[index].kind,
-            apps::Kind::Downloads | apps::Kind::Stack
+            apps::Kind::Downloads | apps::Kind::Stack | apps::Kind::Group
         ) {
             stack = Some((d.hwnd, index));
             return None;
         }
         let action = d.click(index, new_window);
-        match action {
-            Some(Click::Launch(_)) => d.bounce(index),
-            Some(Click::Minimize(window)) => d.zoom_minimize(index, window),
-            Some(Click::Activate(window)) if d.genie_restore(index, window) => return None,
-            _ => {}
-        }
-        action
+        d.begin(index, action)
     })
     .flatten();
     if let Some((hwnd, index)) = stack {
-        open_stack(hwnd, index);
+        if with_dock(|d| d.apps.get(index).map(|app| app.kind)).flatten() == Some(apps::Kind::Group)
+        {
+            open_group(hwnd, index);
+        } else {
+            open_stack(hwnd, index);
+        }
         return;
     }
+    carry_out(action);
+}
+
+impl Dock {
+    /// Starts the effect that goes with `action` on icon `index`, such as a bounce while an
+    /// app launches. Returns what's left to do once the dock is no longer borrowed.
+    fn begin(&mut self, index: usize, action: Option<Click>) -> Option<Click> {
+        match action {
+            Some(Click::Launch(_)) => self.bounce(index),
+            Some(Click::Minimize(window)) => self.zoom_minimize(index, window),
+            Some(Click::Activate(window)) if self.genie_restore(index, window) => return None,
+            _ => {}
+        }
+        action
+    }
+}
+
+/// Does what a click came to, with the dock not borrowed.
+fn carry_out(action: Option<Click>) {
     match action {
         Some(Click::Open(app)) if app.kind == apps::Kind::AllApps => apps_view::toggle(),
         Some(Click::Launch(app)) | Some(Click::Open(app)) => app.launch(),
@@ -3950,7 +4043,214 @@ fn open_stack(hwnd: HWND, index: usize) {
         Some(stack::Choice::Folder) => {
             shell::open_path(&folder);
         }
-        None => {}
+        Some(stack::Choice::Context(_)) | None => {}
+    }
+}
+
+/// The menu id of "Ungroup" in a group's menu, and of "Remove from Group" in an app's.
+const ICON_UNGROUP: usize = 15;
+const ICON_LEAVE_GROUP: usize = 16;
+
+/// Opens the grid of the apps in the group at icon `index`, and does what's chosen in it.
+fn open_group(hwnd: HWND, index: usize) {
+    let Some((key, members, name, anchor, custom)) = with_dock(|d| {
+        let app = d.apps.get(index)?;
+        let icon = d.icon_rect(index)?;
+        Some((
+            app.key(),
+            app.members.clone(),
+            app.name.clone(),
+            POINT {
+                x: (icon.left + icon.right) / 2,
+                y: icon.top,
+            },
+            d.settings.has(Feature::CustomIcons),
+        ))
+    })
+    .flatten() else {
+        return;
+    };
+    let size = stack::grid_picture_size();
+    let entries = members
+        .iter()
+        .map(|app| (app.name.clone(), member_icon(app, size, custom)))
+        .collect();
+    match stack::show_apps(entries, &name, anchor) {
+        Some(stack::Choice::File(i)) => {
+            if let Some(member) = members.get(i) {
+                open_member(&key, member);
+            }
+        }
+        Some(stack::Choice::Context(i)) => {
+            if let Some(member) = members.get(i) {
+                member_menu(hwnd, &key, member);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Opens an app in the group `group`, as clicking its icon in the Dock would, with the
+/// group's icon bouncing and taking the windows' minimizing.
+fn open_member(group: &str, member: &apps::App) {
+    let action = with_dock(|d| {
+        let index = d.apps.iter().position(|app| app.key() == group)?;
+        d.hide_preview();
+        let action = d.click_app(member, false);
+        d.begin(index, action)
+    })
+    .flatten();
+    carry_out(action);
+}
+
+/// The menu of an app in a group, where the pointer is.
+fn member_menu(hwnd: HWND, group: &str, member: &apps::App) {
+    let mut menu = menu::Menu::new();
+    menu.add(ICON_OPEN, "Open");
+    menu.separator();
+    menu.add(ICON_LEAVE_GROUP, "Remove from Group");
+    let choice = menu::show(
+        hwnd,
+        &menu,
+        menu::Anchor {
+            point: win::cursor(),
+            align: menu::Align::Left,
+            edge: menu::Edge::Top,
+        },
+    );
+    match choice {
+        ICON_OPEN => open_member(group, member),
+        ICON_LEAVE_GROUP => leave_group(hwnd, group, &member.key()),
+        _ => {}
+    }
+}
+
+/// The icon of `app`, `size` pixels square, as its Dock icon looks.
+fn member_icon(app: &apps::App, size: u32, custom: bool) -> Option<Pixmap> {
+    if custom
+        && app.kind == apps::Kind::App
+        && let Some(picture) = custom_icons::load(&app.key(), size)
+    {
+        return Some(picture);
+    }
+    app.shell_item().and_then(|item| icons::load(&item, size))
+}
+
+/// A group's icon, `size` pixels square: a tile holding the first four of its apps.
+fn group_tile(members: &[apps::App], size: u32, custom: bool) -> Option<Pixmap> {
+    let mut canvas = Pixmap::new(size, size)?;
+    let n = size as f32;
+    let inset = n * 0.07;
+    let side = n - 2.0 * inset;
+    render::fill_rounded(
+        &mut canvas,
+        inset,
+        inset,
+        side,
+        side,
+        side * 0.225,
+        theme::rgba([74, 76, 88, 235], [214, 216, 224, 235]),
+    );
+    let pad = side * 0.1;
+    let gap = side * 0.06;
+    let cell = (side - 2.0 * pad - gap) / 2.0;
+    for (i, member) in members.iter().take(4).enumerate() {
+        let Some(picture) = member_icon(member, cell.round() as u32, custom) else {
+            continue;
+        };
+        let (column, row) = ((i % 2) as f32, (i / 2) as f32);
+        let x = inset + pad + column * (cell + gap) + (cell - picture.width() as f32) / 2.0;
+        let y = inset + pad + row * (cell + gap) + (cell - picture.height() as f32) / 2.0;
+        render::blit(&mut canvas, &picture, x, y, 1.0);
+    }
+    Some(canvas)
+}
+
+/// Puts `app` in the group of `onto`, or in a new group with it.
+fn group_apps(hwnd: HWND, app: &apps::App, onto: &apps::App) {
+    let resized = with_dock(|d| {
+        let key = app.key();
+        let mut order: Vec<String> = d.apps[..d.docked_end].iter().map(apps::App::key).collect();
+        let group = if onto.kind == apps::Kind::Group {
+            let group = onto.key();
+            let Some(found) = d.list.groups.iter_mut().find(|g| g.key() == group) else {
+                return false;
+            };
+            found.members.push(key.clone());
+            group
+        } else {
+            let (id, name) = dock_list::new_group(&d.list.groups);
+            let made = dock_list::Group {
+                id,
+                name,
+                members: vec![onto.key(), key.clone()],
+            };
+            let group = made.key();
+            if let Some(at) = order.iter().position(|k| *k == onto.key()) {
+                order[at] = group.clone();
+            }
+            d.list.groups.push(made);
+            group
+        };
+        order.retain(|k| *k != key);
+        d.list.order = order;
+        d.icon_cache.remove(&group);
+        d.list.save();
+        d.refresh(false)
+    })
+    .unwrap_or(false);
+    if resized {
+        fit_to_screen(hwnd);
+    }
+}
+
+/// Takes the app `member` out of the group `group`, which it leaves for the place beside it;
+/// a group left with none is gone.
+fn leave_group(hwnd: HWND, group: &str, member: &str) {
+    let resized = with_dock(|d| {
+        let Some(found) = d.list.groups.iter_mut().find(|g| g.key() == group) else {
+            return false;
+        };
+        found.members.retain(|k| k != member);
+        let empty = found.members.is_empty();
+        if let Some(at) = d.list.order.iter().position(|k| k == group) {
+            d.list.order.insert(at + 1, member.to_owned());
+        }
+        if empty {
+            d.list.groups.retain(|g| g.key() != group);
+            d.list.order.retain(|k| k != group);
+        }
+        d.icon_cache.remove(group);
+        d.list.save();
+        d.refresh(false)
+    })
+    .unwrap_or(false);
+    if resized {
+        fit_to_screen(hwnd);
+    }
+}
+
+/// Breaks the group `group` up: its apps take its place in the Dock.
+fn ungroup(hwnd: HWND, group: &str) {
+    let resized = with_dock(|d| {
+        let members = d
+            .list
+            .groups
+            .iter()
+            .find(|g| g.key() == group)
+            .map(|g| g.members.clone())
+            .unwrap_or_default();
+        if let Some(at) = d.list.order.iter().position(|k| k == group) {
+            d.list.order.splice(at..=at, members);
+        }
+        d.list.groups.retain(|g| g.key() != group);
+        d.icon_cache.remove(group);
+        d.list.save();
+        d.refresh(false)
+    })
+    .unwrap_or(false);
+    if resized {
+        fit_to_screen(hwnd);
     }
 }
 
@@ -4098,6 +4398,25 @@ fn icon_menu(hwnd: HWND, index: usize) {
                 }
             }
         }
+        apps::Kind::Group => {
+            let front = running::foreground_window();
+            for (i, &window) in windows.iter().take(MENU_ITEMS).enumerate() {
+                let title = preview::window_title(window);
+                let title = if title.trim().is_empty() {
+                    app.name.clone()
+                } else {
+                    title
+                };
+                menu.add(ICON_WINDOW + i, menu_text(&title))
+                    .checked(Some(window) == front);
+            }
+            if !windows.is_empty() {
+                menu.separator();
+            }
+            menu.add(ICON_OPEN, "Show Apps");
+            menu.separator();
+            menu.add(ICON_UNGROUP, "Ungroup");
+        }
         apps::Kind::Spacer => {
             menu.add(ICON_REMOVE_SPACER, "Remove Spacer");
         }
@@ -4141,6 +4460,8 @@ fn icon_menu(hwnd: HWND, index: usize) {
             }
         }
         ICON_OPEN if app.kind == apps::Kind::AllApps => apps_view::toggle(),
+        ICON_OPEN if app.kind == apps::Kind::Group => open_group(hwnd, index),
+        ICON_UNGROUP => ungroup(hwnd, &app.key()),
         ICON_REMOVE_ALL_APPS => remove_all_apps(hwnd),
         ICON_OPEN => {
             if app.kind == apps::Kind::App && windows.is_empty() {
@@ -4322,6 +4643,7 @@ fn finish_drop(hwnd: HWND, action: DropAction) {
                 fit_to_screen(hwnd);
             }
         }
+        DropAction::Group(app, onto) => group_apps(hwnd, &app, &onto),
         DropAction::Reorder => {
             with_dock(|d| {
                 d.list.order = d.apps[..d.docked_end].iter().map(apps::App::key).collect();
