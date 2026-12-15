@@ -365,6 +365,9 @@ struct Dock {
     windows: Vec<running::Window>,
     icons: Vec<Rc<render::Icon>>,
     icon_cache: HashMap<String, Rc<render::Icon>>,
+    /// While a slider is being dragged, the icons as they were loaded when it started: the
+    /// Dock's icons are drawn from these, resized, until the slider is let go.
+    rough_from: Option<HashMap<String, Rc<render::Icon>>>,
     /// Whether each app has a window open.
     running: Vec<bool>,
     /// How strongly each app's indicator shows it's the app in front, from 0 to 1.
@@ -2002,8 +2005,11 @@ impl Dock {
     }
 
     /// Takes on new settings. Returns whether the dock changed size, so it needs placing again.
-    fn apply_settings(&mut self, settings: settings::Settings) -> bool {
-        if settings == self.settings {
+    /// `live` is a slider still being dragged: the icons are then resized from the ones
+    /// already loaded, which is quick, and loaded again once it's let go.
+    fn apply_settings(&mut self, settings: settings::Settings, live: bool) -> bool {
+        // A slider let go where it last was still has the icons to load again.
+        if settings == self.settings && (live || self.rough_from.is_none()) {
             return false;
         }
         if settings.start_at_login != self.settings.start_at_login {
@@ -2019,6 +2025,17 @@ impl Dock {
         ]
         .iter()
         .any(|&f| settings.has(f) != self.settings.has(f));
+        // What the icons' pictures were loaded for: the sizes, and what changes how they look.
+        let drawn_for = |d: &Dock| {
+            (
+                d.layout.icon,
+                d.layout.big,
+                d.settings.has(Feature::CustomIcons),
+                d.settings.appearance,
+                d.settings.accent,
+            )
+        };
+        let icons_for = drawn_for(self);
         self.settings = settings;
         self.apply_reveal_speed();
         self.apply_features();
@@ -2028,6 +2045,39 @@ impl Dock {
         }
         self.hide_preview();
         self.rebuild_layout();
+        // The pictures stay when none of that changed, as when only the space between icons
+        // or the distance from the edge did: loading them all again takes about 60 ms.
+        let drawn = drawn_for(self);
+        let same = drawn == icons_for && self.icons.len() == self.apps.len();
+        if same && (live || self.rough_from.is_none()) {
+            self.redraw();
+            return true;
+        }
+        // Only the sizes changed, and a slider is still moving.
+        let resize = live && same_look(&drawn, &icons_for);
+        if resize {
+            let from = self
+                .rough_from
+                .get_or_insert_with(|| self.icon_cache.clone());
+            let layout = &self.layout;
+            let custom = self.settings.has(Feature::CustomIcons);
+            let mut cache = HashMap::new();
+            self.icons = self
+                .apps
+                .iter()
+                .map(|app| {
+                    let key = app.key();
+                    let resized = from.get(&key).and_then(|icon| resized_icon(icon, layout));
+                    let icon = Rc::new(resized.unwrap_or_else(|| load_icon(app, layout, custom)));
+                    cache.insert(key, icon.clone());
+                    icon
+                })
+                .collect();
+            self.icon_cache = cache;
+            self.redraw();
+            return true;
+        }
+        self.rough_from = None;
         // Icons are drawn from pictures loaded at the old size.
         self.icon_cache.clear();
         let layout = &self.layout;
@@ -2548,6 +2598,29 @@ fn section_breaks(pinned: usize, running_end: usize) -> Vec<usize> {
     breaks
 }
 
+/// Whether two sets of what icons are loaded for differ in their sizes only.
+fn same_look(
+    a: &(u32, u32, bool, settings::Appearance, settings::Accent),
+    b: &(u32, u32, bool, settings::Appearance, settings::Accent),
+) -> bool {
+    a.2 == b.2 && a.3 == b.3 && a.4 == b.4
+}
+
+/// `icon` made for the sizes of `layout`, from the pictures it has: not as sharp as loading
+/// it again. None if it has none to make it from.
+fn resized_icon(icon: &render::Icon, layout: &render::Layout) -> Option<render::Icon> {
+    let from = icon.large.as_ref().or(icon.small.as_ref())?;
+    // A picture already the size wanted stays as it is.
+    let make = |kept: &Option<Pixmap>, size: u32| match kept {
+        Some(picture) if picture.width() == size => Some(picture.clone()),
+        _ => icons::resized(from, size),
+    };
+    Some(render::Icon {
+        small: Some(make(&icon.small, layout.icon)?),
+        large: Some(make(&icon.large, layout.big)?),
+    })
+}
+
 /// `custom`: an app the user gave its own icon shows that one.
 fn load_icon(app: &apps::App, layout: &render::Layout, custom: bool) -> render::Icon {
     // A spacer is only room.
@@ -2792,6 +2865,7 @@ fn main() -> windows::core::Result<()> {
                 windows: Vec::new(),
                 icons: Vec::new(),
                 icon_cache: HashMap::new(),
+                rough_from: None,
                 running: Vec::new(),
                 active: Vec::new(),
                 front: None,
@@ -3436,7 +3510,7 @@ fn shut_down(hwnd: HWND) {
 fn reload_settings(hwnd: HWND) {
     let settings = settings::Settings::load();
     apply_theme(&settings);
-    if with_dock(|d| d.apply_settings(settings)).unwrap_or(false) {
+    if with_dock(|d| d.apply_settings(settings, false)).unwrap_or(false) {
         fit_to_screen(hwnd);
     }
     settings_ui::show_values(settings_values());
@@ -3465,7 +3539,7 @@ fn change_settings(hwnd: HWND, change: impl FnOnce(&mut settings::Settings)) {
     change(&mut settings);
     settings.save();
     apply_theme(&settings);
-    if with_dock(|d| d.apply_settings(settings)).unwrap_or(false) {
+    if with_dock(|d| d.apply_settings(settings, false)).unwrap_or(false) {
         fit_to_screen(hwnd);
     }
 }
@@ -3550,7 +3624,7 @@ fn apply_settings_values(values: &settings_ui::Values, done: bool) {
             shell::set_taskbar_autohide(values.dock_hides);
         }
     }
-    if with_dock(|d| d.apply_settings(settings)).unwrap_or(false) {
+    if with_dock(|d| d.apply_settings(settings, !done)).unwrap_or(false) {
         fit_to_screen(hwnd);
     }
 }
@@ -4517,7 +4591,7 @@ unsafe extern "system" fn window_proc(
             if let Some(resize) = with_dock(|d| d.resizing.map(|_| d.resize_to(screen.y))).flatten()
             {
                 if let Some(settings) = resize
-                    && with_dock(|d| d.apply_settings(settings)).unwrap_or(false)
+                    && with_dock(|d| d.apply_settings(settings, false)).unwrap_or(false)
                 {
                     fit_to_screen(hwnd);
                 }

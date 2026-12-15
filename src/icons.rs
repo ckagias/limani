@@ -94,6 +94,18 @@ fn enlarged(picture: &Pixmap, size: u32) -> Option<Pixmap> {
     Some(out)
 }
 
+/// A square picture at another `size`, smoothly; None for one that isn't square.
+pub fn resized(picture: &Pixmap, size: u32) -> Option<Pixmap> {
+    if picture.width() != picture.height() || size == 0 {
+        return None;
+    }
+    if size <= picture.width() {
+        shrunk(picture, size)
+    } else {
+        enlarged(picture, size)
+    }
+}
+
 /// A preview of the file's contents where Windows has one (a picture, a video, a PDF), or
 /// else its icon.
 pub fn thumbnail(item: &IShellItem, size: u32) -> Option<Pixmap> {
@@ -185,5 +197,19 @@ mod tests {
             let middle = icon.pixel(size / 2, size / 2).expect("a pixel");
             assert!(middle.red() > 180 && middle.alpha() == 255);
         }
+    }
+
+    #[test]
+    fn a_square_picture_is_resized_and_another_shape_is_not() {
+        let mut picture = tiny_skia::Pixmap::new(64, 64).unwrap();
+        picture.fill(tiny_skia::Color::from_rgba8(200, 0, 0, 255));
+        for size in [16, 40, 64, 90] {
+            let made = super::resized(&picture, size).expect("a picture");
+            assert_eq!((made.width(), made.height()), (size, size));
+            let middle = made.pixel(size / 2, size / 2).expect("a pixel");
+            assert!(middle.red() > 180 && middle.alpha() == 255);
+        }
+        assert!(super::resized(&tiny_skia::Pixmap::new(64, 32).unwrap(), 20).is_none());
+        assert!(super::resized(&picture, 0).is_none());
     }
 }

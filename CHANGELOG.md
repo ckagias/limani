@@ -13,6 +13,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Settings › Dock sets the Dock's distance from the bottom of the screen, from touching it to 48 px up. It's also the room maximized windows leave above the Dock.
 
+### Fixed
+
+- Dragging a slider in Settings was choppy: the Dock loaded every icon again at each step and the window drew all its text again. The space between icons, the distance from the edge and the delays now follow the pointer at once, and Size and Magnification resize the icons as you drag, then load them sharp when you let go.
+
 ### Changed
 
 - The Dock and menu bar also slide away over snapped windows that fill a screen between them, as over a maximized one.
