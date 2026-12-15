@@ -143,7 +143,7 @@ The Dock shows the same pinned and running apps as the taskbar, and hides the ta
 - Hovering a running app shows live previews of its windows; rest on one to peek at that window in its place. Settings can keep previews to apps with several windows, or turn them off, and can make a click on an app with several windows show its previews to pick one
 - Windows on other virtual desktops show in the Dock, its previews and the app switcher, and choosing one goes to its desktop; Settings can keep to the desktop on show
 - Apps bounce while they launch, and an app that needs your attention bounces until you switch to it, where the taskbar would flash it
-- Windows shrink into their icon when minimized from the Dock. With the genie effect picked (Settings → Dock → Minimized window animation) they pour into it instead, whether minimized from the Dock, their title bar, Win+Down or Hide, and flow back out when you click the icon
+- Windows shrink into their icon when minimized from the Dock. With the genie effect picked (Settings → Dock → Minimized window animation) they pour into it instead, whether minimized from the Dock, their title bar, Win+Down or Hide, and flow back out when you click the icon; Settings sets how long that takes, from 0.25 to 2 seconds
 - Minimized windows can get tiles of their own past the divider, showing the window, as macOS does (Settings → Dock)
 - Icons of apps with every window minimized fade, as hidden apps do on macOS
 - Apps' taskbar badges, such as Discord's unread count, and progress bars, such as a download's, show on their icons

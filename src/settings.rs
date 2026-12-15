@@ -28,6 +28,8 @@ pub const SPACING_RANGE: (f32, f32) = (0.25, 2.0);
 pub const EDGE_RANGE: (f32, f32) = (0.0, 48.0);
 /// How long the pointer waits at the screen's edge before a hidden Dock comes, in seconds.
 pub const DELAY_RANGE: (f32, f32) = (0.0, 1.0);
+/// How long the genie effect takes to pour a window into its icon, in seconds.
+pub const GENIE_RANGE: (f32, f32) = (0.25, 2.0);
 /// How long a hidden Dock takes to slide in, in seconds.
 pub const SLIDE_RANGE: (f32, f32) = (0.1, 0.8);
 
@@ -615,6 +617,8 @@ pub struct Settings {
     pub reveal_delay: f32,
     /// Seconds a hidden Dock takes to slide in.
     pub reveal_seconds: f32,
+    /// Seconds the genie effect takes to pour a window into its icon, or out of it.
+    pub genie_seconds: f32,
     /// Size of the icon under the pointer relative to its resting size; 1 turns it off.
     pub magnification: f32,
     /// Magnification is on; off keeps the size above for when it's turned back on.
@@ -1124,6 +1128,7 @@ impl Default for Settings {
             edge_distance: 8.0,
             reveal_delay: 0.0,
             reveal_seconds: 0.2,
+            genie_seconds: 0.5,
             magnification: 1.75,
             magnify: true,
             hide_menu_bar: true,
@@ -1279,6 +1284,9 @@ impl Settings {
                 "dock_reveal_delay" => {
                     settings.reveal_delay = value.clamp(DELAY_RANGE.0, DELAY_RANGE.1)
                 }
+                "genie_seconds" => {
+                    settings.genie_seconds = value.clamp(GENIE_RANGE.0, GENIE_RANGE.1)
+                }
                 "dock_reveal_seconds" => {
                     settings.reveal_seconds = value.clamp(SLIDE_RANGE.0, SLIDE_RANGE.1)
                 }
@@ -1338,6 +1346,9 @@ impl Settings {
              dock_reveal_delay = {}\n\
              dock_reveal_seconds = {}\n\
              \n\
+             # How long the genie effect takes to pour a window, in seconds (0.25-2).\n\
+             genie_seconds = {}\n\
+             \n\
              # 1: the menu bar shows on the desktop, and over apps only when the pointer\n\
              # reaches the top of the screen. 0: it always shows, and windows fit below it.\n\
              hide_menu_bar = {}\n\
@@ -1361,6 +1372,7 @@ impl Settings {
             u8::from(self.magnify),
             self.reveal_delay,
             self.reveal_seconds,
+            self.genie_seconds,
             u8::from(self.hide_menu_bar),
             u8::from(self.hide_over_maximized),
             u8::from(self.start_at_login),
@@ -1506,6 +1518,7 @@ mod tests {
             edge_distance: 20.0,
             reveal_delay: 0.4,
             reveal_seconds: 0.5,
+            genie_seconds: 1.25,
             magnification: 1.35,
             magnify: false,
             hide_menu_bar: false,

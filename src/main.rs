@@ -2197,10 +2197,11 @@ impl Dock {
         }
     }
 
-    /// Takes the slide's length from the settings.
+    /// Takes the lengths of the Dock's slide and of the genie effect from the settings.
     fn apply_reveal_speed(&mut self) {
         self.reveal.up_seconds = self.settings.reveal_seconds;
         self.reveal.down_seconds = self.settings.reveal_seconds * 1.25;
+        self.genie.seconds = self.settings.genie_seconds;
     }
 
     /// The pointer left the dock. Windows also says this while the pointer is still over it

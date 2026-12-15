@@ -47,8 +47,6 @@ use windows_numerics::{Matrix3x2, Vector2};
 
 use crate::surface::Surface;
 
-/// How long the window takes to pour into its icon.
-const SECONDS: f32 = 0.5;
 /// Roughly how tall each strip is on screen, in pixels, and how many there may be.
 const STRIP: f32 = 3.0;
 const STRIPS: (usize, usize) = (20, 400);
@@ -77,6 +75,8 @@ pub struct Genie {
     restore: Option<HWND>,
     /// Pictures of the windows minimized with the genie, oldest first.
     kept: Vec<Kept>,
+    /// How long a window takes to pour into its icon, or out of it.
+    pub seconds: f32,
 }
 
 struct Kept {
@@ -136,6 +136,7 @@ impl Genie {
             run: None,
             restore: None,
             kept: Vec::new(),
+            seconds: 0.5,
         }
     }
 
@@ -269,21 +270,24 @@ impl Genie {
 
     /// Sees to what comes next, once a frame.
     pub fn step(&mut self, now: Instant) {
+        let seconds = self.seconds;
         let (Some(run), Some(stage)) = (&mut self.run, &self.stage) else {
             return;
         };
         match &mut run.phase {
             Phase::Unpacking(started, unpacked) => match unpacked.try_recv() {
-                Ok(picture) => match stage.fly(&picture, run.window, run.icon, run.below, true) {
-                    Ok(drive) => {
-                        run.phase = Phase::Flying {
-                            started: Instant::now(),
-                            frames: 0,
-                            _drive: drive,
-                        };
+                Ok(picture) => {
+                    match stage.fly(&picture, run.window, run.icon, run.below, true, seconds) {
+                        Ok(drive) => {
+                            run.phase = Phase::Flying {
+                                started: Instant::now(),
+                                frames: 0,
+                                _drive: drive,
+                            };
+                        }
+                        Err(_) => self.stop(),
                     }
-                    Err(_) => self.stop(),
-                },
+                }
                 Err(TryRecvError::Empty) if started.elapsed() < PATIENCE => {}
                 _ => self.stop(),
             },
@@ -292,7 +296,7 @@ impl Genie {
                     unsafe {
                         let _ = SetWindowDisplayAffinity(run.below, WDA_NONE);
                     }
-                    match stage.fly(&picture, run.window, run.icon, run.below, false) {
+                    match stage.fly(&picture, run.window, run.icon, run.below, false, seconds) {
                         Ok(drive) => {
                             // The live thumbnail goes just under the strips.
                             place_window(self.stand, union(run.window, run.icon), stage.hwnd);
@@ -329,7 +333,7 @@ impl Genie {
                         let _ = DwmUnregisterThumbnail(thumbnail);
                     }
                 }
-                if now.saturating_duration_since(*started).as_secs_f32() < SECONDS {
+                if now.saturating_duration_since(*started).as_secs_f32() < seconds {
                     return;
                 }
                 if !run.reverse {
@@ -444,7 +448,8 @@ impl Stage {
         }
     }
 
-    /// Puts `picture` up at `window` and sets it off into `icon`, or with `reverse` out of it.
+    /// Puts `picture` up at `window` and sets it off into `icon`, or with `reverse` out of it,
+    /// taking `seconds`.
     fn fly(
         &self,
         picture: &Picture,
@@ -452,6 +457,7 @@ impl Stage {
         icon: RECT,
         below: HWND,
         reverse: bool,
+        seconds: f32,
     ) -> windows::core::Result<CompositionPropertySet> {
         self.clear();
         let around = union(window, icon);
@@ -477,7 +483,7 @@ impl Stage {
         let animate = |name: &HSTRING, curve: fn(f32) -> f32, amount: f32| {
             let animation = self.compositor.CreateScalarKeyFrameAnimation()?;
             animation.SetDuration(TimeSpan {
-                duration: (SECONDS * 1e7) as i64,
+                duration: (seconds * 1e7) as i64,
             })?;
             for i in 0..=STEPS {
                 let t = i as f32 / STEPS as f32;
