@@ -12,6 +12,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Settings › Dock picks the screen the Dock is on: the one with the pointer, every screen, or the main, second or third one. On every screen, each copy hides for maximized and full-screen apps on its own screen. It replaces the switch that moved the Dock after the pointer.
 
 - Settings › Dock sets the Dock's distance from the bottom of the screen, from touching it to 48 px up. It's also the room maximized windows leave above the Dock.
+- Settings › Dock sets how long the genie effect takes to pour a window into its icon, from a quarter of a second to 2 seconds. It was always half a second.
 
 ### Fixed
 

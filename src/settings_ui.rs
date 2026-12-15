@@ -49,9 +49,9 @@ use crate::field::{Change, Field, Place};
 use crate::render::Canvas;
 use crate::render::rounded_rect;
 use crate::settings::{
-    Accent, Appearance, DELAY_RANGE, DockOn, EDGE_RANGE, Extra, Feature, HIGHLIGHTS, MAGNIFY_RANGE,
-    MinimizeEffect, PreviewWhen, RECENT_COUNTS, SIZE_RANGE, SLIDE_RANGE, SPACING_RANGE, Settings,
-    Shown, SidebarSize, highlight_label, recent_label,
+    Accent, Appearance, DELAY_RANGE, DockOn, EDGE_RANGE, Extra, Feature, GENIE_RANGE, HIGHLIGHTS,
+    MAGNIFY_RANGE, MinimizeEffect, PreviewWhen, RECENT_COUNTS, SIZE_RANGE, SLIDE_RANGE,
+    SPACING_RANGE, Settings, Shown, SidebarSize, highlight_label, recent_label,
 };
 use crate::text;
 use crate::traffic::{self, Light};
@@ -104,6 +104,8 @@ enum Control {
     RevealDelay,
     /// How long a hidden Dock takes to slide in.
     RevealSpeed,
+    /// How long the genie effect takes.
+    GenieSpeed,
     /// Light or dark, chosen from small pictures of each.
     Appearance,
     /// The accent colour, chosen from a row of dots.
@@ -136,6 +138,7 @@ impl Control {
                 | Control::Magnify
                 | Control::RevealDelay
                 | Control::RevealSpeed
+                | Control::GenieSpeed
         )
     }
 
@@ -346,6 +349,7 @@ const PAGES: [Page; 8] = [
             untitled(&[
                 Row::new(Control::MinimizeEffect, "Minimized window animation")
                     .note("The genie effect pours the window into its icon; the scale effect shrinks it."),
+                Row::new(Control::GenieSpeed, "Time to pour").sub(),
                 switch(Feature::TitleBarGenie, "Genie from the title bar too")
                     .note("However a window is minimized. Turns Windows' own animation off.")
                     .sub(),
@@ -1380,6 +1384,7 @@ impl Window {
             Control::Feature(Feature::TitleBarGenie) => {
                 features.has(Feature::MinimizeAnimation) && features.has(Feature::Genie)
             }
+            Control::GenieSpeed => features.has(Feature::Genie),
             Control::BarHides
             | Control::Feature(
                 Feature::MenuBarTray
@@ -2021,6 +2026,7 @@ impl Window {
             Control::RevealDelay if s.reveal_delay <= 0.0 => "None".into(),
             Control::RevealDelay => format!("{:.2} s", s.reveal_delay),
             Control::RevealSpeed => format!("{:.2} s", s.reveal_seconds),
+            Control::GenieSpeed => format!("{:.2} s", s.genie_seconds),
             _ => String::new(),
         }
     }
@@ -3918,6 +3924,7 @@ fn slider(settings: &mut Settings, control: Control) -> (&mut f32, (f32, f32), f
         Control::EdgeDistance => (&mut settings.edge_distance, EDGE_RANGE, 1.0),
         Control::RevealDelay => (&mut settings.reveal_delay, DELAY_RANGE, 20.0),
         Control::RevealSpeed => (&mut settings.reveal_seconds, SLIDE_RANGE, 20.0),
+        Control::GenieSpeed => (&mut settings.genie_seconds, GENIE_RANGE, 20.0),
         _ => (&mut settings.magnification, MAGNIFY_RANGE, 100.0),
     }
 }
