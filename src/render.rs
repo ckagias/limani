@@ -98,6 +98,12 @@ impl Layout {
         self
     }
 
+    /// The same layout with `points` of space under the bar, at 100% scaling.
+    pub fn with_margin(mut self, points: f32, scale: f32) -> Self {
+        self.margin = (points * scale).round() as u32;
+        self
+    }
+
     /// The same layout with slot `i` `widths[i]` of an icon wide, for small spacers.
     pub fn with_widths(mut self, widths: Vec<f32>) -> Self {
         self.widths = widths;
@@ -885,6 +891,18 @@ mod tests {
         assert!((f.lefts[1] - (f.lefts[0] + f.sizes[0]) - 20.0).abs() < 0.01);
         assert!(wide.width() > usual.width());
         assert!(layout(4).with_spacing(0.25).width() < usual.width());
+    }
+
+    #[test]
+    fn the_distance_from_the_edge_moves_the_bar_and_what_windows_leave_free() {
+        let usual = layout(4);
+        assert_eq!(usual.margin, 8);
+        let far = layout(4).with_margin(30.0, 1.0);
+        assert_eq!(far.window_height(), usual.window_height() + 22);
+        assert_eq!(far.reserved(), usual.reserved() + 22);
+        let touching = layout(4).with_margin(0.0, 2.0);
+        assert_eq!(touching.window_height(), touching.height());
+        assert_eq!(layout(4).with_margin(8.0, 1.0).margin, usual.margin);
     }
 
     #[test]

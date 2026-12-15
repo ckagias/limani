@@ -11,6 +11,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - A menu bar on every screen, dimmed on the ones not being used. Each slides away over apps and hides for full-screen ones on its own screen. Settings › Menu Bar can keep it to the main screen.
 - Settings › Dock picks the screen the Dock is on: the one with the pointer, every screen, or the main, second or third one. On every screen, each copy hides for maximized and full-screen apps on its own screen. It replaces the switch that moved the Dock after the pointer.
 
+- Settings › Dock sets the Dock's distance from the bottom of the screen, from touching it to 48 px up. It's also the room maximized windows leave above the Dock.
+
 ### Changed
 
 - The Dock and menu bar also slide away over snapped windows that fill a screen between them, as over a maximized one.
