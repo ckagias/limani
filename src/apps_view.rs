@@ -1730,9 +1730,27 @@ fn draw_icon(
     }
 }
 
-/// Apps' own icon for the Dock, `size` pixels square: a dark tile holding a grid of coloured
-/// squares, for the apps.
-pub fn dock_icon(size: u32) -> Option<Pixmap> {
+/// The Start button's icon for the Dock: Apps' tile holding four blue squares, the sign of
+/// Start on Windows.
+pub fn start_icon(size: u32) -> Option<Pixmap> {
+    let (mut canvas, inset, side) = icon_tile(size)?;
+    let gap = side * 0.035;
+    let margin = side * 0.23;
+    let square = (side - 2.0 * margin - gap) / 2.0;
+    let mut paint = Paint::default();
+    paint.set_color(Color::from_rgba8(10, 132, 255, 255));
+    for i in 0..4 {
+        let x = inset + margin + (i % 2) as f32 * (square + gap);
+        let y = inset + margin + (i / 2) as f32 * (square + gap);
+        if let Some(shape) = rounded_rect(x, y, square, square, square * 0.08) {
+            canvas.fill_shape(&shape, &paint);
+        }
+    }
+    Some(canvas)
+}
+
+/// The blank tile of the Dock's own icons, `size` pixels square, and where it sits in it.
+fn icon_tile(size: u32) -> Option<(Pixmap, f32, f32)> {
     let mut canvas = Pixmap::new(size, size)?;
     let n = size as f32;
     let inset = n * 0.07;
@@ -1759,6 +1777,13 @@ pub fn dock_icon(size: u32) -> Option<Pixmap> {
             ..Paint::default()
         },
     );
+    Some((canvas, inset, side))
+}
+
+/// Apps' own icon for the Dock, `size` pixels square: a dark tile holding a grid of coloured
+/// squares, for the apps.
+pub fn dock_icon(size: u32) -> Option<Pixmap> {
+    let (mut canvas, inset, side) = icon_tile(size)?;
     const COLOURS: [(u8, u8, u8); 9] = [
         (255, 95, 87),
         (255, 159, 10),

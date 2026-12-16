@@ -91,6 +91,7 @@ pub enum Feature {
     PreviewSingle,
     OtherDesktops,
     AppGroups,
+    StartButton,
 }
 
 /// Each feature's key in the settings file, whether it starts on, and the file's comment.
@@ -119,7 +120,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 58] = [
+pub const FEATURES: [FeatureInfo; 59] = [
     on(
         Feature::ShowPreviews,
         "show_previews",
@@ -409,6 +410,11 @@ pub const FEATURES: [FeatureInfo; 58] = [
         Feature::AppGroups,
         "app_groups",
         "dropping an app in the Dock onto another makes a group: one icon that opens a grid of its apps; off, the apps in groups show on their own",
+    ),
+    off(
+        Feature::StartButton,
+        "start_button",
+        "a Start icon in the Dock opens Windows' Start menu",
     ),
 ];
 

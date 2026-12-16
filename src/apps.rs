@@ -103,6 +103,8 @@ pub enum Kind {
     Window,
     /// Several apps under one icon, which opens a grid of them.
     Group,
+    /// Opens Windows' Start menu.
+    Start,
 }
 
 /// What the name of an app of the Start menu's starts with, before its ID.
@@ -124,6 +126,7 @@ impl App {
         match self.kind {
             Kind::Downloads => return "::downloads".into(),
             Kind::AllApps => return ALL_APPS_KEY.into(),
+            Kind::Start => return START_KEY.into(),
             Kind::RecycleBin => return "::recycle-bin".into(),
             Kind::Spacer => return self.name.clone(),
             Kind::Window => {
@@ -403,6 +406,18 @@ pub fn all_apps() -> App {
         exe_names: Vec::new(),
         target: Target::Parsing(String::new()),
         kind: Kind::AllApps,
+    }
+}
+
+/// The Start icon's key in the Dock's order.
+pub const START_KEY: &str = "::start";
+
+/// The Start icon in the Dock, which opens Windows' Start menu.
+pub fn start_menu() -> App {
+    App {
+        name: "Start".to_owned(),
+        kind: Kind::Start,
+        ..all_apps()
     }
 }
 
