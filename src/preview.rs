@@ -137,10 +137,10 @@ impl Preview {
         let height = (2.0 * m.pad + m.title + m.title_gap + m.height).ceil() as u32;
 
         let centred = |middle: i32, size: u32, from: i32, to: i32| {
-            (middle - size as i32 / 2).clamp(
-                from + m.gap as i32,
-                (to - m.gap as i32 - size as i32).max(from),
-            )
+            // Not `clamp`, which panics for a panel wider than the screen.
+            (middle - size as i32 / 2)
+                .min(to - m.gap as i32 - size as i32)
+                .max(from + m.gap as i32)
         };
         let (left, top) = match side {
             DockSide::Bottom => (

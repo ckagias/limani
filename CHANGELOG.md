@@ -18,6 +18,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Resting on an app with very many open windows could close Limani as their previews opened.
 - Removing File Explorer from the Dock now only hides it there. It used to unpin it from the taskbar too, and Windows then emptied Quick access's pinned folders and forgot the recent ones.
 - Dragging a slider in Settings was choppy: the Dock loaded every icon again at each step and the window drew all its text again. The delays now follow the pointer at once, and Size and Magnification resize the icons as you drag, then load them sharp when you let go.
 

@@ -2134,6 +2134,7 @@ impl Dock {
             Feature::RecentApps,
             Feature::AllApps,
             Feature::StartButton,
+            Feature::AppGroups,
             Feature::OtherDesktops,
         ]
         .iter()
@@ -2149,6 +2150,10 @@ impl Dock {
             )
         };
         let icons_for = drawn_for(self);
+        // A change of edge asked for isn't Explorer pushing back: it isn't counted as a retry.
+        if settings.dock_side != self.settings.dock_side {
+            self.work_area_retries = 0;
+        }
         self.settings = settings;
         self.apply_reveal_speed();
         self.apply_features();
@@ -3360,6 +3365,7 @@ fn fit_to_screen(hwnd: HWND) {
     // screen's work area: only undo what the dock took. Other screens are left whole.
     let mut set_any = false;
     let mut takes_sides = false;
+    let mut skipped = false;
     let mut dock_work = screen.work;
     let bottom_reserved = if side.vertical() { 0 } else { reserved };
     for each in &screens {
@@ -3403,13 +3409,18 @@ fn fit_to_screen(hwnd: HWND) {
         if is_dock {
             dock_work = wanted;
         }
-        if each.work != wanted && retries < MAX_WORK_AREA_RETRIES {
-            set_any = true;
-            shell::set_work_area(wanted);
+        if each.work != wanted {
+            if retries < MAX_WORK_AREA_RETRIES {
+                set_any = true;
+                shell::set_work_area(wanted);
+            } else {
+                skipped = true;
+            }
         }
     }
     with_dock(|d| {
-        d.took_sides = takes_sides;
+        // Room not given back yet is still to give back.
+        d.took_sides = takes_sides || (took_sides && skipped);
         if set_any {
             d.work_area_retries += 1;
             d.last_work_area_set = Instant::now();
@@ -3741,7 +3752,7 @@ fn shut_down(hwnd: HWND) {
     // First, so that what follows reaches Explorer's taskbar and not the dock's stand-in.
     tray::stop();
     shell::restore_taskbar();
-    shell::give_screen_back();
+    shell::give_screen_back(with_dock(|d| d.took_sides).unwrap_or(false));
 }
 
 /// Reads the settings file again and takes on whatever changed.
@@ -4925,8 +4936,12 @@ fn keep_in_dock(hwnd: HWND, app: &apps::App, keep: bool) {
                 d.list.removed.push(key.clone());
             }
             d.list.order.retain(|k| *k != key);
-            if d.settings.has(Feature::UnpinFromTaskbar) && key != apps::EXPLORER_KEY {
-                unpin = d.pins.iter().filter(|p| p.key() == key).cloned().collect();
+            if d.settings.has(Feature::UnpinFromTaskbar) {
+                let pins = d.pins.iter();
+                unpin = pins
+                    .filter(|p| p.key() == key && !p.is_file_explorer())
+                    .cloned()
+                    .collect();
             }
         }
         d.list.save();
