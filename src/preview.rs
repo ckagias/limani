@@ -3,6 +3,7 @@
 //! they stay live without the dock doing any work; the panel itself is redrawn only when what
 //! it shows or what's hovered changes.
 
+use crate::settings::DockSide;
 use tiny_skia::{
     FilterQuality, LineCap, Paint, PathBuilder, Pixmap, PixmapPaint, Rect, Stroke, Transform,
 };
@@ -99,16 +100,16 @@ impl Preview {
         self.app.is_some()
     }
 
-    /// Shows previews of `windows` for dock icon `app`, centred above `anchor_x` with the
-    /// panel's bottom at `bottom`, kept within `screen`. `icon` stands in for minimized
-    /// windows, which have no live picture.
+    /// Shows previews of `windows` for dock icon `app`, above `anchor` or beside it going by
+    /// the Dock's `side`, kept within `screen`. `icon` stands in for minimized windows, which
+    /// have no live picture.
     pub fn show(
         &mut self,
         app: usize,
         windows: &[HWND],
         icon: Option<&Pixmap>,
-        anchor_x: i32,
-        bottom: i32,
+        anchor: POINT,
+        side: DockSide,
         screen: &RECT,
     ) {
         self.release_thumbnails();
@@ -119,7 +120,12 @@ impl Preview {
         let mut m = Metrics::new(self.scale);
         let count = windows.len() as f32;
         // Shrink the cards if a row of them wouldn't fit across the screen.
-        let room = (screen.right - screen.left) as f32 - 2.0 * m.gap;
+        let across = match side {
+            DockSide::Bottom => screen.right - screen.left,
+            DockSide::Left => screen.right - anchor.x,
+            DockSide::Right => anchor.x - screen.left,
+        };
+        let room = across as f32 - 2.0 * m.gap;
         let wanted = count * m.width + (count - 1.0) * m.gap + 2.0 * m.pad;
         if wanted > room {
             let shrink =
@@ -130,14 +136,28 @@ impl Preview {
         let width = (count * m.width + (count - 1.0) * m.gap + 2.0 * m.pad).ceil() as u32;
         let height = (2.0 * m.pad + m.title + m.title_gap + m.height).ceil() as u32;
 
-        let left = (anchor_x - width as i32 / 2).clamp(
-            screen.left + m.gap as i32,
-            (screen.right - m.gap as i32 - width as i32).max(screen.left),
-        );
-        self.position = POINT {
-            x: left,
-            y: bottom - height as i32,
+        let centred = |middle: i32, size: u32, from: i32, to: i32| {
+            (middle - size as i32 / 2).clamp(
+                from + m.gap as i32,
+                (to - m.gap as i32 - size as i32).max(from),
+            )
         };
+        let (left, top) = match side {
+            DockSide::Bottom => (
+                centred(anchor.x, width, screen.left, screen.right),
+                anchor.y - height as i32,
+            ),
+            DockSide::Left => (
+                anchor.x,
+                centred(anchor.y, height, screen.top, screen.bottom),
+            ),
+            DockSide::Right => (
+                anchor.x - width as i32,
+                centred(anchor.y, height, screen.top, screen.bottom),
+            ),
+        };
+        let bottom = top + height as i32;
+        self.position = POINT { x: left, y: top };
         self.size = (width, height);
         // As the panel opens, before anything of it shows. It then slides from icon to icon,
         // so the picture takes the screen's whole width, and the height of full-size cards.
@@ -151,11 +171,26 @@ impl Preview {
             self.glass.borrow_mut().set_flat(flat);
             let full = Metrics::new(self.scale);
             let tallest = (2.0 * full.pad + full.title + full.title_gap + full.height).ceil();
-            let area = crate::lens::widened(windows::Win32::Foundation::RECT {
-                left: screen.left,
-                top: bottom - tallest as i32,
-                right: screen.right,
-                bottom,
+            // Down a side the panel slides up and down, not across.
+            let area = crate::lens::widened(if side.vertical() {
+                let widest = width.max((5.0 * full.width) as u32) as i32;
+                let (left, right) = match side {
+                    DockSide::Right => (anchor.x - widest, anchor.x),
+                    _ => (anchor.x, anchor.x + widest),
+                };
+                windows::Win32::Foundation::RECT {
+                    left: left.max(screen.left),
+                    top: screen.top,
+                    right: right.min(screen.right),
+                    bottom: screen.bottom,
+                }
+            } else {
+                windows::Win32::Foundation::RECT {
+                    left: screen.left,
+                    top: bottom - tallest as i32,
+                    right: screen.right,
+                    bottom,
+                }
             });
             self.behind = if flat {
                 None
@@ -493,7 +528,8 @@ mod tests {
             println!("showing {} windows of {wanted}", mine.len());
             let screen = crate::shell::primary_screen().monitor;
             let mut preview = Preview::new(hwnd, 1.0);
-            preview.show(0, &mine, None, 960, 700, &screen);
+            let anchor = POINT { x: 960, y: 700 };
+            preview.show(0, &mine, None, anchor, DockSide::Bottom, &screen);
             preview.hover(30, 60, None);
             std::thread::sleep(std::time::Duration::from_secs(4));
             preview.hide();

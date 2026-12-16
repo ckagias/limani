@@ -467,6 +467,8 @@ pub struct Settings {
     /// What a tap of the Windows key alone opens.
     pub win_key: WinTap,
     pub dock_on: DockOn,
+    /// The screen edge the Dock sits along.
+    pub dock_side: DockSide,
     /// The features that can be turned on and off.
     pub features: Features,
     /// What each hot corner does, in the order of `corners::NAMES`.
@@ -905,6 +907,44 @@ impl DockOn {
     }
 }
 
+/// The screen edge the Dock sits along, as macOS's "Position on screen".
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DockSide {
+    Left,
+    #[default]
+    Bottom,
+    Right,
+}
+
+impl DockSide {
+    pub const ALL: [DockSide; 3] = [DockSide::Left, DockSide::Bottom, DockSide::Right];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            DockSide::Left => "Left",
+            DockSide::Bottom => "Bottom",
+            DockSide::Right => "Right",
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            DockSide::Left => "left",
+            DockSide::Bottom => "bottom",
+            DockSide::Right => "right",
+        }
+    }
+
+    fn from_key(key: &str) -> Option<DockSide> {
+        Self::ALL.into_iter().find(|side| side.key() == key)
+    }
+
+    /// Whether the icons run down the screen rather than across it.
+    pub fn vertical(self) -> bool {
+        self != DockSide::Bottom
+    }
+}
+
 /// Which apps show previews of their windows when the pointer rests on their icon. The
 /// settings window chooses it as one thing; the file keeps it as two features.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -968,6 +1008,7 @@ impl Default for Settings {
             start_at_login: true,
             win_key: WinTap::Apps,
             dock_on: DockOn::Pointer,
+            dock_side: DockSide::Bottom,
             features: Features::default(),
             corners: crate::corners::DEFAULT,
             downloads_view: crate::stack::View::Fan,
@@ -1043,6 +1084,12 @@ impl Settings {
                 if let Some(on) = DockOn::from_key(value.trim()) {
                     settings.dock_on = on;
                     dock_on_given = true;
+                }
+                continue;
+            }
+            if key.trim() == "dock_position" {
+                if let Some(side) = DockSide::from_key(value.trim()) {
+                    settings.dock_side = side;
                 }
                 continue;
             }
@@ -1184,7 +1231,9 @@ impl Settings {
              # Win+S opens Spotlight and Ctrl+Esc opens Start either way.\n\
              win_key = {}\n\
              \n# The screen the Dock is on: pointer (it follows), every, main, second or third.\n\
-             dock_screen = {}\n",
+             dock_screen = {}\n\
+             \n# The screen edge the Dock sits along: left, bottom or right.\n\
+             dock_position = {}\n",
             self.icon_size,
             self.magnification,
             u8::from(self.magnify),
@@ -1195,7 +1244,8 @@ impl Settings {
             u8::from(self.hide_over_maximized),
             u8::from(self.start_at_login),
             self.win_key.key(),
-            self.dock_on.key()
+            self.dock_on.key(),
+            self.dock_side.key()
         );
         text.push_str(
             "\n# What each hot corner does: nothing, desktop, task_view, notifications,\n\
@@ -1342,6 +1392,7 @@ mod tests {
             start_at_login: false,
             win_key: WinTap::Spotlight,
             dock_on: DockOn::Third,
+            dock_side: DockSide::Left,
             features: {
                 let mut features = Features::default();
                 features.set(Feature::AttentionBounce, false);

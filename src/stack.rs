@@ -21,6 +21,7 @@ use windows::core::{HSTRING, w};
 use crate::render::Canvas;
 use crate::render::rounded_rect;
 use crate::render::{blit, fill_rounded};
+use crate::settings::DockSide;
 use crate::surface::Surface;
 use crate::text;
 
@@ -132,8 +133,9 @@ const COLUMNS: usize = 5;
 const MARGIN: f32 = 20.0;
 
 /// Shows the stack of `files` in `view`, rising from the dock icon whose top centre is at
-/// `anchor`, and returns what was chosen. `title` names the folder.
-pub fn show(files: &[PathBuf], title: &str, view: View, anchor: POINT) -> Option<Choice> {
+/// `anchor`'s point, or beside the icon down a side, and returns what was chosen. `title`
+/// names the folder.
+pub fn show(files: &[PathBuf], title: &str, view: View, anchor: Anchor) -> Option<Choice> {
     let picture_size = picture_size(view);
     let entries: Vec<Entry> = files
         .iter()
@@ -149,6 +151,10 @@ pub fn show(files: &[PathBuf], title: &str, view: View, anchor: POINT) -> Option
     open(entries, title, view, anchor, false)
 }
 
+/// Where a stack opens from: the middle of the icon's side away from the Dock's edge, and
+/// which edge that is.
+pub type Anchor = (POINT, DockSide);
+
 /// How many pixels square the pictures are in a grid.
 pub fn grid_picture_size() -> u32 {
     picture_size(View::Grid)
@@ -163,13 +169,13 @@ fn picture_size(view: View) -> u32 {
         .round() as u32
 }
 
-/// Shows a grid of apps, each a name and a picture `grid_picture_size()` square, rising from
-/// the dock icon whose top centre is at `anchor`. Returns the one chosen, as a `File`, or a
+/// Shows a grid of apps, each a name and a picture `grid_picture_size()` square, opening from
+/// the dock icon at `anchor` as `show` does. Returns the one chosen, as a `File`, or a
 /// right-clicked one as a `Context`.
 pub fn show_apps(
     apps: Vec<(String, Option<Pixmap>)>,
     title: &str,
-    anchor: POINT,
+    anchor: Anchor,
 ) -> Option<Choice> {
     let entries = apps
         .into_iter()
@@ -179,7 +185,13 @@ pub fn show_apps(
     open(entries, title, View::Grid, anchor, true)
 }
 
-fn open(entries: Vec<Entry>, title: &str, view: View, anchor: POINT, apps: bool) -> Option<Choice> {
+fn open(
+    entries: Vec<Entry>,
+    title: &str,
+    view: View,
+    anchor: Anchor,
+    apps: bool,
+) -> Option<Choice> {
     if STATE.with_borrow(|s| s.is_some()) {
         return None;
     }
@@ -287,7 +299,7 @@ impl State {
 
     /// Works out where everything goes and where the window sits, for a stack rising from
     /// `anchor`.
-    fn lay_out(&mut self, anchor: POINT) {
+    fn lay_out(&mut self, (anchor, side): Anchor) {
         let screen = crate::shell::screen_at(anchor).work;
         let m = self.px(MARGIN);
         self.targets.clear();
@@ -376,11 +388,18 @@ impl State {
                     (panel_w + 2.0 * m).round() as i32,
                     (panel_h + 2.0 * m).round() as i32,
                 );
-                let left = anchor.x - self.size.0 / 2;
+                // The panel stands 6 pixels off the icon; its window has the shadow's room
+                // round it.
+                let (gap, m) = (self.px(6.0).round() as i32, m.round() as i32);
+                let (w, h) = self.size;
+                let (left, top) = match side {
+                    DockSide::Bottom => (anchor.x - w / 2, anchor.y - gap - h + m),
+                    DockSide::Left => (anchor.x + gap - m, anchor.y - h / 2),
+                    DockSide::Right => (anchor.x - gap - w + m, anchor.y - h / 2),
+                };
                 self.position = POINT {
-                    x: left.clamp(screen.left, (screen.right - self.size.0).max(screen.left)),
-                    y: (anchor.y - self.px(6.0).round() as i32 - self.size.1 + m.round() as i32)
-                        .max(screen.top),
+                    x: left.clamp(screen.left, (screen.right - w).max(screen.left)),
+                    y: top.clamp(screen.top, (screen.bottom - h).max(screen.top)),
                 };
             }
         }
@@ -772,7 +791,7 @@ mod tests {
                 apps: false,
                 glass: RefCell::new(crate::glass::Glass::new(crate::glass::PANEL)),
             };
-            state.lay_out(POINT { x: 960, y: 1020 });
+            state.lay_out((POINT { x: 960, y: 1020 }, DockSide::Bottom));
             let stack = state.render().unwrap();
             let mut sheet = Pixmap::new(stack.width(), stack.height()).unwrap();
             sheet.fill(Color::from_rgba8(150, 156, 160, 255));

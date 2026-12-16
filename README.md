@@ -357,7 +357,7 @@ Right-click an empty part of the Dock and choose **Quit Limani**. The taskbar is
 While a full-screen game or video is in front, Limani leaves every key to Windows, except Ctrl+Alt+Esc for Force Quit. Hot corners do nothing either.
 
 **Does it work with more than one screen?**<br>
-Yes. Each screen has its own menu bar, and the Dock moves to whichever screen you take the pointer to the bottom of. Settings → Dock can also keep it on one screen, or put it on every screen (while the Dock is set to hide automatically, it stays on one at a time).
+Yes. Each screen has its own menu bar, and the Dock moves to whichever screen you take the pointer to the Dock's edge of. Settings → Dock can also keep it on one screen, or put it on every screen (while the Dock is set to hide automatically, it stays on one at a time).
 
 **Is it heavy?**<br>
 No. It uses about 25 MB of memory and close to 0% of the processor while idle.

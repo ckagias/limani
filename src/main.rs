@@ -55,7 +55,7 @@ mod screenshot;
 mod search;
 mod search_sources;
 mod settings;
-use settings::{DockOn, Extra, Feature, PreviewWhen, Shown};
+use settings::{DockOn, DockSide, Extra, Feature, PreviewWhen, Shown};
 mod settings_ui;
 mod setup;
 mod shake;
@@ -98,7 +98,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::Shell::{ABN_FULLSCREENAPP, ABN_STATECHANGE};
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_DBLCLKS, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GA_ROOTOWNER,
-    GetAncestor, GetWindowRect, IDC_ARROW, IDC_HAND, IDC_SIZENS, MA_NOACTIVATE, MSG,
+    GetAncestor, GetWindowRect, IDC_ARROW, IDC_HAND, IDC_SIZENS, IDC_SIZEWE, MA_NOACTIVATE, MSG,
     MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, PostMessageW, PostQuitMessage, QS_ALLINPUT,
     RegisterShellHookWindow, RegisterWindowMessageW, SC_MONITORPOWER, SW_HIDE, SW_SHOWNOACTIVATE,
     SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos, ShowWindow,
@@ -412,9 +412,13 @@ struct Dock {
     /// Where the left button went down on an icon (its index and the window point), until it
     /// comes up or the press turns into a drag.
     press: Option<(usize, i32, i32)>,
-    /// Dragging a divider resizes the dock, as on macOS: the screen y the drag started at,
-    /// and the icon size then.
-    resizing: Option<(i32, f32)>,
+    /// Dragging a divider resizes the dock, as on macOS: where on the screen the drag
+    /// started, and the icon size then.
+    resizing: Option<(POINT, f32)>,
+    /// The room there was along the screen when a Dock down a side was last laid out.
+    room: Option<u32>,
+    /// The work area is narrower for a Dock down a side, to be widened again when it goes.
+    took_sides: bool,
     drag: Option<Drag>,
     /// The dragged icon, floating under the pointer.
     floating: drag::Floating,
@@ -792,6 +796,7 @@ impl Dock {
             return false;
         }
         let (_, top, _, bottom) = self.layout.bar_bounds(&self.frame);
+        let (x, y) = self.layout.to_row(x, y);
         let (x, y) = (x as f32, y as f32);
         let reach = 5.0 * self.scale;
         y >= top
@@ -803,12 +808,18 @@ impl Dock {
                 .any(|d| (x - d).abs() <= reach)
     }
 
-    /// The divider is being dragged to screen y `y`: up makes the icons bigger, down smaller.
-    /// Returns the settings to take on, if the size changed.
-    fn resize_to(&self, y: i32) -> Option<settings::Settings> {
-        let (start_y, start_size) = self.resizing?;
+    /// The divider is being dragged to `to` on the screen: away from the Dock's edge makes
+    /// the icons bigger, towards it smaller. Returns the settings to take on, if the size
+    /// changed.
+    fn resize_to(&self, to: POINT) -> Option<settings::Settings> {
+        let (from, start_size) = self.resizing?;
         let (low, high) = settings::SIZE_RANGE;
-        let size = (start_size + (start_y - y) as f32 / self.scale)
+        let away = match self.layout.side {
+            DockSide::Bottom => from.y - to.y,
+            DockSide::Left => to.x - from.x,
+            DockSide::Right => from.x - to.x,
+        };
+        let size = (start_size + away as f32 / self.scale)
             .round()
             .clamp(low, high);
         (size != self.settings.icon_size).then(|| settings::Settings {
@@ -873,8 +884,10 @@ impl Dock {
         else {
             return;
         };
-        let icon_bottom = (self.layout.height() - self.layout.pad) as f32;
-        let top = icon_bottom - size;
+        let icon_bottom = (self.layout.thickness() - self.layout.pad) as f32;
+        let (left, top, ..) =
+            self.layout
+                .to_window(left, icon_bottom - size, left + size, icon_bottom);
         let grab = (
             ((px as f32 - left) / size).clamp(0.0, 1.0),
             ((py as f32 - top) / size).clamp(0.0, 1.0),
@@ -918,8 +931,9 @@ impl Dock {
         };
         let at = self.floating_at(drag, x, y);
         self.floating.move_to(at);
-        // Well above the bar, a kept app is taken out when dropped; a group never is.
-        let bar_top = (self.layout.height() - self.layout.icon - 2 * self.layout.pad) as i32;
+        let (x, y) = self.layout.to_row(x, y);
+        // Well clear of the bar, a kept app is taken out when dropped; a group never is.
+        let bar_top = (self.layout.thickness() - self.layout.icon - 2 * self.layout.pad) as i32;
         let (index, from_docked) = (drag.index, drag.from_docked);
         let is_group = self
             .apps
@@ -958,19 +972,29 @@ impl Dock {
             };
             let gap = (8.0 * self.scale).round() as i32;
             let screen = self.screen().monitor;
+            let side = self.layout.side;
             self.label
-                .show(words, (icon.left + icon.right) / 2, icon.top - gap, &screen);
+                .show_off(words, off_icon(side, icon, gap), side, &screen);
         } else if out && from_docked {
             let gap = (8.0 * self.scale).round() as i32;
-            let centre = at.x + self.layout.icon as i32 / 2;
+            let size = self.layout.icon as i32;
+            let floating = RECT {
+                left: at.x,
+                top: at.y,
+                right: at.x + size,
+                bottom: at.y + size,
+            };
             let screen = self.screen().monitor;
+            let side = self.layout.side;
             // Above the icon, or below it when there's no room left at the top.
             let room = (32.0 * self.scale).round() as i32;
-            if at.y - gap - room < screen.top {
-                let below = at.y + self.layout.icon as i32 + gap;
+            if !side.vertical() && at.y - gap - room < screen.top {
+                let centre = at.x + size / 2;
+                let below = at.y + size + gap;
                 self.label.show_below("Remove", centre, below, &screen);
             } else {
-                self.label.show("Remove", centre, at.y - gap, &screen);
+                self.label
+                    .show_off("Remove", off_icon(side, floating, gap), side, &screen);
             }
         } else {
             self.label.hide();
@@ -1000,7 +1024,9 @@ impl Dock {
     }
 
     /// The icon was let go at window point `x` across.
-    fn drop_icon(&mut self, x: i32) -> DropAction {
+    fn drop_icon(&mut self, x: i32, y: i32) -> DropAction {
+        // Along the Dock.
+        let x = self.layout.to_row(x, y).0;
         let Some(drag) = self.drag.take() else {
             return DropAction::Cancel;
         };
@@ -1086,7 +1112,8 @@ impl Dock {
                 .map(menubar::MenuBar::monitor);
             if strip != edge.1 {
                 edge.1 = strip;
-                place_strip(edge.0, &strip.unwrap_or_default(), strip.is_some(), true);
+                let row = top_row(&strip.unwrap_or_default());
+                place_strip(edge.0, &row, strip.is_some());
             }
         }
         let timer = self.menubar.main().hwnd;
@@ -1358,10 +1385,12 @@ impl Dock {
                 continue;
             };
             let work = shell::screen_at(shell::centre(&monitor)).work;
-            let position = POINT {
-                x: work.left + (work.right - work.left - self.layout.width() as i32) / 2,
-                y: monitor.bottom - self.layout.window_height() as i32,
+            let bar = if self.settings.has(Feature::ShowMenuBar) {
+                self.menubar.main().height()
+            } else {
+                0
             };
+            let position = dock_position(&self.layout, &monitor, &work, bar);
             let scene = render::Scene {
                 icons: &self.icons,
                 running: if indicators {
@@ -1652,14 +1681,23 @@ impl Dock {
             self.label.hide();
             return;
         };
-        let icon_bottom = (self.layout.height() - self.layout.pad) as f32;
+        let icon_bottom = (self.layout.thickness() - self.layout.pad) as f32;
         let icon_top = (icon_bottom - size - lift.min(icon_bottom - size).max(0.0)).round();
         let gap = (8.0 * self.scale).round() as i32;
-        let center_x = self.position.x + (left + size / 2.0).round() as i32;
-        let bottom = self.position.y + icon_top as i32 - gap;
+        let (left, top, right, bottom) =
+            self.layout
+                .to_window(left, icon_top, left + size, icon_top + size);
+        let icon = RECT {
+            left: self.position.x + left.round() as i32,
+            top: self.position.y + top.round() as i32,
+            right: self.position.x + right.round() as i32,
+            bottom: self.position.y + bottom.round() as i32,
+        };
         let screen = self.screen().monitor;
         let name = app.name.clone();
-        self.label.show(&name, center_x, bottom, &screen);
+        let side = self.layout.side;
+        self.label
+            .show_off(&name, off_icon(side, icon, gap), side, &screen);
     }
 
     fn start_animating(&mut self) {
@@ -1861,7 +1899,12 @@ impl Dock {
         self.breaks = breaks;
         self.docked_end = pinned;
         if resized {
+            let sizes = (self.layout.icon, self.layout.big);
             self.rebuild_layout();
+            // Down a side, the icons shrink when there are too many for the screen.
+            if sizes != (self.layout.icon, self.layout.big) {
+                self.reload_icons();
+            }
         }
         self.redraw();
         resized
@@ -1910,15 +1953,52 @@ impl Dock {
         }
     }
 
+    /// How long the Dock may be down a side of its screen; None along the bottom.
+    fn room(&self) -> Option<u32> {
+        if !self.settings.dock_side.vertical() {
+            return None;
+        }
+        let screen = self.screen().monitor;
+        let bar = if self.settings.has(Feature::ShowMenuBar) {
+            self.menubar.main().height()
+        } else {
+            0
+        };
+        Some((screen.bottom - screen.top - bar).max(0) as u32)
+    }
+
     fn rebuild_layout(&mut self) {
-        self.layout = new_layout(self.apps.len(), self.scale, &self.settings, &self.breaks)
-            .with_widths(slot_widths(&self.apps));
-        self.canvas = Pixmap::new(self.layout.width(), self.layout.window_height())
-            .expect("dock size is valid");
-        if let Some(surface) = Surface::new(self.canvas.width(), self.canvas.height()) {
+        self.room = self.room();
+        self.layout = new_layout(
+            self.apps.len(),
+            self.scale,
+            &self.settings,
+            &self.breaks,
+            slot_widths(&self.apps),
+            self.room,
+        );
+        let (width, height) = self.layout.size();
+        self.canvas = Pixmap::new(width, height).expect("dock size is valid");
+        if let Some(surface) = Surface::new(width, height) {
             self.surface = surface;
         }
         self.frame = self.layout.frame(self.cursor, self.magnify.eased());
+    }
+
+    /// Loads every icon again, for a new size or look.
+    fn reload_icons(&mut self) {
+        self.icon_cache.clear();
+        let layout = &self.layout;
+        let custom = self.settings.has(Feature::CustomIcons);
+        self.icons = self
+            .apps
+            .iter()
+            .map(|app| {
+                let icon = Rc::new(load_icon(app, layout, custom));
+                self.icon_cache.insert(app.key(), icon.clone());
+                icon
+            })
+            .collect();
     }
 
     /// Looks whether the Recycle Bin filled up or emptied, and if so redraws its icon.
@@ -2111,18 +2191,7 @@ impl Dock {
         }
         self.rough_from = None;
         // Icons are drawn from pictures loaded at the old size.
-        self.icon_cache.clear();
-        let layout = &self.layout;
-        let custom = self.settings.has(Feature::CustomIcons);
-        self.icons = self
-            .apps
-            .iter()
-            .map(|app| {
-                let icon = Rc::new(load_icon(app, layout, custom));
-                self.icon_cache.insert(app.key(), icon.clone());
-                icon
-            })
-            .collect();
+        self.reload_icons();
         self.redraw();
         true
     }
@@ -2187,7 +2256,7 @@ impl Dock {
     /// Mice can report movement far more often than the screen refreshes, so a move only
     /// records where the pointer is; the next animation frame draws it.
     fn pointer_entered(&mut self, x: i32, y: i32) {
-        self.cursor = x as f32;
+        self.cursor = self.layout.to_row(x, y).0 as f32;
         self.hover_icon(self.layout.hit(&self.frame, x, y));
         self.magnify.target = 1.0;
         // A hidden Dock's last row of pixels is at the edge too: it waits like the edge.
@@ -2225,9 +2294,7 @@ impl Dock {
         self.reveal_pending = false;
         let cursor = crate::win::cursor();
         let screen = self.screen().monitor;
-        let at_edge =
-            cursor.y >= screen.bottom - 2 && cursor.x >= screen.left && cursor.x < screen.right;
-        if at_edge {
+        if at_edge(cursor, &screen, self.settings.dock_side) {
             self.reveal.target = 1.0;
             self.start_animating();
         }
@@ -2238,6 +2305,7 @@ impl Dock {
         self.reveal.up_seconds = self.settings.reveal_seconds;
         self.reveal.down_seconds = self.settings.reveal_seconds * 1.25;
         self.genie.seconds = self.settings.genie_seconds;
+        self.genie.side = self.settings.dock_side;
     }
 
     /// The pointer left the dock. Windows also says this while the pointer is still over it
@@ -2337,11 +2405,17 @@ impl Dock {
         else {
             return;
         };
-        let anchor_x = self.position.x + (left + size / 2.0).round() as i32;
-        // Just above where a fully magnified icon reaches, so the two never overlap.
-        let icon_top = self.layout.height() - self.layout.pad - self.layout.big;
+        // Just past where a fully magnified icon reaches, so the two never overlap.
+        let icon_top = self.layout.thickness() - self.layout.pad - self.layout.big;
         let gap = (6.0 * self.scale).round() as i32;
-        let bottom = self.position.y + icon_top as i32 - gap;
+        let middle = left + size / 2.0;
+        let far = (icon_top as i32 - gap) as f32;
+        let (x, y, ..) = self.layout.to_window(middle, far, middle, far);
+        let anchor = POINT {
+            x: self.position.x + x.round() as i32,
+            y: self.position.y + y.round() as i32,
+        };
+        let side = self.layout.side;
         let screen = self.screen().monitor;
         let icon = self.icons.get(index).and_then(|icon| icon.large.clone());
         // The app's name goes before the panel takes its picture of what's behind.
@@ -2349,7 +2423,7 @@ impl Dock {
             self.label.hide();
         }
         self.preview
-            .show(index, &windows, icon.as_ref(), anchor_x, bottom, &screen);
+            .show(index, &windows, icon.as_ref(), anchor, side, &screen);
         // Redrawn under a resting pointer, as when a window's title changes.
         if self.tracking_preview {
             let (x, y) = win::cursor_in(self.preview.hwnd);
@@ -2484,6 +2558,7 @@ impl Dock {
             self.edge,
             &self.screen().monitor,
             hides && !self.fullscreen_here(),
+            self.settings.dock_side,
         );
         if hides {
             if !self.tracking {
@@ -2506,11 +2581,15 @@ impl Dock {
                 (cursor.x - self.position.x) as f32,
                 (cursor.y - self.position.y) as f32,
             );
-            let (left, top, right, bottom) = self.layout.bar_bounds(&self.frame);
+            let (left, top, right, bottom) = self.layout.bar_window(&self.frame);
             let over_bar = x >= left && x < right && y >= top && y < bottom;
-            let on_bottom_row =
-                cursor.y >= self.position.y + self.layout.window_height() as i32 - 1;
-            if !over_bar && !on_bottom_row {
+            let depth = self.layout.depth() as i32;
+            let on_edge_row = match self.layout.side {
+                DockSide::Bottom => cursor.y >= self.position.y + depth - 1,
+                DockSide::Left => cursor.x <= self.position.x,
+                DockSide::Right => cursor.x >= self.position.x + depth - 1,
+            };
+            if !over_bar && !on_edge_row {
                 self.reveal.target = 0.0;
                 self.stop_timer(NEAR_TIMER);
             } else if !self.tracking {
@@ -2532,11 +2611,12 @@ fn icon_place(
 ) -> Option<RECT> {
     let left = *frame.lefts.get(index)?;
     let size = *frame.sizes.get(index)?;
-    let bottom = layout.height() as f32 + drop - layout.pad as f32;
+    let bottom = layout.thickness() as f32 + drop - layout.pad as f32;
+    let (left, top, right, bottom) = layout.to_window(left, bottom - size, left + size, bottom);
     Some(RECT {
         left: position.x + left.round() as i32,
-        top: position.y + (bottom - size).round() as i32,
-        right: position.x + (left + size).round() as i32,
+        top: position.y + top.round() as i32,
+        right: position.x + right.round() as i32,
         bottom: position.y + bottom.round() as i32,
     })
 }
@@ -2545,28 +2625,124 @@ fn icon_place(
 fn bar_shape(layout: &render::Layout, frame: &render::Frame, drop: f32) -> glass::Bar {
     let (left, top, right, bottom) = layout.bar_bounds(frame);
     let inset = 0.5;
+    let (left, top, right, bottom) = layout.to_window(
+        left + inset,
+        top + drop + inset,
+        right - inset,
+        bottom + drop - inset,
+    );
     glass::Bar {
-        left: left + inset,
-        top: top + drop + inset,
-        width: right - left - 2.0 * inset,
-        height: bottom - top - 2.0 * inset,
+        left,
+        top,
+        width: right - left,
+        height: bottom - top,
         radius: layout.radius(),
     }
 }
 
+/// The point just off `icon`, on the side away from the Dock's edge and `gap` clear of it,
+/// level with its middle.
+fn off_icon(side: DockSide, icon: RECT, gap: i32) -> POINT {
+    let (x, y) = ((icon.left + icon.right) / 2, (icon.top + icon.bottom) / 2);
+    match side {
+        DockSide::Bottom => POINT {
+            x,
+            y: icon.top - gap,
+        },
+        DockSide::Left => POINT {
+            x: icon.right + gap,
+            y,
+        },
+        DockSide::Right => POINT {
+            x: icon.left - gap,
+            y,
+        },
+    }
+}
+
+/// Where a menu of `icon`'s opens: above it, or beside it with their bottoms level.
+fn menu_beside(side: DockSide, icon: RECT, gap: i32) -> menu::Anchor {
+    let (point, align) = match side {
+        DockSide::Bottom => (off_icon(side, icon, gap), menu::Align::Centre),
+        DockSide::Left => (
+            POINT {
+                x: icon.right + gap,
+                y: icon.bottom,
+            },
+            menu::Align::Left,
+        ),
+        DockSide::Right => (
+            POINT {
+                x: icon.left - gap,
+                y: icon.bottom,
+            },
+            menu::Align::Right,
+        ),
+    };
+    menu::Anchor {
+        point,
+        align,
+        edge: menu::Edge::Bottom,
+    }
+}
+
+/// Whether `point` is on the edge of the screen `monitor` that the Dock sits along.
+fn at_edge(point: POINT, monitor: &RECT, side: DockSide) -> bool {
+    let across = point.x >= monitor.left && point.x < monitor.right;
+    let down = point.y >= monitor.top && point.y < monitor.bottom;
+    match side {
+        DockSide::Bottom => across && point.y >= monitor.bottom - 2,
+        DockSide::Left => down && point.x >= monitor.left && point.x <= monitor.left + 1,
+        DockSide::Right => down && point.x >= monitor.right - 2 && point.x < monitor.right,
+    }
+}
+
+/// Where the Dock's window goes on the screen `monitor` with the work area `work`: against
+/// its edge and in the middle of it. A Dock down a side stays below the menu bar, `bar`
+/// pixels tall.
+fn dock_position(layout: &render::Layout, monitor: &RECT, work: &RECT, bar: i32) -> POINT {
+    let (width, height) = layout.size();
+    let (width, height) = (width as i32, height as i32);
+    let top = monitor.top + bar;
+    let middle = top + (monitor.bottom - top - height) / 2;
+    match layout.side {
+        DockSide::Bottom => POINT {
+            x: work.left + (work.right - work.left - width) / 2,
+            y: monitor.bottom - height,
+        },
+        DockSide::Left => POINT {
+            x: monitor.left,
+            y: middle,
+        },
+        DockSide::Right => POINT {
+            x: monitor.right - width,
+            y: middle,
+        },
+    }
+}
+
+/// The Dock's layout for `count` icons. With `room` along the screen, as down a side, icons
+/// that wouldn't fit it are made smaller until they do.
 fn new_layout(
     count: usize,
     scale: f32,
     settings: &settings::Settings,
     breaks: &[usize],
+    widths: Vec<f32>,
+    room: Option<u32>,
 ) -> render::Layout {
-    render::Layout::new(
-        count,
-        scale,
-        settings.icon_size,
-        settings.magnifying(),
-        breaks,
-    )
+    let mut size = settings.icon_size;
+    loop {
+        let layout = render::Layout::new(count, scale, size, settings.magnifying(), breaks)
+            .with_widths(widths.clone())
+            .on(settings.dock_side);
+        let smallest = settings::SIZE_RANGE.0;
+        let Some(room) = room.filter(|&room| layout.bar_length() > room && size > smallest) else {
+            return layout;
+        };
+        let fitted = (size * room as f32 / layout.bar_length() as f32).floor();
+        size = fitted.min(size - 1.0).max(smallest);
+    }
 }
 
 /// How wide each app's slot in the Dock is: a whole icon, or half for a small spacer.
@@ -2834,9 +3010,9 @@ fn main() -> windows::core::Result<()> {
         let preview = preview::Preview::new(preview_window, scale);
         // Kept pointing at this copy of Limani, in case it moved.
         shell::set_start_at_login(settings.start_at_login);
-        let layout = new_layout(0, scale, &settings, &[]);
-        let canvas =
-            Pixmap::new(layout.width(), layout.window_height()).expect("dock size is valid");
+        let layout = new_layout(0, scale, &settings, &[], Vec::new(), None);
+        let (width, height) = layout.size();
+        let canvas = Pixmap::new(width, height).expect("dock size is valid");
         let surface = Surface::new(canvas.width(), canvas.height()).expect("drawing surface");
         DOCK.with_borrow_mut(|dock| {
             *dock = Some(Dock {
@@ -2899,6 +3075,8 @@ fn main() -> windows::core::Result<()> {
                 title_genie: None,
                 press: None,
                 resizing: None,
+                room: None,
+                took_sides: false,
                 drag: None,
                 floating: drag::Floating::new(floating_window),
                 refresh_waiting: None,
@@ -3133,7 +3311,17 @@ fn fit_to_screen(hwnd: HWND) {
     let autohide = shell::taskbar_autohides();
     let primary = shell::primary_screen();
     let every = with_dock(|d| d.settings.dock_on == DockOn::Every).unwrap_or(false);
-    let Some((home, reserved, top_reserved, width, height, reserving, retries, give_room)) =
+    // Down a side, the icons' size goes by the screen's height.
+    with_dock(|d| {
+        if d.room != d.room() {
+            let sizes = (d.layout.icon, d.layout.big);
+            d.rebuild_layout();
+            if sizes != (d.layout.icon, d.layout.big) {
+                d.reload_icons();
+            }
+        }
+    });
+    let Some((home, reserved, top_reserved, side, took_sides, reserving, retries, give_room)) =
         with_dock(|d| {
             if d.last_work_area_set.elapsed().as_secs() >= 5 {
                 d.work_area_retries = 0;
@@ -3153,8 +3341,8 @@ fn fit_to_screen(hwnd: HWND) {
                     bars.map(|bar| (bar.monitor(), bar.height()))
                         .collect::<Vec<_>>()
                 },
-                d.layout.width() as i32,
-                d.layout.window_height() as i32,
+                d.settings.dock_side,
+                d.took_sides,
                 d.reserving,
                 d.work_area_retries,
                 // Nor does a dock that hides over maximized apps, so they fill the screen.
@@ -3167,10 +3355,13 @@ fn fit_to_screen(hwnd: HWND) {
 
     let screen = shell::screen_at(home);
     let screens = shell::screens();
-    // A menu bar takes the top of its screen unless it hides; the dock the bottom of
-    // its own screen unless it hides. With auto-hide on, the shell manages the bottom of the
-    // primary screen's work area: only undo what the dock took. Other screens are left whole.
+    // A menu bar takes the top of its screen unless it hides; the dock its edge of its own
+    // screen unless it hides. With auto-hide on, the shell manages the bottom of the primary
+    // screen's work area: only undo what the dock took. Other screens are left whole.
     let mut set_any = false;
+    let mut takes_sides = false;
+    let mut dock_work = screen.work;
+    let bottom_reserved = if side.vertical() { 0 } else { reserved };
     for each in &screens {
         let is_primary = each.monitor == primary.monitor;
         let is_dock = each.monitor == screen.monitor;
@@ -3182,30 +3373,48 @@ fn fit_to_screen(hwnd: HWND) {
             } else if autohide || give_room {
                 each.monitor.bottom
             } else {
-                each.monitor.bottom - reserved
+                each.monitor.bottom - bottom_reserved
             }
         } else if is_primary && autohide {
             each.work.bottom
         } else {
             each.monitor.bottom
         };
-        if (each.work.top != wanted_top || each.work.bottom != wanted_bottom)
-            && retries < MAX_WORK_AREA_RETRIES
-        {
+        let beside = if side.vertical() && (is_dock || every) && !autohide && !give_room {
+            reserved
+        } else {
+            0
+        };
+        takes_sides |= beside > 0;
+        // Its sides are only touched for a Dock down one, or to give that room back.
+        let (left, right) = if beside > 0 || took_sides {
+            let left = if side == DockSide::Left { beside } else { 0 };
+            let right = if side == DockSide::Right { beside } else { 0 };
+            (each.monitor.left + left, each.monitor.right - right)
+        } else {
+            (each.work.left, each.work.right)
+        };
+        let wanted = RECT {
+            left,
+            top: wanted_top,
+            right,
+            bottom: wanted_bottom,
+        };
+        if is_dock {
+            dock_work = wanted;
+        }
+        if each.work != wanted && retries < MAX_WORK_AREA_RETRIES {
             set_any = true;
-            shell::set_work_area(RECT {
-                top: wanted_top,
-                bottom: wanted_bottom,
-                ..each.work
-            });
+            shell::set_work_area(wanted);
         }
     }
-    if set_any {
-        with_dock(|d| {
+    with_dock(|d| {
+        d.took_sides = takes_sides;
+        if set_any {
             d.work_area_retries += 1;
             d.last_work_area_set = Instant::now();
-        });
-    }
+        }
+    });
 
     place_follow_strips(&screens, &screen.monitor);
     // Hot corners stay out of the way of full-screen apps, games most of all.
@@ -3221,17 +3430,19 @@ fn fit_to_screen(hwnd: HWND) {
         d.keep_bar_stepping();
         d.autohide = autohide;
         d.reserving = !autohide;
-        d.position = POINT {
-            x: screen.work.left + (screen.work.right - screen.work.left - width) / 2,
-            y: screen.monitor.bottom - height,
+        let bar = if d.settings.has(Feature::ShowMenuBar) {
+            d.menubar.main().height()
+        } else {
+            0
         };
+        d.position = dock_position(&d.layout, &screen.monitor, &dock_work, bar);
         d.sync_hiding();
         d.redraw();
         (d.edge, d.hiding && !d.fullscreen_here())
     }) else {
         return;
     };
-    place_edge(edge, &screen.monitor, edge_shown);
+    place_edge(edge, &screen.monitor, edge_shown, side);
     // Keep the dock above the edge strip where they overlap.
     crate::win::raise(hwnd, SWP_NOACTIVATE);
     // The minimized windows' pictures stay above their tiles.
@@ -3272,7 +3483,7 @@ fn lay_menu_bars() {
         // A bar no longer on a screen leaves no strip behind.
         for edge in d.bar_edges.iter_mut().skip(monitors.len()) {
             edge.1 = None;
-            place_strip(edge.0, &RECT::default(), false, true);
+            place_strip(edge.0, &RECT::default(), false);
         }
         d.sync_bar_screens();
     });
@@ -3352,10 +3563,13 @@ unsafe extern "system" fn mirror_proc(
     unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
 }
 
-/// Lines the bottom of every screen but the dock's with a strip that moves the dock there.
+/// Lines the Dock's edge of every screen but its own with a strip that moves the dock there.
 fn place_follow_strips(screens: &[shell::Screen], dock: &RECT) {
-    let (follow, fullscreen) =
-        with_dock(|d| (d.settings.dock_on.fixed().is_none(), d.fullscreen)).unwrap_or((true, None));
+    let (follow, fullscreen, side) = with_dock(|d| {
+        let follow = d.settings.dock_on.fixed().is_none();
+        (follow, d.fullscreen, d.settings.dock_side)
+    })
+    .unwrap_or((true, None, DockSide::Bottom));
     // Not over a full-screen game or video: the Dock would only be hidden there.
     let others: Vec<RECT> = screens
         .iter()
@@ -3378,8 +3592,8 @@ fn place_follow_strips(screens: &[shell::Screen], dock: &RECT) {
     }
     for (i, &strip) in strips.iter().enumerate() {
         match others.get(i) {
-            Some(monitor) => place_edge(strip, monitor, true),
-            None => place_edge(strip, &RECT::default(), false),
+            Some(monitor) => place_edge(strip, monitor, true, side),
+            None => place_edge(strip, &RECT::default(), false, side),
         }
     }
     with_dock(|d| d.follow = strips);
@@ -3431,25 +3645,51 @@ fn move_dock_to(hwnd: HWND, point: POINT) {
     show_for_fullscreen(hwnd);
 }
 
-/// Lays the edge strip along the whole bottom row of the screen. It's drawn with the faintest
-/// possible alpha: invisible, but solid enough for the pointer to land on.
-fn place_edge(edge: HWND, monitor: &RECT, visible: bool) {
-    place_strip(edge, monitor, visible, false);
+/// Lays the edge strip along the whole of the screen's row of pixels on the Dock's side. It's
+/// drawn with the faintest possible alpha: invisible, but solid enough for the pointer to
+/// land on.
+fn place_edge(edge: HWND, monitor: &RECT, visible: bool, side: DockSide) {
+    let row = match side {
+        DockSide::Bottom => RECT {
+            top: monitor.bottom - 1,
+            ..*monitor
+        },
+        DockSide::Left => RECT {
+            right: monitor.left + 1,
+            ..*monitor
+        },
+        DockSide::Right => RECT {
+            left: monitor.right - 1,
+            ..*monitor
+        },
+    };
+    place_strip(edge, &row, visible);
 }
 
-/// Lays an invisible strip along the whole bottom row of `monitor`, or with `top` its top row.
-fn place_strip(edge: HWND, monitor: &RECT, visible: bool, top: bool) {
+/// The top row of pixels of `monitor`, where a hidden menu bar waits for the pointer.
+fn top_row(monitor: &RECT) -> RECT {
+    RECT {
+        bottom: monitor.top + 1,
+        ..*monitor
+    }
+}
+
+/// Lays an invisible strip over `row` of the screen.
+fn place_strip(edge: HWND, row: &RECT, visible: bool) {
     unsafe {
         if !visible {
             let _ = ShowWindow(edge, SW_HIDE);
             return;
         }
-        let width = (monitor.right - monitor.left) as u32;
-        if let (Some(mut strip), Some(surface)) = (Pixmap::new(width, 1), Surface::new(width, 1)) {
+        let width = (row.right - row.left) as u32;
+        let height = (row.bottom - row.top) as u32;
+        if let (Some(mut strip), Some(surface)) =
+            (Pixmap::new(width, height), Surface::new(width, height))
+        {
             strip.fill(Color::from_rgba8(0, 0, 0, 1));
             let position = POINT {
-                x: monitor.left,
-                y: if top { monitor.top } else { monitor.bottom - 1 },
+                x: row.left,
+                y: row.top,
             };
             surface.present(edge, &strip, position);
         }
@@ -3573,7 +3813,11 @@ fn show_menu(hwnd: HWND) {
         &menu,
         menu::Anchor {
             point: cursor,
-            align: menu::Align::Left,
+            align: if with_dock(|d| d.layout.side) == Some(DockSide::Right) {
+                menu::Align::Right
+            } else {
+                menu::Align::Left
+            },
             edge: menu::Edge::Bottom,
         },
     );
@@ -3882,7 +4126,7 @@ struct IconMenu {
     /// Kept in the dock, rather than shown only while running.
     docked: bool,
     /// Where the menu opens: centred above the icon.
-    at: POINT,
+    at: menu::Anchor,
 }
 
 /// Menu text shortened to a sensible length.
@@ -3938,14 +4182,17 @@ fn open_stack(hwnd: HWND, index: usize) {
             d.settings.downloads_view,
             folder.clone(),
             app.name.clone(),
-            POINT {
-                x: (icon.left + icon.right) / 2,
-                y: icon.top,
-            },
+            (off_icon(d.layout.side, icon, 0), d.layout.side),
         ))
     })
     .flatten() else {
         return;
+    };
+    // A fan only rises: down a side it's a grid, as on macOS.
+    let view = if view == stack::View::Fan && anchor.1.vertical() {
+        stack::View::Grid
+    } else {
+        view
     };
     if view == stack::View::List {
         icon_menu(hwnd, index);
@@ -3978,10 +4225,7 @@ fn open_group(hwnd: HWND, index: usize) {
             app.key(),
             app.members.clone(),
             app.name.clone(),
-            POINT {
-                x: (icon.left + icon.right) / 2,
-                y: icon.top,
-            },
+            (off_icon(d.layout.side, icon, 0), d.layout.side),
             d.settings.has(Feature::CustomIcons),
         ))
     })
@@ -4182,10 +4426,7 @@ fn icon_menu(hwnd: HWND, index: usize) {
         Some(IconMenu {
             windows: d.app_windows(index),
             docked: index < d.docked_end,
-            at: POINT {
-                x: (icon.left + icon.right) / 2,
-                y: icon.top - gap,
-            },
+            at: menu_beside(d.layout.side, icon, gap),
             app,
         })
     })
@@ -4355,15 +4596,7 @@ fn icon_menu(hwnd: HWND, index: usize) {
                 .enabled(apps::recycle_bin_full());
         }
     }
-    let choice = menu::show(
-        hwnd,
-        &menu,
-        menu::Anchor {
-            point: at,
-            align: menu::Align::Centre,
-            edge: menu::Edge::Bottom,
-        },
-    );
+    let choice = menu::show(hwnd, &menu, at);
 
     match choice {
         0 => {}
@@ -4461,7 +4694,7 @@ fn files_over(at: POINT) -> drop::Over {
         if !d.tracking {
             d.reveal.target = 1.0;
         }
-        d.cursor = x as f32;
+        d.cursor = d.layout.to_row(x, y).0 as f32;
         d.magnify.target = 1.0;
         d.dirty = true;
         d.start_animating();
@@ -4470,7 +4703,7 @@ fn files_over(at: POINT) -> drop::Over {
         }
         // On the bar but not on an icon (a gap, a spacer, the ends): a folder can join the
         // Dock there.
-        let (left, top, right, bottom) = d.layout.bar_bounds(&d.frame);
+        let (left, top, right, bottom) = d.layout.bar_window(&d.frame);
         let (fx, fy) = (x as f32, y as f32);
         let on_bar = fx >= left && fx < right && fy >= top && fy < bottom;
         let bar = if on_bar {
@@ -4726,7 +4959,11 @@ unsafe extern "system" fn window_proc(
             let (x, y) = win::cursor_in(hwnd);
             let shape = with_dock(|d| {
                 if d.resizing.is_some() || d.on_divider(x, y) {
-                    IDC_SIZENS
+                    if d.layout.side.vertical() {
+                        IDC_SIZEWE
+                    } else {
+                        IDC_SIZENS
+                    }
                 } else if d.clickable_at(x, y) {
                     IDC_HAND
                 } else {
@@ -4762,7 +4999,7 @@ unsafe extern "system" fn window_proc(
                     return false;
                 }
                 let screen = crate::win::cursor();
-                d.resizing = Some((screen.y, d.settings.icon_size));
+                d.resizing = Some((screen, d.settings.icon_size));
                 d.magnify.target = 0.0;
                 d.start_animating();
                 true
@@ -4787,10 +5024,10 @@ unsafe extern "system" fn window_proc(
                 settings.save();
                 return LRESULT(0);
             }
-            let (x, _) = win::point(lparam);
+            let (x, y) = win::point(lparam);
             let dropped = with_dock(|d| {
                 d.press = None;
-                d.drag.is_some().then(|| d.drop_icon(x))
+                d.drag.is_some().then(|| d.drop_icon(x, y))
             })
             .flatten();
             unsafe {
@@ -4832,8 +5069,7 @@ unsafe extern "system" fn window_proc(
         WM_MOUSEMOVE => {
             let (x, y) = win::point(lparam);
             let screen = crate::win::cursor();
-            if let Some(resize) = with_dock(|d| d.resizing.map(|_| d.resize_to(screen.y))).flatten()
-            {
+            if let Some(resize) = with_dock(|d| d.resizing.map(|_| d.resize_to(screen))).flatten() {
                 if let Some(settings) = resize
                     && with_dock(|d| d.apply_settings(settings, false)).unwrap_or(false)
                 {
@@ -4880,8 +5116,9 @@ unsafe extern "system" fn window_proc(
             let pointer = crate::win::cursor();
             let there = shell::screen_at(pointer).monitor;
             let here = with_dock(|d| d.screen().monitor);
-            // Still pressed against the bottom of another screen.
-            if here.is_some_and(|here| here != there) && pointer.y >= there.bottom - 2 {
+            // Still pressed against the Dock's edge of another screen.
+            let side = with_dock(|d| d.settings.dock_side).unwrap_or_default();
+            if here.is_some_and(|here| here != there) && at_edge(pointer, &there, side) {
                 move_dock_to(hwnd, pointer);
             }
             LRESULT(0)

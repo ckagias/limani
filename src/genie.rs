@@ -45,6 +45,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{HSTRING, Interface, h, w};
 use windows_numerics::{Matrix3x2, Vector2};
 
+use crate::settings::DockSide;
 use crate::surface::Surface;
 
 /// Roughly how tall each strip is on screen, in pixels, and how many there may be.
@@ -77,6 +78,8 @@ pub struct Genie {
     kept: Vec<Kept>,
     /// How long a window takes to pour into its icon, or out of it.
     pub seconds: f32,
+    /// The screen edge the Dock is along, which the window pours towards.
+    pub side: DockSide,
 }
 
 struct Kept {
@@ -137,6 +140,7 @@ impl Genie {
             restore: None,
             kept: Vec::new(),
             seconds: 0.5,
+            side: DockSide::Bottom,
         }
     }
 
@@ -270,14 +274,16 @@ impl Genie {
 
     /// Sees to what comes next, once a frame.
     pub fn step(&mut self, now: Instant) {
-        let seconds = self.seconds;
+        let (seconds, side) = (self.seconds, self.side);
         let (Some(run), Some(stage)) = (&mut self.run, &self.stage) else {
             return;
         };
         match &mut run.phase {
             Phase::Unpacking(started, unpacked) => match unpacked.try_recv() {
                 Ok(picture) => {
-                    match stage.fly(&picture, run.window, run.icon, run.below, true, seconds) {
+                    match stage.fly(
+                        &picture, run.window, run.icon, run.below, side, true, seconds,
+                    ) {
                         Ok(drive) => {
                             run.phase = Phase::Flying {
                                 started: Instant::now(),
@@ -296,7 +302,9 @@ impl Genie {
                     unsafe {
                         let _ = SetWindowDisplayAffinity(run.below, WDA_NONE);
                     }
-                    match stage.fly(&picture, run.window, run.icon, run.below, false, seconds) {
+                    match stage.fly(
+                        &picture, run.window, run.icon, run.below, side, false, seconds,
+                    ) {
                         Ok(drive) => {
                             // The live thumbnail goes just under the strips.
                             place_window(self.stand, union(run.window, run.icon), stage.hwnd);
@@ -456,25 +464,37 @@ impl Stage {
         window: RECT,
         icon: RECT,
         below: HWND,
+        side: DockSide,
         reverse: bool,
         seconds: f32,
     ) -> windows::core::Result<CompositionPropertySet> {
         self.clear();
         let around = union(window, icon);
+        let size = (around.right - around.left, around.bottom - around.top);
         let [window, icon] = [window, icon].map(|r| {
-            [
-                (r.left - around.left) as f32,
-                (r.top - around.top) as f32,
-                (r.right - around.left) as f32,
-                (r.bottom - around.top) as f32,
-            ]
+            let inside = RECT {
+                left: r.left - around.left,
+                top: r.top - around.top,
+                right: r.right - around.left,
+                bottom: r.bottom - around.top,
+            };
+            poured(inside, size, side)
         });
-        let drive = self.bind(picture, window, icon, reverse)?;
-        // Nothing shows below the icon: the strips vanish as they reach its bottom.
-        let under = (around.bottom - around.top) as f32 - icon[3];
+        let drive = self.bind(picture, window, icon, side, size.0 as f32, reverse)?;
+        // Nothing shows past the icon: the strips vanish as they reach its far side.
+        let under = match side {
+            DockSide::Bottom => size.1 as f32 - icon[3],
+            DockSide::Left | DockSide::Right => size.0 as f32 - icon[3],
+        }
+        .max(0.0);
+        let (left, right, bottom) = match side {
+            DockSide::Bottom => (0.0, 0.0, under),
+            DockSide::Left => (under, 0.0, 0.0),
+            DockSide::Right => (0.0, under, 0.0),
+        };
         let clip = self
             .compositor
-            .CreateInsetClipWithInsets(0.0, 0.0, 0.0, under.max(0.0))?;
+            .CreateInsetClipWithInsets(left, 0.0, right, bottom)?;
         self.root.SetClip(&clip)?;
         place_window(self.hwnd, around, below);
 
@@ -498,13 +518,16 @@ impl Stage {
     }
 
     /// Cuts `picture` into strips that each follow two numbers, `bend` and `shift`: how far
-    /// the window's sides have bent into a funnel, and how far it has slid down it. Returns
-    /// what holds the two.
+    /// the window's sides have bent into a funnel, and how far it has slid down it. `window`
+    /// and `icon` are as `poured` gives them, `down` being towards the Dock along `side`, in
+    /// a window `wide` pixels across. Returns what holds the two.
     fn bind(
         &self,
         picture: &Picture,
         window: [f32; 4],
         icon: [f32; 4],
+        side: DockSide,
+        wide: f32,
         reverse: bool,
     ) -> windows::core::Result<CompositionPropertySet> {
         let [left, top, right, bottom] = window;
@@ -522,12 +545,36 @@ impl Stage {
             "((1 - Cos(3.14159265 * Clamp(((y0 + {end}) * 0.5 + d.shift - ({top:.3})) / {span:.3}, 0, 1))) * 0.5 * d.bend)"
         );
         let shift = icon_left - left;
-        let offset = format!("Vector3(({left:.3}) + ({shift:.3}) * {along}, y0 + d.shift, 0)");
+        // The picture's rows and columns as the window pours: towards a side, its columns
+        // are the rows that travel.
+        let (rows_in, across) = match side {
+            DockSide::Bottom => (picture.height, picture.width),
+            DockSide::Left | DockSide::Right => (picture.width, picture.height),
+        };
         let (width, narrower) = (right - left, (icon_right - icon_left) - (right - left));
-        let scale = format!(
-            "Vector3(({width:.3} + ({narrower:.3}) * {along}) / {:.3}, Max({end} - y0, 0) / rows, 1)",
-            picture.width as f32
+        let cross = format!("({left:.3}) + ({shift:.3}) * {along}");
+        let breadth = format!(
+            "({width:.3} + ({narrower:.3}) * {along}) / {:.3}",
+            across as f32
         );
+        let length = format!("Max({end} - y0, 0) / rows");
+        let (offset, scale) = match side {
+            DockSide::Bottom => (
+                format!("Vector3({cross}, y0 + d.shift, 0)"),
+                format!("Vector3({breadth}, {length}, 1)"),
+            ),
+            DockSide::Right => (
+                format!("Vector3(y0 + d.shift, {cross}, 0)"),
+                format!("Vector3({length}, {breadth}, 1)"),
+            ),
+            // Mirrored: a strip's left edge is its far end, overlap and all.
+            DockSide::Left => (
+                format!(
+                    "Vector3(({wide:.3}) - y0 - d.shift - {length} * (rows + {OVERLAP:.3}), {cross}, 0)"
+                ),
+                format!("Vector3({length}, {breadth}, 1)"),
+            ),
+        };
         let compositor = &self.compositor;
         let offset = compositor.CreateExpressionAnimationWithExpression(&HSTRING::from(offset))?;
         let scale = compositor.CreateExpressionAnimationWithExpression(&HSTRING::from(scale))?;
@@ -537,13 +584,30 @@ impl Stage {
         let surface = self.surface(picture)?;
         let children = self.root.Children()?;
         // Rows on screen for each of the picture's.
-        let stretch = (bottom - top) / picture.height as f32;
-        for (row, rows) in strips(picture.height, bottom - top) {
+        let stretch = (bottom - top) / rows_in as f32;
+        for (row, rows) in strips(rows_in, bottom - top) {
             let y0 = top + row * stretch;
             let y1 = y0 + rows * stretch;
-            let visual = self.strip(&surface, picture.width, row, rows)?;
+            let visual = match side {
+                DockSide::Bottom => {
+                    self.strip(&surface, (0.0, row), (picture.width as f32, rows + OVERLAP))?
+                }
+                DockSide::Right => self.strip(
+                    &surface,
+                    (row, 0.0),
+                    (rows + OVERLAP, picture.height as f32),
+                )?,
+                // Its rows count from the picture's right side, the end farthest away.
+                DockSide::Left => self.strip(
+                    &surface,
+                    (picture.width as f32 - row - rows - OVERLAP, 0.0),
+                    (rows + OVERLAP, picture.height as f32),
+                )?,
+            };
             offset.SetScalarParameter(h!("y0"), y0)?;
             offset.SetScalarParameter(h!("y1"), y1)?;
+            // Only a left-hand Dock's place for a strip goes by how many rows it has.
+            offset.SetScalarParameter(h!("rows"), rows)?;
             scale.SetScalarParameter(h!("y0"), y0)?;
             scale.SetScalarParameter(h!("y1"), y1)?;
             scale.SetScalarParameter(h!("rows"), rows)?;
@@ -554,23 +618,22 @@ impl Stage {
         Ok(drive)
     }
 
-    /// `rows` rows of `surface` from `row` on.
+    /// The part of `surface` from the corner `from`, `size` big.
     fn strip(
         &self,
         surface: &CompositionDrawingSurface,
-        width: u32,
-        row: f32,
-        rows: f32,
+        from: (f32, f32),
+        size: (f32, f32),
     ) -> windows::core::Result<SpriteVisual> {
         let brush = self.compositor.CreateSurfaceBrushWithSurface(surface)?;
         brush.SetStretch(CompositionStretch::None)?;
         brush.SetHorizontalAlignmentRatio(0.0)?;
         brush.SetVerticalAlignmentRatio(0.0)?;
-        brush.SetTransformMatrix(Matrix3x2::translation(0.0, -row))?;
+        brush.SetTransformMatrix(Matrix3x2::translation(-from.0, -from.1))?;
         let visual = self.compositor.CreateSpriteVisual()?;
         visual.SetSize(Vector2 {
-            x: width as f32,
-            y: rows + OVERLAP,
+            x: size.0,
+            y: size.1,
         })?;
         visual.SetBrush(&brush)?;
         Ok(visual)
@@ -809,6 +872,18 @@ fn strips(height: u32, on_screen: f32) -> Vec<(f32, f32)> {
     (0..count).map(|i| (row(i), row(i + 1) - row(i))).collect()
 }
 
+/// `r`, inside a window `size` big, as though the Dock along `side` were below: how far
+/// across the pouring it starts, how far along it starts, and the same for where it ends.
+fn poured(r: RECT, size: (i32, i32), side: DockSide) -> [f32; 4] {
+    let (width, _) = size;
+    let [left, top, right, bottom] = match side {
+        DockSide::Bottom => [r.left, r.top, r.right, r.bottom],
+        DockSide::Right => [r.top, r.left, r.bottom, r.right],
+        DockSide::Left => [r.top, width - r.right, r.bottom, width - r.left],
+    };
+    [left as f32, top as f32, right as f32, bottom as f32]
+}
+
 /// How far down the window slides to be gone into the icon.
 fn travel(window: [f32; 4], icon: [f32; 4]) -> f32 {
     (icon[3] - window[1]).max(0.0)
@@ -828,6 +903,28 @@ fn slide(t: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_side_dock_pours_as_the_bottom_one_turned() {
+        // An icon at a side of a window 1000 wide ends up "below" what pours into it.
+        let window = rect(200, 100, 800, 500);
+        let size = (1000, 600);
+        let left = super::poured(rect(0, 280, 40, 320), size, super::DockSide::Left);
+        let right = super::poured(rect(960, 280, 1000, 320), size, super::DockSide::Right);
+        for (icon, side) in [
+            (left, super::DockSide::Left),
+            (right, super::DockSide::Right),
+        ] {
+            let window = super::poured(window, size, side);
+            assert!(icon[1] > window[3], "the icon is past the window");
+            assert_eq!(
+                window[2] - window[0],
+                400.0,
+                "the window's height goes across"
+            );
+            assert_eq!(window[3] - window[1], 600.0);
+        }
+    }
+
     use super::*;
 
     fn rect(left: i32, top: i32, right: i32, bottom: i32) -> RECT {

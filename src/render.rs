@@ -9,11 +9,16 @@ use tiny_skia::{
 };
 
 use crate::badges::{Badge, Progress, State};
+use crate::settings::DockSide;
 
 /// How far the magnification reaches either side of the cursor, in icon slots.
 const REACH: f32 = 2.5;
 
+/// Everything here is worked out as for a Dock along the bottom: `x` runs along the Dock and
+/// `y` down towards the screen's edge. [`Layout::to_window`] and [`Layout::to_row`] turn that
+/// into the window of a Dock at another edge and back.
 pub struct Layout {
+    pub side: DockSide,
     pub icon: u32,
     pub big: u32,
     /// Size of the icon right under the cursor, relative to its resting size.
@@ -72,6 +77,7 @@ impl Layout {
         breaks.sort_unstable();
         breaks.dedup();
         let mut layout = Self {
+            side: DockSide::Bottom,
             icon,
             big: (icon as f32 * magnify).round() as u32,
             magnify,
@@ -87,6 +93,12 @@ impl Layout {
         };
         layout.origin = layout.widest_reach().ceil() as u32 + 1;
         layout
+    }
+
+    /// The same layout for a Dock along `side`.
+    pub fn on(mut self, side: DockSide) -> Self {
+        self.side = side;
+        self
     }
 
     /// The same layout with slot `i` `widths[i]` of an icon wide, for small spacers.
@@ -151,28 +163,63 @@ impl Layout {
         reach
     }
 
-    pub fn width(&self) -> u32 {
+    /// How long the window is, along the Dock.
+    pub fn length(&self) -> u32 {
         2 * self.origin + self.row() as u32
     }
 
-    /// Height of the dock itself: the bar plus room above it for magnified icons.
-    pub fn height(&self) -> u32 {
+    /// The bar's length at rest: all of the window that has to be on the screen.
+    pub fn bar_length(&self) -> u32 {
+        self.row() as u32 + 2 * self.pad
+    }
+
+    /// Depth of the dock itself: the bar plus room beyond it for magnified icons.
+    pub fn thickness(&self) -> u32 {
         self.big + 2 * self.pad
     }
 
-    /// The window reaches down to the screen edge, so the dock can slide out of sight.
-    pub fn window_height(&self) -> u32 {
-        self.height() + self.margin
+    /// The window reaches to the screen edge, so the dock can slide out of sight.
+    pub fn depth(&self) -> u32 {
+        self.thickness() + self.margin
     }
 
-    /// Space maximized windows must leave free at the bottom of the screen for the bar.
+    /// The window's width and height.
+    pub fn size(&self) -> (u32, u32) {
+        if self.side.vertical() {
+            (self.depth(), self.length())
+        } else {
+            (self.length(), self.depth())
+        }
+    }
+
+    /// The window rectangle, as left, top, right and bottom, of the one from `(x0, y0)` to
+    /// `(x1, y1)` as along the bottom.
+    pub fn to_window(&self, x0: f32, y0: f32, x1: f32, y1: f32) -> (f32, f32, f32, f32) {
+        let depth = self.depth() as f32;
+        match self.side {
+            DockSide::Bottom => (x0, y0, x1, y1),
+            DockSide::Left => (depth - y1, x0, depth - y0, x1),
+            DockSide::Right => (y0, x0, y1, x1),
+        }
+    }
+
+    /// Where the window's pixel `(x, y)` is, as along the bottom.
+    pub fn to_row(&self, x: i32, y: i32) -> (i32, i32) {
+        match self.side {
+            DockSide::Bottom => (x, y),
+            DockSide::Left => (y, self.depth() as i32 - 1 - x),
+            DockSide::Right => (y, x),
+        }
+    }
+
+    /// Space maximized windows must leave free at the Dock's edge of the screen for the bar.
     pub fn reserved(&self) -> u32 {
         self.icon + 2 * self.pad + self.margin
     }
 
-    /// How far down the dock moves to be completely out of sight.
+    /// How far the dock moves towards the edge to be completely out of sight.
     pub fn hidden_drop(&self) -> f32 {
-        self.window_height() as f32
+        self.depth() as f32
     }
 
     pub fn rest(&self) -> Frame {
@@ -260,10 +307,10 @@ impl Layout {
         self.pad as f32 * 1.6
     }
 
-    /// The bar's left, top, right and bottom edges in window coordinates, when fully shown.
+    /// The bar's left, top, right and bottom edges as along the bottom, when fully shown.
     pub fn bar_bounds(&self, frame: &Frame) -> (f32, f32, f32, f32) {
         let pad = self.pad as f32;
-        let bottom = self.height() as f32;
+        let bottom = self.thickness() as f32;
         (
             frame.lefts[0] - pad,
             bottom - self.base() - 2.0 * pad,
@@ -272,9 +319,17 @@ impl Layout {
         )
     }
 
+    /// The bar's left, top, right and bottom edges in the window, when fully shown.
+    pub fn bar_window(&self, frame: &Frame) -> (f32, f32, f32, f32) {
+        let (left, top, right, bottom) = self.bar_bounds(frame);
+        self.to_window(left, top, right, bottom)
+    }
+
+    /// The icon at the window's pixel `(x, y)`.
     pub fn hit(&self, frame: &Frame, x: i32, y: i32) -> Option<usize> {
+        let (x, y) = self.to_row(x, y);
         let (x, y) = (x as f32, y as f32);
-        let bottom = (self.height() - self.pad) as f32;
+        let bottom = (self.thickness() - self.pad) as f32;
         frame
             .lefts
             .iter()
@@ -337,18 +392,22 @@ pub fn draw(canvas: &mut Pixmap, layout: &Layout, frame: &Frame, scene: &Scene) 
         glass,
     } = *scene;
     canvas.fill(Color::TRANSPARENT);
-    let height = layout.height() as f32 + drop;
+    let height = layout.thickness() as f32 + drop;
     let pad = layout.pad as f32;
     let bar_left = frame.lefts[0] - pad;
     let bar_right = frame.right() + pad;
     let bar_top = height - layout.base() - 2.0 * pad;
 
     let mut paint = Paint::default();
+    let area = |x0: f32, y0: f32, x1: f32, y1: f32| {
+        let (left, top, right, bottom) = layout.to_window(x0, y0, x1, y1);
+        Rect::from_ltrb(left, top, right, bottom)
+    };
 
     if edge_strip {
-        let bottom = canvas.height() as f32;
+        let bottom = layout.depth() as f32;
         let top = height.min(bottom - 1.0);
-        if let Some(area) = Rect::from_ltrb(bar_left, top, bar_right, bottom) {
+        if let Some(area) = area(bar_left, top, bar_right, bottom) {
             paint.set_color(Color::from_rgba8(0, 0, 0, 1));
             canvas.fill_rect(area, &paint, Transform::identity(), None);
         }
@@ -358,20 +417,20 @@ pub fn draw(canvas: &mut Pixmap, layout: &Layout, frame: &Frame, scene: &Scene) 
     // pointer doesn't fall through to the desktop between icons and end the hover.
     let reach_top = height - pad - frame.tallest();
     if reach_top < bar_top
-        && let Some(area) = Rect::from_ltrb(bar_left, reach_top, bar_right, bar_top + pad)
+        && let Some(area) = area(bar_left, reach_top, bar_right, bar_top + pad)
     {
         paint.set_color(Color::from_rgba8(0, 0, 0, 1));
         canvas.fill_rect(area, &paint, Transform::identity(), None);
     }
 
     let inset = 0.5;
-    if let Some(shape) = rounded_rect(
+    let (left, top, right, bottom) = layout.to_window(
         bar_left + inset,
         bar_top + inset,
-        bar_right - bar_left - 2.0 * inset,
-        height - bar_top - 2.0 * inset,
-        layout.radius(),
-    ) {
+        bar_right - inset,
+        height - inset,
+    );
+    if let Some(shape) = rounded_rect(left, top, right - left, bottom - top, layout.radius()) {
         if glass {
             paint.set_color(Color::from_rgba8(0, 0, 0, 1));
             canvas.fill_shape(&shape, &paint);
@@ -391,12 +450,7 @@ pub fn draw(canvas: &mut Pixmap, layout: &Layout, frame: &Frame, scene: &Scene) 
     paint.set_color(crate::theme::ink(crate::theme::pick(70, 50)));
     for x in layout.dividers(frame) {
         let x = x.round() + 0.5;
-        if let Some(line) = Rect::from_xywh(
-            x - 0.5,
-            bar_top + pad * 0.6,
-            1.0,
-            height - bar_top - pad * 1.2,
-        ) {
+        if let Some(line) = area(x - 0.5, bar_top + pad * 0.6, x + 0.5, height - pad * 0.6) {
             canvas.fill_rect(line, &paint, Transform::identity(), None);
         }
     }
@@ -418,13 +472,13 @@ pub fn draw(canvas: &mut Pixmap, layout: &Layout, frame: &Frame, scene: &Scene) 
         let alpha = 160.0 + 95.0 * front;
         paint.set_color(crate::theme::ink(alpha.round() as u8));
         let centre = left + size / 2.0;
-        if let Some(mark) = rounded_rect(
+        let (left, top, right, bottom) = layout.to_window(
             centre - width / 2.0,
             dot_y - dot_radius,
-            width,
-            2.0 * dot_radius,
-            dot_radius,
-        ) {
+            centre + width / 2.0,
+            dot_y + dot_radius,
+        );
+        if let Some(mark) = rounded_rect(left, top, right - left, bottom - top, dot_radius) {
             canvas.fill_shape(&mark, &paint);
         }
     }
@@ -445,6 +499,8 @@ pub fn draw(canvas: &mut Pixmap, layout: &Layout, frame: &Frame, scene: &Scene) 
             .min(bottom - size)
             .max(0.0);
         let top = bottom - size - lift;
+        // The icon stays upright; only where it goes turns with the Dock.
+        let (left, top, ..) = layout.to_window(left, top, left + size, top + size);
         placed.push((i, left, top, size));
         if (size - layout.base()).abs() < 0.01 {
             let Some(small) = &icon.small else { continue };
@@ -764,11 +820,11 @@ mod tests {
             hidden: None,
             glass: false,
         };
-        let mut canvas = Pixmap::new(layout.width(), layout.window_height()).unwrap();
+        let mut canvas = Pixmap::new(layout.length(), layout.depth()).unwrap();
         let frames = 300;
         let start = std::time::Instant::now();
         for i in 0..frames {
-            let cursor = layout.width() as f32 * (i as f32 / frames as f32);
+            let cursor = layout.length() as f32 * (i as f32 / frames as f32);
             let frame = layout.frame(cursor, 1.0);
             draw(&mut canvas, &layout, &frame, &scene);
         }
@@ -814,11 +870,11 @@ mod tests {
         let gap = narrow.gap as f32;
         assert!((b.lefts[2] - (b.lefts[1] + 24.0 + gap)).abs() < 0.01);
         // Just past the spacer is the next icon, not the spacer.
-        let y = (narrow.height() - narrow.pad) as i32 - 5;
+        let y = (narrow.thickness() - narrow.pad) as i32 - 5;
         assert_eq!(narrow.hit(&b, (b.lefts[2] + 2.0) as i32, y), Some(2));
         assert_eq!(narrow.hit(&b, (b.lefts[1] + 2.0) as i32, y), Some(1));
         // Magnified, icons still never overlap.
-        for x in (0..narrow.width()).step_by(7) {
+        for x in (0..narrow.length()).step_by(7) {
             let f = narrow.frame(x as f32, 1.0);
             for i in 1..4 {
                 assert!(f.lefts[i] >= f.lefts[i - 1] + f.widths[i - 1] - 0.01);
@@ -833,7 +889,7 @@ mod tests {
             assert!(f.sizes.iter().all(|&s| s == 48.0));
             let left = f.lefts[0] - l.pad as f32;
             let right = f.right() + l.pad as f32;
-            assert!((left - (l.width() as f32 - right)).abs() < 0.01);
+            assert!((left - (l.length() as f32 - right)).abs() < 0.01);
         }
     }
 
@@ -860,11 +916,11 @@ mod tests {
     fn magnified_bar_always_fits_the_window() {
         for count in 1..=12 {
             for l in layouts(count) {
-                for x in -50..(l.width() as i32 + 50) {
+                for x in -50..(l.length() as i32 + 50) {
                     let f = l.frame(x as f32, 1.0);
                     assert!(f.lefts[0] - l.pad as f32 >= 0.0, "count {count} x {x}");
                     assert!(
-                        f.right() + l.pad as f32 <= l.width() as f32,
+                        f.right() + l.pad as f32 <= l.length() as f32,
                         "count {count} x {x}"
                     );
                 }
@@ -879,10 +935,40 @@ mod tests {
             for i in 0..6 {
                 let centre = rest.lefts[i] + 24.0;
                 let f = l.frame(centre, 1.0);
-                let y = l.height() as i32 - l.pad as i32 - 1;
+                let y = l.thickness() as i32 - l.pad as i32 - 1;
                 assert_eq!(l.hit(&f, centre as i32, y), Some(i));
                 assert!((f.sizes[i] - 48.0 * MAGNIFY).abs() < 0.01);
             }
+        }
+    }
+
+    #[test]
+    fn a_side_dock_is_the_bottom_one_turned() {
+        for side in [DockSide::Left, DockSide::Right] {
+            let l = layout(4).on(side);
+            assert_eq!(l.size(), (l.depth(), l.length()));
+            let f = l.rest();
+            for i in 0..4 {
+                let bottom = (l.thickness() - l.pad) as f32;
+                let (left, top, right, under) =
+                    l.to_window(f.lefts[i], bottom - f.sizes[i], f.lefts[i] + 48.0, bottom);
+                assert!((top - f.lefts[i]).abs() < 0.01 && (under - top - 48.0).abs() < 0.01);
+                // Every pixel of the icon's square is that icon, and none just outside it.
+                let (x0, x1) = (left.round() as i32, right.round() as i32);
+                let y = top.ceil() as i32 + 1;
+                assert_eq!(l.hit(&f, x0, y), Some(i));
+                assert_eq!(l.hit(&f, x1 - 1, y), Some(i));
+                assert_eq!(l.hit(&f, x0 - 1, y), None);
+                assert_eq!(l.hit(&f, x1, y), None);
+            }
+            // The margin is on the screen's side.
+            let (left, _, right, _) = l.bar_window(&f);
+            let gap = if side == DockSide::Left {
+                left
+            } else {
+                l.depth() as f32 - right
+            };
+            assert!((gap - l.margin as f32).abs() < 0.01);
         }
     }
 
@@ -891,7 +977,7 @@ mod tests {
         for l in layouts(5) {
             let mut previous = l.frame(0.0, 1.0);
             let mut x = 0.0;
-            while x < l.width() as f32 {
+            while x < l.length() as f32 {
                 x += 0.25;
                 let f = l.frame(x, 1.0);
                 for i in 0..5 {

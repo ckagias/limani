@@ -2,6 +2,7 @@
 //! the pointer passes straight through, so it can be wider than the dock and never takes the
 //! hover away from the icon below it.
 
+use crate::settings::DockSide;
 use tiny_skia::{Paint, Pixmap, Stroke};
 use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNOACTIVATE, ShowWindow};
@@ -15,6 +16,10 @@ use crate::text;
 enum Edge {
     Bottom(i32),
     Top(i32),
+    /// Its left side at the point across, its middle at this height.
+    Left(i32),
+    /// Its right side at the point across, its middle at this height.
+    Right(i32),
 }
 
 pub struct Label {
@@ -53,6 +58,15 @@ impl Label {
         self.place(text, center_x, Edge::Top(top), screen);
     }
 
+    /// Shows `text` just off a Dock along `side`: above `point`, or beside it, level with it.
+    pub fn show_off(&mut self, text: &str, point: POINT, side: DockSide, screen: &RECT) {
+        match side {
+            DockSide::Bottom => self.show(text, point.x, point.y, screen),
+            DockSide::Left => self.place(text, point.x, Edge::Left(point.y), screen),
+            DockSide::Right => self.place(text, point.x, Edge::Right(point.y), screen),
+        }
+    }
+
     fn place(&mut self, text: &str, center_x: i32, edge: Edge, screen: &RECT) {
         if text.is_empty() {
             self.hide();
@@ -71,7 +85,13 @@ impl Label {
         };
         let (width, height) = (pixmap.width() as i32, pixmap.height() as i32);
         let margin = (4.0 * self.scale).round() as i32;
-        let left = (center_x - width / 2)
+        // Beside a point, `center_x` is the side of the label that touches it.
+        let left = match edge {
+            Edge::Left(_) => center_x,
+            Edge::Right(_) => center_x - width,
+            _ => center_x - width / 2,
+        };
+        let left = left
             .min(screen.right - margin - width)
             .max(screen.left + margin);
         let at = POINT {
@@ -79,6 +99,7 @@ impl Label {
             y: match edge {
                 Edge::Bottom(bottom) => bottom - height,
                 Edge::Top(top) => top,
+                Edge::Left(middle) | Edge::Right(middle) => middle - height / 2,
             },
         };
         if redrawn || self.shown_at != Some(at) {

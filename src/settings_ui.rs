@@ -49,7 +49,7 @@ use crate::field::{Change, Field, Place};
 use crate::render::Canvas;
 use crate::render::rounded_rect;
 use crate::settings::{
-    Accent, Appearance, DELAY_RANGE, DockOn, Extra, Feature, GENIE_RANGE, HIGHLIGHTS,
+    Accent, Appearance, DELAY_RANGE, DockOn, DockSide, Extra, Feature, GENIE_RANGE, HIGHLIGHTS,
     MAGNIFY_RANGE, MinimizeEffect, PreviewWhen, RECENT_COUNTS, SIZE_RANGE, SLIDE_RANGE, Settings,
     Shown, SidebarSize, highlight_label, recent_label,
 };
@@ -96,6 +96,7 @@ enum Control {
     PreviewWhen,
     /// Which screen the Dock is on, chosen from a menu.
     DockScreen,
+    DockSide,
     /// How long the pointer waits at the edge before a hidden Dock comes.
     RevealDelay,
     /// How long a hidden Dock takes to slide in.
@@ -146,6 +147,7 @@ impl Control {
                 | Control::MinimizeEffect
                 | Control::PreviewWhen
                 | Control::DockScreen
+                | Control::DockSide
                 | Control::Highlight
                 | Control::SidebarSize
                 | Control::RecentCount
@@ -366,8 +368,9 @@ const PAGES: [Page; 8] = [
                     Row::new(Control::RevealSpeed, "Time to slide in").sub(),
                     Row::new(Control::DockScreen, "Show the Dock on").note(
                         "With more than one screen. Following the pointer, push it against \
-                         the bottom edge of another.",
+                         the Dock's edge of another.",
                     ),
+                    Row::new(Control::DockSide, "Position on screen"),
                 ],
             ),
             card(
@@ -389,7 +392,7 @@ const PAGES: [Page; 8] = [
                         .note("Opens Windows' Start menu."),
                     switch(Feature::ShowDownloads, "Show the Downloads stack"),
                     Row::new(Control::DownloadsView, "Open stacks as")
-                        .note("Fan rises from the icon; Grid shows previews."),
+                        .note("Fan rises from the icon, and is a Grid on the left or right."),
                     switch(Feature::ShowRecycleBin, "Show the Recycle Bin"),
                     switch(Feature::RecentApps, "Show recent apps in the Dock")
                         .note("Up to three apps you closed stay past the divider."),
@@ -1920,6 +1923,7 @@ impl Window {
             Control::MinimizeEffect => MinimizeEffect::of(&s.features).label(),
             Control::PreviewWhen => PreviewWhen::of(&s.features).label(),
             Control::DockScreen => s.dock_on.label(),
+            Control::DockSide => s.dock_side.label(),
             Control::Highlight => highlight_label(s.highlight),
             Control::SidebarSize => s.sidebar.label(),
             Control::RecentCount => recent_label(s.recent_count),
@@ -3537,6 +3541,15 @@ unsafe extern "system" fn settings_proc(
                     MinimizeEffect::label,
                     |s| MinimizeEffect::of(&s.features),
                     |s, v| v.set(&mut s.features),
+                    None,
+                ),
+                Some((Control::DockSide, below)) => choose(
+                    hwnd,
+                    below,
+                    &DockSide::ALL,
+                    DockSide::label,
+                    |s| s.dock_side,
+                    |s, v| s.dock_side = v,
                     None,
                 ),
                 Some((Control::DockScreen, below)) => choose(

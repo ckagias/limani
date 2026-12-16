@@ -318,9 +318,9 @@ pub fn set_work_area(work: RECT) {
 }
 
 /// Windows doesn't move maximized windows when the work area changes (Explorer does that for
-/// its own taskbar), so stretch or shrink the ones on that screen to the new top and bottom.
+/// its own taskbar), so stretch or shrink the ones on that screen to fit it.
 fn refit_maximized(old: &RECT, new: &RECT) {
-    if old.top == new.top && old.bottom == new.bottom {
+    if old == new {
         return;
     }
     let mut change = (*old, *new);
@@ -346,16 +346,20 @@ unsafe extern "system" fn refit_one(hwnd: HWND, change: LPARAM) -> BOOL {
         // A maximized window hangs a few pixels of invisible frame past the work area.
         let overhang_bottom = rect.bottom - old.bottom;
         let overhang_top = old.top - rect.top;
-        if !(0..=32).contains(&overhang_bottom) || !(0..=32).contains(&overhang_top) {
+        let overhang_left = old.left - rect.left;
+        let overhang_right = rect.right - old.right;
+        let hangs = [overhang_bottom, overhang_top, overhang_left, overhang_right];
+        if !hangs.iter().all(|by| (0..=32).contains(by)) {
             return true.into();
         }
+        let left = new.left - overhang_left;
         let top = new.top - overhang_top;
         let _ = SetWindowPos(
             hwnd,
             None,
-            rect.left,
+            left,
             top,
-            rect.right - rect.left,
+            new.right + overhang_right - left,
             new.bottom + overhang_bottom - top,
             SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
         );
@@ -457,16 +461,24 @@ pub fn restore_other_taskbars() {
 pub fn give_screen_back() {
     show_taskbar_now();
     let primary = primary_screen();
+    // Room taken at a side, for a Dock there, comes back too.
+    let beside = crate::settings::Settings::load().dock_side.vertical();
     for screen in screens() {
+        let (left, right) = if beside {
+            (screen.monitor.left, screen.monitor.right)
+        } else {
+            (screen.work.left, screen.work.right)
+        };
         let bottom = if screen.monitor == primary.monitor {
             taskbar_top().unwrap_or(screen.monitor.bottom)
         } else {
             screen.monitor.bottom
         };
         set_work_area(RECT {
+            left,
             top: screen.monitor.top,
+            right,
             bottom,
-            ..screen.work
         });
     }
     // After that: the taskbars that return to the other screens take their own space there.
