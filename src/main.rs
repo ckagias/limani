@@ -4925,7 +4925,7 @@ fn keep_in_dock(hwnd: HWND, app: &apps::App, keep: bool) {
                 d.list.removed.push(key.clone());
             }
             d.list.order.retain(|k| *k != key);
-            if d.settings.has(Feature::UnpinFromTaskbar) {
+            if d.settings.has(Feature::UnpinFromTaskbar) && key != apps::EXPLORER_KEY {
                 unpin = d.pins.iter().filter(|p| p.key() == key).cloned().collect();
             }
         }
