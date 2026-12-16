@@ -385,6 +385,8 @@ const PAGES: [Page; 8] = [
                 &[
                     switch(Feature::AllApps, "Show Apps")
                         .note("Every installed app, by category, A to Z. Type to search."),
+                    switch(Feature::StartButton, "Show a Start button")
+                        .note("Opens Windows' Start menu."),
                     switch(Feature::ShowDownloads, "Show the Downloads stack"),
                     Row::new(Control::DownloadsView, "Open stacks as")
                         .note("Fan rises from the icon; Grid shows previews."),

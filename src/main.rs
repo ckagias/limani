@@ -854,7 +854,11 @@ impl Dock {
             if self.apps.get(index).is_none_or(|app| {
                 !matches!(
                     app.kind,
-                    apps::Kind::App | apps::Kind::Spacer | apps::Kind::AllApps | apps::Kind::Group
+                    apps::Kind::App
+                        | apps::Kind::Spacer
+                        | apps::Kind::AllApps
+                        | apps::Kind::Start
+                        | apps::Kind::Group
                 )
             }) {
                 return;
@@ -1720,6 +1724,9 @@ impl Dock {
         if self.settings.has(Feature::AllApps) {
             pins.insert(0, apps::all_apps());
         }
+        if self.settings.has(Feature::StartButton) {
+            pins.insert(0, apps::start_menu());
+        }
         // The apps in groups leave the dock to the groups' icons.
         let without_grouped;
         let mut list = &self.list;
@@ -1733,12 +1740,14 @@ impl Dock {
             list = &without_grouped;
         }
         let mut docked = dock_list::docked(pins, kept, list, apps::App::key, apps::App::spacer);
-        // Apps starts at the front of the Dock, until it's dragged elsewhere.
-        if !self.list.order.iter().any(|k| k == apps::ALL_APPS_KEY)
-            && let Some(at) = docked.iter().position(|a| a.kind == apps::Kind::AllApps)
-        {
-            let all_apps = docked.remove(at);
-            docked.insert(0, all_apps);
+        // Start, then Apps, begin at the front of the Dock, until dragged elsewhere.
+        for key in [apps::ALL_APPS_KEY, apps::START_KEY] {
+            if !self.list.order.iter().any(|k| k == key)
+                && let Some(at) = docked.iter().position(|a| a.key() == key)
+            {
+                let icon = docked.remove(at);
+                docked.insert(0, icon);
+            }
         }
         self.windows = running::taskbar_windows(self.settings.has(Feature::OtherDesktops));
         self.genie.tidy();
@@ -2044,6 +2053,7 @@ impl Dock {
             Feature::ShowRecycleBin,
             Feature::RecentApps,
             Feature::AllApps,
+            Feature::StartButton,
             Feature::OtherDesktops,
         ]
         .iter()
@@ -2627,6 +2637,12 @@ fn load_icon(app: &apps::App, layout: &render::Layout, custom: bool) -> render::
         return render::Icon {
             small: apps_view::dock_icon(layout.icon),
             large: apps_view::dock_icon(layout.big),
+        };
+    }
+    if app.kind == apps::Kind::Start {
+        return render::Icon {
+            small: apps_view::start_icon(layout.icon),
+            large: apps_view::start_icon(layout.big),
         };
     }
     // A tile's window is drawn over it by the compositor; the slot is all but clear, just
@@ -3825,6 +3841,7 @@ impl Dock {
 fn carry_out(action: Option<Click>) {
     match action {
         Some(Click::Open(app)) if app.kind == apps::Kind::AllApps => apps_view::toggle(),
+        Some(Click::Open(app)) if app.kind == apps::Kind::Start => shell::open_start(),
         Some(Click::Launch(app)) | Some(Click::Open(app)) => app.launch(),
         Some(Click::Activate(window)) => running::activate(window),
         Some(Click::ActivateApp(windows)) => running::activate_app(&windows),
@@ -3846,6 +3863,7 @@ const ICON_ADD_SMALL_SPACER: usize = 30;
 const ICON_ADD_FOLDER: usize = 10;
 const ICON_REMOVE_FOLDER: usize = 11;
 const ICON_REMOVE_ALL_APPS: usize = 12;
+const ICON_REMOVE_START: usize = 17;
 const ICON_CHANGE_ICON: usize = 13;
 const ICON_DEFAULT_ICON: usize = 14;
 /// Menu ids of the app's windows, in the order listed.
@@ -4325,6 +4343,11 @@ fn icon_menu(hwnd: HWND, index: usize) {
             menu.separator();
             menu.add(ICON_REMOVE_ALL_APPS, "Remove from Dock");
         }
+        apps::Kind::Start => {
+            menu.add(ICON_OPEN, "Open");
+            menu.separator();
+            menu.add(ICON_REMOVE_START, "Remove from Dock");
+        }
         apps::Kind::RecycleBin => {
             menu.add(ICON_OPEN, "Open");
             menu.separator();
@@ -4355,9 +4378,11 @@ fn icon_menu(hwnd: HWND, index: usize) {
             }
         }
         ICON_OPEN if app.kind == apps::Kind::AllApps => apps_view::toggle(),
+        ICON_OPEN if app.kind == apps::Kind::Start => shell::open_start(),
         ICON_OPEN if app.kind == apps::Kind::Group => open_group(hwnd, index),
         ICON_UNGROUP => ungroup(hwnd, &app.key()),
         ICON_REMOVE_ALL_APPS => remove_all_apps(hwnd),
+        ICON_REMOVE_START => remove_start(hwnd),
         ICON_OPEN => {
             if app.kind == apps::Kind::App && windows.is_empty() {
                 with_dock(|d| d.bounce(index));
@@ -4517,6 +4542,7 @@ fn files_open(index: usize, data: &IDataObject) -> bool {
 fn finish_drop(hwnd: HWND, action: DropAction) {
     match action {
         DropAction::Remove(app) if app.kind == apps::Kind::AllApps => remove_all_apps(hwnd),
+        DropAction::Remove(app) if app.kind == apps::Kind::Start => remove_start(hwnd),
         DropAction::Remove(app) => keep_in_dock(hwnd, &app, false),
         DropAction::Keep(app, to) => {
             keep_in_dock(hwnd, &app, true);
@@ -4605,6 +4631,11 @@ fn add_spacer(hwnd: HWND, app: &apps::App, small: bool) {
 /// Takes Apps out of the Dock by turning its switch off, which also brings it back.
 fn remove_all_apps(hwnd: HWND) {
     change_settings(hwnd, |s| s.features.set(Feature::AllApps, false));
+}
+
+/// Takes Start out of the Dock, as [`remove_all_apps`] does Apps.
+fn remove_start(hwnd: HWND) {
+    change_settings(hwnd, |s| s.features.set(Feature::StartButton, false));
 }
 
 /// How the Dock knows `app`, one of Apps', and whether it's kept there.

@@ -13,6 +13,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Settings › Dock sets how long the genie effect takes to pour a window into its icon, from a quarter of a second to 2 seconds. It was always half a second.
 - App groups: drop an app in the Dock onto another to make a group, one icon holding a tile of its apps that opens a grid of them. Right-click the group to ungroup it, or an app in the grid to take it out. Settings › Dock turns it off.
+- A Start button in the Dock that opens Windows' Start menu. Settings › Dock turns it on; it starts off.
 
 ### Fixed
 
