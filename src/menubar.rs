@@ -937,11 +937,11 @@ impl MenuBar {
         self.tray = tray;
     }
 
-    /// The charge: the percentage inside the battery, or written beside it.
+    /// The charge: the battery, with the percentage inside it if that's asked for.
     fn paint_battery(&mut self, canvas: &mut Pixmap, right: &mut f32, battery: Battery) {
         let s = self.scale;
         let height = canvas.height() as f32;
-        if self.parts.battery_inside {
+        if self.parts.battery_percent {
             let number = self.text_at(&battery.percent.to_string(), 10.0, true);
             let Some((number, used)) = number else {
                 return;
@@ -952,14 +952,8 @@ impl MenuBar {
             let colours = (charge_colour(battery), crate::theme::ink(110));
             crate::glyphs::battery(canvas, x, s, level, colours, (&number, used));
         } else {
-            let number = self.text(&format!("{}%", battery.percent), false);
-            let Some((number, used)) = number else {
-                return;
-            };
-            let wide = used + 6.0 * s + 24.0 * s;
-            let x = self.slot(canvas, Item::Battery, right, wide);
-            draw_text(canvas, &number, x, height);
-            draw_battery(canvas, x + used + 6.0 * s, height / 2.0, s, battery);
+            let x = self.slot(canvas, Item::Battery, right, 24.0 * s);
+            draw_battery(canvas, x, height / 2.0, s, battery);
         }
     }
 
@@ -1253,8 +1247,8 @@ pub struct Parts {
     /// The cable's and Wi-Fi's icons.
     pub network: bool,
     pub battery: bool,
-    /// The battery's percentage inside its icon rather than beside it.
-    pub battery_inside: bool,
+    /// The battery's percentage, inside its icon.
+    pub battery_percent: bool,
     /// An icon for Wi-Fi beside the cable's.
     pub wifi: bool,
     /// The apps' tray icons.
@@ -1282,7 +1276,7 @@ impl Default for Parts {
             volume: true,
             network: true,
             battery: true,
-            battery_inside: true,
+            battery_percent: true,
             wifi: true,
             tray: true,
             tray_arrow: false,
@@ -1534,7 +1528,7 @@ mod hiding_tests {
     }
 
     #[test]
-    fn the_percentage_goes_inside_the_battery_or_beside_it() {
+    fn the_percentage_goes_inside_the_battery_or_is_left_out() {
         let scale = 2.0;
         let mut bar = MenuBar::new(HWND::default(), scale);
         let wide = |bar: &mut MenuBar| {
@@ -1555,8 +1549,8 @@ mod hiding_tests {
         });
         let inside = wide(&mut bar);
         assert_eq!(inside, (crate::glyphs::BATTERY + SPACING) * scale);
-        bar.parts.battery_inside = false;
-        assert!(wide(&mut bar) > inside);
+        bar.parts.battery_percent = false;
+        assert_eq!(wide(&mut bar), (24.0 + SPACING) * scale);
     }
 
     /// Draws the battery at several charges, at 100% and 200% in the dark and light looks, to

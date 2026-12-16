@@ -28,6 +28,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- The menu bar's battery percentage can be shown inside its icon or left out, as on macOS; it can no longer sit beside the icon.
+- Recent Items has no switch of its own: choose None for the number of items.
+- Hot corners have no main switch: set a corner to Nothing.
 - The Dock and menu bar also slide away over snapped windows that fill a screen between them, as over a maximized one.
 
 ## [0.9.12] - 2026-12-13
