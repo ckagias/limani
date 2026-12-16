@@ -21,7 +21,7 @@
 
 </div>
 
-Limani takes the place of the Windows taskbar. You get a Dock that magnifies, a menu bar, Spotlight search, Notification Center, Quick Look and more, in one 2.4 MB program that needs no administrator rights and only goes online when you check for updates.
+Limani takes the place of the Windows taskbar. You get a Dock that magnifies, a menu bar, Spotlight search, Notification Center, Quick Look and more, in one 2.5 MB program that needs no administrator rights and only goes online when you check for updates.
 
 *Limani (λιμάνι) is Greek for harbor. It's where you dock.*
 

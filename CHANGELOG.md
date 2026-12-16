@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.9.13] - 2026-12-17
+
 ### Added
 
 - A menu bar on every screen, dimmed on the ones not being used. Each slides away over apps and hides for full-screen ones on its own screen. Settings › Menu Bar can keep it to the main screen.
@@ -304,7 +306,8 @@ The first release, a pre-release: every main feature is in, and some are new. Pl
 
 - A settings window with a switch for every feature, kept in `%APPDATA%\Limani\settings.ini`
 
-[Unreleased]: https://github.com/ckagias/limani/compare/v0.9.12...HEAD
+[Unreleased]: https://github.com/ckagias/limani/compare/v0.9.13...HEAD
+[0.9.13]: https://github.com/ckagias/limani/compare/v0.9.12...v0.9.13
 [0.9.12]: https://github.com/ckagias/limani/compare/v0.9.11...v0.9.12
 [0.9.11]: https://github.com/ckagias/limani/compare/v0.9.10...v0.9.11
 [0.9.10]: https://github.com/ckagias/limani/compare/v0.9.9...v0.9.10
