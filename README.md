@@ -136,7 +136,7 @@ As macOS's Liquid Glass: what's behind the Dock, the menu bar and Limani's panel
 
 The Dock shows the same pinned and running apps as the taskbar, and hides the taskbar while it runs.
 
-- Icons grow as the pointer passes over them, with the app's name above
+- Icons grow as the pointer passes over them, with the app's name shown
 - A dot marks running apps, and a wider, brighter one the app in front
 - Hovering a running app shows live previews of its windows; rest on one to peek at that window in its place. Settings can keep previews to apps with several windows, or turn them off
 - Windows on other virtual desktops show in the Dock, its previews and the app switcher, and choosing one goes to its desktop; Settings can keep to the desktop on show
@@ -147,16 +147,18 @@ The Dock shows the same pinned and running apps as the taskbar, and hides the ta
 - Up to three recently closed apps stay past the divider
 - Ctrl-click an icon to show its app in File Explorer, Alt-click to switch to it and hide the app you were in, and hold Alt in an icon's menu for Force Quit
 - Right-click an icon for its windows, a new window, options, Hide and Quit
-- An icon's menu also has the app's jump list, as on the taskbar: its pinned and recent files and its own tasks, such as Brave's New private window (Settings → Dock)
+- An icon's menu also has the app's jump list, as on the taskbar: its pinned and recent files and its own tasks, such as Brave's New private window
 - Any app can have an icon of your own, from a picture, an icon or a program: Options → Change Icon… in its menu, and Use Default Icon to go back (Settings → Dock)
 - Drag icons to reorder them, or off the Dock to remove them (they stay pinned to the Windows taskbar); drop files on an icon to open them with that app
 - The Apps icon at the front opens every installed app
+- A Start button can join it, opening Windows' Start menu. Off until you switch it on in Settings → Dock
 - Downloads and the Recycle Bin sit at the end, past a divider; Downloads opens as a stack of its newest files, as a fan, a grid or a list
 - Any folder can join the Dock as a stack too: drag it onto the Dock, or choose Add Folder to Dock… in the Downloads menu
 - Apps can be grouped: drop one onto another in the Dock and they share one icon that opens a grid of them; right-click to ungroup (Settings → Dock)
 - Spacers and small spacers separate groups of icons (an icon's Options menu adds them)
-- Drag the divider up or down to resize the Dock
+- Drag the divider to resize the Dock
 - Win+1…9 and Win+0 open the Dock's apps, like the taskbar's shortcuts
+- The Dock can sit along the left or right edge of the screen instead (Settings → Dock → Position on screen)
 - On more than one screen, the Dock follows the pointer to the screen it's on. Settings → Dock can put it on every screen instead, or keep it on the main, second or third one
 - The Dock and menu bar slide out of the way over maximized apps, and over snapped windows that fill a screen between them, and come back at the screen's edge
 - Click the wallpaper to show the desktop, and again to bring your windows back, as on macOS. Off until you switch it on in Settings → Dock
@@ -168,6 +170,10 @@ The Dock shows the same pinned and running apps as the taskbar, and hides the ta
 ![An icon's menu](docs/dock-menu.webp)
 
 ![The Downloads stack as a grid](docs/downloads-stack.webp)
+
+![An app group, open](docs/app-group.webp)
+
+![The Dock along the left edge](docs/dock-side.webp)
 
 </details>
 
@@ -218,7 +224,7 @@ The menu at the top left has About This PC, System Settings, Microsoft Store, Li
 <summary><b>Notification Center</b></summary>
 <br>
 
-Clicking the clock opens Notification Center, with four widgets as on macOS: the processor and memory, the system drive's free space, the month's calendar, marked in your accent colour, and a clock. Click one to open Task Manager, Storage settings, Windows' own calendar and notifications, or Date & time settings. **Edit Widgets**, under them, changes which show: ⊖ removes a widget, dragging moves one, and the + buttons add removed ones back. Reset puts them back as they came. Edit Widgets also offers **Notes**: the first lines of a note of your own, which a click opens in Notepad. It is a plain text file, `%APPDATA%\Limani\notes.txt`. With widgets off in Settings, it shows the calendar alone. Limani doesn't read your notifications; Windows keeps showing them as before.
+Clicking the clock opens Notification Center, with four widgets as on macOS: the processor and memory, the system drive's free space, the month's calendar, marked in your accent colour, and a clock. Click one to open Task Manager, Storage settings, Windows' own calendar and notifications, or Date & time settings. **Edit Widgets**, under them, changes which show: ⊖ removes a widget, dragging moves one, and the + buttons add removed ones back. Reset puts them back as they came. Edit Widgets also offers **Notes**: the first lines of a note of your own, which a click opens in Notepad. It is a plain text file, `%APPDATA%\Limani\notes.txt`. Limani doesn't read your notifications; Windows keeps showing them as before.
 
 ![Notification Center](docs/notification-center.webp)
 
@@ -319,9 +325,17 @@ Shaking the mouse makes the pointer big for a moment, as on macOS, then puts it 
 
 The settings window looks like a macOS app, with traffic lights and a sidebar of pages in groups: General; Dock, Windows & Animations, Menu Bar and Spotlight; Shortcuts & Switcher and Hot Corners. Menu Bar lists what's in the bar, with a checkbox for each item that can be left out, and Clock Options… opens the clock's settings. The search field above the sidebar's pages (or Ctrl+F) finds any setting by its name or explanation, and a click on one shows its page with that row lit. It makes Limani light or dark or has it follow Windows' mode, picks the accent colour (macOS's colours or your Windows one) and the colour behind selected text, tints its window with your wallpaper's colour, sizes its sidebar, turns Glass on or off, has a click on the wallpaper show the desktop (off until you switch it on), sets the Dock's size and magnification, hides the Dock or the menu bar automatically (with how long the pointer waits at the edge and how fast the Dock slides in), chooses what a tap of the Windows key opens (Apps, Spotlight or the Start menu) and what each hot corner does, starts Limani at login, updates it, and uninstalls it.
 
+![General settings](docs/settings-general.webp)
+
 ![Settings, on its Dock page](docs/settings.webp)
 
+![Windows & Animations settings](docs/settings-windows.webp)
+
 ![Menu bar settings](docs/settings-menu-bar.webp)
+
+![Spotlight settings](docs/settings-spotlight.webp)
+
+![Shortcuts and switcher settings](docs/settings-shortcuts.webp)
 
 ![Hot corner settings](docs/settings-corners.webp)
 
