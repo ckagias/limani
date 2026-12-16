@@ -22,10 +22,6 @@ const MAX_MAGNIFY: f32 = 3.0;
 /// The settings window's sliders: icon size, and magnification.
 pub const SIZE_RANGE: (f32, f32) = (24.0, 96.0);
 pub const MAGNIFY_RANGE: (f32, f32) = (1.15, 2.5);
-/// Space between the Dock's icons, as a part of the usual space for their size.
-pub const SPACING_RANGE: (f32, f32) = (0.25, 2.0);
-/// Space between the Dock and the screen's bottom edge, in pixels at 100% display scaling.
-pub const EDGE_RANGE: (f32, f32) = (0.0, 48.0);
 /// How long the pointer waits at the screen's edge before a hidden Dock comes, in seconds.
 pub const DELAY_RANGE: (f32, f32) = (0.0, 1.0);
 /// How long the genie effect takes to pour a window into its icon, in seconds.
@@ -41,7 +37,6 @@ pub enum Feature {
     ShowPreviews,
     Glass,
     ShowIndicators,
-    FadeMinimized,
     LaunchBounce,
     AttentionBounce,
     MinimizeAnimation,
@@ -99,7 +94,6 @@ pub enum Feature {
     DockSpacers,
     FolderStacks,
     DividerResize,
-    ScrollPreviews,
     PowerCountdown,
     CycleWindows,
     RecentItems,
@@ -120,7 +114,6 @@ pub enum Feature {
     CustomIcons,
     PeekPreviews,
     PreviewSingle,
-    ClickPicksWindow,
     OtherDesktops,
     AppGroups,
 }
@@ -151,7 +144,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 86] = [
+pub const FEATURES: [FeatureInfo; 83] = [
     on(
         Feature::ShowNames,
         "show_names",
@@ -171,11 +164,6 @@ pub const FEATURES: [FeatureInfo; 86] = [
         Feature::ShowIndicators,
         "show_indicators",
         "a dot marks each running app, a bar the app in front",
-    ),
-    on(
-        Feature::FadeMinimized,
-        "fade_minimized_apps",
-        "the icon of an app whose windows are all minimized is see-through, as macOS shows hidden apps",
     ),
     on(
         Feature::LaunchBounce,
@@ -464,11 +452,6 @@ pub const FEATURES: [FeatureInfo; 86] = [
         "dragging a divider in the Dock up or down resizes it",
     ),
     on(
-        Feature::ScrollPreviews,
-        "scroll_previews",
-        "scrolling up on an app's icon shows its windows at once, down puts them away",
-    ),
-    on(
         Feature::PowerCountdown,
         "power_countdown",
         "Restart, Shut Down and Log Out go ahead by themselves after 60 seconds if left unanswered",
@@ -568,11 +551,6 @@ pub const FEATURES: [FeatureInfo; 86] = [
         "preview_single_window",
         "with show_previews on, apps with one window show a preview too; off, only apps with several windows do",
     ),
-    off(
-        Feature::ClickPicksWindow,
-        "click_shows_windows",
-        "clicking the icon of an app with several windows shows their previews to pick one, as on the taskbar; off, they all come forward, as on macOS",
-    ),
     on(
         Feature::OtherDesktops,
         "other_desktops",
@@ -613,12 +591,6 @@ impl Features {
 pub struct Settings {
     /// Resting icon size in pixels at 100% display scaling.
     pub icon_size: f32,
-    /// Space between the Dock's icons, as a part of the usual space for their size: 1 is
-    /// the usual, which grows and shrinks with the icons.
-    pub icon_spacing: f32,
-    /// Space between the Dock and the bottom of the screen, in pixels at 100% scaling. It's
-    /// also the room maximized windows leave above the Dock.
-    pub edge_distance: f32,
     /// Seconds the pointer waits at the edge before a hidden Dock comes.
     pub reveal_delay: f32,
     /// Seconds a hidden Dock takes to slide in.
@@ -1130,8 +1102,6 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             icon_size: 40.0,
-            icon_spacing: 1.0,
-            edge_distance: 8.0,
             reveal_delay: 0.0,
             reveal_seconds: 0.2,
             genie_seconds: 0.5,
@@ -1280,12 +1250,6 @@ impl Settings {
             }
             match key.trim() {
                 "icon_size" => settings.icon_size = value.clamp(MIN_ICON, MAX_ICON),
-                "icon_spacing" => {
-                    settings.icon_spacing = value.clamp(SPACING_RANGE.0, SPACING_RANGE.1)
-                }
-                "dock_edge_distance" => {
-                    settings.edge_distance = value.clamp(EDGE_RANGE.0, EDGE_RANGE.1)
-                }
                 "magnification" => settings.magnification = value.clamp(MIN_MAGNIFY, MAX_MAGNIFY),
                 "dock_reveal_delay" => {
                     settings.reveal_delay = value.clamp(DELAY_RANGE.0, DELAY_RANGE.1)
@@ -1336,12 +1300,6 @@ impl Settings {
              # Resting icon size in pixels at 100% display scaling ({MIN_ICON}-{MAX_ICON}).\n\
              icon_size = {}\n\
              \n\
-             # Space between icons, as a part of the usual space for their size (0.25-2).\n\
-             icon_spacing = {}\n\
-             \n\
-             # Space between the Dock and the bottom of the screen, in pixels at 100% scaling (0-48).\n\
-             dock_edge_distance = {}\n\
-             \n\
              # Size of the icon under the pointer relative to its resting size\n\
              # ({MIN_MAGNIFY}-{MAX_MAGNIFY}), and whether magnification is on (1) or off (0).\n\
              magnification = {}\n\
@@ -1372,8 +1330,6 @@ impl Settings {
              \n# The screen the Dock is on: pointer (it follows), every, main, second or third.\n\
              dock_screen = {}\n",
             self.icon_size,
-            self.icon_spacing,
-            self.edge_distance,
             self.magnification,
             u8::from(self.magnify),
             self.reveal_delay,
@@ -1520,8 +1476,6 @@ mod tests {
     fn saved_settings_read_back_the_same() {
         let settings = Settings {
             icon_size: 52.0,
-            icon_spacing: 1.5,
-            edge_distance: 20.0,
             reveal_delay: 0.4,
             reveal_seconds: 0.5,
             genie_seconds: 1.25,

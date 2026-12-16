@@ -145,11 +145,10 @@ The Dock shows the same pinned and running apps as the taskbar, and hides the ta
 - Apps bounce while they launch, and an app that needs your attention bounces until you switch to it, where the taskbar would flash it
 - Windows shrink into their icon when minimized from the Dock. With the genie effect picked (Settings → Dock → Minimized window animation) they pour into it instead, whether minimized from the Dock, their title bar, Win+Down or Hide, and flow back out when you click the icon; Settings sets how long that takes, from 0.25 to 2 seconds
 - Minimized windows can get tiles of their own past the divider, showing the window, as macOS does (Settings → Dock)
-- Icons of apps with every window minimized fade, as hidden apps do on macOS
 - Apps' taskbar badges, such as Discord's unread count, and progress bars, such as a download's, show on their icons
 - Up to three recently closed apps stay past the divider
 - Ctrl-click an icon to show its app in File Explorer, Alt-click to switch to it and hide the app you were in, and hold Alt in an icon's menu for Force Quit
-- Right-click an icon for its windows, a new window, options, Hide and Quit; scroll up over an icon to show its windows
+- Right-click an icon for its windows, a new window, options, Hide and Quit
 - An icon's menu also has the app's jump list, as on the taskbar: its pinned and recent files and its own tasks, such as Brave's New private window (Settings → Dock)
 - Any app can have an icon of your own, from a picture, an icon or a program: Options → Change Icon… in its menu, and Use Default Icon to go back (Settings → Dock)
 - Drag icons to reorder them, or off the Dock to remove them, which unpins them from the taskbar too (Settings → Dock); drop files on an icon to open them with that app
@@ -158,7 +157,7 @@ The Dock shows the same pinned and running apps as the taskbar, and hides the ta
 - Any folder can join the Dock as a stack too: drag it onto the Dock, or choose Add Folder to Dock… in the Downloads menu
 - Apps can be grouped: drop one onto another in the Dock and they share one icon that opens a grid of them; right-click to ungroup (Settings → Dock)
 - Spacers and small spacers separate groups of icons (an icon's Options menu adds them)
-- Drag the divider up or down to resize the Dock, and set the space between its icons and its distance from the screen's edge in Settings → Dock
+- Drag the divider up or down to resize the Dock
 - Win+1…9 and Win+0 open the Dock's apps, like the taskbar's shortcuts
 - On more than one screen, the Dock follows the pointer to the screen it's on. Settings → Dock can put it on every screen instead, or keep it on the main, second or third one
 - The Dock and menu bar slide out of the way over maximized apps, and over snapped windows that fill a screen between them, and come back at the screen's edge
@@ -320,7 +319,7 @@ Shaking the mouse makes the pointer big for a moment, as on macOS, then puts it 
 <summary><b>Settings</b></summary>
 <br>
 
-The settings window looks like a macOS app, with traffic lights and a sidebar of pages in groups: General; Dock, Windows & Animations, Menu Bar and Spotlight; Shortcuts & Switcher and Hot Corners. Menu Bar lists what's in the bar, with a checkbox for each item that can be left out, and Clock Options… opens the clock's settings. The search field above the sidebar's pages (or Ctrl+F) finds any setting by its name or explanation, and a click on one shows its page with that row lit. It makes Limani light or dark or has it follow Windows' mode, picks the accent colour (macOS's colours or your Windows one) and the colour behind selected text, tints its window with your wallpaper's colour, sizes its sidebar, turns Glass on or off, has a click on the wallpaper show the desktop (off until you switch it on), sets the Dock's size, magnification, the space between its icons and its distance from the screen's edge, hides the Dock or the menu bar automatically (with how long the pointer waits at the edge and how fast the Dock slides in), chooses what a tap of the Windows key opens (Apps, Spotlight or the Start menu) and what each hot corner does, starts Limani at login, updates it, and uninstalls it. Every feature can be turned off.
+The settings window looks like a macOS app, with traffic lights and a sidebar of pages in groups: General; Dock, Windows & Animations, Menu Bar and Spotlight; Shortcuts & Switcher and Hot Corners. Menu Bar lists what's in the bar, with a checkbox for each item that can be left out, and Clock Options… opens the clock's settings. The search field above the sidebar's pages (or Ctrl+F) finds any setting by its name or explanation, and a click on one shows its page with that row lit. It makes Limani light or dark or has it follow Windows' mode, picks the accent colour (macOS's colours or your Windows one) and the colour behind selected text, tints its window with your wallpaper's colour, sizes its sidebar, turns Glass on or off, has a click on the wallpaper show the desktop (off until you switch it on), sets the Dock's size and magnification, hides the Dock or the menu bar automatically (with how long the pointer waits at the edge and how fast the Dock slides in), chooses what a tap of the Windows key opens (Apps, Spotlight or the Start menu) and what each hot corner does, starts Limani at login, updates it, and uninstalls it. Every feature can be turned off.
 
 ![Settings, on its Dock page](docs/settings.webp)
 

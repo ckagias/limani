@@ -11,13 +11,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - A menu bar on every screen, dimmed on the ones not being used. Each slides away over apps and hides for full-screen ones on its own screen. Settings › Menu Bar can keep it to the main screen.
 - Settings › Dock picks the screen the Dock is on: the one with the pointer, every screen, or the main, second or third one. On every screen, each copy hides for maximized and full-screen apps on its own screen. It replaces the switch that moved the Dock after the pointer.
 
-- Settings › Dock sets the Dock's distance from the bottom of the screen, from touching it to 48 px up. It's also the room maximized windows leave above the Dock.
 - Settings › Dock sets how long the genie effect takes to pour a window into its icon, from a quarter of a second to 2 seconds. It was always half a second.
 - App groups: drop an app in the Dock onto another to make a group, one icon holding a tile of its apps that opens a grid of them. Right-click the group to ungroup it, or an app in the grid to take it out. Settings › Dock turns it off.
 
 ### Fixed
 
-- Dragging a slider in Settings was choppy: the Dock loaded every icon again at each step and the window drew all its text again. The space between icons, the distance from the edge and the delays now follow the pointer at once, and Size and Magnification resize the icons as you drag, then load them sharp when you let go.
+- Dragging a slider in Settings was choppy: the Dock loaded every icon again at each step and the window drew all its text again. The delays now follow the pointer at once, and Size and Magnification resize the icons as you drag, then load them sharp when you let go.
+
+### Removed
+
+- Faded icons for apps with every window minimized.
+- Scrolling on a Dock icon to show its windows: resting on it already does.
+- Clicking a Dock icon to pick one of its windows.
+- The setting for the space between the Dock's icons.
 
 ### Changed
 

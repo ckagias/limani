@@ -103,10 +103,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     RegisterShellHookWindow, RegisterWindowMessageW, SC_MONITORPOWER, SW_HIDE, SW_SHOWNOACTIVATE,
     SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos, ShowWindow,
     TranslateMessage, WM_APP, WM_CAPTURECHANGED, WM_DESTROY, WM_DISPLAYCHANGE, WM_LBUTTONDBLCLK,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_QUIT, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE,
-    WM_SYSCOMMAND, WM_TIMER, WNDCLASSEXW, WS_CHILD, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WindowFromPoint,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_QUIT,
+    WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE, WM_SYSCOMMAND,
+    WM_TIMER, WNDCLASSEXW, WS_CHILD, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WindowFromPoint,
 };
 use windows::core::{PCWSTR, w};
 
@@ -357,8 +357,6 @@ struct Dock {
     running_keys: Option<Vec<String>>,
     /// Windows put away by Hide or Hide Others, which Show All brings back.
     hidden: Vec<HWND>,
-    /// Apps whose windows are all minimized, drawn faded.
-    faded: Vec<bool>,
     /// When the dock started, which the sweep of busy progress bars goes by.
     started: Instant,
     /// Taskbar windows, front to back, as of the last look.
@@ -1251,7 +1249,6 @@ impl Dock {
             },
             active: &active,
             lifts: &lifts,
-            faded: &self.faded,
             badges: &badges,
             progress: &progress,
             sweep: (self.started.elapsed().as_millis() % SWEEP_MS) as f32 / SWEEP_MS as f32,
@@ -1372,7 +1369,6 @@ impl Dock {
                 },
                 active: &active,
                 lifts: &lifts,
-                faded: &self.faded,
                 badges: &badges,
                 progress: &progress,
                 sweep,
@@ -1611,9 +1607,6 @@ impl Dock {
                 active.value = active.target;
             }
         }
-        if self.update_faded() {
-            self.dirty = true;
-        }
         if rebuilt {
             self.redraw();
         } else {
@@ -1635,22 +1628,6 @@ impl Dock {
                 badges.iter().rev().find(mine).cloned()
             })
             .collect()
-    }
-
-    /// Notes which apps have every window minimized. Returns whether that changed.
-    fn update_faded(&mut self) -> bool {
-        let on = self.settings.has(Feature::FadeMinimized);
-        let faded: Vec<bool> = self
-            .apps
-            .iter()
-            .map(|app| {
-                let mut windows = self.windows.iter().filter(|w| app.owns(w)).peekable();
-                on && windows.peek().is_some() && windows.all(|w| running::is_minimized(w.hwnd))
-            })
-            .collect();
-        let changed = faded != self.faded;
-        self.faded = faded;
-        changed
     }
 
     /// Shows the hovered app's name above its icon, following the icon as it grows and
@@ -2104,7 +2081,6 @@ impl Dock {
         self.settings = settings;
         self.apply_reveal_speed();
         self.apply_features();
-        self.update_faded();
         if folders_changed {
             self.refresh(false);
         }
@@ -2352,7 +2328,7 @@ impl Dock {
     }
 
     /// Opens the previews for icon `index`; `asked` opens them even where hovering wouldn't,
-    /// as when scrolling on the icon, or when they're already open.
+    /// as when they're already open and a window of theirs has changed.
     fn open_preview(&mut self, index: usize, asked: bool) {
         let windows = self.app_windows(index);
         let hover = PreviewWhen::of(&self.settings.features);
@@ -2390,44 +2366,6 @@ impl Dock {
         }
         self.update_peek();
         self.update_label();
-    }
-
-    /// The wheel turned over the dock: up shows the hovered app's windows straight away, as
-    /// scrolling on a Dock icon opens App Exposé on macOS; down puts them away.
-    fn scroll_icon(&mut self, up: bool) {
-        if !self.settings.has(Feature::ScrollPreviews) {
-            return;
-        }
-        if !up {
-            self.hide_preview();
-            return;
-        }
-        if let Some(index) = self.hovered_icon {
-            self.stop_timer(PREVIEW_SHOW_TIMER);
-            self.stop_timer(PREVIEW_HIDE_TIMER);
-            self.open_preview(index, true);
-        }
-    }
-
-    /// With picking on, a click on an app with several windows shows their previews to
-    /// choose from, as the taskbar does. Returns whether it did.
-    fn pick_window(&mut self, index: usize) -> bool {
-        if !self.settings.has(Feature::ClickPicksWindow)
-            || self
-                .apps
-                .get(index)
-                .is_none_or(|app| app.kind != apps::Kind::App)
-            || self.app_windows(index).len() < 2
-        {
-            return false;
-        }
-        self.stop_timer(PREVIEW_SHOW_TIMER);
-        self.stop_timer(PREVIEW_HIDE_TIMER);
-        // Resting on the icon may have opened them already.
-        if self.preview.app != Some(index) {
-            self.open_preview(index, true);
-        }
-        true
     }
 
     fn hide_preview(&mut self) {
@@ -2638,8 +2576,6 @@ fn new_layout(
         settings.magnifying(),
         breaks,
     )
-    .with_spacing(settings.icon_spacing)
-    .with_margin(settings.edge_distance, scale)
 }
 
 /// How wide each app's slot in the Dock is: a whole icon, or half for a small spacer.
@@ -2936,7 +2872,6 @@ fn main() -> windows::core::Result<()> {
                 recent_items: recent::Recent::load(),
                 running_keys: None,
                 hidden: Vec::new(),
-                faded: Vec::new(),
                 started: Instant::now(),
                 windows: Vec::new(),
                 icons: Vec::new(),
@@ -3721,10 +3656,7 @@ fn click_icon(lparam: LPARAM, new_window: bool) {
     let index = with_dock(|d| d.shown().then(|| d.layout.hit(&d.frame, x, y)).flatten()).flatten();
     match index {
         Some(index) => {
-            let picking = !new_window && with_dock(|d| d.pick_window(index)) == Some(true);
-            if !picking {
-                open_icon(index, new_window);
-            }
+            open_icon(index, new_window);
         }
         None => {
             with_dock(|d| d.hide_preview());
@@ -4901,11 +4833,6 @@ unsafe extern "system" fn window_proc(
         }
         WM_MBUTTONUP => {
             click_icon(lparam, true);
-            LRESULT(0)
-        }
-        WM_MOUSEWHEEL => {
-            let delta = (wparam.0 >> 16) as u16 as i16;
-            with_dock(|d| d.scroll_icon(delta > 0));
             LRESULT(0)
         }
         WM_MOUSEMOVE => {
