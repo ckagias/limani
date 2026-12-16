@@ -478,7 +478,7 @@ fn quit_running() -> Result<Vec<PathBuf>, String> {
                 // It hangs: end it, and give back what it couldn't.
                 let _ = TerminateProcess(process, 1);
                 gone = ended(3000);
-                shell::give_screen_back();
+                shell::give_screen_back(false);
             }
             let _ = CloseHandle(process);
             if !gone {

@@ -1066,6 +1066,8 @@ impl Settings {
         // Before the controls could be chosen, a switch: off meant Quick Settings.
         let mut old_screenshot: Option<bool> = None;
         let mut controls_given = false;
+        // Switches since dropped: off now goes by the choice that stayed.
+        let (mut corners_off, mut recent_off) = (false, false);
         for line in text.lines() {
             let line = line.trim();
             if line.starts_with(['#', ';', '[']) {
@@ -1175,6 +1177,8 @@ impl Settings {
                 // Before the Dock's screen could be chosen, this was all there was to say.
                 "follow_pointer" => old_follow = Some(value != 0.0),
                 "control_center_screenshot" => old_screenshot = Some(value != 0.0),
+                "hot_corners" => corners_off = value == 0.0,
+                "recent_items" => recent_off = value == 0.0,
                 key => {
                     if let Some(info) = FEATURES.iter().find(|info| info.key == key) {
                         settings.features.set(info.feature, value != 0.0);
@@ -1187,6 +1191,12 @@ impl Settings {
         }
         if !win_key_given && old_win_key == Some(false) {
             settings.win_key = WinTap::Start;
+        }
+        if corners_off {
+            settings.corners = [Action::Nothing; 4];
+        }
+        if recent_off {
+            settings.recent_count = 0;
         }
         if !controls_given && old_screenshot == Some(false) {
             settings
@@ -1431,6 +1441,17 @@ mod tests {
         assert!(!off.shown().contains(&Kind::Screenshot));
         let chosen = "control_center_screenshot = 0\ncontrol_center = screenshot";
         assert_eq!(Settings::parse(chosen).controls.shown(), [Kind::Screenshot]);
+    }
+
+    #[test]
+    fn dropped_switches_turned_off_stay_off() {
+        let old = "hot_corner_bottom_left = desktop\nrecent_items_count = 10\n";
+        let off = Settings::parse(&format!("{old}hot_corners = 0\nrecent_items = 0\n"));
+        assert_eq!(off.corners, [Action::Nothing; 4]);
+        assert_eq!(off.recent_count, 0);
+        let on = Settings::parse(&format!("{old}hot_corners = 1\nrecent_items = 1\n"));
+        assert_eq!(on.recent_count, 10);
+        assert!(on.corners.contains(&Action::Desktop));
     }
 
     #[test]

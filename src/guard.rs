@@ -65,7 +65,7 @@ pub fn run(dock: u32) {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
-    shell::give_screen_back();
+    shell::give_screen_back(false);
     if minimize_animation_wanted() {
         running::set_minimize_animation(true);
     }

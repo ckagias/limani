@@ -152,6 +152,12 @@ impl App {
             .unwrap_or_else(|| self.name.to_lowercase())
     }
 
+    /// Whether this is File Explorer, or another pin that opens in it.
+    pub fn is_file_explorer(&self) -> bool {
+        self.aumid.as_deref() == Some(EXPLORER_KEY)
+            || self.exe_names.iter().any(|name| name == "explorer.exe")
+    }
+
     pub fn owns(&self, window: &Window) -> bool {
         if self.kind == Kind::Group {
             return self.members.iter().any(|app| app.owns(window));

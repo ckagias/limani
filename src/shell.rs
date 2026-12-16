@@ -458,11 +458,11 @@ pub fn restore_other_taskbars() {
 
 /// Puts back what a Limani that didn't get to quit had changed: the taskbar, and the space
 /// the Dock and menu bar kept on every screen.
-pub fn give_screen_back() {
+pub fn give_screen_back(took_sides: bool) {
     show_taskbar_now();
     let primary = primary_screen();
     // Room taken at a side, for a Dock there, comes back too.
-    let beside = crate::settings::Settings::load().dock_side.vertical();
+    let beside = took_sides || crate::settings::Settings::load().dock_side.vertical();
     for screen in screens() {
         let (left, right) = if beside {
             (screen.monitor.left, screen.monitor.right)
