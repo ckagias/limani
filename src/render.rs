@@ -89,21 +89,6 @@ impl Layout {
         layout
     }
 
-    /// The same layout with `spacing` times the usual space between icons. 1 changes nothing.
-    pub fn with_spacing(mut self, spacing: f32) -> Self {
-        if spacing != 1.0 {
-            self.gap = (self.icon as f32 * 10.0 / 48.0 * spacing).round() as u32;
-            self.origin = self.widest_reach().ceil() as u32 + 1;
-        }
-        self
-    }
-
-    /// The same layout with `points` of space under the bar, at 100% scaling.
-    pub fn with_margin(mut self, points: f32, scale: f32) -> Self {
-        self.margin = (points * scale).round() as u32;
-        self
-    }
-
     /// The same layout with slot `i` `widths[i]` of an icon wide, for small spacers.
     pub fn with_widths(mut self, widths: Vec<f32>) -> Self {
         self.widths = widths;
@@ -316,8 +301,6 @@ pub struct Scene<'a> {
     pub active: &'a [f32],
     /// How far each icon is lifted by a launch bounce, in pixels.
     pub lifts: &'a [f32],
-    /// Apps whose windows are all minimized, drawn see-through as macOS draws hidden apps.
-    pub faded: &'a [bool],
     /// The badge on each app's icon.
     pub badges: &'a [Option<Rc<Badge>>],
     /// The progress bar on each app's icon.
@@ -334,8 +317,6 @@ pub struct Scene<'a> {
     pub glass: bool,
 }
 
-/// How solid the icon of an app with every window minimized is drawn.
-const FADED_OPACITY: f32 = 0.45;
 /// How big a badge is, and how far it reaches past its icon's top right corner, for an icon of
 /// size 1.
 const BADGE: f32 = 0.42;
@@ -347,7 +328,6 @@ pub fn draw(canvas: &mut Pixmap, layout: &Layout, frame: &Frame, scene: &Scene) 
         running,
         active,
         lifts,
-        faded,
         badges,
         progress,
         sweep,
@@ -466,11 +446,6 @@ pub fn draw(canvas: &mut Pixmap, layout: &Layout, frame: &Frame, scene: &Scene) 
             .max(0.0);
         let top = bottom - size - lift;
         placed.push((i, left, top, size));
-        let opacity = if faded.get(i).copied().unwrap_or(false) {
-            FADED_OPACITY
-        } else {
-            1.0
-        };
         if (size - layout.base()).abs() < 0.01 {
             let Some(small) = &icon.small else { continue };
             let x = left.round() as i32 + (layout.icon as i32 - small.width() as i32) / 2;
@@ -479,10 +454,7 @@ pub fn draw(canvas: &mut Pixmap, layout: &Layout, frame: &Frame, scene: &Scene) 
                 x,
                 y,
                 small.as_ref(),
-                &PixmapPaint {
-                    opacity,
-                    ..PixmapPaint::default()
-                },
+                &PixmapPaint::default(),
                 Transform::identity(),
                 None,
             );
@@ -493,7 +465,6 @@ pub fn draw(canvas: &mut Pixmap, layout: &Layout, frame: &Frame, scene: &Scene) 
             let y = top + (size - large.height() as f32 * scale) / 2.0;
             let paint = PixmapPaint {
                 quality: FilterQuality::Bicubic,
-                opacity,
                 ..PixmapPaint::default()
             };
             canvas.draw_pixmap(
@@ -785,7 +756,6 @@ mod tests {
             running: &flags,
             active: &zeros,
             lifts: &zeros,
-            faded: &[],
             badges: &[],
             progress: &[],
             sweep: 0.0,
@@ -878,31 +848,6 @@ mod tests {
         let dividers = l.dividers(&f);
         assert_eq!(dividers.len(), 1);
         assert!(dividers[0] > f.lefts[1] + f.sizes[1] && dividers[0] < f.lefts[2]);
-    }
-
-    #[test]
-    fn spacing_widens_the_gaps_and_one_changes_nothing() {
-        let usual = layout(4);
-        let same = layout(4).with_spacing(1.0);
-        assert_eq!((same.gap, same.width()), (usual.gap, usual.width()));
-        let wide = layout(4).with_spacing(2.0);
-        assert_eq!(wide.gap, 20);
-        let f = wide.rest();
-        assert!((f.lefts[1] - (f.lefts[0] + f.sizes[0]) - 20.0).abs() < 0.01);
-        assert!(wide.width() > usual.width());
-        assert!(layout(4).with_spacing(0.25).width() < usual.width());
-    }
-
-    #[test]
-    fn the_distance_from_the_edge_moves_the_bar_and_what_windows_leave_free() {
-        let usual = layout(4);
-        assert_eq!(usual.margin, 8);
-        let far = layout(4).with_margin(30.0, 1.0);
-        assert_eq!(far.window_height(), usual.window_height() + 22);
-        assert_eq!(far.reserved(), usual.reserved() + 22);
-        let touching = layout(4).with_margin(0.0, 2.0);
-        assert_eq!(touching.window_height(), touching.height());
-        assert_eq!(layout(4).with_margin(8.0, 1.0).margin, usual.margin);
     }
 
     #[test]
