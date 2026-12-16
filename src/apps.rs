@@ -19,12 +19,11 @@ use windows::Win32::System::Threading::CreateEventW;
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
 use windows::Win32::UI::Shell::{
-    FOLDERID_Downloads, IShellItem, IShellItem2, IShellLinkW, IStartMenuPinnedList,
-    KF_FLAG_DEFAULT, SEE_MASK_FLAG_NO_UI, SEE_MASK_IDLIST, SEE_MASK_NOASYNC,
-    SHCreateItemFromIDList, SHCreateItemFromParsingName, SHELLEXECUTEINFOW, SHGetKnownFolderPath,
-    SHGetNameFromIDList, SHQUERYRBINFO, SHQueryRecycleBinW, SIGDN, SIGDN_DESKTOPABSOLUTEPARSING,
-    SIGDN_FILESYSPATH, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING, ShellExecuteExW,
-    ShellLink, StartMenuPin,
+    FOLDERID_Downloads, IShellItem, IShellItem2, IShellLinkW, KF_FLAG_DEFAULT, SEE_MASK_FLAG_NO_UI,
+    SEE_MASK_IDLIST, SEE_MASK_NOASYNC, SHCreateItemFromIDList, SHCreateItemFromParsingName,
+    SHELLEXECUTEINFOW, SHGetKnownFolderPath, SHGetNameFromIDList, SHQUERYRBINFO,
+    SHQueryRecycleBinW, SIGDN, SIGDN_DESKTOPABSOLUTEPARSING, SIGDN_FILESYSPATH,
+    SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING, ShellExecuteExW, ShellLink,
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{HSTRING, Interface, PCWSTR, w};
@@ -150,12 +149,6 @@ impl App {
             .clone()
             .or_else(|| self.exe.clone())
             .unwrap_or_else(|| self.name.to_lowercase())
-    }
-
-    /// Whether this is File Explorer, or another pin that opens in it.
-    pub fn is_file_explorer(&self) -> bool {
-        self.aumid.as_deref() == Some(EXPLORER_KEY)
-            || self.exe_names.iter().any(|name| name == "explorer.exe")
     }
 
     pub fn owns(&self, window: &Window) -> bool {
@@ -415,10 +408,6 @@ pub fn all_apps() -> App {
     }
 }
 
-/// File Explorer's key. It's never unpinned from the taskbar: when it is, Windows empties
-/// Quick access's pinned folders and forgets the recent ones.
-pub const EXPLORER_KEY: &str = "microsoft.windows.explorer";
-
 /// The Start icon's key in the Dock's order.
 pub const START_KEY: &str = "::start";
 
@@ -538,20 +527,6 @@ pub fn recycle_bin_full() -> bool {
         ..Default::default()
     };
     unsafe { SHQueryRecycleBinW(PCWSTR::null(), &mut info) }.is_ok() && info.i64NumItems > 0
-}
-
-/// Unpins `pin`, one of [`pinned`], from the taskbar. [`PinWatch`] signals once it's gone.
-/// Call it with nothing borrowed: the shell may send messages meanwhile.
-pub fn unpin(pin: &App) -> windows::core::Result<()> {
-    let Target::Pin(id_list) = &pin.target else {
-        return Ok(());
-    };
-    unsafe {
-        let item: IShellItem = SHCreateItemFromIDList(id_list.as_ptr().cast::<ITEMIDLIST>())?;
-        let pins: IStartMenuPinnedList =
-            CoCreateInstance(&StartMenuPin, None, CLSCTX_INPROC_SERVER)?;
-        pins.RemoveFromList(&item)
-    }
 }
 
 /// Signals an event whenever the taskbar's pin list changes, so pinning or unpinning an app

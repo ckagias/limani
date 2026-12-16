@@ -4905,10 +4905,10 @@ fn keep_from_apps(app: &apps::App, keep: bool) {
 }
 
 /// Keeps `app` in the dock, or takes it out: an app kept by the dock is forgotten, and a
-/// taskbar pin is hidden from the dock, then unpinned from the taskbar too if the settings say
-/// so. Should that fail, it stays hidden. A running app stays until it closes, as on macOS.
+/// taskbar pin is hidden from the dock. It stays pinned: unpinning an app makes Windows forget
+/// its recent items, and File Explorer's pinned folders with them. A running app stays until it
+/// closes, as on macOS.
 fn keep_in_dock(hwnd: HWND, app: &apps::App, keep: bool) {
-    let mut unpin: Vec<apps::App> = Vec::new();
     let resized = with_dock(|d| {
         let key = app.key();
         // Kept, or taken out: either way it's no longer one of the recent apps.
@@ -4936,13 +4936,6 @@ fn keep_in_dock(hwnd: HWND, app: &apps::App, keep: bool) {
                 d.list.removed.push(key.clone());
             }
             d.list.order.retain(|k| *k != key);
-            if d.settings.has(Feature::UnpinFromTaskbar) {
-                let pins = d.pins.iter();
-                unpin = pins
-                    .filter(|p| p.key() == key && !p.is_file_explorer())
-                    .cloned()
-                    .collect();
-            }
         }
         d.list.save();
         d.refresh(false)
@@ -4950,9 +4943,6 @@ fn keep_in_dock(hwnd: HWND, app: &apps::App, keep: bool) {
     .unwrap_or(false);
     if resized {
         fit_to_screen(hwnd);
-    }
-    for pin in &unpin {
-        let _ = apps::unpin(pin);
     }
 }
 

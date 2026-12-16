@@ -149,7 +149,7 @@ The Dock shows the same pinned and running apps as the taskbar, and hides the ta
 - Right-click an icon for its windows, a new window, options, Hide and Quit
 - An icon's menu also has the app's jump list, as on the taskbar: its pinned and recent files and its own tasks, such as Brave's New private window (Settings → Dock)
 - Any app can have an icon of your own, from a picture, an icon or a program: Options → Change Icon… in its menu, and Use Default Icon to go back (Settings → Dock)
-- Drag icons to reorder them, or off the Dock to remove them, which unpins them from the taskbar too (Settings → Dock); drop files on an icon to open them with that app
+- Drag icons to reorder them, or off the Dock to remove them (they stay pinned to the Windows taskbar); drop files on an icon to open them with that app
 - The Apps icon at the front opens every installed app
 - Downloads and the Recycle Bin sit at the end, past a divider; Downloads opens as a stack of its newest files, as a fan, a grid or a list
 - Any folder can join the Dock as a stack too: drag it onto the Dock, or choose Add Folder to Dock… in the Downloads menu
