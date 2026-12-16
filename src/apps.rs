@@ -409,6 +409,10 @@ pub fn all_apps() -> App {
     }
 }
 
+/// File Explorer's key. It's never unpinned from the taskbar: when it is, Windows empties
+/// Quick access's pinned folders and forgets the recent ones.
+pub const EXPLORER_KEY: &str = "microsoft.windows.explorer";
+
 /// The Start icon's key in the Dock's order.
 pub const START_KEY: &str = "::start";
 
