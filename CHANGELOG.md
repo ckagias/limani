@@ -24,6 +24,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Scrolling on a Dock icon to show its windows: resting on it already does.
 - Clicking a Dock icon to pick one of its windows.
 - The setting for the space between the Dock's icons.
+- Switches for things macOS simply always does, which are now always on: app names on hover, genie from the title bar, progress bars, jump lists, rearranging by dragging, Ctrl and Alt clicks, resizing by the divider, folder stacks, spacers, headphones in place of the speaker, the Sound and Ethernet menus, the Edit Controls and Edit Widgets buttons, widgets in Notification Center, the emoji panel and keyboard in the language menu, the microphone and camera dots, the system menu's icons, shortcuts, user name and Microsoft Store, Limani's About This PC window and the shutdown countdown.
 
 ### Changed
 

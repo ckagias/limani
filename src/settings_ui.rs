@@ -197,7 +197,6 @@ enum Sign {
     Battery,
     Language,
     Playing,
-    Privacy,
     Tray,
     Focus,
     Bluetooth,
@@ -342,9 +341,6 @@ const PAGES: [Page; 8] = [
                 Row::new(Control::MinimizeEffect, "Minimized window animation")
                     .note("The genie effect pours the window into its icon; the scale effect shrinks it."),
                 Row::new(Control::GenieSpeed, "Time to pour").sub(),
-                switch(Feature::TitleBarGenie, "Genie from the title bar too")
-                    .note("However a window is minimized. Turns Windows' own animation off.")
-                    .sub(),
                 switch(
                     Feature::MinimizedTiles,
                     "Minimized windows get their own tiles",
@@ -378,15 +374,10 @@ const PAGES: [Page; 8] = [
                 "Icons",
                 &[
                     switch(Feature::ShowIndicators, "Show indicators for open apps"),
-                    switch(Feature::ShowNames, "Show app names on hover"),
                     switch(Feature::Badges, "Show badges on icons")
                         .note("Such as unread counts. An app that's open may need a restart."),
-                    switch(Feature::Progress, "Show progress bars on icons")
-                        .note("Such as a download's. An app that's open may need a restart."),
-                    switch(Feature::JumpLists, "Show jump lists in icon menus")
-                        .note("Recent files and the app's own tasks, as on the taskbar."),
                     switch(Feature::CustomIcons, "Show custom icons")
-                        .note("Pick one from an app's menu: Options, Change Icon."),
+                        .note("Pick one from an app\'s menu: Options, Change Icon."),
                 ],
             ),
             card(
@@ -395,8 +386,6 @@ const PAGES: [Page; 8] = [
                     switch(Feature::AllApps, "Show Apps")
                         .note("Every installed app, by category, A to Z. Type to search."),
                     switch(Feature::ShowDownloads, "Show the Downloads stack"),
-                    switch(Feature::FolderStacks, "Show added folders")
-                        .note("Add one from the Downloads menu: Add Folder to Dock."),
                     Row::new(Control::DownloadsView, "Open stacks as")
                         .note("Fan rises from the icon; Grid shows previews."),
                     switch(Feature::ShowRecycleBin, "Show the Recycle Bin"),
@@ -404,24 +393,16 @@ const PAGES: [Page; 8] = [
                         .note("Up to three apps you closed stay past the divider."),
                     switch(Feature::AppGroups, "Group apps")
                         .note("Drop an app onto another to make a group; click it to see them."),
-                    switch(Feature::DockSpacers, "Show spacers")
-                        .note("Add one from an app's menu: Options, Add Spacer After."),
                 ],
             ),
             card(
                 "Arranging",
                 &[
-                    switch(Feature::Rearrange, "Rearrange icons by dragging")
-                        .note("Drag one off the Dock to remove it."),
                     switch(
                         Feature::UnpinFromTaskbar,
                         "Removing an app unpins it from the taskbar",
                     )
                     .note("Off: it only leaves the Dock."),
-                    switch(Feature::DividerResize, "Resize by dragging the divider")
-                        .note("Drag a divider in the Dock up or down."),
-                    switch(Feature::ModifierClicks, "Ctrl and Alt clicks on icons")
-                        .note("Ctrl shows in Explorer; Alt hides the app you were in."),
                     switch(
                         Feature::NumberHotkeys,
                         "Open Dock apps with Win+1 to 9 and Win+0",
@@ -484,11 +465,6 @@ const PAGES: [Page; 8] = [
                     "Show the battery percentage inside its icon",
                 )
                 .note("On a PC with a battery. Off, it's written beside the icon."),
-                switch(
-                    Feature::MenuBarHeadphones,
-                    "Show headphones in place of the speaker",
-                )
-                .note("If Windows takes yours for speakers, tick it in the Sound menu."),
             ]),
             card(
                 "Menu bar items",
@@ -529,53 +505,15 @@ const PAGES: [Page; 8] = [
                     switch(Feature::NowPlaying, "Now Playing")
                         .note("What's playing, with play, pause and skip.")
                         .item(Sign::Playing),
-                    switch(Feature::PrivacyDots, "Microphone and camera dots")
-                        .note("Orange while an app uses the mic, green for the camera.")
-                        .item(Sign::Privacy),
                     switch(Feature::MenuBarTray, "Apps' tray icons").item(Sign::Tray),
-                ],
-            ),
-            card(
-                "Menus",
-                &[
-                    switch(Feature::SoundMenu, "Clicking the speaker opens the Sound menu")
-                        .note("Volume and where sound plays, as on macOS."),
-                    switch(Feature::EthernetMenu, "On a cable, open the Ethernet menu")
-                        .note("Click the network icon for the connection and IP address."),
-                    switch(
-                        Feature::ControlCenterEdit,
-                        "Edit Controls button in Control Center",
-                    )
-                    .note("Add, remove and move its controls, as on macOS."),
-                    switch(
-                        Feature::MenuBarInputTools,
-                        "Emoji and Keyboard Viewer in the language menu",
-                    )
-                    .note("Windows' emoji panel and on-screen keyboard."),
                 ],
             ),
             card(
                 "System menu",
                 &[
-                    switch(Feature::MenuIcons, "Show icons in the system menu")
-                        .note("A small icon beside each item, as on macOS."),
-                    switch(Feature::MenuShortcuts, "Show keyboard shortcuts")
-                        .note("At the right of the items that have one."),
-                    switch(Feature::MenuUserName, "Show your name beside Log Out"),
-                    switch(Feature::StoreInMenu, "Show Microsoft Store in the system menu"),
-                    switch(
-                        Feature::AboutWindow,
-                        "About This PC opens Limani's own window",
-                    )
-                    .note("As About This Mac. Off, it opens Windows' About page."),
                     switch(Feature::RecentItems, "Show Recent Items in the system menu")
                         .note("The apps and documents you opened lately."),
                     Row::new(Control::RecentCount, "Items in each Recent Items list").sub(),
-                    switch(
-                        Feature::PowerCountdown,
-                        "Shut down automatically if left unanswered",
-                    )
-                    .note("Restart, Shut Down and Log Out go ahead after 60 seconds."),
                 ],
             ),
         ],
@@ -678,12 +616,6 @@ const PAGES: [Page; 8] = [
                     "Clicking the clock opens Notification Center",
                 )
                 .note("Widgets and a calendar, as on macOS. Off: Windows' own."),
-                switch(Feature::Widgets, "Show widgets in Notification Center")
-                    .note("System, storage, calendar and clock. Off: a calendar.")
-                    .sub(),
-                switch(Feature::WidgetsEdit, "Edit Widgets button")
-                    .note("Add, remove and move widgets, as on macOS.")
-                    .sub(),
             ]),
         ],
     },
@@ -1366,9 +1298,6 @@ impl Window {
         let features = &self.values.settings.features;
         let bar = features.has(Feature::ShowMenuBar);
         match control {
-            Control::Feature(Feature::TitleBarGenie) => {
-                features.has(Feature::MinimizeAnimation) && features.has(Feature::Genie)
-            }
             Control::GenieSpeed => features.has(Feature::Genie),
             Control::BarHides
             | Control::Feature(
@@ -1377,15 +1306,10 @@ impl Window {
                 | Feature::ClockSeconds
                 | Feature::Clock24Hour
                 | Feature::NowPlaying
-                | Feature::PrivacyDots
                 | Feature::MenuBarLanguage
                 | Feature::ControlCenter
                 | Feature::MenuBarSpotlight
-                | Feature::MenuIcons
-                | Feature::MenuShortcuts
-                | Feature::MenuUserName
                 | Feature::RecentItems
-                | Feature::AboutWindow
                 | Feature::NotificationCenter,
             ) => bar,
             Control::Feature(Feature::ClockWeekday) => bar && features.has(Feature::MenuBarDate),
@@ -1397,29 +1321,13 @@ impl Window {
             Control::Feature(Feature::MenuBarBatteryInside) => {
                 bar && features.has(Feature::MenuBarStatus) && features.has(Feature::MenuBarBattery)
             }
-            Control::Feature(Feature::MenuBarHeadphones | Feature::SoundMenu) => {
-                bar && features.has(Feature::MenuBarStatus) && features.has(Feature::MenuBarVolume)
-            }
-            Control::Feature(Feature::EthernetMenu | Feature::WifiMenu) => {
+            Control::Feature(Feature::WifiMenu) => {
                 bar && features.has(Feature::MenuBarStatus) && features.has(Feature::MenuBarNetwork)
-            }
-            Control::Feature(Feature::MenuBarInputTools) => {
-                bar && features.has(Feature::MenuBarLanguage)
-            }
-            Control::Feature(Feature::Widgets) => bar && features.has(Feature::NotificationCenter),
-            Control::Feature(Feature::WidgetsEdit) => {
-                bar && features.has(Feature::NotificationCenter) && features.has(Feature::Widgets)
-            }
-            Control::Feature(Feature::ControlCenterEdit) => {
-                bar && features.has(Feature::ControlCenter)
             }
             // Without glass the bar is solid either way.
             Control::Feature(Feature::MenuBarBackground) => bar && features.has(Feature::Glass),
             Control::RevealDelay | Control::RevealSpeed => {
                 self.values.dock_hides || self.values.settings.hide_over_maximized
-            }
-            Control::DownloadsView => {
-                features.has(Feature::ShowDownloads) || features.has(Feature::FolderStacks)
             }
             Control::Corner(_) => features.has(Feature::HotCorners),
             Control::BarExtra(_) => features.has(Feature::ShowMenuBar),
@@ -3217,7 +3125,6 @@ fn draw_sign(canvas: &mut Pixmap, sign: Sign, x: f32, y: f32, side: f32, opacity
         Sign::Network | Sign::Wifi => ((74, 163, 255), (10, 108, 240)),
         Sign::Battery => ((99, 214, 112), (36, 168, 62)),
         Sign::Playing => ((255, 105, 97), (222, 49, 49)),
-        Sign::Privacy => ((255, 159, 69), (240, 100, 10)),
         Sign::Tray => ((125, 122, 255), (75, 71, 214)),
         Sign::Focus => ((125, 122, 255), (75, 71, 214)),
         Sign::Bluetooth => ((74, 163, 255), (10, 108, 240)),
@@ -3293,21 +3200,6 @@ fn draw_sign(canvas: &mut Pixmap, sign: Sign, x: f32, y: f32, side: f32, opacity
                 let px = 5.0 + 3.0 * i as f32;
                 fill(canvas, px, 12.0 - height / 2.0, 2.0, height, 1.0, white);
             }
-        }
-        Sign::Privacy => {
-            // A microphone on its stand.
-            fill(canvas, 9.0, 3.5, 6.0, 11.0, 3.0, white);
-            let cradle = [
-                (6.5, 11.0),
-                (7.2, 14.6),
-                (9.4, 16.8),
-                (12.0, 17.5),
-                (14.6, 16.8),
-                (16.8, 14.6),
-                (17.5, 11.0),
-            ];
-            line(canvas, &cradle, 1.6, white);
-            line(canvas, &[(12.0, 17.5), (12.0, 20.0)], 1.6, white);
         }
         Sign::Focus => crate::control::draw_moon(canvas, cx, cy, k * 1.05, white),
         Sign::Bluetooth => crate::control::draw_bluetooth(canvas, cx, cy, k * 0.95, white),
@@ -4045,14 +3937,7 @@ mod tests {
     #[test]
     fn a_search_finds_pages_and_settings_by_every_word() {
         let names = |query| -> Vec<&str> { matches(query).into_iter().map(|m| m.1).collect() };
-        assert_eq!(
-            names("GENIE"),
-            [
-                "Dock",
-                "Minimized window animation",
-                "Genie from the title bar too"
-            ]
-        );
+        assert_eq!(names("GENIE"), ["Dock", "Minimized window animation"]);
         assert_eq!(names("spotlight")[0], "Spotlight");
         // A page the search names comes before settings elsewhere that only mention it.
         assert_eq!(names("dock")[0], "Dock");
@@ -4068,11 +3953,11 @@ mod tests {
     #[test]
     fn a_found_setting_is_shown_scrolled_to_and_lit() {
         let mut w = window();
-        type_in(&mut w, "spacers");
+        type_in(&mut w, "recent apps");
         assert!(w.searching());
         w.enter();
         assert_eq!(w.page, page("Dock"));
-        assert_eq!(w.found, Some(Control::Feature(Feature::DockSpacers)));
+        assert_eq!(w.found, Some(Control::Feature(Feature::RecentApps)));
         let row = w
             .layout()
             .rows
@@ -4112,7 +3997,7 @@ mod tests {
         assert_eq!(w.found, Some(Control::MinimizeEffect));
         w.step(true);
         w.step(true);
-        assert_eq!(w.picked, Some(2));
+        assert_eq!(w.picked, Some(1));
         // A long list keeps the one picked in view.
         w.height = MIN_SIZE.1;
         w.search.clear();
@@ -4228,13 +4113,10 @@ mod tests {
     fn one_pop_up_picks_the_genie_the_scale_or_no_animation() {
         let mut w = window();
         w.page = page("Dock");
-        let title_bar = Control::Feature(Feature::TitleBarGenie);
         for effect in MinimizeEffect::ALL {
             effect.set(&mut w.values.settings.features);
             assert_eq!(MinimizeEffect::of(&w.values.settings.features), effect);
             assert_eq!(w.chosen(Control::MinimizeEffect), Some(effect.label()));
-            let shown = w.layout().rows.iter().any(|p| p.control == title_bar);
-            assert_eq!(shown, effect == MinimizeEffect::Genie);
         }
     }
 
@@ -4285,12 +4167,8 @@ mod tests {
     #[test]
     fn a_hidden_status_icon_folds_away_what_it_opens() {
         let mut w = window();
-        w.flip(Control::Feature(Feature::MenuBarVolume));
-        assert!(!w.enabled(Control::Feature(Feature::SoundMenu)));
-        assert!(!w.enabled(Control::Feature(Feature::MenuBarHeadphones)));
         assert!(w.enabled(Control::Feature(Feature::WifiMenu)));
         w.flip(Control::Feature(Feature::MenuBarNetwork));
-        assert!(!w.enabled(Control::Feature(Feature::EthernetMenu)));
         assert!(!w.enabled(Control::Feature(Feature::WifiMenu)));
         assert!(w.enabled(Control::Feature(Feature::MenuBarBattery)));
     }

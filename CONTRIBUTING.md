@@ -95,10 +95,10 @@ Each file starts with a `//!` comment saying what it does, which is the quickest
 
 ## Adding a feature
 
-Every feature can be turned off, so anyone can keep Windows' own behavior for it.
+A feature gets a switch only where macOS has one, or where Windows users need it (to keep Windows' own behavior, say). What macOS simply always does is always on.
 
-1. **Add a switch.** Add a variant to `settings::Feature`, with its key in `settings.ini`, its default and its comment there.
-2. **Give it a row in Settings.** Add it to the right section in `settings_ui.rs`, with a one-line description of what it does.
+1. **Add a switch, if it needs one.** Add a variant to `settings::Feature`, with its key in `settings.ini`, its default and its comment there.
+2. **Give the switch a row in Settings.** Add it to the right section in `settings_ui.rs`, with a one-line description of what it does.
 3. **Check the switch where the feature starts**, and undo anything it changed in Windows when it's turned off or Limani quits.
 4. **Add it to the README** (its section and, for a shortcut, the Keyboard shortcuts table) and to `CHANGELOG.md` under `[Unreleased]`.
 

@@ -1,11 +1,11 @@
 //! Notification Center, hanging from the clock at the right of the main screen: widgets (see
-//! `widgets`), or with those off a calendar of the month. Edit Widgets, under the widgets,
+//! `widgets`). Edit Widgets, under the widgets,
 //! adds, removes and moves them. Windows' notifications aren't shown or read. Esc or a click
 //! elsewhere closes it.
 
 use std::cell::RefCell;
 
-use tiny_skia::{Color, Paint, Pixmap, PixmapPaint, Transform};
+use tiny_skia::{Color, Paint, Pixmap};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
@@ -35,8 +35,6 @@ const SAMPLE_MS: u32 = 700;
 /// Sizes in points.
 const WIDTH: f32 = 356.0;
 const GAP: f32 = 10.0;
-const CARD_PAD: f32 = 14.0;
-const CALENDAR: f32 = 196.0;
 const MARGIN: f32 = 24.0;
 /// The height of the buttons of editing, and a remove badge's radius.
 const BUTTON_H: f32 = 30.0;
@@ -90,14 +88,10 @@ struct Plan {
 /// What Notification Center shows.
 #[derive(Clone, Copy, Debug)]
 pub struct Options {
-    /// Widgets rather than the calendar alone.
-    pub widgets: bool,
     /// The clock widget reads as the menu bar's does.
     pub hour24: bool,
     /// The widgets to show, in order.
     pub order: Widgets,
-    /// The Edit Widgets button shows.
-    pub can_edit: bool,
 }
 
 struct State {
@@ -145,9 +139,7 @@ impl State {
     fn room_for_rows(&self) -> usize {
         let mut room = (self.monitor.bottom - self.anchor.y) as f32 - self.px(16.0);
         // The buttons under them need room too: Edit Widgets, and while editing two rows.
-        if self.options.can_edit {
-            room -= 2.0 * self.px(BUTTON_H + GAP);
-        }
+        room -= 2.0 * self.px(BUTTON_H + GAP);
         let row = self.px(widgets::SIDE + GAP);
         (((room + self.px(GAP)) / row) as usize).max(1)
     }
@@ -158,11 +150,8 @@ impl State {
         let mut plan = Plan {
             widgets: Vec::new(),
             buttons: Vec::new(),
-            height: self.px(CALENDAR),
+            height: 0.0,
         };
-        if !self.options.widgets {
-            return plan;
-        }
         let m = self.px(MARGIN);
         let (side, gap) = (self.px(widgets::SIDE), self.px(GAP));
         let button = self.px(BUTTON_H);
@@ -193,7 +182,7 @@ impl State {
                 plan.buttons.push((target, [across(i), top, side, button]));
             }
             top += button + gap;
-        } else if self.options.can_edit {
+        } else {
             let narrow = crate::control::edit_width("Edit Widgets", self.scale);
             let low = self.px(crate::control::EDIT_H);
             let left = (m + (self.px(WIDTH) - narrow) / 2.0).round();
@@ -346,9 +335,7 @@ pub fn show(anchor: POINT, options: Options) -> (bool, Widgets) {
         moving: None,
         swapped: None,
     };
-    if options.widgets {
-        state.sample();
-    }
+    state.sample();
     // Before anything of the panel shows: what's behind it.
     if crate::lens::on() {
         let right = monitor.right - (8.0 * scale) as i32;
@@ -383,10 +370,8 @@ pub fn show(anchor: POINT, options: Options) -> (bool, Widgets) {
         SetCapture(hwnd);
         crate::win::start_timer(hwnd, CLOCK_TIMER, ms_to_next_minute());
     }
-    if options.widgets {
-        crate::win::start_timer(hwnd, SAMPLE_TIMER, SAMPLE_MS);
-        crate::win::start_timer(hwnd, REFRESH_TIMER, REFRESH_MS);
-    }
+    crate::win::start_timer(hwnd, SAMPLE_TIMER, SAMPLE_MS);
+    crate::win::start_timer(hwnd, REFRESH_TIMER, REFRESH_MS);
     loop {
         if STATE.with_borrow(|s| s.as_ref().is_none_or(|s| s.done)) {
             break;
@@ -520,9 +505,6 @@ impl State {
     fn paint(&mut self, sw: u32, sh: u32) -> Option<Pixmap> {
         let mut canvas = Pixmap::new(sw, sh)?;
         let s = self.scale;
-        let m = self.px(MARGIN);
-        let width = self.px(WIDTH);
-        let id = Transform::identity();
         self.targets.clear();
         // Over glass, which draws each card's shadow, background and edge, a card is only
         // kept clickable, and lit a little while the pointer is on it.
@@ -565,7 +547,6 @@ impl State {
             }
         };
 
-        let y = m;
         let today = unsafe { GetLocalTime() };
         let (year, month, day, weekday) = (today.wYear, today.wMonth, today.wDay, today.wDayOfWeek);
 
@@ -585,177 +566,84 @@ impl State {
         ];
         let month_name = names.get(month as usize - 1).copied().unwrap_or("");
 
-        if self.options.widgets {
-            let plan = self.plan();
-            for &(widget, area) in &plan.widgets {
-                let [x, top, ..] = area;
-                let target = match widget {
-                    Widget::System => Target::System,
-                    Widget::Storage => Target::Storage,
-                    Widget::Calendar => Target::Calendar,
-                    Widget::Clock => Target::Clock,
-                    Widget::Notes => Target::Notes,
-                };
-                let lit = if self.editing {
-                    self.moving == Some(widget)
-                } else {
-                    self.hovered == Some(target)
-                };
-                card(&mut canvas, area, RADIUS * s, lit);
-                self.targets.push((target, area));
-                match widget {
-                    Widget::System => widgets::system(&mut canvas, x, top, s, &self.stats),
-                    Widget::Storage => widgets::storage(&mut canvas, x, top, s, &self.stats),
-                    Widget::Clock => {
-                        let time = crate::menubar::time_text(self.options.hour24);
-                        widgets::clock(&mut canvas, x, top, s, &time);
-                    }
-                    Widget::Notes => widgets::notes(&mut canvas, x, top, s, &self.note),
-                    Widget::Calendar => widgets::calendar(
-                        &mut canvas,
-                        x,
-                        top,
-                        s,
-                        month_name,
-                        days_in(year, month),
-                        first_weekday(day, weekday),
-                        day,
-                    ),
+        let plan = self.plan();
+        for &(widget, area) in &plan.widgets {
+            let [x, top, ..] = area;
+            let target = match widget {
+                Widget::System => Target::System,
+                Widget::Storage => Target::Storage,
+                Widget::Calendar => Target::Calendar,
+                Widget::Clock => Target::Clock,
+                Widget::Notes => Target::Notes,
+            };
+            let lit = if self.editing {
+                self.moving == Some(widget)
+            } else {
+                self.hovered == Some(target)
+            };
+            card(&mut canvas, area, RADIUS * s, lit);
+            self.targets.push((target, area));
+            match widget {
+                Widget::System => widgets::system(&mut canvas, x, top, s, &self.stats),
+                Widget::Storage => widgets::storage(&mut canvas, x, top, s, &self.stats),
+                Widget::Clock => {
+                    let time = crate::menubar::time_text(self.options.hour24);
+                    widgets::clock(&mut canvas, x, top, s, &time);
                 }
+                Widget::Notes => widgets::notes(&mut canvas, x, top, s, &self.note),
+                Widget::Calendar => widgets::calendar(
+                    &mut canvas,
+                    x,
+                    top,
+                    s,
+                    month_name,
+                    days_in(year, month),
+                    first_weekday(day, weekday),
+                    day,
+                ),
             }
-            for &(target, area) in &plan.buttons {
-                let [x, top, w, h] = area;
-                card(&mut canvas, area, h / 2.0, self.hovered == Some(target));
-                self.targets.push((target, area));
-                let words = match target {
-                    Target::Edit => "Edit Widgets".to_owned(),
-                    Target::Done => "Done".to_owned(),
-                    Target::Reset => "Reset".to_owned(),
-                    Target::Add(widget) => format!("+  {}", widget.name()),
-                    Target::Full => "Remove a widget to make room".to_owned(),
-                    _ => continue,
-                };
-                let size = if target == Target::Edit {
-                    crate::control::EDIT_TEXT
-                } else {
-                    12.0
-                };
-                if let Some((glyphs, used)) =
-                    text::render(&words, &self.style(size, true), w as u32)
-                {
-                    crate::render::blit_text(
-                        &mut canvas,
-                        &glyphs,
-                        (x + (w - used as f32) / 2.0).round(),
-                        (top + (h - glyphs.height() as f32) / 2.0).round(),
-                        1.0,
-                    );
-                }
-            }
-            if self.editing {
-                for &(widget, [x, top, ..]) in &plan.widgets {
-                    let r = BADGE * s;
-                    let (cx, cy) = (x + r / 2.0, top + r / 2.0);
-                    let target = Target::Remove(widget);
-                    // A little past the badge, so it's easy to press, and found before the
-                    // widget it sits on.
-                    let reach = r + 3.0 * s;
-                    let area = [cx - reach, cy - reach, 2.0 * reach, 2.0 * reach];
-                    self.targets.insert(0, (target, area));
-                    badge(&mut canvas, cx, cy, s, self.hovered == Some(target));
-                }
-            }
-            self.placed = plan.widgets;
-            self.cards = cards.into_inner();
-            return Some(canvas);
         }
-
-        // The calendar: the month's name in the accent, the weekdays, and the days, today circled.
-        let cal_h = self.px(CALENDAR);
-        card(
-            &mut canvas,
-            [m, y, width, cal_h],
-            RADIUS * s,
-            self.hovered == Some(Target::Calendar),
-        );
-        self.targets.push((Target::Calendar, [m, y, width, cal_h]));
-        let title = format!("{month_name} {year}");
-        let x0 = m + self.px(CARD_PAD);
-        let mut ty = y + self.px(CARD_PAD - 2.0);
-        let inner = (width - self.px(CARD_PAD * 2.0)) as u32;
-        if let Some((glyphs, _)) = text::render(&title, &self.style(12.0, true), inner) {
-            let mut tinted = Pixmap::new(glyphs.width(), glyphs.height())?;
-            // Tinted: the text's own shape, filled with the colour.
-            let mut paint = Paint::default();
-            let (r, g, b) = crate::theme::accent_text_rgb();
-            paint.set_color(Color::from_rgba8(r, g, b, 255));
-            tinted.fill_rect(
-                tiny_skia::Rect::from_xywh(
-                    0.0,
-                    0.0,
-                    glyphs.width() as f32,
-                    glyphs.height() as f32,
-                )?,
-                &paint,
-                id,
-                None,
-            );
-            tinted.draw_pixmap(
-                0,
-                0,
-                glyphs.as_ref(),
-                &PixmapPaint {
-                    blend_mode: tiny_skia::BlendMode::DestinationIn,
-                    ..PixmapPaint::default()
-                },
-                id,
-                None,
-            );
-            crate::render::blit(&mut canvas, &tinted, x0, ty, 1.0);
-        }
-        ty += self.px(24.0);
-        let cell_w = (width - self.px(CARD_PAD * 2.0)) / 7.0;
-        let cell_h = self.px(22.0);
-        let start = widgets::week_start();
-        let letters = ["S", "M", "T", "W", "T", "F", "S"];
-        for i in 0..7 {
-            let letter = letters[usize::from(start + i) % 7];
-            if let Some((glyphs, used)) = text::render(letter, &self.style(10.5, true), 40) {
+        for &(target, area) in &plan.buttons {
+            let [x, top, w, h] = area;
+            card(&mut canvas, area, h / 2.0, self.hovered == Some(target));
+            self.targets.push((target, area));
+            let words = match target {
+                Target::Edit => "Edit Widgets".to_owned(),
+                Target::Done => "Done".to_owned(),
+                Target::Reset => "Reset".to_owned(),
+                Target::Add(widget) => format!("+  {}", widget.name()),
+                Target::Full => "Remove a widget to make room".to_owned(),
+                _ => continue,
+            };
+            let size = if target == Target::Edit {
+                crate::control::EDIT_TEXT
+            } else {
+                12.0
+            };
+            if let Some((glyphs, used)) = text::render(&words, &self.style(size, true), w as u32) {
                 crate::render::blit_text(
                     &mut canvas,
                     &glyphs,
-                    x0 + cell_w * f32::from(i) + (cell_w - used as f32) / 2.0,
-                    ty,
-                    0.5,
-                );
-            }
-        }
-        ty += self.px(20.0);
-        let first = first_weekday(day, weekday);
-        for d in 1..=days_in(year, month) {
-            let (col, row) = widgets::slot(d, first, start);
-            let (col, row) = (f32::from(col), f32::from(row));
-            let cx = x0 + cell_w * col + cell_w / 2.0;
-            let cy = ty + cell_h * row + cell_h / 2.0;
-            if d == day {
-                let mut paint = Paint::default();
-                paint.set_color(crate::theme::accent(255));
-                if let Some(dot) = tiny_skia::PathBuilder::from_circle(cx, cy, self.px(10.5)) {
-                    canvas.fill_shape(&dot, &paint);
-                }
-            }
-            let label = d.to_string();
-            if let Some((glyphs, used)) = text::render(&label, &self.style(11.5, d == day), 40) {
-                crate::render::blit_text_on(
-                    &mut canvas,
-                    &glyphs,
-                    cx - used as f32 / 2.0,
-                    cy - glyphs.height() as f32 / 2.0,
+                    (x + (w - used as f32) / 2.0).round(),
+                    (top + (h - glyphs.height() as f32) / 2.0).round(),
                     1.0,
-                    d == day,
                 );
             }
         }
+        if self.editing {
+            for &(widget, [x, top, ..]) in &plan.widgets {
+                let r = BADGE * s;
+                let (cx, cy) = (x + r / 2.0, top + r / 2.0);
+                let target = Target::Remove(widget);
+                // A little past the badge, so it's easy to press, and found before the
+                // widget it sits on.
+                let reach = r + 3.0 * s;
+                let area = [cx - reach, cy - reach, 2.0 * reach, 2.0 * reach];
+                self.targets.insert(0, (target, area));
+                badge(&mut canvas, cx, cy, s, self.hovered == Some(target));
+            }
+        }
+        self.placed = plan.widgets;
         self.cards = cards.into_inner();
         Some(canvas)
     }
@@ -933,10 +821,8 @@ mod tests {
             flat: false,
             behind: None,
             options: Options {
-                widgets: true,
                 hour24: true,
                 order: default_widgets(),
-                can_edit: true,
             },
             stats: widgets::Stats::default(),
             note: Vec::new(),

@@ -23,8 +23,6 @@
 
 Limani takes the place of the Windows taskbar. You get a Dock that magnifies, a menu bar, Spotlight search, Notification Center, Quick Look and more, in one 2.4 MB program that needs no administrator rights and only goes online when you check for updates.
 
-Nearly everything has its own switch, so keep the parts you like and give the rest back to Windows.
-
 *Limani (λιμάνι) is Greek for harbor. It's where you dock.*
 
 ## Install
@@ -140,7 +138,7 @@ The Dock shows the same pinned and running apps as the taskbar, and hides the ta
 
 - Icons grow as the pointer passes over them, with the app's name above
 - A dot marks running apps, and a wider, brighter one the app in front
-- Hovering a running app shows live previews of its windows; rest on one to peek at that window in its place. Settings can keep previews to apps with several windows, or turn them off, and can make a click on an app with several windows show its previews to pick one
+- Hovering a running app shows live previews of its windows; rest on one to peek at that window in its place. Settings can keep previews to apps with several windows, or turn them off
 - Windows on other virtual desktops show in the Dock, its previews and the app switcher, and choosing one goes to its desktop; Settings can keep to the desktop on show
 - Apps bounce while they launch, and an app that needs your attention bounces until you switch to it, where the taskbar would flash it
 - Windows shrink into their icon when minimized from the Dock. With the genie effect picked (Settings → Dock → Minimized window animation) they pour into it instead, whether minimized from the Dock, their title bar, Win+Down or Hide, and flow back out when you click the icon; Settings sets how long that takes, from 0.25 to 2 seconds
@@ -319,7 +317,7 @@ Shaking the mouse makes the pointer big for a moment, as on macOS, then puts it 
 <summary><b>Settings</b></summary>
 <br>
 
-The settings window looks like a macOS app, with traffic lights and a sidebar of pages in groups: General; Dock, Windows & Animations, Menu Bar and Spotlight; Shortcuts & Switcher and Hot Corners. Menu Bar lists what's in the bar, with a checkbox for each item that can be left out, and Clock Options… opens the clock's settings. The search field above the sidebar's pages (or Ctrl+F) finds any setting by its name or explanation, and a click on one shows its page with that row lit. It makes Limani light or dark or has it follow Windows' mode, picks the accent colour (macOS's colours or your Windows one) and the colour behind selected text, tints its window with your wallpaper's colour, sizes its sidebar, turns Glass on or off, has a click on the wallpaper show the desktop (off until you switch it on), sets the Dock's size and magnification, hides the Dock or the menu bar automatically (with how long the pointer waits at the edge and how fast the Dock slides in), chooses what a tap of the Windows key opens (Apps, Spotlight or the Start menu) and what each hot corner does, starts Limani at login, updates it, and uninstalls it. Every feature can be turned off.
+The settings window looks like a macOS app, with traffic lights and a sidebar of pages in groups: General; Dock, Windows & Animations, Menu Bar and Spotlight; Shortcuts & Switcher and Hot Corners. Menu Bar lists what's in the bar, with a checkbox for each item that can be left out, and Clock Options… opens the clock's settings. The search field above the sidebar's pages (or Ctrl+F) finds any setting by its name or explanation, and a click on one shows its page with that row lit. It makes Limani light or dark or has it follow Windows' mode, picks the accent colour (macOS's colours or your Windows one) and the colour behind selected text, tints its window with your wallpaper's colour, sizes its sidebar, turns Glass on or off, has a click on the wallpaper show the desktop (off until you switch it on), sets the Dock's size and magnification, hides the Dock or the menu bar automatically (with how long the pointer waits at the edge and how fast the Dock slides in), chooses what a tap of the Windows key opens (Apps, Spotlight or the Start menu) and what each hot corner does, starts Limani at login, updates it, and uninstalls it.
 
 ![Settings, on its Dock page](docs/settings.webp)
 
