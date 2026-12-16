@@ -29,11 +29,10 @@ pub const GENIE_RANGE: (f32, f32) = (0.25, 2.0);
 /// How long a hidden Dock takes to slide in, in seconds.
 pub const SLIDE_RANGE: (f32, f32) = (0.1, 0.8);
 
-/// A part of Limani that can be turned on and off. Every feature gets one, so none is
-/// forced on anyone; adding a feature means adding it here and to `FEATURES`.
+/// A part of Limani that can be turned on and off. A feature gets one only where macOS has
+/// such a switch or Windows users need it; adding one means adding it here and to `FEATURES`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Feature {
-    ShowNames,
     ShowPreviews,
     Glass,
     ShowIndicators,
@@ -41,8 +40,6 @@ pub enum Feature {
     AttentionBounce,
     MinimizeAnimation,
     Genie,
-    Rearrange,
-    ModifierClicks,
     ShowDownloads,
     ShowRecycleBin,
     AllApps,
@@ -52,7 +49,6 @@ pub enum Feature {
     MenuBarAllScreens,
     MenuBarStatus,
     MenuBarVolume,
-    MenuBarHeadphones,
     MenuBarNetwork,
     MenuBarBattery,
     MenuBarBatteryInside,
@@ -63,22 +59,11 @@ pub enum Feature {
     ClockSeconds,
     Clock24Hour,
     NowPlaying,
-    PrivacyDots,
     MenuBarLanguage,
-    MenuBarInputTools,
     ControlCenter,
     MenuBarSpotlight,
-    ControlCenterEdit,
-    MenuIcons,
-    MenuShortcuts,
-    MenuUserName,
     WallpaperTint,
     ClickWallpaper,
-    StoreInMenu,
-    Widgets,
-    WidgetsEdit,
-    SoundMenu,
-    EthernetMenu,
     WifiMenu,
     MenuBarBackground,
     SpotlightWinS,
@@ -91,26 +76,18 @@ pub enum Feature {
     SpotlightWeb,
     AppSwitcher,
     HotCorners,
-    DockSpacers,
-    FolderStacks,
-    DividerResize,
-    PowerCountdown,
     CycleWindows,
     RecentItems,
     ForceQuitWindow,
     HideShortcuts,
-    AboutWindow,
     ClipboardHistory,
     Screenshots,
     MinimizedTiles,
     NotificationCenter,
     QuickLook,
-    TitleBarGenie,
     UnpinFromTaskbar,
     Badges,
-    Progress,
     ShakePointer,
-    JumpLists,
     CustomIcons,
     PeekPreviews,
     PreviewSingle,
@@ -144,12 +121,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 83] = [
-    on(
-        Feature::ShowNames,
-        "show_names",
-        "the app's name shows above the icon under the pointer",
-    ),
+pub const FEATURES: [FeatureInfo; 60] = [
     on(
         Feature::ShowPreviews,
         "show_previews",
@@ -184,17 +156,6 @@ pub const FEATURES: [FeatureInfo; 83] = [
         Feature::Genie,
         "minimize_genie",
         "minimizing pours the window into its icon like a genie, as on macOS; off shrinks it",
-    ),
-    on(
-        Feature::Rearrange,
-        "rearrange_by_dragging",
-        "icons can be dragged to reorder them, or off the Dock to remove them",
-    ),
-    on(
-        Feature::ModifierClicks,
-        "modifier_clicks",
-        "Ctrl+click shows an app in File Explorer, Alt+click minimizes the app you were in \
-         (with Ctrl, every other app), and Alt+right-click offers Force Quit",
     ),
     on(
         Feature::ShowDownloads,
@@ -240,11 +201,6 @@ pub const FEATURES: [FeatureInfo; 83] = [
         Feature::MenuBarVolume,
         "menu_bar_volume",
         "the speaker among them",
-    ),
-    on(
-        Feature::MenuBarHeadphones,
-        "menu_bar_headphones",
-        "headphones in the speaker's place while sound plays on them, as on macOS",
     ),
     on(
         Feature::MenuBarNetwork,
@@ -297,19 +253,9 @@ pub const FEATURES: [FeatureInfo; 83] = [
         "what's playing in the menu bar, with play, pause and skip",
     ),
     on(
-        Feature::PrivacyDots,
-        "menu_bar_privacy_dots",
-        "an orange dot in the menu bar while an app uses the microphone, a green one for the camera",
-    ),
-    on(
         Feature::MenuBarLanguage,
         "menu_bar_language",
         "the keyboard language in the menu bar, as macOS's input menu; click it to switch",
-    ),
-    on(
-        Feature::MenuBarInputTools,
-        "menu_bar_input_tools",
-        "the emoji panel and the on-screen keyboard in the keyboard language menu, as macOS's input menu has them",
     ),
     on(
         Feature::ControlCenter,
@@ -322,26 +268,6 @@ pub const FEATURES: [FeatureInfo; 83] = [
         "a magnifying glass in the menu bar that opens Spotlight",
     ),
     on(
-        Feature::ControlCenterEdit,
-        "control_center_edit",
-        "an Edit Controls button under Control Center, as on macOS, to add, remove and move its controls",
-    ),
-    on(
-        Feature::MenuIcons,
-        "menu_bar_menu_icons",
-        "small icons beside the items of the menu bar's system menu",
-    ),
-    on(
-        Feature::MenuShortcuts,
-        "menu_bar_shortcuts",
-        "keyboard shortcuts at the right of the system menu's items",
-    ),
-    on(
-        Feature::MenuUserName,
-        "menu_bar_user_name",
-        "your name beside Log Out in the system menu, as on macOS",
-    ),
-    on(
         Feature::WallpaperTint,
         "wallpaper_tint",
         "the settings window takes a little of the wallpaper's colour, as on macOS",
@@ -350,31 +276,6 @@ pub const FEATURES: [FeatureInfo; 83] = [
         Feature::ClickWallpaper,
         "click_wallpaper",
         "clicking the wallpaper shows the desktop, and clicking it again brings the windows back, as on macOS",
-    ),
-    on(
-        Feature::StoreInMenu,
-        "menu_bar_store",
-        "Microsoft Store in the menu bar's system menu",
-    ),
-    on(
-        Feature::Widgets,
-        "notification_widgets",
-        "widgets in Notification Center: system, storage, calendar and clock",
-    ),
-    on(
-        Feature::WidgetsEdit,
-        "notification_widgets_edit",
-        "an Edit Widgets button in Notification Center, as on macOS, to add, remove and move its widgets",
-    ),
-    on(
-        Feature::SoundMenu,
-        "menu_bar_sound_menu",
-        "clicking the menu bar's speaker opens the Sound menu: volume and where sound plays; off, it does what the icons beside it do",
-    ),
-    on(
-        Feature::EthernetMenu,
-        "menu_bar_ethernet_menu",
-        "on a cable, clicking the menu bar's network icon opens the Ethernet menu: connection, IP address and settings; off, it does what the battery beside it does",
     ),
     on(
         Feature::WifiMenu,
@@ -437,26 +338,6 @@ pub const FEATURES: [FeatureInfo; 83] = [
         "pushing the pointer into a corner of the main screen does what's set for that corner below",
     ),
     on(
-        Feature::DockSpacers,
-        "dock_spacers",
-        "blank spacers added between Dock icons show",
-    ),
-    on(
-        Feature::FolderStacks,
-        "folder_stacks",
-        "folders added to the Dock show past the divider and open as stacks",
-    ),
-    on(
-        Feature::DividerResize,
-        "divider_resize",
-        "dragging a divider in the Dock up or down resizes it",
-    ),
-    on(
-        Feature::PowerCountdown,
-        "power_countdown",
-        "Restart, Shut Down and Log Out go ahead by themselves after 60 seconds if left unanswered",
-    ),
-    on(
         Feature::CycleWindows,
         "cycle_windows",
         "Alt+` brings the next window of the app in front forward, as Cmd+` on macOS (Shift goes back)",
@@ -475,11 +356,6 @@ pub const FEATURES: [FeatureInfo; 83] = [
         Feature::HideShortcuts,
         "hide_shortcuts",
         "Win+H hides the app in front and Win+Alt+H every other app, as Cmd+H and Cmd+Option+H on macOS (instead of Windows' voice typing)",
-    ),
-    on(
-        Feature::AboutWindow,
-        "about_window",
-        "About This PC shows the PC's name, processor, graphics, memory, disk and Windows version, as About This Mac does",
     ),
     on(
         Feature::ClipboardHistory,
@@ -507,11 +383,6 @@ pub const FEATURES: [FeatureInfo; 83] = [
         "Space in File Explorer's file list previews the selected file, as on macOS; Space or Esc closes it",
     ),
     on(
-        Feature::TitleBarGenie,
-        "minimize_genie_everywhere",
-        "with the genie on, windows minimized from their title bar (or Win+Down, or Hide) pour into their Dock icon too; Windows' own minimize animation is off meanwhile, and put back after",
-    ),
-    on(
         Feature::UnpinFromTaskbar,
         "unpin_from_taskbar",
         "removing a pinned app from the Dock unpins it from the taskbar too; off, it's only hidden from the Dock",
@@ -522,19 +393,9 @@ pub const FEATURES: [FeatureInfo; 83] = [
         "the badges apps put on their taskbar buttons, such as unread counts, show on their Dock icons",
     ),
     on(
-        Feature::Progress,
-        "show_progress",
-        "the progress bars apps put on their taskbar buttons, such as a download's, show on their Dock icons",
-    ),
-    on(
         Feature::ShakePointer,
         "shake_to_find_pointer",
         "shaking the mouse makes the pointer big for a moment, as on macOS; never over full-screen games",
-    ),
-    on(
-        Feature::JumpLists,
-        "jump_lists",
-        "right-clicking an app in the Dock shows its jump list as on the taskbar: pinned and recent items and the app's tasks",
     ),
     on(
         Feature::CustomIcons,

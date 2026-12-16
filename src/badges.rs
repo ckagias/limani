@@ -108,7 +108,6 @@ impl Progress {
 thread_local! {
     static WINDOW: Cell<Option<HWND>> = const { Cell::new(None) };
     static ON: Cell<bool> = const { Cell::new(false) };
-    static PROGRESS_ON: Cell<bool> = const { Cell::new(false) };
     static PROGRESS: RefCell<Vec<(running::Window, Progress)>> = const { RefCell::new(Vec::new()) };
     /// Who to tell of changes, and with which message.
     static NOTIFY: Cell<Option<(HWND, u32)>> = const { Cell::new(None) };
@@ -117,19 +116,15 @@ thread_local! {
     static DOTS: RefCell<Vec<Rc<Badge>>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Starts or stops taking badges and progress bars; `notify` gets `message` whenever one changes.
-pub fn set_on(on: bool, progress: bool, notify: HWND, message: u32) {
+/// Starts or stops taking badges, and takes progress bars either way; `notify` gets `message` whenever one changes.
+pub fn set_on(on: bool, notify: HWND, message: u32) {
     NOTIFY.set(Some((notify, message)));
     let changed = ON.replace(on) != on;
     if !on {
         BADGES.take();
         DOTS.take();
     }
-    PROGRESS_ON.set(progress);
-    if !progress {
-        PROGRESS.take();
-    }
-    if (on || progress) && WINDOW.get().is_none() {
+    if WINDOW.get().is_none() {
         win::register(win::bare_class(w!("LimaniTaskband"), taskband_proc));
         WINDOW.set(win::popup(WS_EX_TOOLWINDOW, w!("LimaniTaskband"), w!("")).ok());
     }
@@ -141,10 +136,9 @@ pub fn set_on(on: bool, progress: bool, notify: HWND, message: u32) {
     }
 }
 
-/// The window apps should send their taskbar buttons' messages to, while badges or progress bars
-/// are on.
+/// The window apps should send their taskbar buttons' messages to.
 pub fn window() -> Option<HWND> {
-    WINDOW.get().filter(|_| ON.get() || PROGRESS_ON.get())
+    WINDOW.get()
 }
 
 /// The badges set now, the ones to prefer last.
@@ -177,9 +171,6 @@ pub fn any_busy() -> bool {
 }
 
 fn set_progress(hwnd: HWND, message: u32, value: usize) {
-    if !PROGRESS_ON.get() {
-        return;
-    }
     let before = PROGRESS.with_borrow(|all| all.iter().find(|(w, _)| w.hwnd == hwnd).map(|e| e.1));
     let after = Progress::after(before, message, value);
     if before == after {

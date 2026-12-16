@@ -224,22 +224,20 @@ pub fn new_spacer(order: &[String], small: bool) -> String {
 }
 
 /// The dock's own apps in its order: the taskbar's pins and the kept apps, less the removed
-/// pins, with a spacer (made by `spacer`) wherever the order has one, unless `spacers` is
-/// false.
+/// pins, with a spacer (made by `spacer`) wherever the order has one.
 pub fn docked<T>(
     pins: Vec<T>,
     kept: Vec<T>,
     list: &DockList,
     key: impl Fn(&T) -> String,
     spacer: impl Fn(&str) -> T,
-    spacers: bool,
 ) -> Vec<T> {
     let mut docked: Vec<T> = Vec::new();
     let mut seen: Vec<String> = Vec::new();
     let gaps: Vec<T> = list
         .order
         .iter()
-        .filter(|k| spacers && is_spacer(k))
+        .filter(|k| is_spacer(k))
         .map(|k| spacer(k))
         .collect();
     for app in pins.into_iter().chain(kept).chain(gaps) {
@@ -296,14 +294,7 @@ mod tests {
     }
 
     fn arrange(pins: &[&str], kept: &[&str], l: &DockList) -> Vec<String> {
-        docked(
-            keys(pins),
-            keys(kept),
-            l,
-            |k| k.clone(),
-            |k| k.to_owned(),
-            true,
-        )
+        docked(keys(pins), keys(kept), l, |k| k.clone(), |k| k.to_owned())
     }
 
     #[test]
@@ -313,15 +304,6 @@ mod tests {
             arrange(&["a", "b", "c"], &[], &l),
             keys(&["a", "::spacer-1", "b", "c"])
         );
-        let hidden = docked(
-            keys(&["a", "b"]),
-            Vec::new(),
-            &l,
-            |k| k.clone(),
-            |k| k.to_owned(),
-            false,
-        );
-        assert_eq!(hidden, keys(&["a", "b"]));
         assert_eq!(new_spacer(&l.order, false), "::spacer-2");
         assert_eq!(new_spacer(&[], false), "::spacer-1");
         assert_eq!(new_spacer(&l.order, true), "::small-spacer-1");

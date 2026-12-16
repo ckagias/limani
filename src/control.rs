@@ -56,8 +56,6 @@ pub struct Info {
     pub wifi_name: Option<String>,
     /// The controls to show, in order.
     pub controls: Controls,
-    /// The Edit Controls button shows.
-    pub can_edit: bool,
 }
 
 /// A radio's switch: None when the computer has no such radio.
@@ -581,7 +579,7 @@ impl State {
                 let area = rect(x + r - reach, y + r - reach, 2.0 * reach, 2.0 * reach);
                 targets.push((Target::Remove(kind), area));
             }
-        } else if self.info.can_edit {
+        } else {
             let (narrow, low) = (edit_width("Edit Controls", self.scale), self.px(EDIT_H));
             let area = [(m + (width - narrow) / 2.0).round(), top, narrow, low];
             targets.push((Target::Edit, rect(area[0], top, narrow, low)));
@@ -2195,7 +2193,6 @@ mod tests {
                 network: Network::Wired,
                 wifi_name: None,
                 controls: default_controls(),
-                can_edit: true,
             },
             windows_dark: true,
             sharing: 0,

@@ -809,7 +809,7 @@ impl MenuBar {
             !self.privacy.microphone.is_empty(),
             !self.privacy.camera.is_empty(),
         );
-        if self.parts.privacy && (mic || camera) {
+        if mic || camera {
             let r = 3.5 * s;
             let dots: Vec<(u8, u8, u8)> = [(camera, (48, 209, 88)), (mic, (255, 159, 10))]
                 .into_iter()
@@ -843,7 +843,7 @@ impl MenuBar {
         if let Some(status) = self.status.filter(|_| self.parts.status) {
             if let Some(volume) = status.volume.filter(|_| self.parts.volume) {
                 // Headphones take the speaker's place while sound plays on them.
-                let headphones = self.parts.headphones && status.headphones;
+                let headphones = status.headphones;
                 let wide = s * if headphones {
                     crate::glyphs::HEADPHONES
                 } else {
@@ -1250,8 +1250,6 @@ pub struct Parts {
     /// The battery, network and volume icons; each also has its own part below.
     pub status: bool,
     pub volume: bool,
-    /// Headphones in the speaker's place while sound plays on them.
-    pub headphones: bool,
     /// The cable's and Wi-Fi's icons.
     pub network: bool,
     pub battery: bool,
@@ -1267,8 +1265,6 @@ pub struct Parts {
     pub date: bool,
     pub clock: ClockFormat,
     pub now_playing: bool,
-    /// The dots for a microphone or camera in use.
-    pub privacy: bool,
     /// The Control Center item; with it, the status icons open Control Center too.
     pub control_center: bool,
     /// The magnifying glass that opens Spotlight.
@@ -1284,7 +1280,6 @@ impl Default for Parts {
         Self {
             status: true,
             volume: true,
-            headphones: true,
             network: true,
             battery: true,
             battery_inside: true,
@@ -1294,7 +1289,6 @@ impl Default for Parts {
             date: true,
             clock: ClockFormat::default(),
             now_playing: true,
-            privacy: true,
             control_center: true,
             spotlight: true,
             language: true,

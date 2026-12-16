@@ -55,7 +55,7 @@ mod screenshot;
 mod search;
 mod search_sources;
 mod settings;
-use settings::{DockOn, Extra, Feature, PreviewWhen, Settings, Shown};
+use settings::{DockOn, Extra, Feature, PreviewWhen, Shown};
 mod settings_ui;
 mod setup;
 mod shake;
@@ -788,7 +788,7 @@ impl Dock {
 
     /// Whether window point `(x, y)` is on a divider, where dragging resizes the dock.
     fn on_divider(&self, x: i32, y: i32) -> bool {
-        if !self.shown() || !self.settings.has(Feature::DividerResize) {
+        if !self.shown() {
             return false;
         }
         let (_, top, _, bottom) = self.layout.bar_bounds(&self.frame);
@@ -847,7 +847,7 @@ impl Dock {
                 return;
             };
             let moved = (((x - px).pow(2) + (y - py).pow(2)) as f32).sqrt();
-            if moved < 6.0 * self.scale || !self.settings.has(Feature::Rearrange) {
+            if moved < 6.0 * self.scale {
                 return;
             }
             // The folders stay where they are.
@@ -1143,9 +1143,7 @@ impl Dock {
         if !s.has(Feature::MinimizeAnimation) || !s.has(Feature::Genie) {
             self.genie.put_away();
         }
-        let want = s.has(Feature::MinimizeAnimation)
-            && s.has(Feature::Genie)
-            && s.has(Feature::TitleBarGenie);
+        let want = s.has(Feature::MinimizeAnimation) && s.has(Feature::Genie);
         match (want, self.title_genie) {
             (true, None) => {
                 // A Dock minimize under way already turned it off: what it saw counts.
@@ -1633,9 +1631,9 @@ impl Dock {
     /// Shows the hovered app's name above its icon, following the icon as it grows and
     /// bounces. The previews show the names of the windows instead, so they replace it.
     fn update_label(&mut self) {
-        let hovered = self.hovered_icon.filter(|_| {
-            self.shown() && !self.preview.visible() && self.settings.has(Feature::ShowNames)
-        });
+        let hovered = self
+            .hovered_icon
+            .filter(|_| self.shown() && !self.preview.visible());
         let placed = hovered.and_then(|i| {
             Some((
                 self.apps.get(i)?,
@@ -1734,14 +1732,7 @@ impl Dock {
             without_grouped = hidden;
             list = &without_grouped;
         }
-        let mut docked = dock_list::docked(
-            pins,
-            kept,
-            list,
-            apps::App::key,
-            apps::App::spacer,
-            self.settings.has(Feature::DockSpacers),
-        );
+        let mut docked = dock_list::docked(pins, kept, list, apps::App::key, apps::App::spacer);
         // Apps starts at the front of the Dock, until it's dragged elsewhere.
         if !self.list.order.iter().any(|k| k == apps::ALL_APPS_KEY)
             && let Some(at) = docked.iter().position(|a| a.kind == apps::Kind::AllApps)
@@ -1787,9 +1778,7 @@ impl Dock {
             }
         }
         let settings = &self.settings;
-        if self.settings.has(Feature::FolderStacks) {
-            apps.extend(self.stacks.iter().cloned());
-        }
+        apps.extend(self.stacks.iter().cloned());
         apps.extend(
             self.folders
                 .iter()
@@ -1985,12 +1974,7 @@ impl Dock {
         clipboard::set_on(self.menubar.main().hwnd, s.has(Feature::ClipboardHistory));
         shake::set_on(s.has(Feature::ShakePointer));
         desktop_click::set_on(s.has(Feature::ClickWallpaper), self.hwnd, WM_DESKTOP_CLICK);
-        badges::set_on(
-            s.has(Feature::Badges),
-            s.has(Feature::Progress),
-            self.hwnd,
-            WM_BADGES,
-        );
+        badges::set_on(s.has(Feature::Badges), self.hwnd, WM_BADGES);
         spotlight::set_run_as_admin(s.has(Feature::SpotlightRunAsAdmin));
         spotlight::set_sources(search::Sources {
             apps: s.has(Feature::SpotlightApps),
@@ -2003,7 +1987,6 @@ impl Dock {
         let parts = menubar::Parts {
             status: s.has(Feature::MenuBarStatus),
             volume: s.has(Feature::MenuBarVolume),
-            headphones: s.has(Feature::MenuBarHeadphones),
             network: s.has(Feature::MenuBarNetwork),
             battery: s.has(Feature::MenuBarBattery),
             battery_inside: s.has(Feature::MenuBarBatteryInside),
@@ -2017,7 +2000,6 @@ impl Dock {
                 hour24: s.has(Feature::Clock24Hour),
             },
             now_playing: s.has(Feature::NowPlaying),
-            privacy: s.has(Feature::PrivacyDots),
             control_center: s.has(Feature::ControlCenter),
             spotlight: s.has(Feature::MenuBarSpotlight),
             language: s.has(Feature::MenuBarLanguage),
@@ -2058,7 +2040,6 @@ impl Dock {
             shell::set_start_at_login(settings.start_at_login);
         }
         let folders_changed = [
-            Feature::FolderStacks,
             Feature::ShowDownloads,
             Feature::ShowRecycleBin,
             Feature::RecentApps,
@@ -2802,12 +2783,7 @@ fn main() -> windows::core::Result<()> {
         glass::set_on(settings.has(Feature::Glass));
         glass::changed();
         // Ready before the window below, which apps ask where their badges go.
-        badges::set_on(
-            settings.has(Feature::Badges),
-            settings.has(Feature::Progress),
-            HWND::default(),
-            WM_BADGES,
-        );
+        badges::set_on(settings.has(Feature::Badges), HWND::default(), WM_BADGES);
         // Named like the taskbar, so apps hand the dock their tray icons. Never shown.
         register(bare_class(w!("Shell_TrayWnd"), tray::tray_proc));
         let tray_window = popup(
@@ -3679,9 +3655,6 @@ fn modifier_click(lparam: LPARAM, ctrl: bool, alt: bool) -> bool {
     }
     let (x, y) = win::point(lparam);
     let plan = with_dock(|d| {
-        if !d.settings.has(Feature::ModifierClicks) {
-            return None;
-        }
         let index = d.shown().then(|| d.layout.hit(&d.frame, x, y)).flatten()?;
         let app = d.apps.get(index)?.clone();
         if app.kind != apps::Kind::App {
@@ -4213,8 +4186,7 @@ fn icon_menu(hwnd: HWND, index: usize) {
         at,
     } = info;
     // Alt held as the menu opens turns Quit into Force Quit, as Option does on macOS.
-    let force_quit = hotkeys::alt_held()
-        && with_dock(|d| d.settings.has(Feature::ModifierClicks)).unwrap_or(false);
+    let force_quit = hotkeys::alt_held();
     if force_quit {
         hotkeys::mask_alt();
     }
@@ -4228,9 +4200,7 @@ fn icon_menu(hwnd: HWND, index: usize) {
     };
 
     // The app's jump list, as the taskbar shows it, read with nothing borrowed.
-    let jump = if app.kind == apps::Kind::App
-        && with_dock(|d| d.settings.has(Feature::JumpLists)).unwrap_or(false)
-    {
+    let jump = if app.kind == apps::Kind::App {
         jumplist::for_app(&app, &windows, menu::icon_size())
     } else {
         Vec::new()
@@ -4283,7 +4253,7 @@ fn icon_menu(hwnd: HWND, index: usize) {
             menu.separator();
             let mut options = menu::Menu::new();
             options.add(ICON_KEEP, "Keep in Dock").checked(docked);
-            if docked && with_dock(|d| d.settings.has(Feature::DockSpacers)).unwrap_or(false) {
+            if docked {
                 options.add(ICON_ADD_SPACER, "Add Spacer After");
                 options.add(ICON_ADD_SMALL_SPACER, "Add Small Spacer After");
             }
@@ -4322,12 +4292,10 @@ fn icon_menu(hwnd: HWND, index: usize) {
             }
             menu.separator();
             menu.add(ICON_OPEN_FOLDER, "Open in File Explorer");
-            if with_dock(|d| d.settings.has(Feature::FolderStacks)).unwrap_or(false) {
-                menu.separator();
-                menu.add(ICON_ADD_FOLDER, "Add Folder to Dock…");
-                if app.kind == apps::Kind::Stack {
-                    menu.add(ICON_REMOVE_FOLDER, "Remove from Dock");
-                }
+            menu.separator();
+            menu.add(ICON_ADD_FOLDER, "Add Folder to Dock…");
+            if app.kind == apps::Kind::Stack {
+                menu.add(ICON_REMOVE_FOLDER, "Remove from Dock");
             }
         }
         apps::Kind::Group => {
@@ -4485,7 +4453,7 @@ fn files_over(at: POINT) -> drop::Over {
         let (left, top, right, bottom) = d.layout.bar_bounds(&d.frame);
         let (fx, fy) = (x as f32, y as f32);
         let on_bar = fx >= left && fx < right && fy >= top && fy < bottom;
-        let bar = if on_bar && d.settings.has(Feature::FolderStacks) {
+        let bar = if on_bar {
             drop::Over::Bar
         } else {
             drop::Over::Nothing
@@ -5559,21 +5527,14 @@ fn menubar_click(hwnd: HWND, item: menubar::Item) {
         menubar::Item::App => app_menu(hwnd),
         // Windows' own panels, as the taskbar's clock and status icons open them, unless
         // Control Center is on.
-        menubar::Item::Sound
-            if with_dock(|d| d.settings.has(Feature::SoundMenu)).unwrap_or(false) =>
-        {
-            sound_menu(hwnd);
-        }
+        menubar::Item::Sound => sound_menu(hwnd),
         menubar::Item::Wifi => wifi_menu(hwnd),
         menubar::Item::Network
-            if with_dock(|d| {
-                opens_ethernet_menu(&d.settings, d.menubar.current().shows_cable())
-            })
-            .unwrap_or(false) =>
+            if with_dock(|d| d.menubar.current().shows_cable()).unwrap_or(false) =>
         {
             ethernet_menu(hwnd);
         }
-        menubar::Item::Battery | menubar::Item::Network | menubar::Item::Sound => {
+        menubar::Item::Battery | menubar::Item::Network => {
             if with_dock(|d| d.menubar.current().control_center()).unwrap_or(false) {
                 control_center(item);
             } else {
@@ -5871,11 +5832,9 @@ fn language_menu(hwnd: HWND) {
             .checked(layout == current);
     }
     menu.separator();
-    if with_dock(|d| d.settings.has(Feature::MenuBarInputTools)).unwrap_or(false) {
-        menu.add(MENU_EMOJI, "Show Emoji & Symbols");
-        menu.add(MENU_KEYBOARD_VIEWER, "Show Keyboard Viewer");
-        menu.separator();
-    }
+    menu.add(MENU_EMOJI, "Show Emoji & Symbols");
+    menu.add(MENU_KEYBOARD_VIEWER, "Show Keyboard Viewer");
+    menu.separator();
     menu.add(MENU_LANGUAGE_SETTINGS, "Language & Region Settings…");
     let opens = |choice| choice == MENU_LANGUAGE_SETTINGS;
     match menubar_menu(hwnd, menubar::Item::Language, menu, opens) {
@@ -5900,7 +5859,6 @@ fn control_center(item: menubar::Item) {
             network: d.status.read().network,
             wifi_name: d.status.wifi_name(),
             controls: d.settings.controls,
-            can_edit: d.settings.has(Feature::ControlCenterEdit),
         };
         (d.menubar.current().menu_point_right(item), info)
     }) else {
@@ -5964,10 +5922,8 @@ fn notification_center() {
     };
     // Runs its own message loop, so nothing may be borrowed meanwhile.
     let Some(options) = with_dock(|d| notifications::Options {
-        widgets: d.settings.has(Feature::Widgets),
         hour24: d.settings.has(Feature::Clock24Hour),
         order: d.settings.widgets,
-        can_edit: d.settings.has(Feature::WidgetsEdit),
     }) else {
         return;
     };
@@ -6086,19 +6042,13 @@ fn menubar_menu(
 }
 
 /// Whether clicking `item` opens Control Center, while that's on.
-fn opens_control_center(item: menubar::Item, settings: &Settings, cable: bool) -> bool {
-    use menubar::Item::{Battery, ControlCenter, Network, Sound};
+fn opens_control_center(item: menubar::Item, cable: bool) -> bool {
+    use menubar::Item::{Battery, ControlCenter, Network};
     match item {
         Battery | ControlCenter => true,
-        Network => !opens_ethernet_menu(settings, cable),
-        Sound => !settings.has(Feature::SoundMenu),
+        Network => !cable,
         _ => false,
     }
-}
-
-/// The network icon opens the Ethernet menu while it stands for a cable.
-fn opens_ethernet_menu(settings: &Settings, cable: bool) -> bool {
-    settings.has(Feature::EthernetMenu) && cable
 }
 
 /// Wi-Fi on or off and the networks to join, as macOS's Wi-Fi menu.
@@ -6284,8 +6234,7 @@ fn sound_menu(hwnd: HWND) {
     let told = outputs
         .iter()
         .find(|output| output.current)
-        .and_then(|output| Some((output, output.told?)))
-        .filter(|_| with_dock(|d| d.settings.has(Feature::MenuBarHeadphones)).unwrap_or(false));
+        .and_then(|output| Some((output, output.told?)));
     if let Some((_, marked)) = told {
         menu.add(MENU_HEADPHONES, "These Are Headphones")
             .checked(marked);
@@ -6361,8 +6310,8 @@ fn pass_press_to_bar(from: menubar::Item) -> bool {
         || with_dock(|d| {
             let cable = d.menubar.main().shows_cable();
             d.menubar.main().control_center()
-                && opens_control_center(item, &d.settings, cable)
-                && opens_control_center(from, &d.settings, cable)
+                && opens_control_center(item, cable)
+                && opens_control_center(from, cable)
         })
         .unwrap_or(false);
     if !same {
@@ -6393,7 +6342,6 @@ fn system_menu(hwnd: HWND) {
         Some((d.apps[index].name.clone(), icon, d.app_windows(index)))
     })
     .flatten();
-    let icons = with_dock(|d| d.settings.has(Feature::MenuIcons)).unwrap_or(true);
     let items: [(usize, &str, Icon); 13] = [
         (MENU_ABOUT, "About This PC", Icon::Computer),
         (0, "", Icon::Computer),
@@ -6416,16 +6364,8 @@ fn system_menu(hwnd: HWND) {
     } else {
         (menu::Menu::new(), Vec::new(), Vec::new())
     };
-    let store = with_dock(|d| d.settings.has(Feature::StoreInMenu)).unwrap_or(false);
-    let shortcuts = with_dock(|d| d.settings.has(Feature::MenuShortcuts)).unwrap_or(false);
-    let user = with_dock(|d| d.settings.has(Feature::MenuUserName))
-        .unwrap_or(false)
-        .then(user_name)
-        .flatten();
+    let user = user_name();
     for (id, name, icon) in items {
-        if id == MENU_STORE && !store {
-            continue;
-        }
         if id == 0 {
             menu.separator();
         } else {
@@ -6441,21 +6381,17 @@ fn system_menu(hwnd: HWND) {
                 MENU_LOCK => Some("Win+L"),
                 _ => None,
             };
-            if shortcuts && let Some(keys) = keys {
+            if let Some(keys) = keys {
                 item.shortcut(keys);
             }
-            if icons {
-                item.icon(icon);
-            }
+            item.icon(icon);
         }
         // As on macOS, Recent Items and Force Quit have groups of their own after the
         // settings.
         if id == MENU_TASK_MANAGER && recent {
             menu.separator();
             let item = menu.submenu("Recent Items", std::mem::take(&mut recent_menu));
-            if icons {
-                item.icon(Icon::Clock);
-            }
+            item.icon(Icon::Clock);
         }
         if id == MENU_TASK_MANAGER && force_quit {
             menu.separator();
@@ -6465,12 +6401,10 @@ fn system_menu(hwnd: HWND) {
             );
             let item = menu.add(MENU_FORCE_QUIT, text);
             // The keys open the list, not the question about the app in front.
-            if shortcuts && front.is_none() {
+            if front.is_none() {
                 item.shortcut("Ctrl+Alt+Esc");
             }
-            if icons {
-                item.icon(Icon::ForceQuit);
-            }
+            item.icon(Icon::ForceQuit);
         }
     }
     // Clearing the list opens nothing; everything else here shows something of its own.
@@ -6498,10 +6432,7 @@ fn system_menu(hwnd: HWND) {
             Some((name, icon, windows)) => forcequit::ask_and_quit(&name, icon, &windows),
             None => open_force_quit(),
         },
-        MENU_ABOUT if with_dock(|d| d.settings.has(Feature::AboutWindow)).unwrap_or(false) => {
-            about::show();
-        }
-        MENU_ABOUT => shell::open(w!("ms-settings:about")),
+        MENU_ABOUT => about::show(),
         MENU_SETTINGS => shell::open(w!("ms-settings:")),
         MENU_STORE => shell::open(w!("ms-windows-store://home")),
         MENU_LIMANI_SETTINGS => open_settings(),
@@ -6556,17 +6487,16 @@ fn system_menu(hwnd: HWND) {
     }
 }
 
-/// Asks before restarting, shutting down or logging out, the way macOS does; with the
-/// countdown on, it goes ahead by itself after a minute.
+/// Asks before restarting, shutting down or logging out, the way macOS does;
+/// left unanswered, it goes ahead by itself after a minute.
 fn power_alert(title: &str, confirm: &'static str, message: fn(Option<u32>) -> String) -> bool {
-    let countdown = with_dock(|d| d.settings.has(Feature::PowerCountdown)).unwrap_or(false);
     alert::ask(alert::Alert {
         title: title.to_owned(),
         message: Box::new(message),
         confirm,
         cancel: Some("Cancel"),
         other: None,
-        countdown: countdown.then_some(60),
+        countdown: Some(60),
         icon: None,
     })
 }
