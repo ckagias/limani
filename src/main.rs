@@ -1989,7 +1989,7 @@ impl Dock {
             volume: s.has(Feature::MenuBarVolume),
             network: s.has(Feature::MenuBarNetwork),
             battery: s.has(Feature::MenuBarBattery),
-            battery_inside: s.has(Feature::MenuBarBatteryInside),
+            battery_percent: s.has(Feature::MenuBarBatteryPercent),
             wifi: s.has(Feature::WifiMenu),
             tray: s.has(Feature::MenuBarTray),
             tray_arrow: s.has(Feature::MenuBarTrayArrow),
@@ -3193,12 +3193,7 @@ fn fit_to_screen(hwnd: HWND) {
 
     place_follow_strips(&screens, &screen.monitor);
     // Hot corners stay out of the way of full-screen apps, games most of all.
-    if let Some((actions, active)) = with_dock(|d| {
-        (
-            d.settings.corners,
-            d.settings.has(Feature::HotCorners) && d.fullscreen.is_none(),
-        )
-    }) {
+    if let Some((actions, active)) = with_dock(|d| (d.settings.corners, d.fullscreen.is_none())) {
         let monitors: Vec<RECT> = screens.iter().map(|s| s.monitor).collect();
         corners::place(actions, &primary.monitor, &monitors, active);
     }
@@ -3729,7 +3724,7 @@ fn modifier_click(lparam: LPARAM, ctrl: bool, alt: bool) -> bool {
 /// app came to the front meanwhile.
 fn hot_corner(hwnd: HWND, corner: usize) {
     let Some((action, bar)) = with_dock(|d| {
-        let on = d.settings.has(Feature::HotCorners) && d.fullscreen.is_none();
+        let on = d.fullscreen.is_none();
         on.then(|| {
             (
                 d.settings.corners.get(corner).copied(),
@@ -6357,7 +6352,7 @@ fn system_menu(hwnd: HWND) {
         (MENU_LOCK, "Lock Screen", Icon::Lock),
         (MENU_LOG_OUT, "Log Out…", Icon::Person),
     ];
-    let recent = with_dock(|d| d.settings.has(Feature::RecentItems)).unwrap_or(false);
+    let recent = with_dock(|d| d.settings.recent_count > 0).unwrap_or(false);
     let force_quit = with_dock(|d| d.settings.has(Feature::ForceQuitWindow)).unwrap_or(false);
     let (mut recent_menu, recent_apps, recent_documents) = if recent {
         recent_items_menu()

@@ -460,11 +460,8 @@ const PAGES: [Page; 8] = [
                     "Tuck apps' tray icons behind an arrow",
                 )
                 .note("Click the arrow to show them, and again to put them away."),
-                switch(
-                    Feature::MenuBarBatteryInside,
-                    "Show the battery percentage inside its icon",
-                )
-                .note("On a PC with a battery. Off, it's written beside the icon."),
+                switch(Feature::MenuBarBatteryPercent, "Show battery percentage")
+                    .note("Inside its icon, on a PC with a battery."),
             ]),
             card(
                 "Menu bar items",
@@ -511,9 +508,8 @@ const PAGES: [Page; 8] = [
             card(
                 "System menu",
                 &[
-                    switch(Feature::RecentItems, "Show Recent Items in the system menu")
-                        .note("The apps and documents you opened lately."),
-                    Row::new(Control::RecentCount, "Items in each Recent Items list").sub(),
+                    Row::new(Control::RecentCount, "Items in each Recent Items list")
+                        .note("Apps and documents you opened lately. None leaves them out."),
                 ],
             ),
         ],
@@ -589,12 +585,10 @@ const PAGES: [Page; 8] = [
         glyph: Glyph::Corners,
         tile: ((255, 107, 138), (224, 36, 79)),
         cards: &[untitled(&[
-            switch(Feature::HotCorners, "Hot corners")
-                .note("Push the pointer into a corner of the main screen."),
-            Row::new(Control::Corner(0), "Top left").sub(),
-            Row::new(Control::Corner(1), "Top right").sub(),
-            Row::new(Control::Corner(2), "Bottom left").sub(),
-            Row::new(Control::Corner(3), "Bottom right").sub(),
+            Row::new(Control::Corner(0), "Top left"),
+            Row::new(Control::Corner(1), "Top right"),
+            Row::new(Control::Corner(2), "Bottom left"),
+            Row::new(Control::Corner(3), "Bottom right"),
         ])],
     },
     // Not in the sidebar: the Clock Options button on Menu Bar leads here.
@@ -1309,7 +1303,6 @@ impl Window {
                 | Feature::MenuBarLanguage
                 | Feature::ControlCenter
                 | Feature::MenuBarSpotlight
-                | Feature::RecentItems
                 | Feature::NotificationCenter,
             ) => bar,
             Control::Feature(Feature::ClockWeekday) => bar && features.has(Feature::MenuBarDate),
@@ -1318,7 +1311,7 @@ impl Window {
             }
             Control::ClockOptions => bar,
             Control::Feature(feature) if STATUS_ITEMS.contains(&feature) => bar,
-            Control::Feature(Feature::MenuBarBatteryInside) => {
+            Control::Feature(Feature::MenuBarBatteryPercent) => {
                 bar && features.has(Feature::MenuBarStatus) && features.has(Feature::MenuBarBattery)
             }
             Control::Feature(Feature::WifiMenu) => {
@@ -1329,11 +1322,8 @@ impl Window {
             Control::RevealDelay | Control::RevealSpeed => {
                 self.values.dock_hides || self.values.settings.hide_over_maximized
             }
-            Control::Corner(_) => features.has(Feature::HotCorners),
             Control::BarExtra(_) => features.has(Feature::ShowMenuBar),
-            Control::RecentCount => {
-                features.has(Feature::ShowMenuBar) && features.has(Feature::RecentItems)
-            }
+            Control::RecentCount => features.has(Feature::ShowMenuBar),
             Control::Update => !crate::update::busy(),
             Control::DeleteHistory => crate::search::has_history(),
             _ => true,
@@ -3944,7 +3934,7 @@ mod tests {
         // The page's name narrows a search, but doesn't list everything on the page.
         assert_eq!(names("menu bar clock24"), Vec::<&str>::new());
         assert!(names("dock magnification").contains(&"Magnification"));
-        assert_eq!(names("hot corners")[..2], ["Hot Corners", "Hot corners"]);
+        assert_eq!(names("hot corners")[0], "Hot Corners");
         // An explanation finds its setting too.
         assert!(names("unread").contains(&"Show badges on icons"));
         assert!(matches("   ").is_empty() && matches("qqqq").is_empty());
@@ -3980,9 +3970,9 @@ mod tests {
     #[test]
     fn a_folded_setting_lights_the_one_it_hangs_under() {
         let mut w = window();
-        w.flip(Control::Feature(Feature::HotCorners));
-        w.reveal(page("Hot Corners"), Control::Corner(2));
-        assert_eq!(w.found, Some(Control::Feature(Feature::HotCorners)));
+        w.flip(Control::Feature(Feature::MenuBarDate));
+        w.reveal(page("Clock"), Control::Feature(Feature::ClockWeekday));
+        assert_eq!(w.found, Some(Control::Feature(Feature::MenuBarDate)));
     }
 
     #[test]

@@ -51,7 +51,7 @@ pub enum Feature {
     MenuBarVolume,
     MenuBarNetwork,
     MenuBarBattery,
-    MenuBarBatteryInside,
+    MenuBarBatteryPercent,
     MenuBarTray,
     MenuBarTrayArrow,
     MenuBarDate,
@@ -75,9 +75,7 @@ pub enum Feature {
     SpotlightCalculator,
     SpotlightWeb,
     AppSwitcher,
-    HotCorners,
     CycleWindows,
-    RecentItems,
     ForceQuitWindow,
     HideShortcuts,
     ClipboardHistory,
@@ -121,7 +119,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 60] = [
+pub const FEATURES: [FeatureInfo; 58] = [
     on(
         Feature::ShowPreviews,
         "show_previews",
@@ -213,9 +211,9 @@ pub const FEATURES: [FeatureInfo; 60] = [
         "the battery among them, on a PC with one",
     ),
     on(
-        Feature::MenuBarBatteryInside,
-        "menu_bar_battery_inside",
-        "the battery's percentage inside its icon, as on macOS, rather than beside it",
+        Feature::MenuBarBatteryPercent,
+        "menu_bar_battery_percent",
+        "the battery's percentage inside its icon, as on macOS",
     ),
     on(
         Feature::MenuBarTray,
@@ -333,19 +331,9 @@ pub const FEATURES: [FeatureInfo; 60] = [
         "Alt+Tab shows one icon per app, as Cmd-Tab on macOS; full-screen games keep Windows' own",
     ),
     on(
-        Feature::HotCorners,
-        "hot_corners",
-        "pushing the pointer into a corner of the main screen does what's set for that corner below",
-    ),
-    on(
         Feature::CycleWindows,
         "cycle_windows",
         "Alt+` brings the next window of the app in front forward, as Cmd+` on macOS (Shift goes back)",
-    ),
-    on(
-        Feature::RecentItems,
-        "recent_items",
-        "the system menu lists the apps and documents opened lately under Recent Items",
     ),
     on(
         Feature::ForceQuitWindow,
@@ -610,12 +598,13 @@ pub fn highlight_label(highlight: Option<Accent>) -> &'static str {
     highlight.map_or("Automatic", Accent::label)
 }
 
-/// The choices of `Settings::recent_count`. Recent Items doesn't scroll, so no more than fit
-/// a screen.
-pub const RECENT_COUNTS: [u8; 4] = [5, 10, 15, 20];
+/// The choices of `Settings::recent_count`; none leaves Recent Items out. The menu doesn't
+/// scroll, so no more than fit a screen.
+pub const RECENT_COUNTS: [u8; 5] = [0, 5, 10, 15, 20];
 
 pub fn recent_label(count: u8) -> &'static str {
     match count {
+        0 => "None",
         5 => "5",
         15 => "15",
         20 => "20",
@@ -1233,7 +1222,7 @@ impl Settings {
             self.sidebar.key()
         ));
         text.push_str(&format!(
-            "\n# How many apps and documents Recent Items lists: 5, 10, 15 or 20.\n\
+            "\n# How many apps and documents Recent Items lists: 5, 10, 15 or 20, or 0 to leave it out.\n\
              recent_items_count = {}\n",
             self.recent_count
         ));
