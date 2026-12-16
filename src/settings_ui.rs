@@ -404,11 +404,6 @@ const PAGES: [Page; 8] = [
                 "Arranging",
                 &[
                     switch(
-                        Feature::UnpinFromTaskbar,
-                        "Removing an app unpins it from the taskbar",
-                    )
-                    .note("Off: it only leaves the Dock."),
-                    switch(
                         Feature::NumberHotkeys,
                         "Open Dock apps with Win+1 to 9 and Win+0",
                     ),

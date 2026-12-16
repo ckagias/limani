@@ -19,7 +19,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 
 - Resting on an app with very many open windows could close Limani as their previews opened.
-- Removing File Explorer from the Dock now only hides it there. It used to unpin it from the taskbar too, and Windows then emptied Quick access's pinned folders and forgot the recent ones.
 - Dragging a slider in Settings was choppy: the Dock loaded every icon again at each step and the window drew all its text again. The delays now follow the pointer at once, and Size and Magnification resize the icons as you drag, then load them sharp when you let go.
 
 ### Removed
@@ -28,6 +27,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Scrolling on a Dock icon to show its windows: resting on it already does.
 - Clicking a Dock icon to pick one of its windows.
 - The setting for the space between the Dock's icons.
+- Unpinning from the taskbar when an app leaves the Dock, and its setting: it now only leaves the Dock. Unpinning made Windows forget the app's recent items, and unpinning File Explorer emptied Quick access's pinned folders.
 - Switches for things macOS simply always does, which are now always on: app names on hover, genie from the title bar, progress bars, jump lists, rearranging by dragging, Ctrl and Alt clicks, resizing by the divider, folder stacks, spacers, headphones in place of the speaker, the Sound and Ethernet menus, the Edit Controls and Edit Widgets buttons, widgets in Notification Center, the emoji panel and keyboard in the language menu, the microphone and camera dots, the system menu's icons, shortcuts, user name and Microsoft Store, Limani's About This PC window and the shutdown countdown.
 
 ### Changed

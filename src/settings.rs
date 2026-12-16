@@ -83,7 +83,6 @@ pub enum Feature {
     MinimizedTiles,
     NotificationCenter,
     QuickLook,
-    UnpinFromTaskbar,
     Badges,
     ShakePointer,
     CustomIcons,
@@ -120,7 +119,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 59] = [
+pub const FEATURES: [FeatureInfo; 58] = [
     on(
         Feature::ShowPreviews,
         "show_previews",
@@ -370,11 +369,6 @@ pub const FEATURES: [FeatureInfo; 59] = [
         Feature::QuickLook,
         "quick_look",
         "Space in File Explorer's file list previews the selected file, as on macOS; Space or Esc closes it",
-    ),
-    on(
-        Feature::UnpinFromTaskbar,
-        "unpin_from_taskbar",
-        "removing a pinned app from the Dock unpins it from the taskbar too; off, it's only hidden from the Dock",
     ),
     on(
         Feature::Badges,
