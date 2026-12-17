@@ -22,6 +22,7 @@ mod dock_list;
 mod drag;
 mod drop;
 mod field;
+mod figures;
 mod focus;
 mod forcequit;
 mod genie;

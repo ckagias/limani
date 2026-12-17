@@ -6,8 +6,8 @@ use std::io::Read;
 use std::path::PathBuf;
 
 use tiny_skia::{
-    Color, FillRule, FilterQuality, GradientStop, LineCap, LinearGradient, Paint, PathBuilder,
-    Pixmap, PixmapPaint, Point, SpreadMode, Stroke, Transform,
+    Color, FillRule, GradientStop, LineCap, LinearGradient, Paint, PathBuilder, Pixmap, Point,
+    SpreadMode, Stroke, Transform,
 };
 use windows::Win32::Foundation::FILETIME;
 use windows::Win32::Globalization::{GetLocaleInfoEx, LOCALE_IFIRSTDAYOFWEEK};
@@ -532,9 +532,9 @@ pub fn calendar(
     }
 }
 
-/// The time in tall black figures on a white face ringed with ticks, as macOS's clock widget.
-/// `time` is the figures alone: AM or PM would crowd the face.
-pub fn clock(canvas: &mut Pixmap, x: f32, y: f32, s: f32, time: &str) {
+/// The time in tall black figures on a white face ringed with ticks that count the seconds, as
+/// macOS's clock widget. `time` is the figures alone: AM or PM would crowd the face.
+pub fn clock(canvas: &mut Pixmap, x: f32, y: f32, s: f32, time: &str, second: u16) {
     let side = SIDE * s;
     if let Some(face) = rounded_rect(x, y, side, side, 18.0 * s) {
         canvas.fill_path(
@@ -546,53 +546,52 @@ pub fn clock(canvas: &mut Pixmap, x: f32, y: f32, s: f32, time: &str) {
         );
     }
     let (cx, cy) = (x + side / 2.0, y + side / 2.0);
-    let reach = side / 2.0 - 8.0 * s;
-    let mut ticks = PathBuilder::new();
-    for i in 0..60 {
-        let angle = (i as f32 * 6.0).to_radians();
-        let (dx, dy) = (angle.sin(), -angle.cos());
-        // Out to a square with rounded corners, so the ticks follow the face's shape.
-        let t = reach / (dx.abs().powi(6) + dy.abs().powi(6)).powf(1.0 / 6.0);
-        ticks.move_to(cx + dx * (t - 8.0 * s), cy + dy * (t - 8.0 * s));
-        ticks.line_to(cx + dx * t, cy + dy * t);
-    }
     let line = Stroke {
-        width: 1.5 * s,
+        width: 1.8 * s,
         line_cap: LineCap::Round,
         ..Stroke::default()
     };
-    if let Some(ticks) = ticks.finish() {
-        canvas.stroke_path(
-            &ticks,
-            &solid((28, 28, 30), 150),
-            &line,
-            Transform::identity(),
-            None,
-        );
+    for tick in 0..60 {
+        let angle = (f32::from(tick) * 6.0).to_radians();
+        let (dx, dy) = (angle.sin(), -angle.cos());
+        let outer = rim(dx, dy, side / 2.0 - 8.0 * s, 17.0 * s);
+        let inner = outer - 5.0 * s;
+        let mut path = PathBuilder::new();
+        path.move_to(cx + dx * inner, cy + dy * inner);
+        path.line_to(cx + dx * outer, cy + dy * outer);
+        if let Some(path) = path.finish() {
+            canvas.stroke_path(
+                &path,
+                &solid((28, 28, 30), tick_alpha(tick, second)),
+                &line,
+                Transform::identity(),
+                None,
+            );
+        }
     }
-    let Some((glyphs, used)) = text::render(time, &style(52.0, true, s), canvas.width() * 2) else {
-        return;
-    };
-    // Narrower and taller than the font draws them, and never past the ticks.
-    let narrow = (120.0 * s / used.max(1) as f32).min(0.86);
-    let tall = 1.18;
-    let mut paint = PixmapPaint::default();
-    paint.quality = FilterQuality::Bilinear;
-    canvas.draw_pixmap(
-        0,
-        0,
-        tinted(&glyphs, (28, 28, 30)).as_ref(),
-        &paint,
-        Transform::from_row(
-            narrow,
-            0.0,
-            0.0,
-            tall,
-            cx - used as f32 * narrow / 2.0,
-            cy - glyphs.height() as f32 * tall / 2.0,
-        ),
-        None,
-    );
+    let ink = solid((28, 28, 30), 255);
+    crate::figures::draw(canvas, time, (cx, cy), 138.0 * s, s, &ink);
+}
+
+/// How dark `tick` is at `second`: the second's own is black and those counted before it fade,
+/// so the next to be counted is the faintest.
+fn tick_alpha(tick: u16, second: u16) -> u8 {
+    let age = (second + 60 - tick) % 60;
+    255 - (u32::from(age) * 217 / 59) as u8
+}
+
+/// How far from the centre the way `(dx, dy)`, of length 1, meets a square of half side `half`
+/// whose corners are rounded by `radius`.
+fn rim(dx: f32, dy: f32, half: f32, radius: f32) -> f32 {
+    let (ax, ay) = (dx.abs(), dy.abs());
+    let straight = half / ax.max(ay);
+    // Where the corner's circle has its centre, both ways from the square's.
+    let centre = half - radius;
+    if straight * ax.min(ay) <= centre {
+        return straight;
+    }
+    let along = centre * (ax + ay);
+    along + (along * along - 2.0 * centre * centre + radius * radius).sqrt()
 }
 
 #[cfg(test)]
@@ -617,6 +616,23 @@ mod tests {
         assert_eq!(note_lines(b"\xFF\xFEH\0i\0"), ["Hi"]);
         assert!(note_lines(b"").is_empty());
         assert_eq!(note_lines("a\n".repeat(20).as_bytes()).len(), NOTE_LINES);
+    }
+
+    #[test]
+    fn the_clocks_ticks_darken_up_to_the_second_and_fade_behind_it() {
+        assert_eq!(tick_alpha(20, 20), 255);
+        assert_eq!(tick_alpha(21, 20), 38);
+        assert!(tick_alpha(19, 20) > tick_alpha(18, 20));
+        // Across the minute's turn.
+        assert_eq!(tick_alpha(59, 0), tick_alpha(19, 20));
+    }
+
+    #[test]
+    fn the_clocks_ticks_follow_the_rounded_face() {
+        assert_eq!(rim(1.0, 0.0, 80.0, 16.0), 80.0);
+        let d = std::f32::consts::FRAC_1_SQRT_2;
+        // The corner's circle, centred 64 both ways.
+        assert!((rim(d, d, 80.0, 16.0) - (64.0 / d + 16.0)).abs() < 0.001);
     }
 
     #[test]

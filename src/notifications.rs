@@ -26,7 +26,7 @@ use crate::widgets::{self, Widget, Widgets, default_widgets};
 /// Looks at the processor, memory and the drive again while open.
 const REFRESH_TIMER: usize = 1;
 const REFRESH_MS: u32 = 3000;
-/// Draws again as the minute turns, so the clock widget keeps up with the menu bar's.
+/// Draws again as each second turns, for the clock widget's ticks.
 const CLOCK_TIMER: usize = 2;
 /// The second look at the processor, soon after the first, which gives its first figure.
 const SAMPLE_TIMER: usize = 3;
@@ -368,7 +368,7 @@ pub fn show(anchor: POINT, options: Options) -> (bool, Widgets) {
         let _ = SetForegroundWindow(hwnd);
         // Every click comes here, so one outside the panel puts it away.
         SetCapture(hwnd);
-        crate::win::start_timer(hwnd, CLOCK_TIMER, ms_to_next_minute());
+        crate::win::start_timer(hwnd, CLOCK_TIMER, ms_to_next_second());
     }
     crate::win::start_timer(hwnd, SAMPLE_TIMER, SAMPLE_MS);
     crate::win::start_timer(hwnd, REFRESH_TIMER, REFRESH_MS);
@@ -414,10 +414,9 @@ fn open_note() {
     crate::shell::edit_in_notepad(&path);
 }
 
-fn ms_to_next_minute() -> u32 {
+fn ms_to_next_second() -> u32 {
     let now = unsafe { GetLocalTime() };
-    let into = u32::from(now.wSecond) * 1000 + u32::from(now.wMilliseconds);
-    60_020 - into.min(59_999)
+    1_020 - u32::from(now.wMilliseconds).min(999)
 }
 
 /// Days in `month` of `year`.
@@ -588,7 +587,7 @@ impl State {
                 Widget::Storage => widgets::storage(&mut canvas, x, top, s, &self.stats),
                 Widget::Clock => {
                     let time = crate::menubar::time_text(self.options.hour24);
-                    widgets::clock(&mut canvas, x, top, s, &time);
+                    widgets::clock(&mut canvas, x, top, s, &time, today.wSecond);
                 }
                 Widget::Notes => widgets::notes(&mut canvas, x, top, s, &self.note),
                 Widget::Calendar => widgets::calendar(
@@ -694,8 +693,12 @@ unsafe extern "system" fn notifications_proc(
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == CLOCK_TIMER => {
-            crate::win::start_timer(hwnd, CLOCK_TIMER, ms_to_next_minute());
-            with(|s| s.draw());
+            crate::win::start_timer(hwnd, CLOCK_TIMER, ms_to_next_second());
+            with(|s| {
+                if s.options.order.shown().contains(&Widget::Clock) {
+                    s.draw();
+                }
+            });
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == REFRESH_TIMER => {
