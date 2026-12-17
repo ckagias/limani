@@ -204,6 +204,7 @@ enum Sign {
     Battery,
     Language,
     Playing,
+    Stats,
     Tray,
     Focus,
     Bluetooth,
@@ -507,6 +508,9 @@ const PAGES: [Page; 8] = [
                     switch(Feature::NowPlaying, "Now Playing")
                         .note("What's playing, with play, pause and skip.")
                         .item(Sign::Playing),
+                    switch(Feature::MenuBarStats, "CPU, memory and network")
+                        .note("How busy the PC is and how fast the network. Click for more.")
+                        .item(Sign::Stats),
                     switch(Feature::MenuBarTray, "Apps' tray icons").item(Sign::Tray),
                 ],
             ),
@@ -1307,6 +1311,7 @@ impl Window {
                 | Feature::ClockSeconds
                 | Feature::Clock24Hour
                 | Feature::NowPlaying
+                | Feature::MenuBarStats
                 | Feature::MenuBarLanguage
                 | Feature::ControlCenter
                 | Feature::MenuBarSpotlight
@@ -3129,6 +3134,7 @@ fn draw_sign(canvas: &mut Pixmap, sign: Sign, x: f32, y: f32, side: f32, opacity
         Sign::Network | Sign::Wifi => ((74, 163, 255), (10, 108, 240)),
         Sign::Battery => ((99, 214, 112), (36, 168, 62)),
         Sign::Playing => ((255, 105, 97), (222, 49, 49)),
+        Sign::Stats => GREY,
         Sign::Tray => ((125, 122, 255), (75, 71, 214)),
         Sign::Focus => ((125, 122, 255), (75, 71, 214)),
         Sign::Bluetooth => ((74, 163, 255), (10, 108, 240)),
@@ -3210,6 +3216,11 @@ fn draw_sign(canvas: &mut Pixmap, sign: Sign, x: f32, y: f32, side: f32, opacity
         Sign::Display => crate::glyphs::display(canvas, cx, cy, k, white),
         Sign::Mirroring => crate::control::draw_mirroring(canvas, cx, cy, k * 0.95, white),
         Sign::Timer => crate::glyphs::timer(canvas, cx, cy, k * 1.05, white),
+        Sign::Stats => {
+            for (px, height) in [(5.5, 6.0), (10.5, 13.0), (15.5, 9.5)] {
+                fill(canvas, px, 18.5 - height, 3.0, height, 1.0, white);
+            }
+        }
         Sign::Tray => {
             for (px, py) in [(5.0, 5.0), (13.0, 5.0), (5.0, 13.0), (13.0, 13.0)] {
                 fill(canvas, px, py, 6.0, 6.0, 1.8, white);
