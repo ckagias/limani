@@ -6,6 +6,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- The menu bar can show how busy the processor is, the memory in use and the network's upload and download speed. Click for the figures and Task Manager. Settings › Menu Bar turns it on; it starts off.
+- The charge of connected Bluetooth devices that report it, in the menu bar and the Bluetooth menu, with an icon for each kind: mouse, keyboard, headphones, speaker, game controller, phone or other. Settings › Menu Bar can turn it off.
+- Settings › Menu Bar › Menu bar icon puts a picture of your own at the far left of the menu bar. A black or white shape takes the colour of the bar's text.
+
+### Changed
+
+- The mark at the far left of the menu bar is an anchor instead of four squares, and so is the Limani Settings icon in its menu.
+- Now Playing is a pill with the track's picture, and a click opens a panel with its progress in place of a menu. Click or drag along the bar to seek, in apps that allow it.
+- The clock widget's ticks count the seconds, and its figures are tall and heavy.
+- In Control Center, only Do Not Disturb's moon switches it on and off; the rest of its button opens Windows' notification settings.
+
+### Fixed
+
+- With Windows' Location off, the Wi-Fi menu didn't mark the network in use or show which saved ones are locked, and had no way to the others.
+- Choosing a file with no picture in it as an app's icon no longer replaces the icon with a blank one.
+
 ### Removed
 
 - The dimming of the menu bar on screens you aren't using.
