@@ -3133,6 +3133,7 @@ fn main() -> windows::core::Result<()> {
         let _ = ShowWindow(menubar_window, SW_SHOWNOACTIVATE);
         crate::win::start_timer(menubar_window, STATUS_TIMER, STATUS_MS);
         media::start(menubar_window, WM_NOW_PLAYING);
+        load_menu_bar_mark();
         with_dock(|d| {
             let in_use = privacy::in_use();
             for bar in d.menubar.all_mut() {
@@ -3843,11 +3844,19 @@ fn show_menu(hwnd: HWND) {
     }
 }
 
+/// Puts the user's picture, or Limani's mark again, at the left of every menu bar. Loading
+/// can let messages through, so nothing is borrowed meanwhile.
+fn load_menu_bar_mark() {
+    let mark = menubar::Mark::load();
+    with_dock(|d| d.menubar.set_mark(mark));
+}
+
 /// Opens Limani's settings window.
 fn open_settings() {
     settings_ui::open(settings_ui::Host {
         read: settings_values,
         apply: apply_settings_values,
+        mark: load_menu_bar_mark,
         update: || {
             if let Some(hwnd) = with_dock(|d| d.hwnd) {
                 update::check(hwnd, WM_UPDATE);

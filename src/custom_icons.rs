@@ -9,6 +9,9 @@ use tiny_skia::{FilterQuality, Pixmap, PixmapPaint, Transform};
 /// The kinds of file the picker offers: pictures, icons, and programs to take the icon of.
 pub const PICKABLE: &str = "*.png;*.ico;*.jpg;*.jpeg;*.bmp;*.gif;*.webp;*.exe;*.dll";
 
+/// What the menu bar's own picture is kept under, beside the apps'.
+pub const MENU_BAR_MARK: &str = "limani:menu-bar-mark";
+
 fn dir() -> Option<PathBuf> {
     let appdata = std::env::var_os("APPDATA")?;
     Some(PathBuf::from(appdata).join("Limani").join("icons"))

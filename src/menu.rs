@@ -88,7 +88,7 @@ pub enum Icon {
     Gear,
     /// A shopping bag, for Microsoft Store.
     Store,
-    /// Limani's mark: four rounded squares.
+    /// Limani's mark, an anchor.
     Limani,
     /// A pulse line, for Task Manager.
     Activity,
@@ -1431,19 +1431,7 @@ fn icon_picture(icon: Icon, s: f32) -> Option<Pixmap> {
             crate::render::arc(&mut stroke, cx, cy - 2.5 * s, 3.0 * s, 0.0, 180.0, 16);
         }
         Icon::Limani => {
-            let gap = 1.6 * s;
-            let cell = (12.0 * s - gap) / 2.0;
-            for (col, row) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
-                if let Some(square) = rounded_rect(
-                    cx - 6.0 * s + col * (cell + gap),
-                    cy - 6.0 * s + row * (cell + gap),
-                    cell,
-                    cell,
-                    cell * 0.3,
-                ) {
-                    fill.push_path(&square);
-                }
-            }
+            crate::glyphs::anchor(&mut canvas, cx, cy, 14.0 * s, Color::WHITE);
         }
         Icon::Activity => {
             let points = [

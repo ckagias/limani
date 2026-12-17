@@ -72,6 +72,8 @@ pub struct Host {
     pub apply: fn(&Values, done: bool),
     /// Looks for a newer Limani.
     pub update: fn(),
+    /// Takes on a newly chosen menu bar picture.
+    pub mark: fn(),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -113,6 +115,8 @@ enum Control {
     SidebarSize,
     /// How many apps and documents Recent Items lists, chosen from a menu.
     RecentCount,
+    /// The picture at the menu bar's far left, chosen from a menu.
+    MenuBarIcon,
     /// When an extra item shows in the menu bar, chosen from a menu.
     BarExtra(Extra),
     /// The button that opens the clock's own page.
@@ -151,6 +155,7 @@ impl Control {
                 | Control::Highlight
                 | Control::SidebarSize
                 | Control::RecentCount
+                | Control::MenuBarIcon
                 | Control::BarExtra(_)
         )
     }
@@ -508,6 +513,8 @@ const PAGES: [Page; 8] = [
             card(
                 "System menu",
                 &[
+                    Row::new(Control::MenuBarIcon, "Menu bar icon")
+                        .note("The picture at the far left, which opens this menu."),
                     Row::new(Control::RecentCount, "Items in each Recent Items list")
                         .note("Apps and documents you opened lately. None leaves them out."),
                 ],
@@ -1323,7 +1330,7 @@ impl Window {
                 self.values.dock_hides || self.values.settings.hide_over_maximized
             }
             Control::BarExtra(_) => features.has(Feature::ShowMenuBar),
-            Control::RecentCount => features.has(Feature::ShowMenuBar),
+            Control::RecentCount | Control::MenuBarIcon => features.has(Feature::ShowMenuBar),
             Control::Update => !crate::update::busy(),
             Control::DeleteHistory => crate::search::has_history(),
             _ => true,
@@ -1922,6 +1929,12 @@ impl Window {
             Control::Highlight => highlight_label(s.highlight),
             Control::SidebarSize => s.sidebar.label(),
             Control::RecentCount => recent_label(s.recent_count),
+            Control::MenuBarIcon
+                if crate::custom_icons::has(crate::custom_icons::MENU_BAR_MARK) =>
+            {
+                "Custom"
+            }
+            Control::MenuBarIcon => "Default",
             Control::BarExtra(extra) => s.extras[extra as usize].label(),
             _ => return None,
         })
@@ -3601,6 +3614,10 @@ unsafe extern "system" fn settings_proc(
                     move |s, v| s.extras[extra as usize] = v,
                     None,
                 ),
+                Some((Control::MenuBarIcon, below)) => {
+                    choose_mark(hwnd, below);
+                    None
+                }
                 Some((Control::Uninstall, _)) => {
                     crate::setup::start_uninstall();
                     None
@@ -3838,6 +3855,37 @@ fn choose<T: Copy + PartialEq>(
     })
 }
 
+/// The menu for the picture at the menu bar's far left: Limani's own, or one from a file.
+fn choose_mark(hwnd: HWND, below: POINT) {
+    let key = crate::custom_icons::MENU_BAR_MARK;
+    let custom = crate::custom_icons::has(key);
+    let mut menu = crate::menu::Menu::new();
+    menu.add(1, "Default").checked(!custom);
+    menu.add(2, "Choose Picture…").checked(custom);
+    let anchor = crate::menu::Anchor {
+        point: below,
+        align: crate::menu::Align::Right,
+        edge: crate::menu::Edge::Top,
+    };
+    // The menu and the file picker run their own loops, so nothing may be borrowed.
+    let changed = match crate::menu::show(hwnd, &menu, anchor) {
+        1 => {
+            crate::custom_icons::clear(key);
+            custom
+        }
+        2 => crate::shell::pick_icon(hwnd)
+            .is_some_and(|picture| crate::custom_icons::set(key, picture.as_ref())),
+        _ => false,
+    };
+    if changed {
+        let mark = WINDOW.with_borrow(|w| w.as_ref().map(|w| w.host.mark));
+        if let Some(mark) = mark {
+            mark();
+        }
+        redraw();
+    }
+}
+
 /// Limani's own icon, built into the exe, at the size of system metric `size`. Shared: Windows
 /// keeps one copy, however often Settings opens.
 fn app_icon(
@@ -3888,6 +3936,7 @@ mod tests {
                 read: || unreachable!(),
                 apply: |_, _| {},
                 update: || {},
+                mark: || {},
             },
             values: Values {
                 settings: Settings::default(),

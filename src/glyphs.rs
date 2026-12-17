@@ -53,6 +53,54 @@ pub const DISPLAY: f32 = 16.0;
 pub const TIMER: f32 = 14.0;
 pub const BATTERY: f32 = 27.5;
 
+/// Limani's mark: the anchor of its icon, `size` pixels square around `(cx, cy)`.
+pub fn anchor(canvas: &mut Pixmap, cx: f32, cy: f32, size: f32, ink: Color) {
+    // Drawn on a grid of 16 by 16.
+    let k = size / 16.0;
+    let at = Transform::from_scale(k, k).post_translate(cx - 8.0 * k, cy - 8.0 * k);
+    let paint = paint(ink);
+    let line = |canvas: &mut Pixmap, path: PathBuilder, width: f32| {
+        let round = Stroke {
+            width,
+            line_cap: LineCap::Round,
+            line_join: LineJoin::Round,
+            ..Stroke::default()
+        };
+        if let Some(path) = path.finish() {
+            canvas.stroke_path(&path, &paint, &round, at, None);
+        }
+    };
+    // The ring, the shank and the crossbar.
+    let mut ring = PathBuilder::new();
+    ring.push_circle(8.0, 2.7, 1.8);
+    line(canvas, ring, 1.4);
+    let mut shank = PathBuilder::new();
+    shank.move_to(8.0, 4.8);
+    shank.line_to(8.0, 14.2);
+    line(canvas, shank, 2.0);
+    let mut crossbar = PathBuilder::new();
+    crossbar.move_to(5.0, 7.0);
+    crossbar.line_to(11.0, 7.0);
+    line(canvas, crossbar, 1.6);
+    let mut arms = PathBuilder::new();
+    arms.move_to(2.6, 10.0);
+    arms.cubic_to(2.9, 12.7, 5.3, 14.3, 8.0, 14.3);
+    arms.cubic_to(10.7, 14.3, 13.1, 12.7, 13.4, 10.0);
+    line(canvas, arms, 1.8);
+    // A barb at the end of each arm, filled and then outlined to round its corners.
+    for (tip, side) in [(2.6, -1.0), (13.4, 1.0)] {
+        let mut barb = PathBuilder::new();
+        barb.move_to(tip, 8.2);
+        barb.line_to(tip + side * 1.7, 11.0);
+        barb.line_to(tip - side * 1.9, 11.0);
+        barb.close();
+        line(canvas, barb.clone(), 0.8);
+        if let Some(barb) = barb.finish() {
+            canvas.fill_path(&barb, &paint, FillRule::Winding, at, None);
+        }
+    }
+}
+
 /// A thin arrowhead around `(cx, cy)`, pointing left or right.
 pub fn chevron(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, ink: Color, left: bool) {
     let side = if left { -1.0 } else { 1.0 };
