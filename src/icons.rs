@@ -9,7 +9,7 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::UI::Shell::{
     IShellItem, IShellItemImageFactory, SIGDN_FILESYSPATH, SIIGBF, SIIGBF_ICONONLY,
-    SIIGBF_RESIZETOFIT,
+    SIIGBF_RESIZETOFIT, SIIGBF_THUMBNAILONLY,
 };
 use windows::core::Interface;
 
@@ -110,6 +110,11 @@ pub fn resized(picture: &Pixmap, size: u32) -> Option<Pixmap> {
 /// else its icon.
 pub fn thumbnail(item: &IShellItem, size: u32) -> Option<Pixmap> {
     image(item, size, SIIGBF_RESIZETOFIT)
+}
+
+/// Whether Windows can show what's in the file, rather than only the icon of its kind.
+pub fn has_thumbnail(item: &IShellItem) -> bool {
+    image(item, 32, SIIGBF_THUMBNAILONLY).is_some()
 }
 
 fn image(item: &IShellItem, size: u32, flags: SIIGBF) -> Option<Pixmap> {
