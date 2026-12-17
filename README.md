@@ -210,6 +210,8 @@ The menu at the top left has About This PC, System Settings, Microsoft Store, Li
 
 ![The keyboard language menu](docs/language-menu.webp)
 
+![The Wi-Fi menu](docs/wifi-menu.webp)
+
 ![Control Center](docs/control-center.webp)
 
 ![Now Playing](docs/now-playing.webp)
