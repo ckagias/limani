@@ -1,7 +1,10 @@
 //! The bar along the top of the screen, as on macOS: a system menu and the name of the app in
 //! front on the left; status icons and the clock on the right.
 
-use tiny_skia::{Color, LineCap, Paint, PathBuilder, Pixmap, PixmapPaint, Rect, Stroke, Transform};
+use tiny_skia::{
+    Color, ColorU8, IntRect, LineCap, Paint, PathBuilder, Pixmap, PixmapPaint,
+    PremultipliedColorU8, Rect, Stroke, Transform,
+};
 use windows::Win32::Foundation::{HWND, POINT, RECT, SYSTEMTIME};
 use windows::Win32::Globalization::{
     GetDateFormatEx, GetTimeFormatEx, TIME_NOSECONDS, TIME_NOTIMEMARKER,
@@ -126,6 +129,13 @@ impl MenuBars {
         self.bars.len()
     }
 
+    /// Gives every bar the same mark, those on no screen too.
+    pub fn set_mark(&mut self, mark: Option<Mark>) {
+        for bar in &mut self.bars {
+            bar.set_mark(mark.clone());
+        }
+    }
+
     pub fn add(&mut self, mut bar: MenuBar) {
         bar.mirror(&self.bars[0]);
         self.bars.push(bar);
@@ -189,6 +199,8 @@ pub struct MenuBar {
     language: String,
     now_playing: Option<crate::media::NowPlaying>,
     privacy: crate::privacy::InUse,
+    /// The user's own picture in place of the mark.
+    mark: Option<Mark>,
     /// Show only on the desktop, or while the pointer is at the top of the screen.
     auto_hide: bool,
     on_desktop: bool,
@@ -232,6 +244,7 @@ impl MenuBar {
             language: String::new(),
             now_playing: None,
             privacy: crate::privacy::InUse::default(),
+            mark: None,
             auto_hide: false,
             on_desktop: true,
             over_maximized: false,
@@ -267,6 +280,7 @@ impl MenuBar {
         self.language = from.language.clone();
         self.now_playing = from.now_playing.clone();
         self.privacy = from.privacy.clone();
+        self.mark = from.mark.clone();
         self.auto_hide = from.auto_hide;
         self.on_desktop = from.on_desktop;
     }
@@ -506,6 +520,14 @@ impl MenuBar {
     pub fn set_language(&mut self, code: &str) {
         if code != self.language {
             self.language = code.to_owned();
+            self.draw();
+        }
+    }
+
+    /// Draws `mark` at the far left in place of Limani's own, or that one again for None.
+    pub fn set_mark(&mut self, mark: Option<Mark>) {
+        if mark != self.mark {
+            self.mark = mark;
             self.draw();
         }
     }
@@ -789,7 +811,18 @@ impl MenuBar {
         let mark = 14.0 * s;
         let mut x = edge;
         self.add_item(canvas, Item::System, x, x + mark + 2.0 * pad);
-        draw_mark(canvas, x + pad, (height - mark) / 2.0, mark);
+        // The mark has a little of the room beside it, over the same middle.
+        let middle = x + pad + mark / 2.0;
+        match &self.mark {
+            Some(own) => own.draw(canvas, middle, height / 2.0, PICTURE * s),
+            None => crate::glyphs::anchor(
+                canvas,
+                middle,
+                height / 2.0,
+                PICTURE * s,
+                crate::theme::ink(235),
+            ),
+        }
         x += mark + 2.0 * pad;
         if let Some((text, used)) = self.text(&self.app_name.clone(), true) {
             self.add_item(canvas, Item::App, x, x + used + 2.0 * pad);
@@ -1117,22 +1150,122 @@ fn ink(alpha: u8) -> Paint<'static> {
     paint
 }
 
-/// Limani's mark: four rounded squares, like windows on a screen.
-fn draw_mark(canvas: &mut Pixmap, x: f32, y: f32, size: f32) {
-    let gap = size * 0.14;
-    let cell = (size - gap) / 2.0;
-    let paint = ink(235);
-    for (col, row) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
-        if let Some(square) = rounded_rect(
-            x + col * (cell + gap),
-            y + row * (cell + gap),
-            cell,
-            cell,
-            cell * 0.3,
-        ) {
-            canvas.fill_shape(&square, &paint);
-        }
+/// The height and width the mark, or a picture in its place, is fitted into, before scaling.
+const PICTURE: f32 = 16.0;
+
+/// The size a picture is loaded at, well above what any screen draws it at.
+const MARK_SOURCE: u32 = 128;
+
+/// The user's picture for the far left of the bar.
+#[derive(Clone, PartialEq)]
+pub struct Mark {
+    /// Cut down to what it shows.
+    picture: Pixmap,
+    /// A black or white shape on nothing, which takes the colour of the bar's text, as
+    /// macOS's template pictures do.
+    template: bool,
+}
+
+impl Mark {
+    /// The picture the user chose, if any.
+    pub fn load() -> Option<Self> {
+        let picture = crate::custom_icons::load(crate::custom_icons::MENU_BAR_MARK, MARK_SOURCE)?;
+        Self::new(&picture)
     }
+
+    /// None for a picture with nothing to see in it.
+    fn new(picture: &Pixmap) -> Option<Self> {
+        let (width, height) = (picture.width(), picture.height());
+        let (mut left, mut top, mut right, mut bottom) = (width, height, 0, 0);
+        let (mut holes, mut dark, mut light, mut coloured) = (false, false, false, false);
+        for (i, pixel) in picture.pixels().iter().enumerate() {
+            let (x, y) = (i as u32 % width, i as u32 / width);
+            if pixel.alpha() <= 8 {
+                holes = true;
+                continue;
+            }
+            (left, top) = (left.min(x), top.min(y));
+            (right, bottom) = (right.max(x + 1), bottom.max(y + 1));
+            // Faint edge pixels say too little about the colour.
+            if pixel.alpha() >= 128 {
+                let c = pixel.demultiply();
+                let (low, high) = (
+                    c.red().min(c.green()).min(c.blue()),
+                    c.red().max(c.green()).max(c.blue()),
+                );
+                if high <= 64 {
+                    dark = true;
+                } else if low >= 192 && high - low <= 24 {
+                    light = true;
+                } else {
+                    coloured = true;
+                }
+            }
+        }
+        let shown = IntRect::from_ltrb(left as i32, top as i32, right as i32, bottom as i32)?;
+        Some(Self {
+            picture: picture.clone_rect(shown)?,
+            template: holes && !coloured && (dark != light),
+        })
+    }
+
+    /// Draws it as large as fits a square of `size` pixels around (`cx`, `cy`).
+    fn draw(&self, canvas: &mut Pixmap, cx: f32, cy: f32, size: f32) {
+        let (w, h) = (self.picture.width() as f32, self.picture.height() as f32);
+        let k = size / w.max(h);
+        let (w, h) = ((w * k).round().max(1.0), (h * k).round().max(1.0));
+        let Some(mut small) = shrink(&self.picture, w as u32, h as u32) else {
+            return;
+        };
+        if self.template {
+            let (r, g, b) = crate::theme::ink_rgb();
+            for pixel in small.pixels_mut() {
+                let alpha = (pixel.alpha() as u32 * 235 / 255) as u8;
+                *pixel = ColorU8::from_rgba(r, g, b, alpha).premultiply();
+            }
+        }
+        canvas.draw_pixmap(
+            (cx - w / 2.0).round() as i32,
+            (cy - h / 2.0).round() as i32,
+            small.as_ref(),
+            &PixmapPaint::default(),
+            Transform::identity(),
+            None,
+        );
+    }
+}
+
+/// `picture` at `width` by `height`, each new pixel the average of the part of the old
+/// picture it covers, so fine lines don't break up as they would from a few samples.
+fn shrink(picture: &Pixmap, width: u32, height: u32) -> Option<Pixmap> {
+    let mut small = Pixmap::new(width, height)?;
+    let (from_w, from_h) = (picture.width(), picture.height());
+    let (step_x, step_y) = (from_w as f32 / width as f32, from_h as f32 / height as f32);
+    let source = picture.pixels();
+    for (i, pixel) in small.pixels_mut().iter_mut().enumerate() {
+        let (x, y) = (i as u32 % width, i as u32 / width);
+        let (x0, y0) = (x as f32 * step_x, y as f32 * step_y);
+        let (x1, y1) = (x0 + step_x, y0 + step_y);
+        let mut sum = [0.0f32; 4];
+        let mut area = 0.0;
+        for sy in y0 as u32..(y1.ceil() as u32).min(from_h) {
+            let tall = y1.min(sy as f32 + 1.0) - y0.max(sy as f32);
+            for sx in x0 as u32..(x1.ceil() as u32).min(from_w) {
+                let part = tall * (x1.min(sx as f32 + 1.0) - x0.max(sx as f32));
+                let p = source[(sy * from_w + sx) as usize];
+                for (sum, v) in sum
+                    .iter_mut()
+                    .zip([p.red(), p.green(), p.blue(), p.alpha()])
+                {
+                    *sum += v as f32 * part;
+                }
+                area += part;
+            }
+        }
+        let [r, g, b, a] = sum.map(|v| (v / area).round() as u8);
+        *pixel = PremultipliedColorU8::from_rgba(r.min(a), g.min(a), b.min(a), a)?;
+    }
+    Some(small)
 }
 
 fn stroke(width: f32) -> Stroke {
@@ -1372,6 +1505,45 @@ fn format_with(format: impl FnOnce(Option<&mut [u16]>) -> i32) -> String {
 #[cfg(test)]
 mod hiding_tests {
     use super::*;
+
+    /// A 20 by 20 picture with `rgba` filling the rows and columns in `inked`.
+    fn picture(rgba: [u8; 4], inked: std::ops::Range<u32>) -> Pixmap {
+        let mut picture = Pixmap::new(20, 20).unwrap();
+        let [r, g, b, a] = rgba;
+        for (i, pixel) in picture.pixels_mut().iter_mut().enumerate() {
+            let (x, y) = (i as u32 % 20, i as u32 / 20);
+            if inked.contains(&x) && inked.contains(&y) {
+                *pixel = ColorU8::from_rgba(r, g, b, a).premultiply();
+            }
+        }
+        picture
+    }
+
+    #[test]
+    fn a_picture_for_the_mark_loses_its_empty_margins() {
+        let mark = Mark::new(&picture([200, 30, 30, 255], 5..15)).unwrap();
+        assert_eq!((mark.picture.width(), mark.picture.height()), (10, 10));
+        assert!(Mark::new(&picture([0, 0, 0, 0], 0..20)).is_none());
+    }
+
+    #[test]
+    fn only_a_black_or_white_shape_takes_the_text_colour() {
+        let template = |rgba, inked| Mark::new(&picture(rgba, inked)).unwrap().template;
+        assert!(template([0, 0, 0, 255], 5..15));
+        assert!(template([255, 255, 255, 255], 5..15));
+        assert!(!template([200, 30, 30, 255], 5..15));
+        // Filling its square, it's a picture of black, not a shape.
+        assert!(!template([0, 0, 0, 255], 0..20));
+    }
+
+    #[test]
+    fn shrinking_a_picture_averages_what_each_pixel_covers() {
+        let small = shrink(&picture([255, 255, 255, 255], 0..10), 2, 2).unwrap();
+        assert_eq!(small.pixels()[0].alpha(), 255);
+        assert_eq!(small.pixels()[3].alpha(), 0);
+        let one = shrink(&picture([255, 255, 255, 255], 0..10), 1, 1).unwrap();
+        assert_eq!(one.pixels()[0].alpha(), 64);
+    }
 
     #[test]
     fn every_item_at_the_right_stands_the_same_distance_from_its_neighbours() {
