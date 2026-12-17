@@ -77,7 +77,7 @@ pub struct Item {
     /// A padlock at the right, for a network with a password.
     lock: bool,
     /// The keys that do the same, faint at the right, as macOS's menus have them.
-    shortcut: Option<&'static str>,
+    shortcut: Option<std::borrow::Cow<'static, str>>,
 }
 
 /// A small line drawing to the left of an item's name, as macOS's menus have.
@@ -105,6 +105,8 @@ pub enum Icon {
     ForceQuit,
     Speaker,
     Headphones,
+    /// A Bluetooth device, by what it is.
+    Device(crate::devices::Kind),
     Globe,
     /// A box with a cable under it, for a network address.
     Address,
@@ -132,7 +134,13 @@ impl Item {
 
     /// Shows `keys`, which do the same, at the right.
     pub fn shortcut(&mut self, keys: &'static str) -> &mut Self {
-        self.shortcut = Some(keys);
+        self.shortcut = Some(keys.into());
+        self
+    }
+
+    /// Says `text` at the right, faint as a shortcut is, such as a device's charge.
+    pub fn detail(&mut self, text: String) -> &mut Self {
+        self.shortcut = Some(text.into());
         self
     }
 
@@ -652,7 +660,7 @@ impl<'a> Level<'a> {
                         (0, px(22.0))
                     };
                     let mut indent = indent + if item.lock { px(20.0) } else { 0 };
-                    if let Some(keys) = item.shortcut
+                    if let Some(keys) = &item.shortcut
                         && let Some((picture, used)) = text::render(keys, &style, px(160.0) as u32)
                     {
                         indent += px(28.0) + used as i32;
@@ -1382,6 +1390,11 @@ fn icon_picture(icon: Icon, s: f32) -> Option<Pixmap> {
     let size = (18.0 * s).ceil() as u32;
     let mut canvas = Pixmap::new(size, size)?;
     let (cx, cy) = (size as f32 / 2.0, size as f32 / 2.0);
+    if let Icon::Device(kind) = icon {
+        // The same sign as in the menu bar.
+        crate::glyphs::device(&mut canvas, kind, cx, cy, s, Color::WHITE);
+        return Some(canvas);
+    }
     let white = {
         let mut paint = Paint::default();
         paint.set_color(Color::WHITE);
@@ -1398,6 +1411,7 @@ fn icon_picture(icon: Icon, s: f32) -> Option<Pixmap> {
     let mut fill = PathBuilder::new();
     let mut width = 1.4;
     match icon {
+        Icon::Device(_) => {}
         Icon::Computer => {
             if let Some(screen) =
                 rounded_rect(cx - 6.0 * s, cy - 5.5 * s, 12.0 * s, 8.5 * s, 1.8 * s)

@@ -1523,7 +1523,9 @@ impl Dock {
     /// Reads afresh what the extra items in the bar show, where one is asked for.
     fn read_extras(&mut self) {
         let wanted = |extra: Extra| self.settings.extras[extra as usize] != Shown::Never;
+        let s = &self.settings;
         let wanted = devices::Wanted {
+            charges: s.has(Feature::MenuBarDeviceBattery) && s.has(Feature::ShowMenuBar),
             bluetooth: wanted(Extra::Bluetooth),
             mirroring: wanted(Extra::Mirroring),
             focus: wanted(Extra::Focus),
@@ -1573,8 +1575,14 @@ impl Dock {
                 looks.push(menubar::ExtraLook { extra, on, text });
             }
         }
+        let charges = if self.settings.has(Feature::MenuBarDeviceBattery) {
+            seen.bluetooth.charges()
+        } else {
+            Vec::new()
+        };
         for bar in self.menubar.all_mut() {
             bar.set_extras(looks.clone());
+            bar.set_charges(charges.clone());
         }
     }
 
@@ -5885,6 +5893,7 @@ fn menubar_click(hwnd: HWND, item: menubar::Item) {
         menubar::Item::Privacy => privacy_menu(hwnd),
         menubar::Item::Language => language_menu(hwnd),
         menubar::Item::Stats => stats_menu(hwnd),
+        menubar::Item::Charge(_) => bluetooth_menu(hwnd, item),
     }
 }
 
@@ -5966,7 +5975,7 @@ fn give_back(app: HWND) {
 fn extra_menu(hwnd: HWND, extra: Extra) {
     match extra {
         Extra::Focus => focus_menu(hwnd),
-        Extra::Bluetooth => bluetooth_menu(hwnd),
+        Extra::Bluetooth => bluetooth_menu(hwnd, menubar::Item::Extra(extra)),
         Extra::Display => display_menu(hwnd),
         Extra::Mirroring => mirroring_menu(hwnd),
         Extra::Timer => timer_menu(hwnd),
@@ -6002,7 +6011,7 @@ fn focus_menu(hwnd: HWND) {
 
 /// Bluetooth on or off and the paired devices, as macOS's Bluetooth menu. Windows lets no
 /// other program connect one, so a device leads to its settings.
-fn bluetooth_menu(hwnd: HWND) {
+fn bluetooth_menu(hwnd: HWND, item: menubar::Item) {
     let bluetooth = devices::seen().bluetooth;
     let mut menu = menu::Menu::new();
     if let Some(on) = bluetooth.on {
@@ -6011,14 +6020,18 @@ fn bluetooth_menu(hwnd: HWND) {
     if !bluetooth.devices.is_empty() {
         menu.separator();
         menu.heading("Devices");
-        for (i, (name, connected)) in bluetooth.devices.iter().enumerate() {
-            menu.add(MENU_EXTRA_FIRST + i, menu_text(name))
-                .checked(*connected && bluetooth.on == Some(true));
+        for (i, device) in bluetooth.devices.iter().enumerate() {
+            let on = bluetooth.on == Some(true);
+            let item = menu.add(MENU_EXTRA_FIRST + i, menu_text(&device.name));
+            item.badge(menu::Icon::Device(device.kind))
+                .checked(device.connected && on);
+            if let Some(percent) = device.battery.filter(|_| on) {
+                item.detail(format!("{percent}%"));
+            }
         }
     }
     menu.separator();
     menu.add(MENU_EXTRA_SETTINGS, "Bluetooth Settings…");
-    let item = menubar::Item::Extra(Extra::Bluetooth);
     if menubar_menu(hwnd, item, menu, |choice| choice != 0) != 0 {
         shell::open(w!("ms-settings:bluetooth"));
     }

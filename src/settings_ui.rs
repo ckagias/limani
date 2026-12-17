@@ -202,6 +202,7 @@ enum Sign {
     Network,
     Wifi,
     Battery,
+    Charge,
     Language,
     Playing,
     Stats,
@@ -502,6 +503,9 @@ const PAGES: [Page; 8] = [
                     switch(Feature::MenuBarBattery, "Battery")
                         .note("On a PC with a battery.")
                         .item(Sign::Battery),
+                    switch(Feature::MenuBarDeviceBattery, "Bluetooth device battery")
+                        .note("Devices that report it, while connected.")
+                        .item(Sign::Charge),
                     switch(Feature::MenuBarLanguage, "Keyboard language")
                         .note("Click it to switch languages, as the input menu on macOS.")
                         .item(Sign::Language),
@@ -1312,6 +1316,7 @@ impl Window {
                 | Feature::Clock24Hour
                 | Feature::NowPlaying
                 | Feature::MenuBarStats
+                | Feature::MenuBarDeviceBattery
                 | Feature::MenuBarLanguage
                 | Feature::ControlCenter
                 | Feature::MenuBarSpotlight
@@ -3132,7 +3137,7 @@ fn draw_sign(canvas: &mut Pixmap, sign: Sign, x: f32, y: f32, side: f32, opacity
         Sign::Clock | Sign::ControlCenter | Sign::Spotlight | Sign::Language => GREY,
         Sign::Sound => ((255, 107, 138), (224, 36, 79)),
         Sign::Network | Sign::Wifi => ((74, 163, 255), (10, 108, 240)),
-        Sign::Battery => ((99, 214, 112), (36, 168, 62)),
+        Sign::Battery | Sign::Charge => ((99, 214, 112), (36, 168, 62)),
         Sign::Playing => ((255, 105, 97), (222, 49, 49)),
         Sign::Stats => GREY,
         Sign::Tray => ((125, 122, 255), (75, 71, 214)),
@@ -3188,6 +3193,7 @@ fn draw_sign(canvas: &mut Pixmap, sign: Sign, x: f32, y: f32, side: f32, opacity
             crate::glyphs::speaker(canvas, x + 4.5 * k, cy, k, white, 2, false);
         }
         Sign::Network => crate::glyphs::wired(canvas, cx, cy, k * 0.95, white),
+        Sign::Charge => crate::glyphs::mouse(canvas, cx, cy, k, white),
         Sign::Wifi => crate::glyphs::wifi(canvas, cx, cy, k, 3, white, white),
         Sign::Battery => {
             if let Some(body) = rounded_rect(x + 3.5 * k, y + 7.5 * k, 15.0 * k, 9.0 * k, 2.5 * k) {

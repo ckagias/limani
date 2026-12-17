@@ -52,6 +52,7 @@ pub enum Feature {
     MenuBarNetwork,
     MenuBarBattery,
     MenuBarBatteryPercent,
+    MenuBarDeviceBattery,
     MenuBarTray,
     MenuBarTrayArrow,
     MenuBarDate,
@@ -120,7 +121,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 59] = [
+pub const FEATURES: [FeatureInfo; 60] = [
     on(
         Feature::ShowPreviews,
         "show_previews",
@@ -215,6 +216,11 @@ pub const FEATURES: [FeatureInfo; 59] = [
         Feature::MenuBarBatteryPercent,
         "menu_bar_battery_percent",
         "the battery's percentage inside its icon, as on macOS",
+    ),
+    on(
+        Feature::MenuBarDeviceBattery,
+        "menu_bar_device_battery",
+        "the charge of Bluetooth devices in the menu bar, while ones that tell it are connected",
     ),
     on(
         Feature::MenuBarTray,

@@ -6,6 +6,7 @@ use tiny_skia::{
     Rect, Stroke, Transform,
 };
 
+use crate::devices::Kind;
 use crate::render::{circle, rounded_rect};
 
 fn paint(ink: Color) -> Paint<'static> {
@@ -49,6 +50,7 @@ pub const SWITCHES: f32 = 15.0;
 pub const CHEVRON: f32 = 7.0;
 pub const MAGNIFIER: f32 = 15.0;
 pub const HEADPHONES: f32 = 14.4;
+pub const MOUSE: f32 = 10.0;
 pub const DISPLAY: f32 = 16.0;
 pub const TIMER: f32 = 14.0;
 pub const BATTERY: f32 = 27.5;
@@ -194,6 +196,231 @@ pub fn speaker(
         crate::render::arc(&mut arc, left + 8.0 * s, cy, radius * s, -47.0, 47.0, 20);
         stroke(canvas, arc, ink, 1.35 * s);
     }
+}
+
+/// How wide the sign of a Bluetooth device draws at 100%.
+pub fn device_width(kind: Kind) -> f32 {
+    match kind {
+        Kind::Mouse => MOUSE,
+        Kind::Keyboard => 17.4,
+        Kind::Headphones => HEADPHONES,
+        Kind::Speaker => 10.5,
+        Kind::Controller => 18.0,
+        Kind::Phone => 9.0,
+        Kind::Other => 16.4,
+    }
+}
+
+/// The sign of a Bluetooth device, by what it is, centred on `(cx, cy)`.
+pub fn device(canvas: &mut Pixmap, kind: Kind, cx: f32, cy: f32, s: f32, ink: Color) {
+    match kind {
+        Kind::Mouse => mouse(canvas, cx, cy, s, ink),
+        Kind::Keyboard => keyboard(canvas, cx, cy, s, ink),
+        Kind::Headphones => headphones(canvas, cx, cy, s, ink, false),
+        Kind::Speaker => loudspeaker(canvas, cx, cy, s, ink),
+        Kind::Controller => controller(canvas, cx, cy, s, ink),
+        Kind::Phone => phone(canvas, cx, cy, s, ink),
+        Kind::Other => wireless(canvas, cx, cy, s, ink),
+    }
+}
+
+fn shape(picture: &mut Pixmap, path: Option<tiny_skia::Path>, ink: &Paint) {
+    if let Some(path) = path {
+        picture.fill_path(&path, ink, FillRule::Winding, Transform::identity(), None);
+    }
+}
+
+/// Paint that takes away what's drawn, to cut a sign's details out of its body.
+fn eraser(ink: Color) -> Paint<'static> {
+    let mut clear = paint(ink);
+    clear.blend_mode = BlendMode::Clear;
+    clear
+}
+
+/// A keyboard: two rows of keys and a space bar cut out of its body.
+fn keyboard(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, ink: Color) {
+    let (w, h) = (device_width(Kind::Keyboard) * s, 12.0 * s);
+    let Some((mut picture, x, y)) = scratch(w, h, cx, cy) else {
+        return;
+    };
+    let (left, top) = (cx - x - w / 2.0, cy - y - h / 2.0);
+    let ink_paint = paint(ink);
+    shape(
+        &mut picture,
+        rounded_rect(left, top, w, h, 2.2 * s),
+        &ink_paint,
+    );
+    let clear = eraser(ink);
+    let keys = (0..4)
+        .flat_map(|i| [2.2, 5.0].map(|row| (2.2 + 3.6 * i as f32, row, 2.2)))
+        .chain([(5.0, 8.0, 7.4)]);
+    for (kx, ky, wide) in keys {
+        let key = rounded_rect(left + kx * s, top + ky * s, wide * s, 1.8 * s, 0.4 * s);
+        shape(&mut picture, key, &clear);
+    }
+    place(canvas, &picture, x, y);
+}
+
+/// A speaker box: a tweeter over a woofer.
+fn loudspeaker(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, ink: Color) {
+    let (w, h) = (device_width(Kind::Speaker) * s, 15.0 * s);
+    let Some((mut picture, x, y)) = scratch(w, h, cx, cy) else {
+        return;
+    };
+    let (mid, top) = (cx - x, cy - y - h / 2.0);
+    let ink_paint = paint(ink);
+    let body = rounded_rect(mid - w / 2.0, top, w, h, 2.2 * s);
+    shape(&mut picture, body, &ink_paint);
+    let clear = eraser(ink);
+    shape(
+        &mut picture,
+        PathBuilder::from_circle(mid, top + 3.8 * s, 1.6 * s),
+        &clear,
+    );
+    shape(
+        &mut picture,
+        PathBuilder::from_circle(mid, top + 9.9 * s, 3.3 * s),
+        &clear,
+    );
+    shape(
+        &mut picture,
+        PathBuilder::from_circle(mid, top + 9.9 * s, 1.4 * s),
+        &ink_paint,
+    );
+    place(canvas, &picture, x, y);
+}
+
+/// A gamepad, with its cross at the left and two buttons at the right.
+fn controller(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, ink: Color) {
+    let (w, h) = (device_width(Kind::Controller) * s, 12.0 * s);
+    let Some((mut picture, x, y)) = scratch(w, h, cx, cy) else {
+        return;
+    };
+    let (left, top) = (cx - x - w / 2.0, cy - y - h / 2.0);
+    let at = |x: f32, y: f32| (left + x * s, top + y * s);
+    let mut body = PathBuilder::new();
+    let (mx, my) = at(5.0, 0.5);
+    body.move_to(mx, my);
+    let (lx, ly) = at(13.0, 0.5);
+    body.line_to(lx, ly);
+    for [a, b, c] in [
+        [(16.0, 0.5), (17.2, 3.0), (17.8, 8.0)],
+        [(18.2, 11.2), (16.8, 12.0), (15.5, 12.0)],
+        [(14.0, 12.0), (13.0, 9.0), (11.5, 9.0)],
+    ] {
+        cubic(&mut body, at(a.0, a.1), at(b.0, b.1), at(c.0, c.1));
+    }
+    let (lx, ly) = at(6.5, 9.0);
+    body.line_to(lx, ly);
+    for [a, b, c] in [
+        [(5.0, 9.0), (4.0, 12.0), (2.5, 12.0)],
+        [(1.2, 12.0), (-0.2, 11.2), (0.2, 8.0)],
+        [(0.8, 3.0), (2.0, 0.5), (5.0, 0.5)],
+    ] {
+        cubic(&mut body, at(a.0, a.1), at(b.0, b.1), at(c.0, c.1));
+    }
+    body.close();
+    shape(&mut picture, body.finish(), &paint(ink));
+    let clear = eraser(ink);
+    for (bx, by, wide, high) in [(3.0, 4.1, 4.4, 1.4), (4.5, 2.6, 1.4, 4.4)] {
+        let (bx, by) = at(bx, by);
+        if let Some(arm) = Rect::from_xywh(bx, by, wide * s, high * s) {
+            picture.fill_rect(arm, &clear, Transform::identity(), None);
+        }
+    }
+    for (bx, by) in [(11.9, 5.8), (14.1, 3.8)] {
+        let (bx, by) = at(bx, by);
+        shape(
+            &mut picture,
+            PathBuilder::from_circle(bx, by, 1.1 * s),
+            &clear,
+        );
+    }
+    place(canvas, &picture, x, y);
+}
+
+fn cubic(path: &mut PathBuilder, a: (f32, f32), b: (f32, f32), to: (f32, f32)) {
+    path.cubic_to(a.0, a.1, b.0, b.1, to.0, to.1);
+}
+
+/// A phone, its screen cut out and the island at its top kept.
+fn phone(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, ink: Color) {
+    let (w, h) = (device_width(Kind::Phone) * s, 15.0 * s);
+    let Some((mut picture, x, y)) = scratch(w, h, cx, cy) else {
+        return;
+    };
+    let (left, top) = (cx - x - w / 2.0, cy - y - h / 2.0);
+    let ink_paint = paint(ink);
+    shape(
+        &mut picture,
+        rounded_rect(left, top, w, h, 2.4 * s),
+        &ink_paint,
+    );
+    let edge = 1.3 * s;
+    let screen = rounded_rect(
+        left + edge,
+        top + edge,
+        w - 2.0 * edge,
+        h - 2.0 * edge,
+        1.2 * s,
+    );
+    shape(&mut picture, screen, &eraser(ink));
+    let island = rounded_rect(left + 3.0 * s, top + 2.2 * s, 3.0 * s, 1.2 * s, 0.6 * s);
+    shape(&mut picture, island, &ink_paint);
+    place(canvas, &picture, x, y);
+}
+
+/// A dot sending out waves both ways, for a device of no kind above.
+fn wireless(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, ink: Color) {
+    let (w, h) = (device_width(Kind::Other) * s, 13.0 * s);
+    let Some((mut picture, x, y)) = scratch(w, h, cx, cy) else {
+        return;
+    };
+    let (cx, cy) = (cx - x, cy - y);
+    shape(
+        &mut picture,
+        PathBuilder::from_circle(cx, cy, 2.0 * s),
+        &paint(ink),
+    );
+    for radius in [4.6, 7.5] {
+        for from in [-45.0, 135.0] {
+            let mut wave = PathBuilder::new();
+            crate::render::arc(&mut wave, cx, cy, radius * s, from, from + 90.0, 12);
+            stroke(&mut picture, wave, ink, 1.4 * s);
+        }
+    }
+    place(canvas, &picture, x, y);
+}
+
+/// A mouse seen from above, its two buttons cut off from the body, centred on `(cx, cy)`.
+pub fn mouse(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, ink: Color) {
+    let (w, h) = (MOUSE * s, 14.5 * s);
+    let Some((mut picture, x, y)) = scratch(w, h, cx, cy) else {
+        return;
+    };
+    let (left, top) = (cx - x - w / 2.0, cy - y - h / 2.0);
+    let Some(body) = rounded_rect(left, top, w, h, w / 2.0) else {
+        return;
+    };
+    picture.fill_path(
+        &body,
+        &paint(ink),
+        FillRule::Winding,
+        Transform::identity(),
+        None,
+    );
+    let mut clear = paint(ink);
+    clear.blend_mode = BlendMode::Clear;
+    let (gap, buttons) = (1.2 * s, h * 0.42);
+    for (x, y, w, h) in [
+        (left, top + buttons, w, gap),
+        (left + (w - gap) / 2.0, top, gap, buttons),
+    ] {
+        if let Some(cut) = tiny_skia::Rect::from_xywh(x, y, w, h) {
+            picture.fill_rect(cut, &clear, Transform::identity(), None);
+        }
+    }
+    place(canvas, &picture, x, y);
 }
 
 /// Headphones, a band over two ear cups, centred on `(cx, cy)`, and struck through when
