@@ -13,6 +13,7 @@ use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNOACTIVATE, ShowWindow};
 use windows::core::{PCWSTR, w};
 
+use crate::devices::Kind;
 use crate::render::Canvas;
 use crate::render::rounded_rect;
 use crate::settings::Extra;
@@ -55,6 +56,8 @@ pub enum Item {
     ControlCenter,
     /// How busy the processor, memory and network are.
     Stats,
+    /// The charge of a Bluetooth device, opening the Bluetooth menu.
+    Charge(Kind),
     /// The magnifying glass, opening Spotlight.
     Spotlight,
     /// The keyboard language, like "EN", opening the input menu.
@@ -203,6 +206,8 @@ pub struct MenuBar {
     now_playing: Option<crate::media::NowPlaying>,
     /// The processor, memory and network, while they're shown.
     usage: Option<Usage>,
+    /// The charges of Bluetooth devices by kind, right to left.
+    charges: Vec<(Kind, u8)>,
     privacy: crate::privacy::InUse,
     /// The user's own picture in place of the mark.
     mark: Option<Mark>,
@@ -249,6 +254,7 @@ impl MenuBar {
             language: String::new(),
             now_playing: None,
             usage: None,
+            charges: Vec::new(),
             privacy: crate::privacy::InUse::default(),
             mark: None,
             auto_hide: false,
@@ -286,6 +292,7 @@ impl MenuBar {
         self.language = from.language.clone();
         self.now_playing = from.now_playing.clone();
         self.usage = from.usage;
+        self.charges = from.charges.clone();
         self.privacy = from.privacy.clone();
         self.mark = from.mark.clone();
         self.auto_hide = from.auto_hide;
@@ -577,6 +584,13 @@ impl MenuBar {
     pub fn set_extras(&mut self, extras: Vec<ExtraLook>) {
         if self.extras != extras {
             self.extras = extras;
+            self.draw();
+        }
+    }
+
+    pub fn set_charges(&mut self, charges: Vec<(Kind, u8)>) {
+        if self.charges != charges {
+            self.charges = charges;
             self.draw();
         }
     }
@@ -934,8 +948,16 @@ impl MenuBar {
             }
         }
 
+        // The charges stand beside the Bluetooth item, or where it would be.
+        let bluetooth = self.extras.iter().any(|e| e.extra == Extra::Bluetooth);
+        if !bluetooth {
+            self.paint_charges(canvas, &mut right);
+        }
         for look in self.extras.clone() {
             self.paint_extra(canvas, &mut right, &look);
+            if look.extra == Extra::Bluetooth {
+                self.paint_charges(canvas, &mut right);
+            }
         }
 
         // The keyboard language, as macOS's input menu: a letter cut out of a box.
@@ -1149,6 +1171,22 @@ impl MenuBar {
         }
         if let Some((picture, _)) = text {
             draw_text(canvas, &picture, x + sign + 5.0 * s, canvas.height() as f32);
+        }
+    }
+
+    /// The sign of each kind of Bluetooth device, with its charge beside it.
+    fn paint_charges(&mut self, canvas: &mut Pixmap, right: &mut f32) {
+        let s = self.scale;
+        let mid = canvas.height() as f32 / 2.0;
+        for (kind, percent) in self.charges.clone() {
+            let Some((number, used)) = self.text(&format!("{percent}%"), false) else {
+                continue;
+            };
+            let sign = s * crate::glyphs::device_width(kind);
+            let x = self.slot(canvas, Item::Charge(kind), right, sign + 5.0 * s + used);
+            let (cx, ink) = (x + sign / 2.0, crate::theme::ink(235));
+            crate::glyphs::device(canvas, kind, cx, mid, s, ink);
+            draw_text(canvas, &number, x + sign + 5.0 * s, canvas.height() as f32);
         }
     }
 
@@ -1652,6 +1690,7 @@ mod hiding_tests {
         });
         bar.language = "EN".to_owned();
         bar.clock = "Fri 4 Dec 23:45".to_owned();
+        bar.charges = Kind::ALL.map(|kind| (kind, 82)).to_vec();
         bar.privacy.microphone = vec!["App".to_owned()];
         let size = bar.tray_icon_size();
         let mut icon = Pixmap::new(size, size).unwrap();
@@ -1667,7 +1706,7 @@ mod hiding_tests {
             .collect();
         bar.parts.tray_arrow = true;
         bar.tray_open = true;
-        let mut canvas = Pixmap::new(3200, (HEIGHT * scale) as u32).unwrap();
+        let mut canvas = Pixmap::new(4800, (HEIGHT * scale) as u32).unwrap();
         bar.paint(&mut canvas);
 
         let background = canvas.pixel(1600, 0).unwrap();
@@ -1678,7 +1717,7 @@ mod hiding_tests {
             .iter()
             .filter(|(item, ..)| !matches!(item, Item::System | Item::App))
             .collect();
-        assert_eq!(right_of_app.len(), 17);
+        assert_eq!(right_of_app.len(), 24);
         for &&(item, left, right) in &right_of_app {
             let columns = left.ceil() as u32..right.floor() as u32;
             let first = columns.clone().find(|&x| drawn(x)).unwrap();
