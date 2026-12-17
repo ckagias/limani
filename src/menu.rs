@@ -1759,7 +1759,8 @@ mod tests {
         menu.heading("Known Networks");
         menu.add(1, "Home Network").badge(Icon::Wifi(3));
         menu.separator();
-        menu.heading("Turn on Location to see networks");
+        menu.add(4, "Other Networks…");
+        menu.heading("Turn on Location to list them here");
         menu.add(2, "Location Settings…");
         menu.separator();
         menu.add(3, "Wi-Fi Settings…");

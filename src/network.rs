@@ -2,6 +2,7 @@
 
 use std::net::Ipv4Addr;
 
+use windows::Networking::Connectivity::{ConnectionProfile, NetworkInformation};
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::NetworkManagement::IpHelper::{
     GAA_FLAG_INCLUDE_GATEWAYS, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER,
@@ -13,11 +14,11 @@ use windows::Win32::NetworkManagement::WiFi::{
     WLAN_AVAILABLE_NETWORK_CONNECTED, WLAN_AVAILABLE_NETWORK_HAS_PROFILE,
     WLAN_AVAILABLE_NETWORK_LIST, WLAN_CONNECTION_PARAMETERS, WLAN_INTERFACE_INFO_LIST,
     WLAN_PROFILE_INFO_LIST, WlanConnect, WlanEnumInterfaces, WlanFreeMemory,
-    WlanGetAvailableNetworkList, WlanGetProfileList, WlanScan, dot11_BSS_type_any,
+    WlanGetAvailableNetworkList, WlanGetProfile, WlanGetProfileList, WlanScan, dot11_BSS_type_any,
     wlan_connection_mode_profile, wlan_interface_state_connected,
 };
 use windows::Win32::Networking::WinSock::{AF_INET, SOCKADDR_IN};
-use windows::core::{GUID, HSTRING, PCWSTR};
+use windows::core::{GUID, HSTRING, PCWSTR, PWSTR};
 
 /// The most networks the menu lists.
 const MOST: usize = 12;
@@ -46,9 +47,9 @@ pub struct Station {
 pub enum Nearby {
     /// The connected network first, then those used before, then the rest, strongest first.
     Listed(Vec<Station>),
-    /// Windows wouldn't say: the saved networks, by their profiles, and whether that's
+    /// Windows wouldn't say: the saved networks, the one in use first, and whether that's
     /// because Location is off, which it needs to name those around.
-    Saved(Vec<String>, bool),
+    Saved(Vec<Station>, bool),
 }
 
 /// The first Wi-Fi adapter, a connected one if any.
@@ -94,7 +95,6 @@ fn profiles(wlan: HANDLE, id: GUID) -> Vec<String> {
     }
     .iter()
     .map(|p| fixed(&p.strProfileName))
-    .take(MOST)
     .collect();
     unsafe { WlanFreeMemory(list as *const _) };
     names
@@ -106,7 +106,12 @@ pub fn nearby(wlan: HANDLE, id: GUID) -> Nearby {
     let read = unsafe { WlanGetAvailableNetworkList(wlan, &id, 0, None, &mut list) };
     if read != 0 || list.is_null() {
         // ERROR_ACCESS_DENIED
-        return Nearby::Saved(profiles(wlan, id), read == 5);
+        let mut stations = saved(profiles(wlan, id), joined(id));
+        for station in &mut stations {
+            let profile = profile_xml(wlan, id, &station.name);
+            station.secured = profile.is_some_and(|xml| needs_password(&xml));
+        }
+        return Nearby::Saved(stations, read == 5);
     }
     let found = unsafe {
         let count = (*list).dwNumberOfItems as usize;
@@ -127,6 +132,73 @@ pub fn nearby(wlan: HANDLE, id: GUID) -> Nearby {
     .collect();
     unsafe { WlanFreeMemory(list as *const _) };
     Nearby::Listed(tidy(found))
+}
+
+/// What's saved of the network with profile `name`, its password left encrypted. Windows
+/// gives this out with Location off.
+fn profile_xml(wlan: HANDLE, id: GUID, name: &str) -> Option<String> {
+    let name = HSTRING::from(name);
+    let mut xml = PWSTR::null();
+    let name = PCWSTR(name.as_ptr());
+    let read = unsafe { WlanGetProfile(wlan, &id, name, None, &mut xml, None, None) };
+    if read != 0 || xml.is_null() {
+        return None;
+    }
+    let text = unsafe { xml.to_string() }.ok();
+    unsafe { WlanFreeMemory(xml.0 as *const _) };
+    text
+}
+
+/// Whether joining the network saved as `xml` takes a password or a sign-in.
+fn needs_password(xml: &str) -> bool {
+    // OWE encrypts an open network without asking for anything.
+    !xml.contains("<encryption>none</encryption>")
+        && !xml.contains("<authentication>OWE</authentication>")
+}
+
+/// The network Wi-Fi adapter `id` is on, and its signal from 0 to 100. Windows answers this
+/// with Location off too, when the Wi-Fi service refuses to.
+pub fn joined(id: GUID) -> Option<(String, u32)> {
+    let read = |profile: ConnectionProfile| {
+        // A saved network that isn't in use has no adapter.
+        if profile.NetworkAdapter().ok()?.NetworkAdapterId().ok()? != id {
+            return None;
+        }
+        let details = profile.WlanConnectionProfileDetails().ok()?;
+        let name = details.GetConnectedSsid().ok()?.to_string_lossy();
+        // Windows counts five bars.
+        let bars = profile.GetSignalBars().and_then(|bars| bars.Value());
+        let signal = bars.map_or(100, |bars| u32::from(bars) * 20);
+        (!name.is_empty()).then_some((name, signal))
+    };
+    // The connection the internet goes by is quick to get; listing them all takes longer, and
+    // is only needed while that's a cable.
+    let internet = NetworkInformation::GetInternetConnectionProfile();
+    internet.ok().and_then(read).or_else(|| {
+        let all = NetworkInformation::GetConnectionProfiles().ok()?;
+        all.into_iter().find_map(read)
+    })
+}
+
+/// The saved networks `names` as the menu lists them, the one `joined` first.
+fn saved(names: Vec<String>, joined: Option<(String, u32)>) -> Vec<Station> {
+    let mut stations: Vec<Station> = names
+        .into_iter()
+        .map(|name| {
+            let signal = joined.as_ref().filter(|j| j.0 == name).map(|j| j.1);
+            Station {
+                connected: signal.is_some(),
+                // Nothing tells how strong the others are.
+                signal: signal.unwrap_or(100),
+                profile: Some(name.clone()),
+                secured: false,
+                name,
+            }
+        })
+        .collect();
+    stations.sort_by_key(|s| !s.connected);
+    stations.truncate(MOST);
+    stations
 }
 
 /// One entry a name, leaving out unnamed networks, in the order the menu lists them.
@@ -290,6 +362,70 @@ mod tests {
             ("Library", false),
         ];
         assert_eq!(names, expected.map(|(n, k)| (n.to_owned(), k)));
+    }
+
+    #[test]
+    fn the_saved_network_in_use_comes_first_however_many_there_are() {
+        let names: Vec<String> = (0..MOST + 3).map(|i| format!("Net {i}")).collect();
+        let last = names.last().unwrap().clone();
+        let listed = saved(names, Some((last.clone(), 40)));
+        assert_eq!(listed.len(), MOST);
+        assert_eq!((&listed[0].name, listed[0].signal), (&last, 40));
+        assert!(listed[0].connected && listed[1..].iter().all(|s| !s.connected));
+        assert_eq!(listed[1].name, "Net 0");
+    }
+
+    #[test]
+    fn open_networks_need_no_password() {
+        let profile = |authentication: &str, encryption: &str| {
+            format!(
+                "<authEncryption><authentication>{authentication}</authentication>\
+                 <encryption>{encryption}</encryption></authEncryption>"
+            )
+        };
+        assert!(needs_password(&profile("WPA2PSK", "AES")));
+        assert!(needs_password(&profile("WPA3SAE", "AES")));
+        // WEP calls its authentication open, and still has a key.
+        assert!(needs_password(&profile("open", "WEP")));
+        assert!(!needs_password(&profile("open", "none")));
+        assert!(!needs_password(&profile("OWE", "AES")));
+    }
+
+    #[test]
+    #[ignore = "asks Windows for this PC's Wi-Fi network over and over, watching memory"]
+    fn joined_on_this_pc() {
+        use windows::Win32::System::ProcessStatus::{
+            K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
+        };
+        use windows::Win32::System::Threading::GetCurrentProcess;
+        let private = || {
+            let mut counters = PROCESS_MEMORY_COUNTERS::default();
+            let size = std::mem::size_of_val(&counters) as u32;
+            let _ = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, size) };
+            counters.PagefileUsage / 1024
+        };
+        let reader = crate::status::Reader::new();
+        let id = adapter(reader.wlan().unwrap()).unwrap().id;
+        println!("before {} KB", private());
+        for round in 0..5 {
+            let started = std::time::Instant::now();
+            let mut found = None;
+            for _ in 0..200 {
+                found = joined(id);
+            }
+            let found = found.map(|(name, signal)| (name.len(), signal));
+            let each = started.elapsed() / 200;
+            println!("round {round}: {found:?} {each:?} a call, {} KB", private());
+            // The saved networks as the menu gets them; their names stay unprinted.
+            let mut listed = nearby(reader.wlan().unwrap(), id);
+            for _ in 0..100 {
+                listed = nearby(reader.wlan().unwrap(), id);
+            }
+            if let Nearby::Saved(stations, _) = listed {
+                let locks: Vec<bool> = stations.iter().map(|s| s.secured).collect();
+                println!("saved, locked: {locks:?}, {} KB", private());
+            }
+        }
     }
 
     #[test]

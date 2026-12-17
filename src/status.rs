@@ -112,8 +112,8 @@ impl Reader {
         self.wifi().map(|(_, name)| name).filter(|n| !n.is_empty())
     }
 
-    /// The signal quality and network name of the first connected Wi-Fi adapter, if any. With
-    /// Location off, Windows keeps both to itself: full signal and no name stand in.
+    /// The signal quality and network name of the first connected Wi-Fi adapter, if any; full
+    /// signal and no name stand in where Windows won't say.
     fn wifi(&self) -> Option<(u32, String)> {
         let wlan = self.wlan?;
         unsafe {
@@ -149,7 +149,9 @@ impl Reader {
                     WlanFreeMemory(data);
                     break;
                 }
-                quality = Some((100, String::new()));
+                // Refused with Location off, though Windows still tells it another way.
+                let joined = crate::network::joined(interface.InterfaceGuid);
+                quality = Some(joined.map_or((100, String::new()), |(name, s)| (s, name)));
             }
             WlanFreeMemory(list as *const _);
             quality
