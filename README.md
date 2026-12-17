@@ -21,7 +21,7 @@
 
 </div>
 
-Limani takes the place of the Windows taskbar. You get a Dock that magnifies, a menu bar, Spotlight search, Notification Center, Quick Look and more, in one 2.5 MB program that needs no administrator rights and only goes online when you check for updates.
+Limani takes the place of the Windows taskbar. You get a Dock that magnifies, a menu bar, Spotlight search, Notification Center, Quick Look and more, in one 2.6 MB program that needs no administrator rights and only goes online when you check for updates.
 
 *Limani (λιμάνι) is Greek for harbor. It's where you dock.*
 
@@ -185,7 +185,7 @@ A bar along the top of the screen with the name of the app in front, the clock, 
 
 With Windows' Transparency effects and Limani's Glass on, the bar is see-through, as on macOS: your wallpaper shows under a soft shade, and the text turns black or white to suit it. Over apps it's solid. Settings → Menu Bar → Menu bar background gives it a blurred background instead. Apps' tray icons keep their own colour, so a white one is hard to see on a very light wallpaper.
 
-The menu at the top left has About This PC, System Settings, Microsoft Store, Limani Settings, Task Manager, Recent Items and Force Quit, and puts the PC to sleep, restarts, shuts down, locks or logs out. As on macOS, the items with keyboard shortcuts show them, and Log Out names you. Restarting, shutting down and logging out ask first in a macOS-style alert, which goes ahead by itself after 60 seconds, as on macOS.
+The menu at the top left, under an anchor or a picture of your own (Settings → Menu Bar → Menu bar icon), has About This PC, System Settings, Microsoft Store, Limani Settings, Task Manager, Recent Items and Force Quit, and puts the PC to sleep, restarts, shuts down, locks or logs out. As on macOS, the items with keyboard shortcuts show them, and Log Out names you. Restarting, shutting down and logging out ask first in a macOS-style alert, which goes ahead by itself after 60 seconds, as on macOS.
 
 - **The app menu** (the bold name) has Hide, Hide Others and Show All, as on macOS.
 - **Recent Items** lists the apps you opened lately and Windows' recent documents. Settings chooses how many it lists (5, 10, 15 or 20). Clear Menu empties the list without deleting anything.
@@ -199,7 +199,7 @@ The menu at the top left has About This PC, System Settings, Microsoft Store, Li
 - **The network icon**, on a cable, opens the Ethernet menu: whether you're connected, the link's speed, your IPv4 address and Network Settings….
 - **Wi-Fi**, on a PC with a Wi-Fi adapter, has its own icon, as on macOS: turn Wi-Fi on or off, and join a network you've used before. The others are folded under Other Networks. A new network opens Windows' own list, which asks for its password.
 - **Control Center**, the switches icon left of the clock, is laid out like macOS's. It turns Wi-Fi and Bluetooth on and off, chooses who Nearby Sharing takes files from (off, your own devices or everyone nearby), shows what's playing with its album art, and has buttons for Task View, Screen Mirroring, Dark Mode (which switches Windows between light and dark), Screenshot (the toolbar of Win+Shift+5) and Do Not Disturb, whose moon turns it on and off while the rest of its button opens Windows' notification settings. Below are a brightness slider for each display that supports it (over DDC/CI) and the volume. **Edit Controls**, under the panel, changes what it holds: ⊖ removes a control, dragging moves one, and the + buttons add removed ones back, Windows' Quick Settings button among them. Reset puts them back as they came.
-- **Now Playing** shows the song or video playing in any app that reports to Windows' media controls, such as Spotify or a browser; click it to play, pause or skip.
+- **Now Playing** shows the song or video playing in any app that reports to Windows' media controls, such as Spotify or a browser; click it for its progress and to play, pause or skip. In apps that allow it, click or drag along the progress bar to seek.
 - **CPU, memory and network** shows how busy the processor is, the memory in use and the upload and download speed; click it for the figures and Task Manager. It starts off: Settings → Menu Bar turns it on.
 - **An orange dot** shows while an app uses the microphone, and a green one for the camera; click a dot to see which app.
 
@@ -388,7 +388,7 @@ No. It uses about 25 MB of memory and close to 0% of the processor while idle.
 
 ## Privacy
 
-Limani runs entirely on your PC. It goes online only when you click **Check for Updates…** in Settings, to ask GitHub for the latest release and, if you agree, download it. Web searches from Spotlight open in your browser. What it keeps is in `%APPDATA%\Limani`: your settings, the Dock's order, what you've opened from Spotlight and Apps and how often (file and folder paths included, never what you typed; Settings › Spotlight can delete it), Recent Items, the Apps view's layout, the Notes widget's note, the outputs you've ticked as headphones, and your own "Show my taskbar on all displays" choice while Limani has it off, so it can be put back. The clipboard history stays in memory and is never written to disk.
+Limani runs entirely on your PC. It goes online only when you click **Check for Updates…** in Settings, to ask GitHub for the latest release and, if you agree, download it. Web searches from Spotlight open in your browser. What it keeps is in `%APPDATA%\Limani`: your settings, the Dock's order, what you've opened from Spotlight and Apps and how often (file and folder paths included, never what you typed; Settings › Spotlight can delete it), Recent Items, the Apps view's layout, the Notes widget's note, the outputs you've ticked as headphones, copies of the pictures you've chosen as icons, and your own "Show my taskbar on all displays" choice while Limani has it off, so it can be put back. The clipboard history stays in memory and is never written to disk.
 
 ## Known limitations
 
