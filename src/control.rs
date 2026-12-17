@@ -106,7 +106,8 @@ enum Target {
     DarkMode,
     QuickSettings,
     Screenshot,
-    DoNotDisturb,
+    FocusSwitch,
+    FocusRow,
     /// The brightness slider of the display at this place in `State::displays`.
     Brightness(usize),
     Volume,
@@ -499,7 +500,7 @@ impl State {
                 Kind::Wifi => pill(Some(Target::WifiSwitch), Target::WifiRow),
                 Kind::Bluetooth => pill(Some(Target::BluetoothSwitch), Target::BluetoothRow),
                 Kind::Nearby => pill(None, Target::NearbySharing),
-                Kind::Focus => pill(None, Target::DoNotDisturb),
+                Kind::Focus => pill(Some(Target::FocusSwitch), Target::FocusRow),
                 Kind::TaskView => pill(None, Target::TaskView),
                 Kind::Mirroring => pill(None, Target::ScreenMirroring),
                 Kind::DarkMode => pill(None, Target::DarkMode),
@@ -787,7 +788,7 @@ impl State {
                 }
                 None => self.close_then(After::Open(w!("ms-settings:bluetooth"))),
             },
-            Target::DoNotDisturb => match self.focus {
+            Target::FocusSwitch => match self.focus {
                 Some(state @ (FocusState::Off | FocusState::On)) => {
                     let on = state == FocusState::Off;
                     crate::devices::set_focus(on);
@@ -797,6 +798,7 @@ impl State {
                 // notification centre.
                 _ => self.close_then(After::WinKey(b'N')),
             },
+            Target::FocusRow => self.close_then(After::Open(w!("ms-settings:notifications"))),
             Target::QuickSettings => self.close_then(After::WinKey(b'A')),
             Target::Screenshot => self.close_then(After::Screenshot),
             Target::BluetoothRow => self.close_then(After::Open(w!("ms-settings:bluetooth"))),
@@ -1100,7 +1102,7 @@ impl State {
         }
 
         // The Focus pill: Do Not Disturb.
-        if let Some(area) = self.area(Target::DoNotDisturb) {
+        if let Some(area) = self.area(Target::FocusRow) {
             let side = 36.0 * s;
             let (cx, cy) = (
                 area.left as f32 + 14.0 * s + side / 2.0,
@@ -1118,7 +1120,7 @@ impl State {
                 canvas_ref,
                 &round,
                 matches!(self.focus, Some(FocusState::On | FocusState::Held)),
-                self.hovered == Some(Target::DoNotDisturb),
+                self.hovered == Some(Target::FocusSwitch),
             );
             draw_moon(canvas_ref, cx, cy, 1.1 * s, ink);
             let text_x = cx + side / 2.0 + 8.0 * s;
@@ -2255,7 +2257,7 @@ mod tests {
         let (dark, screenshot, focus) = (
             at(Target::DarkMode),
             at(Target::Screenshot),
-            at(Target::DoNotDisturb),
+            at(Target::FocusRow),
         );
         assert_eq!((dark.left, screenshot.right), (wifi.left, wifi.right));
         assert_eq!((focus.left, focus.right), (task_view.left, mirroring.right));
@@ -2390,6 +2392,18 @@ mod tests {
         assert_eq!(
             state.target_at(row.right - 5, cy as i32),
             Some(Target::WifiRow)
+        );
+        // Do Not Disturb's moon switches it; the rest of its button opens the settings.
+        let moon = state.area(Target::FocusSwitch).unwrap();
+        let (cx, cy) = centre(&moon);
+        assert_eq!(
+            state.target_at(cx as i32, cy as i32),
+            Some(Target::FocusSwitch)
+        );
+        let row = state.area(Target::FocusRow).unwrap();
+        assert_eq!(
+            state.target_at(row.right - 5, cy as i32),
+            Some(Target::FocusRow)
         );
         let slider = state.area(Target::Volume).unwrap();
         assert_eq!(
