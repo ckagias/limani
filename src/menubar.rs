@@ -16,6 +16,7 @@ use windows::core::{PCWSTR, w};
 use crate::render::Canvas;
 use crate::render::rounded_rect;
 use crate::settings::Extra;
+use crate::stats::{Usage, speed_text};
 use crate::status::{Battery, Network, Status, Volume};
 use crate::surface::Surface;
 use crate::text;
@@ -52,6 +53,8 @@ pub enum Item {
     Privacy,
     /// Two switches, opening Control Center.
     ControlCenter,
+    /// How busy the processor, memory and network are.
+    Stats,
     /// The magnifying glass, opening Spotlight.
     Spotlight,
     /// The keyboard language, like "EN", opening the input menu.
@@ -198,6 +201,8 @@ pub struct MenuBar {
     /// The keyboard language's two-letter code, like "EN".
     language: String,
     now_playing: Option<crate::media::NowPlaying>,
+    /// The processor, memory and network, while they're shown.
+    usage: Option<Usage>,
     privacy: crate::privacy::InUse,
     /// The user's own picture in place of the mark.
     mark: Option<Mark>,
@@ -243,6 +248,7 @@ impl MenuBar {
             parts: Parts::default(),
             language: String::new(),
             now_playing: None,
+            usage: None,
             privacy: crate::privacy::InUse::default(),
             mark: None,
             auto_hide: false,
@@ -279,6 +285,7 @@ impl MenuBar {
         self.parts = from.parts;
         self.language = from.language.clone();
         self.now_playing = from.now_playing.clone();
+        self.usage = from.usage;
         self.privacy = from.privacy.clone();
         self.mark = from.mark.clone();
         self.auto_hide = from.auto_hide;
@@ -541,6 +548,19 @@ impl MenuBar {
             self.now_playing = now;
             self.draw();
         }
+    }
+
+    pub fn set_usage(&mut self, usage: Option<Usage>) {
+        let reads = |usage: Option<Usage>| usage.map(|u| readout(&u));
+        let changed = reads(usage) != reads(self.usage);
+        self.usage = usage;
+        if changed {
+            self.draw();
+        }
+    }
+
+    pub fn usage(&self) -> Option<Usage> {
+        self.usage
     }
 
     pub fn set_privacy(&mut self, in_use: crate::privacy::InUse) {
@@ -928,6 +948,10 @@ impl MenuBar {
             let ink = crate::theme::ink(235);
             crate::glyphs::input_box(canvas, x, s, ink, &letter, used);
         }
+        if let Some(usage) = self.usage.filter(|_| self.parts.stats) {
+            self.paint_stats(canvas, &mut right, usage);
+        }
+
         // What's playing, in a capsule: its picture, the title, cut short if it's long, and a
         // play or pause mark. An app that gives no picture has the mark before the title.
         if let Some(now) = self.now_playing.clone().filter(|_| self.parts.now_playing) {
@@ -999,6 +1023,46 @@ impl MenuBar {
         } else {
             let x = self.slot(canvas, Item::Battery, right, 24.0 * s);
             draw_battery(canvas, x, height / 2.0, s, battery);
+        }
+    }
+
+    /// The processor, memory and network, each as two small lines: its name over its share,
+    /// and the speed up over the speed down. The columns keep the width of their widest
+    /// reading, so nothing beside them moves as the numbers change.
+    fn paint_stats(&mut self, canvas: &mut Pixmap, right: &mut f32, usage: Usage) {
+        let s = self.scale;
+        let mid = canvas.height() as f32 / 2.0;
+        let [cpu, memory, up, down] = readout(&usage);
+        let widest = |text: &str| self.text_at(text, STATS_SIZE, true).map_or(0.0, |t| t.1);
+        let share = widest("100%");
+        let speed = widest("↓ 888 MB/s");
+        let gap = 9.0 * s;
+        let wide = 2.0 * share + speed + 2.0 * gap;
+        // The same limit as for what's playing: the right never runs into the left's half.
+        if *right - wide - SPACING * s < canvas.width() as f32 / 2.0 {
+            return;
+        }
+        let x = self.slot(canvas, Item::Stats, right, wide);
+        let columns = [
+            (x, share, "CPU", cpu),
+            (x + share + gap, share, "MEM", memory),
+        ];
+        for (x, column, name, value) in columns {
+            for (text, size, bold, line) in [
+                (name, 8.0, false, -5.0),
+                (value.as_str(), STATS_SIZE, true, 5.0),
+            ] {
+                if let Some((picture, used)) = self.text_at(text, size, bold) {
+                    let x = x + (column - used) / 2.0;
+                    draw_text(canvas, &picture, x, 2.0 * (mid + line * s));
+                }
+            }
+        }
+        for (text, line) in [(up, -5.5), (down, 5.5)] {
+            if let Some((picture, used)) = self.text_at(&text, STATS_SIZE, false) {
+                let x = x + wide - used;
+                draw_text(canvas, &picture, x, 2.0 * (mid + line * s));
+            }
         }
     }
 
@@ -1104,6 +1168,19 @@ impl MenuBar {
         let (pixmap, used) = text::render(text, &style, (400.0 * self.scale) as u32)?;
         Some((pixmap, used as f32))
     }
+}
+
+/// The text size of the processor, memory and network readout.
+const STATS_SIZE: f32 = 10.0;
+
+/// The readout's four texts: processor, memory, upload and download.
+fn readout(usage: &Usage) -> [String; 4] {
+    [
+        format!("{}%", usage.cpu),
+        format!("{}%", usage.memory()),
+        format!("↑ {}", speed_text(usage.up)),
+        format!("↓ {}", speed_text(usage.down)),
+    ]
 }
 
 /// `text` cut to `most` characters, with an ellipsis if it was longer.
@@ -1394,6 +1471,8 @@ pub struct Parts {
     pub date: bool,
     pub clock: ClockFormat,
     pub now_playing: bool,
+    /// The processor, memory and network.
+    pub stats: bool,
     /// The Control Center item; with it, the status icons open Control Center too.
     pub control_center: bool,
     /// The magnifying glass that opens Spotlight.
@@ -1418,6 +1497,7 @@ impl Default for Parts {
             date: true,
             clock: ClockFormat::default(),
             now_playing: true,
+            stats: false,
             control_center: true,
             spotlight: true,
             language: true,
@@ -1769,6 +1849,46 @@ mod hiding_tests {
                 );
             }
             sheet.save_png(format!("menubar-battery-{n}.png")).unwrap();
+        }
+    }
+
+    /// Draws the readout in both looks at 100% and 200%, quiet and busy.
+    #[test]
+    #[ignore = "writes menubar-stats-<n>.png"]
+    fn preview_stats() {
+        for (n, (scale, dark)) in [(1.0, true), (1.0, false), (2.0, true), (2.0, false)]
+            .into_iter()
+            .enumerate()
+        {
+            let (width, height) = (760 * scale as u32, (HEIGHT * scale) as u32);
+            let mut sheet = Pixmap::new(width, height * 2).unwrap();
+            for (row, (cpu, used, down, up)) in
+                [(3, 9 << 30, 0, 0), (100, 31 << 30, 125_000_000, 999_000)]
+                    .into_iter()
+                    .enumerate()
+            {
+                let mut bar = MenuBar::new(HWND::default(), scale);
+                bar.parts.stats = true;
+                bar.usage = Some(Usage {
+                    cpu,
+                    used,
+                    total: 32 << 30,
+                    down,
+                    up,
+                });
+                bar.clock = "Fri 4 Dec 23:45".to_owned();
+                let mut canvas = Pixmap::new(width, height).unwrap();
+                crate::theme::in_look(dark, || bar.paint(&mut canvas));
+                sheet.draw_pixmap(
+                    0,
+                    (row as u32 * height) as i32,
+                    canvas.as_ref(),
+                    &PixmapPaint::default(),
+                    Transform::identity(),
+                    None,
+                );
+            }
+            sheet.save_png(format!("menubar-stats-{n}.png")).unwrap();
         }
     }
 

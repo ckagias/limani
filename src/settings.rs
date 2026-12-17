@@ -59,6 +59,7 @@ pub enum Feature {
     ClockSeconds,
     Clock24Hour,
     NowPlaying,
+    MenuBarStats,
     MenuBarLanguage,
     ControlCenter,
     MenuBarSpotlight,
@@ -119,7 +120,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 58] = [
+pub const FEATURES: [FeatureInfo; 59] = [
     on(
         Feature::ShowPreviews,
         "show_previews",
@@ -249,6 +250,11 @@ pub const FEATURES: [FeatureInfo; 58] = [
         Feature::NowPlaying,
         "menu_bar_now_playing",
         "what's playing in the menu bar, with play, pause and skip",
+    ),
+    off(
+        Feature::MenuBarStats,
+        "menu_bar_stats",
+        "how busy the processor is, memory in use and network speed in the menu bar; click for more",
     ),
     on(
         Feature::MenuBarLanguage,

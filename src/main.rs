@@ -65,6 +65,7 @@ mod shell;
 mod sound;
 mod spotlight;
 mod stack;
+mod stats;
 mod status;
 mod surface;
 mod switcher;
@@ -217,6 +218,9 @@ const WM_UPDATE: u32 = WM_APP + 20;
 const BUSY_TIMER: usize = 60;
 /// While the Dock's glass bends the wallpaper, it looks this often for windows over the bar.
 const LENS_TIMER: usize = 61;
+/// Looks at the processor, memory and network while the menu bar shows them.
+const STATS_TIMER: usize = 63;
+const STATS_MS: u32 = 2000;
 const LENS_MS: u32 = 250;
 /// The wallpaper behind the Dock has been read.
 const WM_LENS: u32 = WM_APP + 21;
@@ -375,6 +379,7 @@ struct Dock {
     /// A tray icon's tooltip, under the menu bar.
     tooltip: label::Label,
     status: status::Reader,
+    stats: stats::Sampler,
     layout: render::Layout,
     canvas: Pixmap,
     surface: Surface,
@@ -2088,6 +2093,7 @@ impl Dock {
                 hour24: s.has(Feature::Clock24Hour),
             },
             now_playing: s.has(Feature::NowPlaying),
+            stats: s.has(Feature::MenuBarStats),
             control_center: s.has(Feature::ControlCenter),
             spotlight: s.has(Feature::MenuBarSpotlight),
             language: s.has(Feature::MenuBarLanguage),
@@ -2103,6 +2109,7 @@ impl Dock {
             bar.set_off(!s.has(Feature::ShowMenuBar));
         }
         glass::set_on(s.has(Feature::Glass));
+        self.apply_stats();
         self.read_extras();
         self.apply_lens();
         let s = &self.settings;
@@ -2114,6 +2121,27 @@ impl Dock {
         }
         self.update_language();
         self.apply_title_genie();
+    }
+
+    /// Starts or stops looking at the computer for the menu bar's readout.
+    fn apply_stats(&mut self) {
+        let hwnd = self.menubar.main().hwnd;
+        let on =
+            self.settings.has(Feature::MenuBarStats) && self.settings.has(Feature::ShowMenuBar);
+        if !on {
+            crate::win::stop_timer(hwnd, STATS_TIMER);
+            self.stats.reset();
+            for bar in self.menubar.all_mut() {
+                bar.set_usage(None);
+            }
+        } else if self.menubar.main().usage().is_none() {
+            let usage = self.stats.read();
+            for bar in self.menubar.all_mut() {
+                bar.set_usage(Some(usage));
+            }
+            // The processor and network need a second look to say anything, so it's soon.
+            crate::win::start_timer(hwnd, STATS_TIMER, STATS_MS / 2);
+        }
     }
 
     /// Takes on new settings. Returns whether the dock changed size, so it needs placing again.
@@ -3055,6 +3083,7 @@ fn main() -> windows::core::Result<()> {
                 menubar: menubar::MenuBars::new(menubar::MenuBar::new(menubar_window, scale)),
                 tooltip: label::Label::new(tooltip_window, scale),
                 status: status::Reader::new(),
+                stats: stats::Sampler::default(),
                 frame: layout.rest(),
                 layout,
                 canvas,
@@ -5763,6 +5792,21 @@ unsafe extern "system" fn menubar_proc(
             with_dock(|d| d.show_extras());
             LRESULT(0)
         }
+        WM_TIMER if wparam.0 == STATS_TIMER => {
+            crate::win::start_timer(hwnd, STATS_TIMER, STATS_MS);
+            with_dock(|d| {
+                // Nothing is read while every bar is put away for a full-screen app. The
+                // first reading after it averages over that time.
+                if !d.menubar.all().any(menubar::MenuBar::can_show) {
+                    return;
+                }
+                let usage = d.stats.read();
+                for bar in d.menubar.all_mut() {
+                    bar.set_usage(Some(usage));
+                }
+            });
+            LRESULT(0)
+        }
         WM_TIMER if wparam.0 == STATUS_TIMER => {
             with_dock(|d| {
                 d.read_extras();
@@ -5840,6 +5884,32 @@ fn menubar_click(hwnd: HWND, item: menubar::Item) {
         menubar::Item::NowPlaying => now_playing_panel(hwnd),
         menubar::Item::Privacy => privacy_menu(hwnd),
         menubar::Item::Language => language_menu(hwnd),
+        menubar::Item::Stats => stats_menu(hwnd),
+    }
+}
+
+/// The processor, memory and network in words, as they stood when it opened.
+fn stats_menu(hwnd: HWND) {
+    let Some(usage) = with_dock(|d| d.menubar.current().usage()).flatten() else {
+        return;
+    };
+    let mut menu = menu::Menu::new();
+    menu.title_with("CPU", Some(format!("{}%", usage.cpu)));
+    menu.separator();
+    menu.title_with("Memory", Some(format!("{}%", usage.memory())));
+    let (used, total) = (stats::size_text(usage.used), stats::size_text(usage.total));
+    menu.add(0, format!("{used} of {total} in use")).info();
+    menu.separator();
+    menu.title_with("Network", None);
+    menu.add(0, format!("Download: {}", stats::speed_text(usage.down)))
+        .info();
+    menu.add(0, format!("Upload: {}", stats::speed_text(usage.up)))
+        .info();
+    menu.separator();
+    menu.add(MENU_TASK_MANAGER, "Open Task Manager");
+    let opens = |choice| choice == MENU_TASK_MANAGER;
+    if menubar_menu(hwnd, menubar::Item::Stats, menu, opens) == MENU_TASK_MANAGER {
+        shell::open(w!("taskmgr.exe"));
     }
 }
 

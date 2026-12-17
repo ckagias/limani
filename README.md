@@ -200,6 +200,7 @@ The menu at the top left has About This PC, System Settings, Microsoft Store, Li
 - **Wi-Fi**, on a PC with a Wi-Fi adapter, has its own icon, as on macOS: turn Wi-Fi on or off, and join a network you've used before. The others are folded under Other Networks. A new network opens Windows' own list, which asks for its password.
 - **Control Center**, the switches icon left of the clock, is laid out like macOS's. It turns Wi-Fi and Bluetooth on and off, chooses who Nearby Sharing takes files from (off, your own devices or everyone nearby), shows what's playing with its album art, and has buttons for Task View, Screen Mirroring, Dark Mode (which switches Windows between light and dark), Screenshot (the toolbar of Win+Shift+5) and Do Not Disturb, which it turns on and off. Below are a brightness slider for each display that supports it (over DDC/CI) and the volume. **Edit Controls**, under the panel, changes what it holds: ⊖ removes a control, dragging moves one, and the + buttons add removed ones back, Windows' Quick Settings button among them. Reset puts them back as they came.
 - **Now Playing** shows the song or video playing in any app that reports to Windows' media controls, such as Spotify or a browser; click it to play, pause or skip.
+- **CPU, memory and network** shows how busy the processor is, the memory in use and the upload and download speed; click it for the figures and Task Manager. It starts off: Settings → Menu Bar turns it on.
 - **An orange dot** shows while an app uses the microphone, and a green one for the camera; click a dot to see which app.
 
 ![The menu bar's status icons and clock](docs/menu-bar-status.webp)
@@ -211,6 +212,8 @@ The menu at the top left has About This PC, System Settings, Microsoft Store, Li
 ![The keyboard language menu](docs/language-menu.webp)
 
 ![The Wi-Fi menu](docs/wifi-menu.webp)
+
+![CPU, memory and network](docs/system-stats.webp)
 
 ![Control Center](docs/control-center.webp)
 
