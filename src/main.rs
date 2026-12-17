@@ -6394,13 +6394,16 @@ fn wifi_menu(hwnd: HWND) {
                 if !saved.is_empty() {
                     menu.separator();
                     menu.heading("Known Networks");
-                    for name in saved {
-                        row(&mut menu, &name, 3, false, false, Some(name.clone()));
+                    for s in saved {
+                        let bars = menubar::wifi_bars(s.signal);
+                        row(&mut menu, &s.name, bars, s.secured, s.connected, s.profile);
                     }
                 }
+                menu.separator();
+                // Only Windows' own list can name the networks around without Location.
+                menu.add(MENU_NETWORK_OTHER, "Other Networks…");
                 if location_off {
-                    menu.separator();
-                    menu.heading("Turn on Location to see networks");
+                    menu.heading("Turn on Location to list them here");
                     menu.add(MENU_LOCATION_SETTINGS, "Location Settings…");
                 }
             }
