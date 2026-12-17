@@ -4,6 +4,7 @@
 
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use crate::focus::State;
 use windows::Devices::Bluetooth::{BluetoothDevice, BluetoothLEDevice};
@@ -12,7 +13,7 @@ use windows::Devices::Radios::{Radio, RadioKind, RadioState};
 use windows::Win32::Devices::DeviceAndDriverInstallation::{
     CM_GETIDLIST_FILTER_ENUMERATOR, CM_GETIDLIST_FILTER_PRESENT, CM_Get_DevNode_PropertyW,
     CM_Get_Device_ID_List_SizeW, CM_Get_Device_ID_ListW, CM_LOCATE_DEVNODE_NORMAL,
-    CM_Locate_DevNodeW, CR_SUCCESS,
+    CM_Locate_DevNodeW, CR_BUFFER_SMALL, CR_SUCCESS,
 };
 use windows::Win32::Devices::Display::{
     DISPLAYCONFIG_TOPOLOGY_CLONE, DISPLAYCONFIG_TOPOLOGY_ID, GetDisplayConfigBufferSizes,
@@ -150,6 +151,9 @@ pub struct Seen {
     pub focus: Option<State>,
 }
 
+/// How long a listing made for the charges alone stands while they stay the same.
+const RELIST: Duration = Duration::from_secs(10);
+
 static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
 static WORKER: OnceLock<Sender<Request>> = OnceLock::new();
 
@@ -188,6 +192,8 @@ fn worker() -> &'static Sender<Request> {
         let (send, asked) = channel::<Request>();
         std::thread::spawn(move || {
             let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+            // The charges as the devices were last listed, and when.
+            let mut listed: Option<(Vec<(String, u8)>, Instant)> = None;
             while let Ok(first) = asked.recv() {
                 // Whatever has piled up is read once.
                 let mut wanted = Wanted::default();
@@ -209,11 +215,21 @@ fn worker() -> &'static Sender<Request> {
                     }
                 }
                 let mut found = seen();
-                // For the charges alone, the devices are only listed once one has told its own.
-                if wanted.bluetooth || wanted.charges && !charges().is_empty() {
-                    found.bluetooth = look();
-                } else if wanted.charges {
-                    found.bluetooth = Bluetooth::default();
+                if wanted.bluetooth || wanted.charges {
+                    let charges = charges();
+                    // For the charges alone, the devices are only listed once one has told
+                    // its own, and not at every tick: what a disconnected one last told can
+                    // stay on the PC.
+                    let due = listed
+                        .as_ref()
+                        .is_none_or(|(before, at)| *before != charges || at.elapsed() >= RELIST);
+                    if wanted.bluetooth || !charges.is_empty() && due {
+                        found.bluetooth = look(&charges);
+                        listed = Some((charges, Instant::now()));
+                    } else if charges.is_empty() {
+                        found.bluetooth = Bluetooth::default();
+                        listed = None;
+                    }
                 }
                 if wanted.mirroring {
                     found.duplicating = duplicating();
@@ -235,7 +251,7 @@ fn worker() -> &'static Sender<Request> {
     })
 }
 
-fn look() -> Bluetooth {
+fn look(charges: &[(String, u8)]) -> Bluetooth {
     let on = Radio::GetRadiosAsync()
         .and_then(|op| op.join())
         .ok()
@@ -247,7 +263,6 @@ fn look() -> Bluetooth {
                 .reduce(|a, b| a || b)
         });
     let mut devices: Vec<Device> = Vec::new();
-    let charges = charges();
     // Older devices and Low Energy ones are listed apart; some are both.
     for selector in [
         BluetoothDevice::GetDeviceSelectorFromPairingState(true),
@@ -255,7 +270,7 @@ fn look() -> Bluetooth {
     ] {
         for found in selector
             .ok()
-            .and_then(|s| paired(s, &charges))
+            .and_then(|s| paired(s, charges))
             .unwrap_or_default()
         {
             match devices.iter_mut().find(|d| d.name == found.name) {
@@ -371,13 +386,19 @@ fn charges() -> Vec<(String, u8)> {
 /// The IDs of the device nodes on `bus` that are there now.
 fn present(bus: PCWSTR) -> Vec<String> {
     let flags = CM_GETIDLIST_FILTER_ENUMERATOR | CM_GETIDLIST_FILTER_PRESENT;
-    let mut length = 0;
-    if unsafe { CM_Get_Device_ID_List_SizeW(&mut length, bus, flags) } != CR_SUCCESS {
-        return Vec::new();
-    }
-    let mut list = vec![0u16; length as usize];
-    if unsafe { CM_Get_Device_ID_ListW(bus, &mut list, flags) } != CR_SUCCESS {
-        return Vec::new();
+    let mut list;
+    loop {
+        let mut length = 0;
+        if unsafe { CM_Get_Device_ID_List_SizeW(&mut length, bus, flags) } != CR_SUCCESS {
+            return Vec::new();
+        }
+        list = vec![0u16; length as usize];
+        // A device may arrive between the two calls: then the size is asked again.
+        match unsafe { CM_Get_Device_ID_ListW(bus, &mut list, flags) } {
+            CR_SUCCESS => break,
+            CR_BUFFER_SMALL => continue,
+            _ => return Vec::new(),
+        }
     }
     list.split(|&c| c == 0)
         .filter(|id| !id.is_empty())
@@ -465,7 +486,7 @@ mod tests {
     #[ignore = "reads this PC's Bluetooth and screens"]
     fn on_this_pc() {
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-        let found = look();
+        let found = look(&charges());
         println!(
             "radio {:?}, {} paired, {} connected; screens {}, duplicating {}",
             found.on,
