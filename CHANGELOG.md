@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Removed
+
+- The dimming of the menu bar on screens you aren't using.
+
 ## [0.9.13] - 2026-12-17
 
 ### Added

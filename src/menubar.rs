@@ -27,8 +27,6 @@ const HEIGHT: f32 = 28.0;
 /// The room between what one item at the bar's right draws and what the next does, as even
 /// as on macOS. Every item there takes its place through `slot`, which keeps it so.
 const SPACING: f32 = 16.0;
-/// How strongly the items show on a screen that isn't being used, as macOS dims them.
-const DIMMED: f32 = 0.45;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Item {
@@ -197,8 +195,6 @@ pub struct MenuBar {
     hidden: bool,
     /// Turned off in the settings.
     off: bool,
-    /// Another screen is the one being used, so this bar's items are faint.
-    dimmed: bool,
     /// Which parts show, and how the clock reads.
     parts: Parts,
     /// The keyboard language's two-letter code, like "EN".
@@ -249,7 +245,6 @@ impl MenuBar {
             hovered: None,
             hidden: false,
             off: false,
-            dimmed: false,
             parts: Parts::default(),
             language: String::new(),
             now_playing: None,
@@ -315,13 +310,6 @@ impl MenuBar {
     fn set_scale(&mut self, scale: f32) {
         if scale != self.scale {
             self.scale = scale;
-            self.draw();
-        }
-    }
-
-    pub fn set_dimmed(&mut self, dimmed: bool) {
-        if dimmed != self.dimmed {
-            self.dimmed = dimmed;
             self.draw();
         }
     }
@@ -814,26 +802,7 @@ impl MenuBar {
         }
 
         self.items.clear();
-        // Faint items are drawn apart and then laid over the background. A menu open from
-        // this bar keeps it as it is.
-        let layer = (self.dimmed && self.open.is_none())
-            .then(|| Pixmap::new(canvas.width(), canvas.height()))
-            .flatten();
-        if let Some(mut layer) = layer {
-            self.paint_items(&mut layer);
-            let faint = PixmapPaint {
-                opacity: DIMMED,
-                ..PixmapPaint::default()
-            };
-            canvas.draw_pixmap(0, 0, layer.as_ref(), &faint, Transform::identity(), None);
-        } else {
-            self.paint_items(canvas);
-        }
-    }
-
-    fn paint_items(&mut self, canvas: &mut Pixmap) {
         let s = self.scale;
-        let (width, height) = (canvas.width() as f32, canvas.height() as f32);
         let pad = 10.0 * s;
         let edge = 8.0 * s;
 
