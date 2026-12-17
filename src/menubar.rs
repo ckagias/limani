@@ -2,8 +2,8 @@
 //! front on the left; status icons and the clock on the right.
 
 use tiny_skia::{
-    Color, ColorU8, IntRect, LineCap, Paint, PathBuilder, Pixmap, PixmapPaint,
-    PremultipliedColorU8, Rect, Stroke, Transform,
+    Color, ColorU8, IntRect, LineCap, Paint, PathBuilder, Pixmap, PixmapPaint, Rect, Stroke,
+    Transform,
 };
 use windows::Win32::Foundation::{HWND, POINT, RECT, SYSTEMTIME};
 use windows::Win32::Globalization::{
@@ -543,10 +543,6 @@ impl MenuBar {
         }
     }
 
-    pub fn now_playing(&self) -> Option<&crate::media::NowPlaying> {
-        self.now_playing.as_ref()
-    }
-
     pub fn set_privacy(&mut self, in_use: crate::privacy::InUse) {
         if in_use != self.privacy {
             self.privacy = in_use;
@@ -932,16 +928,32 @@ impl MenuBar {
             let ink = crate::theme::ink(235);
             crate::glyphs::input_box(canvas, x, s, ink, &letter, used);
         }
-        // What's playing: a play or pause mark, then the title, cut short if it's long.
+        // What's playing, in a capsule: its picture, the title, cut short if it's long, and a
+        // play or pause mark. An app that gives no picture has the mark before the title.
         if let Some(now) = self.now_playing.clone().filter(|_| self.parts.now_playing) {
             let title = shorten(&now.title, 32);
             if let Some((text, used)) = self.text(&title, false) {
-                let mark = 9.0 * s;
-                let wide = mark + 6.0 * s + used;
+                let (mark, side) = (9.0 * s, 18.0 * s);
+                let wide = match now.art {
+                    Some(_) => 2.0 * s + side + 7.0 * s + used + 9.0 * s + mark + 10.0 * s,
+                    None => 10.0 * s + mark + 6.0 * s + used + 11.0 * s,
+                };
                 if right - wide - spacing > width / 2.0 {
-                    let x = self.slot(canvas, Item::NowPlaying, &mut right, wide);
-                    draw_play_mark(canvas, x, mid, mark, now.playing);
-                    draw_text(canvas, &text, x + mark + 6.0 * s, height);
+                    let left = self.capsule(canvas, Item::NowPlaying, &mut right, wide);
+                    match &now.art {
+                        Some(art) => {
+                            let (x, y) = (left + 2.0 * s, mid - side / 2.0);
+                            crate::render::rounded_picture(canvas, art, x, y, side, side / 2.0);
+                            let x = x + side + 7.0 * s;
+                            draw_text(canvas, &text, x, height);
+                            draw_play_mark(canvas, x + used + 9.0 * s, mid, mark, now.playing);
+                        }
+                        None => {
+                            let x = left + 10.0 * s;
+                            draw_play_mark(canvas, x, mid, mark, now.playing);
+                            draw_text(canvas, &text, x + mark + 6.0 * s, height);
+                        }
+                    }
                 }
             }
         }
@@ -1024,6 +1036,29 @@ impl MenuBar {
         self.add_item(canvas, item, left, *right);
         *right = left;
         left + half
+    }
+
+    /// As `slot`, for an item with a capsule of its own always behind it, which lights up
+    /// in the highlight's place. Returns the capsule's left edge.
+    fn capsule(&mut self, canvas: &mut Pixmap, item: Item, right: &mut f32, width: f32) -> f32 {
+        let s = self.scale;
+        let half = SPACING * s / 2.0;
+        let edge = *right - half;
+        let left = edge - width;
+        self.items.push((item, left, edge));
+        *right = left - half;
+        let (dark, light) = if self.open == Some(item) {
+            (70, 52)
+        } else if self.hovered == Some(item) {
+            (52, 38)
+        } else {
+            (34, 24)
+        };
+        let (top, tall) = (3.0 * s, canvas.height() as f32 - 6.0 * s);
+        if let Some(shape) = rounded_rect(left, top, width, tall, tall / 2.0) {
+            canvas.fill_shape(&shape, &ink(crate::theme::pick(dark, light)));
+        }
+        left
     }
 
     fn paint_extra(&mut self, canvas: &mut Pixmap, right: &mut f32, look: &ExtraLook) {
@@ -1214,7 +1249,7 @@ impl Mark {
         let (w, h) = (self.picture.width() as f32, self.picture.height() as f32);
         let k = size / w.max(h);
         let (w, h) = ((w * k).round().max(1.0), (h * k).round().max(1.0));
-        let Some(mut small) = shrink(&self.picture, w as u32, h as u32) else {
+        let Some(mut small) = crate::render::shrink(&self.picture, w as u32, h as u32) else {
             return;
         };
         if self.template {
@@ -1233,39 +1268,6 @@ impl Mark {
             None,
         );
     }
-}
-
-/// `picture` at `width` by `height`, each new pixel the average of the part of the old
-/// picture it covers, so fine lines don't break up as they would from a few samples.
-fn shrink(picture: &Pixmap, width: u32, height: u32) -> Option<Pixmap> {
-    let mut small = Pixmap::new(width, height)?;
-    let (from_w, from_h) = (picture.width(), picture.height());
-    let (step_x, step_y) = (from_w as f32 / width as f32, from_h as f32 / height as f32);
-    let source = picture.pixels();
-    for (i, pixel) in small.pixels_mut().iter_mut().enumerate() {
-        let (x, y) = (i as u32 % width, i as u32 / width);
-        let (x0, y0) = (x as f32 * step_x, y as f32 * step_y);
-        let (x1, y1) = (x0 + step_x, y0 + step_y);
-        let mut sum = [0.0f32; 4];
-        let mut area = 0.0;
-        for sy in y0 as u32..(y1.ceil() as u32).min(from_h) {
-            let tall = y1.min(sy as f32 + 1.0) - y0.max(sy as f32);
-            for sx in x0 as u32..(x1.ceil() as u32).min(from_w) {
-                let part = tall * (x1.min(sx as f32 + 1.0) - x0.max(sx as f32));
-                let p = source[(sy * from_w + sx) as usize];
-                for (sum, v) in sum
-                    .iter_mut()
-                    .zip([p.red(), p.green(), p.blue(), p.alpha()])
-                {
-                    *sum += v as f32 * part;
-                }
-                area += part;
-            }
-        }
-        let [r, g, b, a] = sum.map(|v| (v / area).round() as u8);
-        *pixel = PremultipliedColorU8::from_rgba(r.min(a), g.min(a), b.min(a), a)?;
-    }
-    Some(small)
 }
 
 fn stroke(width: f32) -> Stroke {
@@ -1538,10 +1540,10 @@ mod hiding_tests {
 
     #[test]
     fn shrinking_a_picture_averages_what_each_pixel_covers() {
-        let small = shrink(&picture([255, 255, 255, 255], 0..10), 2, 2).unwrap();
+        let small = crate::render::shrink(&picture([255, 255, 255, 255], 0..10), 2, 2).unwrap();
         assert_eq!(small.pixels()[0].alpha(), 255);
         assert_eq!(small.pixels()[3].alpha(), 0);
-        let one = shrink(&picture([255, 255, 255, 255], 0..10), 1, 1).unwrap();
+        let one = crate::render::shrink(&picture([255, 255, 255, 255], 0..10), 1, 1).unwrap();
         assert_eq!(one.pixels()[0].alpha(), 64);
     }
 

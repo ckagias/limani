@@ -43,6 +43,7 @@ mod mirrors;
 mod network;
 mod notifications;
 mod peek;
+mod player;
 mod preview;
 mod privacy;
 mod quicklook;
@@ -182,9 +183,6 @@ const MENU_HIDE_APP: usize = 1;
 const MENU_QUIT_APP: usize = 2;
 const MENU_HIDE_OTHERS: usize = 3;
 const MENU_SHOW_ALL: usize = 4;
-const MENU_PLAY_PAUSE: usize = 1;
-const MENU_NEXT: usize = 2;
-const MENU_PREVIOUS: usize = 3;
 /// The input menu's languages are numbered from here, in Windows' order.
 const MENU_LANGUAGE_FIRST: usize = 100;
 const MENU_LANGUAGE_SETTINGS: usize = 99;
@@ -5838,7 +5836,7 @@ fn menubar_click(hwnd: HWND, item: menubar::Item) {
                 }
             });
         }
-        menubar::Item::NowPlaying => now_playing_menu(hwnd),
+        menubar::Item::NowPlaying => now_playing_panel(hwnd),
         menubar::Item::Privacy => privacy_menu(hwnd),
         menubar::Item::Language => language_menu(hwnd),
     }
@@ -6231,25 +6229,31 @@ fn notification_center() {
     }
 }
 
-/// What's playing, and buttons to play, pause or skip it.
-fn now_playing_menu(hwnd: HWND) {
-    let Some(now) = with_dock(|d| d.menubar.main().now_playing().cloned()).flatten() else {
+/// The panel with what's playing, hanging under its item in the menu bar.
+fn now_playing_panel(hwnd: HWND) {
+    let item = menubar::Item::NowPlaying;
+    win::take_pressed_outside();
+    let Some((left, right)) = with_dock(|d| {
+        let bar = d.menubar.current_mut();
+        bar.set_open(Some(item));
+        (bar.menu_point(item), bar.menu_point_right(item))
+    }) else {
         return;
     };
-    let mut menu = menu::Menu::new();
-    menu.add(0, menu_text(&now.title)).enabled(false);
-    if !now.artist.is_empty() {
-        menu.add(0, menu_text(&now.artist)).enabled(false);
-    }
-    menu.separator();
-    menu.add(MENU_PLAY_PAUSE, if now.playing { "Pause" } else { "Play" });
-    menu.add(MENU_NEXT, "Next");
-    menu.add(MENU_PREVIOUS, "Previous");
-    match menubar_menu(hwnd, menubar::Item::NowPlaying, menu, |_| false) {
-        MENU_PLAY_PAUSE => media::send(media::Command::PlayPause),
-        MENU_NEXT => media::send(media::Command::Next),
-        MENU_PREVIOUS => media::send(media::Command::Previous),
-        _ => {}
+    let app = app_in_front(hwnd);
+    // Runs its own message loop, so nothing may be borrowed meanwhile.
+    player::show(POINT {
+        x: (left.x + right.x) / 2,
+        y: left.y,
+    });
+    with_dock(|d| {
+        for bar in d.menubar.all_mut() {
+            bar.set_open(None);
+        }
+        d.keep_bar_stepping();
+    });
+    if !pass_press_to_bar(item) {
+        give_back(app);
     }
 }
 

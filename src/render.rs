@@ -4,8 +4,8 @@
 use std::rc::Rc;
 
 use tiny_skia::{
-    Color, FillRule, FilterQuality, Paint, Path, PathBuilder, Pixmap, PixmapPaint, Rect, Stroke,
-    Transform,
+    Color, FillRule, FilterQuality, Paint, Path, PathBuilder, Pixmap, PixmapPaint,
+    PremultipliedColorU8, Rect, Stroke, Transform,
 };
 
 use crate::badges::{Badge, Progress, State};
@@ -784,6 +784,74 @@ pub fn rounded_rect(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<Path> {
     pb.cubic_to(x, y + r - k, x + r - k, y, x + r, y);
     pb.close();
     pb.finish()
+}
+
+/// `picture` at `width` by `height`, each new pixel the average of the part of the old
+/// picture it covers, so fine lines don't break up as they would from a few samples.
+pub fn shrink(picture: &Pixmap, width: u32, height: u32) -> Option<Pixmap> {
+    let mut small = Pixmap::new(width, height)?;
+    let (from_w, from_h) = (picture.width(), picture.height());
+    let (step_x, step_y) = (from_w as f32 / width as f32, from_h as f32 / height as f32);
+    let source = picture.pixels();
+    for (i, pixel) in small.pixels_mut().iter_mut().enumerate() {
+        let (x, y) = (i as u32 % width, i as u32 / width);
+        let (x0, y0) = (x as f32 * step_x, y as f32 * step_y);
+        let (x1, y1) = (x0 + step_x, y0 + step_y);
+        let mut sum = [0.0f32; 4];
+        let mut area = 0.0;
+        for sy in y0 as u32..(y1.ceil() as u32).min(from_h) {
+            let tall = y1.min(sy as f32 + 1.0) - y0.max(sy as f32);
+            for sx in x0 as u32..(x1.ceil() as u32).min(from_w) {
+                let part = tall * (x1.min(sx as f32 + 1.0) - x0.max(sx as f32));
+                let p = source[(sy * from_w + sx) as usize];
+                for (sum, v) in sum
+                    .iter_mut()
+                    .zip([p.red(), p.green(), p.blue(), p.alpha()])
+                {
+                    *sum += v as f32 * part;
+                }
+                area += part;
+            }
+        }
+        let [r, g, b, a] = sum.map(|v| (v / area).round() as u8);
+        *pixel = PremultipliedColorU8::from_rgba(r.min(a), g.min(a), b.min(a), a)?;
+    }
+    Some(small)
+}
+
+/// `picture`, a square one, `side` pixels across at (`x`, `y`) with corners of `radius`.
+pub fn rounded_picture(
+    canvas: &mut Pixmap,
+    picture: &Pixmap,
+    x: f32,
+    y: f32,
+    side: f32,
+    radius: f32,
+) {
+    let (x, y, side) = (x.round(), y.round(), side.round());
+    let Some(small) = shrink(picture, side as u32, side as u32) else {
+        return;
+    };
+    let paint = tiny_skia::Paint {
+        shader: tiny_skia::Pattern::new(
+            small.as_ref(),
+            tiny_skia::SpreadMode::Pad,
+            tiny_skia::FilterQuality::Nearest,
+            1.0,
+            Transform::from_translate(x, y),
+        ),
+        anti_alias: true,
+        ..Default::default()
+    };
+    if let Some(shape) = rounded_rect(x, y, side, side, radius) {
+        canvas.fill_path(
+            &shape,
+            &paint,
+            tiny_skia::FillRule::Winding,
+            Transform::identity(),
+            None,
+        );
+    }
 }
 
 #[cfg(test)]

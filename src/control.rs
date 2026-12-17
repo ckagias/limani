@@ -12,10 +12,7 @@ use std::cell::RefCell;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use tiny_skia::{
-    BlendMode, Color, FilterQuality, LineCap, Paint, PathBuilder, Pattern, Pixmap, SpreadMode,
-    Stroke, Transform,
-};
+use tiny_skia::{BlendMode, Color, LineCap, Paint, PathBuilder, Pixmap, Stroke};
 use windows::Devices::Radios::{Radio, RadioKind, RadioState};
 use windows::Win32::Devices::Display::{
     DestroyPhysicalMonitors, GetMonitorBrightness, GetNumberOfPhysicalMonitorsFromHMONITOR,
@@ -1303,23 +1300,9 @@ impl State {
         };
         let (left, top, side) = (x + 14.0 * s, y + 14.0 * s, 40.0 * s);
         let art = self.now.as_ref().and_then(|now| now.art.as_ref());
-        match (art, rounded_rect(left, top, side, side, 8.0 * s)) {
-            (Some(art), Some(shape)) => {
-                let scale = side / art.width() as f32;
-                let picture = Paint {
-                    shader: Pattern::new(
-                        (**art).as_ref(),
-                        SpreadMode::Pad,
-                        FilterQuality::Bilinear,
-                        1.0,
-                        Transform::from_row(scale, 0.0, 0.0, scale, left, top),
-                    ),
-                    anti_alias: true,
-                    ..Paint::default()
-                };
-                canvas.fill_shape(&shape, &picture);
-            }
-            _ => fill_rounded(
+        match art {
+            Some(art) => crate::render::rounded_picture(canvas, art, left, top, side, 8.0 * s),
+            None => fill_rounded(
                 canvas,
                 left,
                 top,
@@ -1341,15 +1324,17 @@ impl State {
         }
         let playing = self.now.as_ref().is_some_and(|now| now.playing);
         let ink = crate::theme::ink(if self.now.is_some() { 235 } else { 90 });
-        for (i, target) in [Target::Previous, Target::PlayPause, Target::Next]
-            .into_iter()
-            .enumerate()
-        {
+        let buttons = [
+            (Target::Previous, media::Command::Previous),
+            (Target::PlayPause, media::Command::PlayPause),
+            (Target::Next, media::Command::Next),
+        ];
+        for (i, (target, command)) in buttons.into_iter().enumerate() {
             let (cx, cy) = (x + w / 2.0 + (i as f32 - 1.0) * 41.0 * s, y + 112.0 * s);
             if self.hovered == Some(target) {
                 circle(canvas, cx, cy, 16.0 * s, crate::theme::ink(30));
             }
-            draw_media_button(canvas, cx, cy, s, target, playing, ink);
+            draw_media_button(canvas, cx, cy, s, command, playing, ink);
         }
     }
 
@@ -1599,12 +1584,12 @@ fn draw_task_view(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, ink: Color) {
 
 /// Previous and next as two triangles; play as one; pause as two bars.
 #[allow(clippy::too_many_arguments)]
-fn draw_media_button(
+pub fn draw_media_button(
     canvas: &mut Pixmap,
     cx: f32,
     cy: f32,
     s: f32,
-    target: Target,
+    command: media::Command,
     playing: bool,
     ink: Color,
 ) {
@@ -1616,20 +1601,20 @@ fn draw_media_button(
         path.line_to(back, cy + h);
         path.close();
     };
-    match target {
-        Target::PlayPause if playing => {
+    match command {
+        media::Command::PlayPause if playing => {
             for left in [cx - 5.0 * s, cx + 1.5 * s] {
                 if let Some(bar) = rounded_rect(left, cy - 7.0 * s, 3.5 * s, 14.0 * s, 1.0 * s) {
                     path.push_path(&bar);
                 }
             }
         }
-        Target::PlayPause => triangle(&mut path, cx + 7.0 * s, cx - 5.0 * s),
-        Target::Next => {
+        media::Command::PlayPause => triangle(&mut path, cx + 7.0 * s, cx - 5.0 * s),
+        media::Command::Next => {
             triangle(&mut path, cx + 1.0 * s, cx - 8.0 * s);
             triangle(&mut path, cx + 9.0 * s, cx);
         }
-        _ => {
+        media::Command::Previous => {
             triangle(&mut path, cx - 1.0 * s, cx + 8.0 * s);
             triangle(&mut path, cx - 9.0 * s, cx);
         }

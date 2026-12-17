@@ -478,10 +478,11 @@ fn read(wanted: &[(RECT, Style, bool)]) -> Vec<Option<Picture>> {
 
 /// Limani's panels that give way to one another: opening one puts the others away, so one that's
 /// still on the screen doesn't belong in the next one's picture.
-const PASSING: [&str; 8] = [
+const PASSING: [&str; 9] = [
     "LimaniApps",
     "LimaniSpotlight",
     "LimaniControlCenter",
+    "LimaniPlayer",
     "LimaniNotifications",
     "LimaniStack",
     "LimaniSwitcher",
