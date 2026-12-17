@@ -190,7 +190,7 @@ pub const FEATURES: [FeatureInfo; 60] = [
     on(
         Feature::MenuBarAllScreens,
         "menu_bar_all_screens",
-        "with more than one screen, a menu bar on each, dimmed on the ones not being used",
+        "with more than one screen, a menu bar on each",
     ),
     on(
         Feature::MenuBarStatus,

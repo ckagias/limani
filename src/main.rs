@@ -451,8 +451,6 @@ struct Dock {
     /// them. Each screen counts on its own:
     /// working on another screen doesn't uncover a maximized app on the dock's.
     front_maximized: Vec<RECT>,
-    /// The screen of the app last in front; the other screens' menu bars are dimmed.
-    active_screen: Option<RECT>,
     /// While the desktop is in front, the screen it was chosen on: its menu bar shows even
     /// with windows there, and the other screens' go by their own.
     desktop_screen: Option<RECT>,
@@ -1140,8 +1138,8 @@ impl Dock {
         }
     }
 
-    /// Gives each menu bar what goes for its own screen: whether it shows its desktop, whether
-    /// an app is maximized or full screen there, and whether it's the screen being used.
+    /// Gives each menu bar what goes for its own screen: whether it shows its desktop, and
+    /// whether an app is maximized or full screen there.
     fn sync_bar_screens(&mut self) {
         for bar in self.menubar.all_mut() {
             let monitor = bar.monitor();
@@ -1150,7 +1148,6 @@ impl Dock {
             bar.set_over_maximized(
                 self.settings.hide_over_maximized && self.front_maximized.contains(&monitor),
             );
-            bar.set_dimmed(self.active_screen.is_some_and(|active| active != monitor));
             bar.set_hidden(
                 self.fullscreen == Some(monitor) || window.is_some_and(running::is_fullscreen),
             );
@@ -1628,14 +1625,11 @@ impl Dock {
             Some(foreground)
         };
         self.front_maximized = maximized_screens(front_window);
-        if let Some(window) = front_window {
+        if front_window.is_some() {
             self.desktop_screen = None;
-            self.active_screen = Some(shell::screen_of(window).monitor);
         } else if self.desktop_screen.is_none() {
             // Read once, as the desktop comes to the front: the pointer may move on after.
-            let chosen = shell::screen_at(crate::win::cursor()).monitor;
-            self.desktop_screen = Some(chosen);
-            self.active_screen = Some(chosen);
+            self.desktop_screen = Some(shell::screen_at(crate::win::cursor()).monitor);
         }
         self.sync_hiding();
         let rebuilt = self.active.len() != self.apps.len();
@@ -3130,7 +3124,6 @@ fn main() -> windows::core::Result<()> {
                 fullscreen: None,
                 told_fullscreen: None,
                 front_maximized: Vec::new(),
-                active_screen: None,
                 desktop_screen: None,
                 hiding: shell::taskbar_autohides(),
                 reserving: false,
