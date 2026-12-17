@@ -87,6 +87,23 @@ impl Timeline {
 
 static TIMELINE: Mutex<Option<Timeline>> = Mutex::new(None);
 
+/// `read`, unless it was reported before the place already known for the same song, as one
+/// from before a seek is: the song stays where it was taken to.
+fn latest(known: Option<Timeline>, read: Option<Timeline>) -> Option<Timeline> {
+    match (known, read) {
+        (Some(known), Some(read))
+            if read.updated < known.updated && read.length == known.length =>
+        {
+            Some(Timeline {
+                position: known.position,
+                updated: known.updated,
+                ..read
+            })
+        }
+        (_, read) => read,
+    }
+}
+
 /// How far along what's playing is; None if the app doesn't say.
 pub fn timeline() -> Option<Timeline> {
     *TIMELINE.lock().ok()?
@@ -154,7 +171,7 @@ pub fn start(notify: HWND, message: u32) {
                 }
             }
             if let Ok(mut current) = TIMELINE.lock() {
-                *current = timeline;
+                *current = latest(*current, timeline);
             }
             // A moved position says nothing new about the song, whose picture would be
             // decoded again for nothing.
@@ -372,5 +389,26 @@ mod tests {
             ..timeline
         };
         assert_eq!(timeline.position_at(later(5)), 60.0);
+    }
+
+    #[test]
+    fn a_report_from_before_a_seek_does_not_put_the_song_back() {
+        let at = |position, updated, length| {
+            Some(Timeline {
+                start: 0.0,
+                length,
+                position,
+                updated,
+                rate: 1.0,
+                playing: true,
+                can_seek: true,
+            })
+        };
+        let sought = at(90.0, 200, 180.0);
+        assert_eq!(latest(sought, at(10.0, 100, 180.0)), sought);
+        let newer = at(91.0, 300, 180.0);
+        assert_eq!(latest(sought, newer), newer);
+        let another = at(0.0, 100, 240.0);
+        assert_eq!(latest(sought, another), another);
     }
 }

@@ -1296,11 +1296,10 @@ impl Mark {
     fn new(picture: &Pixmap) -> Option<Self> {
         let (width, height) = (picture.width(), picture.height());
         let (mut left, mut top, mut right, mut bottom) = (width, height, 0, 0);
-        let (mut holes, mut dark, mut light, mut coloured) = (false, false, false, false);
+        let (mut dark, mut light, mut coloured) = (false, false, false);
         for (i, pixel) in picture.pixels().iter().enumerate() {
             let (x, y) = (i as u32 % width, i as u32 / width);
             if pixel.alpha() <= 8 {
-                holes = true;
                 continue;
             }
             (left, top) = (left.min(x), top.min(y));
@@ -1322,8 +1321,13 @@ impl Mark {
             }
         }
         let shown = IntRect::from_ltrb(left as i32, top as i32, right as i32, bottom as i32)?;
+        let picture = picture.clone_rect(shown)?;
+        // Room around it on every side, or holes within. Room on two sides only is what
+        // squares a wide or tall picture, and doesn't make it a shape.
+        let around = (left > 0 || right < width) && (top > 0 || bottom < height);
+        let holes = around || picture.pixels().iter().any(|p| p.alpha() <= 8);
         Some(Self {
-            picture: picture.clone_rect(shown)?,
+            picture,
             template: holes && !coloured && (dark != light),
         })
     }
@@ -1623,6 +1627,12 @@ mod hiding_tests {
         assert!(!template([200, 30, 30, 255], 5..15));
         // Filling its square, it's a picture of black, not a shape.
         assert!(!template([0, 0, 0, 255], 0..20));
+        // Nor is a wide one that fills all but the margins squaring it.
+        let mut wide = picture([0, 0, 0, 255], 0..20);
+        for pixel in wide.pixels_mut().iter_mut().take(20 * 5) {
+            *pixel = ColorU8::from_rgba(0, 0, 0, 0).premultiply();
+        }
+        assert!(!Mark::new(&wide).unwrap().template);
     }
 
     #[test]

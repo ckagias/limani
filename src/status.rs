@@ -1,6 +1,9 @@
 //! What the menu bar's status icons show: the network connection, the speaker volume and the
 //! battery. Each is read on demand; the menu bar looks again every few seconds.
 
+use std::cell::RefCell;
+use std::time::{Duration, Instant};
+
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Media::Audio::{IMMDeviceEnumerator, MMDeviceEnumerator, eConsole, eRender};
@@ -14,6 +17,7 @@ use windows::Win32::Networking::NetworkListManager::{
 };
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+use windows::core::GUID;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Network {
@@ -55,7 +59,15 @@ pub struct Status {
 /// Reads the status, keeping the Wi-Fi service connection open between looks.
 pub struct Reader {
     wlan: Option<HANDLE>,
+    /// What [`crate::network::joined`] last said of an adapter, and when.
+    joined: RefCell<Option<Joined>>,
 }
+
+/// An adapter, its network's name and signal, and when they were read.
+type Joined = (GUID, Option<(String, u32)>, Instant);
+
+/// How long that stands: asking is slow enough to be felt at every tick.
+const JOINED_STANDS: Duration = Duration::from_secs(15);
 
 impl Reader {
     pub fn new() -> Self {
@@ -64,6 +76,7 @@ impl Reader {
         let opened = unsafe { WlanOpenHandle(2, None, &mut version, &mut handle) } == 0;
         Self {
             wlan: opened.then_some(handle),
+            joined: RefCell::new(None),
         }
     }
 
@@ -112,6 +125,20 @@ impl Reader {
         self.wifi().map(|(_, name)| name).filter(|n| !n.is_empty())
     }
 
+    /// The network adapter `id` is on, as last read, or read anew once that's old.
+    fn joined(&self, id: GUID) -> Option<(String, u32)> {
+        if let Some((kept, joined, at)) = &*self.joined.borrow()
+            && *kept == id
+            && at.elapsed() < JOINED_STANDS
+        {
+            return joined.clone();
+        }
+        // Nothing stays borrowed while Windows is asked.
+        let joined = crate::network::joined(id);
+        *self.joined.borrow_mut() = Some((id, joined.clone(), Instant::now()));
+        joined
+    }
+
     /// The signal quality and network name of the first connected Wi-Fi adapter, if any; full
     /// signal and no name stand in where Windows won't say.
     fn wifi(&self) -> Option<(u32, String)> {
@@ -150,8 +177,13 @@ impl Reader {
                     break;
                 }
                 // Refused with Location off, though Windows still tells it another way.
-                let joined = crate::network::joined(interface.InterfaceGuid);
-                quality = Some(joined.map_or((100, String::new()), |(name, s)| (s, name)));
+                match self.joined(interface.InterfaceGuid) {
+                    Some((name, signal)) => {
+                        quality = Some((signal, name));
+                        break;
+                    }
+                    None => quality = Some((100, String::new())),
+                }
             }
             WlanFreeMemory(list as *const _);
             quality
