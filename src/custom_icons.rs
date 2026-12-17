@@ -5,6 +5,9 @@
 use std::path::{Path, PathBuf};
 
 use tiny_skia::{FilterQuality, Pixmap, PixmapPaint, Transform};
+use windows::Win32::UI::Shell::{ExtractIconExW, IShellItem, SHCreateItemFromParsingName};
+use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, HICON};
+use windows::core::HSTRING;
 
 /// The kinds of file the picker offers: pictures, icons, and programs to take the icon of.
 pub const PICKABLE: &str = "*.png;*.ico;*.jpg;*.jpeg;*.bmp;*.gif;*.webp;*.exe;*.dll";
@@ -72,8 +75,33 @@ fn file_name(key: &str, extension: &str, taken: &[(String, String)]) -> String {
         .unwrap_or_default()
 }
 
-/// Copies `picture` in and uses it for the app with `key` from now on. Returns whether it worked.
+fn shell_item(path: &Path) -> Option<IShellItem> {
+    let name = HSTRING::from(path.as_os_str());
+    unsafe { SHCreateItemFromParsingName(&name, None) }.ok()
+}
+
+/// Whether there's a picture to be had from the file: an icon inside it, or one Windows can
+/// draw from what it holds. A damaged file, or one of another kind, would only get the blank
+/// page or whatever else stands for its kind.
+fn has_picture(path: &Path) -> bool {
+    let name = HSTRING::from(path.as_os_str());
+    let mut icon = HICON::default();
+    let found = unsafe { ExtractIconExW(&name, 0, Some(&mut icon), None, 1) };
+    if !icon.is_invalid() {
+        unsafe {
+            let _ = DestroyIcon(icon);
+        }
+        return found > 0;
+    }
+    shell_item(path).is_some_and(|item| crate::icons::has_thumbnail(&item))
+}
+
+/// Copies `picture` in and uses it for the app with `key` from now on. Returns whether it
+/// worked; a file with no picture in it changes nothing.
 pub fn set(key: &str, picture: &Path) -> bool {
+    if !has_picture(picture) {
+        return false;
+    }
     let Some(dir) = dir() else { return false };
     if std::fs::create_dir_all(&dir).is_err() {
         return false;
@@ -113,14 +141,7 @@ pub fn clear(key: &str) {
 
 /// The app's chosen picture at `size` by `size`, scaled to fit and centred.
 pub fn load(key: &str, size: u32) -> Option<Pixmap> {
-    let path = file(key)?;
-    let item: windows::Win32::UI::Shell::IShellItem = unsafe {
-        windows::Win32::UI::Shell::SHCreateItemFromParsingName(
-            &windows::core::HSTRING::from(path.as_os_str()),
-            None,
-        )
-        .ok()?
-    };
+    let item = shell_item(&file(key)?)?;
     // A program's own icon; for a picture, the picture itself.
     let picture = crate::icons::thumbnail(&item, size)?;
     fit(&picture, size)
@@ -155,6 +176,44 @@ fn fit(picture: &Pixmap, size: u32) -> Option<Pixmap> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_file_with_a_picture_in_it_is_taken() {
+        use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        let folder = std::env::temp_dir().join(format!("limani-picture-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let write = |name: &str, bytes: &[u8]| {
+            let path = folder.join(name);
+            std::fs::write(&path, bytes).unwrap();
+            path
+        };
+        let mut square = Pixmap::new(32, 32).unwrap();
+        square.fill(tiny_skia::Color::from_rgba8(200, 30, 30, 255));
+        let png = square.encode_png().unwrap();
+        for (name, bytes) in [
+            ("good.png", png.as_slice()),
+            (
+                "good.ico",
+                include_bytes!("../assets/limani.ico").as_slice(),
+            ),
+        ] {
+            assert!(has_picture(&write(name, bytes)), "{name}");
+        }
+        let junk = b"this is not a picture at all".repeat(8);
+        for name in [
+            "broken.ico",
+            "broken.png",
+            "broken.jpg",
+            "notes.txt",
+            "broken.exe",
+        ] {
+            assert!(!has_picture(&write(name, &junk)), "{name}");
+        }
+        assert!(has_picture(Path::new(r"C:\Windows\explorer.exe")));
+        assert!(!has_picture(&folder.join("missing.png")));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 
     #[test]
     fn list_round_trips() {
