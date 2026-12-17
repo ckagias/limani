@@ -1,6 +1,7 @@
 //! What's playing, for the menu bar's Now Playing item: the song or video an app reports to
 //! Windows' media controls (the ones the volume flyout shows), and buttons to control it.
 //! A background thread listens for changes, so nothing is polled.
+//! It also keeps the song's position, for the Now Playing panel's progress bar.
 
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -20,6 +21,7 @@ use windows::Media::Control::{
 };
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
+use windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime;
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -34,10 +36,10 @@ pub struct NowPlaying {
 }
 
 /// The side of a track's picture, in pixels.
-const ART: u32 = 80;
+const ART: u32 = 128;
 
-/// What a click in the Now Playing menu asks for.
-#[derive(Clone, Copy)]
+/// What a click on a player's button asks for.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Command {
     PlayPause,
     Next,
@@ -51,11 +53,58 @@ pub fn now_playing() -> Option<NowPlaying> {
     NOW.lock().ok()?.clone()
 }
 
+/// Windows' times count tenths of a microsecond.
+const TICKS: f64 = 10_000_000.0;
+
+/// How far along the song is, as the app last reported it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Timeline {
+    /// Where the song starts, and how long it is, in seconds.
+    start: f64,
+    pub length: f64,
+    /// Seconds into the song when it was reported, and when that was, in Windows' ticks.
+    position: f64,
+    updated: i64,
+    /// Seconds of song to a second, while it plays.
+    rate: f64,
+    playing: bool,
+    /// The app lets the position be set.
+    pub can_seek: bool,
+}
+
+impl Timeline {
+    /// Seconds into the song at `now`, in Windows' ticks: it has moved on since the report
+    /// if it's playing.
+    pub fn position_at(&self, now: i64) -> f64 {
+        let since = if self.playing && self.updated > 0 {
+            (now - self.updated).max(0) as f64 / TICKS
+        } else {
+            0.0
+        };
+        (self.position + since * self.rate).clamp(0.0, self.length)
+    }
+}
+
+static TIMELINE: Mutex<Option<Timeline>> = Mutex::new(None);
+
+/// How far along what's playing is; None if the app doesn't say.
+pub fn timeline() -> Option<Timeline> {
+    *TIMELINE.lock().ok()?
+}
+
+/// The time now, in Windows' ticks.
+pub fn ticks() -> i64 {
+    let time = unsafe { GetSystemTimeAsFileTime() };
+    (i64::from(time.dwHighDateTime) << 32) | i64::from(time.dwLowDateTime)
+}
+
 enum Event {
     /// Another app's session became the current one.
     SessionChanged,
     /// The title or playback state changed.
     Changed,
+    /// The position moved.
+    Moved,
 }
 
 /// Starts listening, posting `message` to `notify` whenever what's playing changes.
@@ -72,28 +121,54 @@ pub fn start(notify: HWND, message: u32) {
             let _ = on_session.send(Event::SessionChanged);
             Ok(())
         }));
-        let mut watched: Option<(Session, i64, i64)> = None;
+        let mut watched: Option<(Session, [i64; 3])> = None;
         let mut event = Event::SessionChanged;
+        // When the song was last seen to start playing again, in ticks.
+        let mut resumed = 0;
+        let mut was_playing = None;
         loop {
             if let Event::SessionChanged = event {
-                if let Some((session, properties, playback)) = watched.take() {
+                if let Some((session, [properties, playback, moved])) = watched.take() {
                     let _ = session.RemoveMediaPropertiesChanged(properties);
                     let _ = session.RemovePlaybackInfoChanged(playback);
+                    let _ = session.RemoveTimelinePropertiesChanged(moved);
                 }
                 watched = manager
                     .GetCurrentSession()
                     .ok()
-                    .and_then(|session| watch(&session, &events).map(|(a, b)| (session, a, b)));
+                    .and_then(|session| watch(&session, &events).map(|t| (session, t)));
+                was_playing = None;
+                resumed = 0;
             }
-            let now = watched.as_ref().and_then(|(session, _, _)| read(session));
-            let changed = NOW
-                .lock()
-                .map(|mut current| std::mem::replace(&mut *current, now.clone()) != now)
-                .unwrap_or(false);
-            if changed {
-                unsafe {
-                    let _ =
-                        PostMessageW(Some(HWND(notify as *mut _)), message, WPARAM(0), LPARAM(0));
+            let session = watched.as_ref().map(|(session, _)| session);
+            let mut timeline = session.and_then(read_timeline);
+            if let Some(timeline) = &mut timeline {
+                // An app may not report afresh when it carries on, and the time it was
+                // paused would then count as played.
+                if was_playing == Some(false) && timeline.playing {
+                    resumed = ticks();
+                }
+                was_playing = Some(timeline.playing);
+                if timeline.updated > 0 {
+                    timeline.updated = timeline.updated.max(resumed);
+                }
+            }
+            if let Ok(mut current) = TIMELINE.lock() {
+                *current = timeline;
+            }
+            // A moved position says nothing new about the song, whose picture would be
+            // decoded again for nothing.
+            if !matches!(event, Event::Moved) {
+                let now = session.and_then(read);
+                let changed = NOW
+                    .lock()
+                    .map(|mut current| std::mem::replace(&mut *current, now.clone()) != now)
+                    .unwrap_or(false);
+                if changed {
+                    let hwnd = HWND(notify as *mut _);
+                    unsafe {
+                        let _ = PostMessageW(Some(hwnd), message, WPARAM(0), LPARAM(0));
+                    }
                 }
             }
             match received.recv() {
@@ -104,9 +179,9 @@ pub fn start(notify: HWND, message: u32) {
     });
 }
 
-/// Listens to `session`'s title and playback changes; returns the tokens to stop.
-fn watch(session: &Session, events: &Sender<Event>) -> Option<(i64, i64)> {
-    let (a, b) = (events.clone(), events.clone());
+/// Listens to `session`'s title, playback and position changes; returns the tokens to stop.
+fn watch(session: &Session, events: &Sender<Event>) -> Option<[i64; 3]> {
+    let (a, b, c) = (events.clone(), events.clone(), events.clone());
     let properties = session
         .MediaPropertiesChanged(&TypedEventHandler::new(move |_, _| {
             let _ = a.send(Event::Changed);
@@ -119,7 +194,65 @@ fn watch(session: &Session, events: &Sender<Event>) -> Option<(i64, i64)> {
             Ok(())
         }))
         .ok()?;
-    Some((properties, playback))
+    let moved = session
+        .TimelinePropertiesChanged(&TypedEventHandler::new(move |_, _| {
+            let _ = c.send(Event::Moved);
+            Ok(())
+        }))
+        .ok()?;
+    Some([properties, playback, moved])
+}
+
+fn read_timeline(session: &Session) -> Option<Timeline> {
+    let times = session.GetTimelineProperties().ok()?;
+    let seconds = |ticks: i64| ticks as f64 / TICKS;
+    let start = seconds(times.StartTime().ok()?.duration);
+    let length = seconds(times.EndTime().ok()?.duration) - start;
+    // An app that keeps no position reports an empty song.
+    if length <= 0.0 {
+        return None;
+    }
+    let info = session.GetPlaybackInfo().ok()?;
+    Some(Timeline {
+        start,
+        length,
+        position: seconds(times.Position().ok()?.duration) - start,
+        updated: times.LastUpdatedTime().map_or(0, |t| t.universal_time),
+        rate: info
+            .PlaybackRate()
+            .and_then(|rate| rate.Value())
+            .unwrap_or(1.0),
+        playing: info.PlaybackStatus().is_ok_and(|s| s == Status::Playing),
+        can_seek: info
+            .Controls()
+            .and_then(|c| c.IsPlaybackPositionEnabled())
+            .unwrap_or(false),
+    })
+}
+
+/// Asks the app to go to `seconds` into the song. The panel shows it there straight away.
+pub fn seek(seconds: f64) {
+    let Ok(mut current) = TIMELINE.lock() else {
+        return;
+    };
+    let Some(timeline) = current.as_mut() else {
+        return;
+    };
+    let seconds = seconds.clamp(0.0, timeline.length);
+    (timeline.position, timeline.updated) = (seconds, ticks());
+    let ticks = ((timeline.start + seconds) * TICKS) as i64;
+    std::thread::spawn(move || {
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let Ok(session) = Manager::RequestAsync()
+            .and_then(|op| op.join())
+            .and_then(|manager| manager.GetCurrentSession())
+        else {
+            return;
+        };
+        let _ = session
+            .TryChangePlaybackPositionAsync(ticks)
+            .and_then(|op| op.join());
+    });
 }
 
 fn read(session: &Session) -> Option<NowPlaying> {
@@ -205,4 +338,39 @@ pub fn send(command: Command) {
         };
         let _ = asked.and_then(|op| op.join());
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_position_moves_on_only_while_playing() {
+        let mut timeline = Timeline {
+            start: 0.0,
+            length: 200.0,
+            position: 60.0,
+            updated: 1_000 * TICKS as i64,
+            rate: 1.0,
+            playing: true,
+            can_seek: true,
+        };
+        let later = |seconds: i64| (1_000 + seconds) * TICKS as i64;
+        assert_eq!(timeline.position_at(later(5)), 65.0);
+        assert_eq!(
+            timeline.position_at(later(500)),
+            200.0,
+            "no further than its end"
+        );
+        assert_eq!(timeline.position_at(later(-5)), 60.0);
+        timeline.playing = false;
+        assert_eq!(timeline.position_at(later(5)), 60.0);
+        // Without a time for the report there's nothing to count from.
+        timeline = Timeline {
+            playing: true,
+            updated: 0,
+            ..timeline
+        };
+        assert_eq!(timeline.position_at(later(5)), 60.0);
+    }
 }
