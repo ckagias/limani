@@ -30,6 +30,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - If the release of a key used for a shortcut, such as a Win+number, went unseen (behind Ctrl+Alt+Del, say), the next press of that key was swallowed too. A press of that key long after its last repeat now counts as a new one.
 - Shaking the mouse to find the pointer stopped for the rest of the session if Windows refused, even once, to say when the mouse moved. It now asks again after a few seconds.
 - On a screen too short for every widget, dragging a widget below the others sent it to the end of the whole list, out of sight. It now goes to the last place in view.
+- In Control Center, clicking the Wi-Fi or Bluetooth switch before the radios had been read opened Windows' settings instead. It now waits for them.
 
 ## [0.9.14] - 2026-12-17
 
