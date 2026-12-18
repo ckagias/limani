@@ -61,6 +61,11 @@ const ICON: f32 = 44.0;
 const BUTTON_HEIGHT: f32 = 28.0;
 const TIMER: usize = 1;
 
+/// Whether an alert is on the screen. Only one shows at a time.
+pub fn is_open() -> bool {
+    STATE.with_borrow(|s| s.is_some())
+}
+
 /// Shows `alert` until it's answered, keeping the rest of the app running meanwhile. Returns
 /// whether its action was chosen (or its countdown ran out).
 pub fn ask(alert: Alert) -> bool {

@@ -75,6 +75,7 @@ impl Release {
 }
 
 /// What came of a check or a download, for `show_result`.
+#[derive(Debug, PartialEq)]
 enum Outcome {
     Latest,
     Newer(Release),
@@ -136,9 +137,46 @@ fn in_background(
     });
 }
 
+/// How long a result waits for the alert in front of it to be answered, before looking again.
+const RETRY: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// What to do with the result in `slot`.
+#[derive(Debug, PartialEq)]
+enum Taken {
+    Nothing,
+    /// An alert is open, and a second can't show: the result stays for another try.
+    Later,
+    Now(Outcome),
+}
+
+/// Takes the result from `slot` if it can be shown now.
+fn take_outcome(slot: &Mutex<Option<Outcome>>, alert_open: bool) -> Taken {
+    let slot = &mut *slot.lock().unwrap_or_else(|e| e.into_inner());
+    match slot {
+        None => Taken::Nothing,
+        Some(_) if alert_open => Taken::Later,
+        Some(_) => Taken::Now(slot.take().unwrap_or(Outcome::Latest)),
+    }
+}
+
 /// Says what a check found, and offers to update; `notify` and `message` are as for `check`.
+/// With another alert open it looks again a moment later, so the result isn't lost.
 pub fn show_result(notify: HWND, message: u32) {
-    let outcome = OUTCOME.lock().unwrap_or_else(|e| e.into_inner()).take();
+    let outcome = match take_outcome(&OUTCOME, crate::alert::is_open()) {
+        Taken::Nothing => return,
+        Taken::Later => {
+            let notify = notify.0 as usize;
+            std::thread::spawn(move || {
+                std::thread::sleep(RETRY);
+                unsafe {
+                    let _ =
+                        PostMessageW(Some(HWND(notify as *mut _)), message, WPARAM(0), LPARAM(0));
+                }
+            });
+            return;
+        }
+        Taken::Now(outcome) => Some(outcome),
+    };
     match outcome {
         None => {}
         Some(Outcome::Latest) => tell(
@@ -362,6 +400,22 @@ fn request(url: &str) -> windows::core::Result<(u32, Vec<u8>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_result_waits_while_an_alert_is_open() {
+        let slot = Mutex::new(Some(Outcome::Latest));
+        assert_eq!(take_outcome(&slot, true), Taken::Later);
+        // Still there for the next try, which finds the alert gone.
+        assert_eq!(take_outcome(&slot, false), Taken::Now(Outcome::Latest));
+        assert_eq!(take_outcome(&slot, false), Taken::Nothing);
+    }
+
+    #[test]
+    fn no_result_means_nothing_to_show_with_or_without_an_alert() {
+        let slot = Mutex::new(None);
+        assert_eq!(take_outcome(&slot, true), Taken::Nothing);
+        assert_eq!(take_outcome(&slot, false), Taken::Nothing);
+    }
 
     #[test]
     fn versions_compare_by_number() {

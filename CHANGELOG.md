@@ -14,6 +14,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - A program kept in the Dock by its path, or opened from Spotlight or a jump list, started in the wrong folder, so portable apps and games that look for their files beside the program failed. It now starts in its own folder, as it does through a shortcut.
 - Two copies of Limani started within a moment of each other, as by login and a click together, could both run and fight over the screen. The second now hands over to the first.
 - Start at login could show as on in Settings while Task Manager's Startup apps had Limani switched off. Switching it off there now turns it off in Settings too, and turning it on in Settings undoes the switch in Task Manager.
+- A finished check for updates was lost if another alert, such as the countdown to restart, was open at that moment. It now waits and shows once the other one is answered.
 
 ## [0.9.14] - 2026-12-17
 
