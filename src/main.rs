@@ -127,6 +127,18 @@ const CHECK_MS: u32 = 500;
 /// If something keeps undoing the dock's work area, it stops after this many tries in a row
 /// rather than fighting forever.
 const MAX_WORK_AREA_RETRIES: u32 = 4;
+/// Once it has given up, the dock looks again after this long, just past the five seconds
+/// that clear the count, so a run of quick changes can't leave the work area wrong for good.
+const WORK_AREA_COOLDOWN_MS: u32 = 5500;
+/// Its own timer: the quick looks that notifications ask for (CHECK_TIMER) would otherwise
+/// replace it, and use up the one more look while the count is still at its limit.
+const WORK_AREA_TIMER: usize = 64;
+
+/// Whether to look at the work area again after the cooldown, and whether that look has
+/// already been made. A second look that fails too is the last: something else is in charge.
+fn work_area_followup(skipped: bool, looked_again: bool) -> (bool, bool) {
+    (skipped && !looked_again, skipped)
+}
 const SETTLE_TIMER: usize = 4;
 /// After the taskbar setting changes, Explorer slides its taskbar into the new place. Hiding
 /// it mid-move makes Explorer retry, resetting the work area each time and fighting the
@@ -464,6 +476,8 @@ struct Dock {
     /// Times in a row the dock has had to set the work area, and when it last did.
     work_area_retries: u32,
     last_work_area_set: Instant,
+    /// The dock gave up on the work area and has looked again since.
+    work_area_looked_again: bool,
 }
 
 /// An icon being dragged.
@@ -3142,6 +3156,7 @@ fn main() -> windows::core::Result<()> {
                 reserving: false,
                 work_area_retries: 0,
                 last_work_area_set: Instant::now(),
+                work_area_looked_again: false,
             })
         });
 
@@ -3463,14 +3478,21 @@ fn fit_to_screen(hwnd: HWND) {
             }
         }
     }
-    with_dock(|d| {
+    let look_again = with_dock(|d| {
         // Room not given back yet is still to give back.
         d.took_sides = takes_sides || (took_sides && skipped);
         if set_any {
             d.work_area_retries += 1;
             d.last_work_area_set = Instant::now();
         }
-    });
+        let (again, looked) = work_area_followup(skipped, d.work_area_looked_again);
+        d.work_area_looked_again = looked;
+        again
+    })
+    .unwrap_or(false);
+    if look_again {
+        crate::win::start_timer(hwnd, WORK_AREA_TIMER, WORK_AREA_COOLDOWN_MS);
+    }
 
     place_follow_strips(&screens, &screen.monitor);
     // Hot corners stay out of the way of full-screen apps, games most of all.
@@ -5262,6 +5284,14 @@ unsafe extern "system" fn window_proc(
         WM_TIMER if wparam.0 == SETTINGS_TIMER => {
             crate::win::stop_timer(hwnd, SETTINGS_TIMER);
             reload_settings(hwnd);
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == WORK_AREA_TIMER => {
+            if dock_busy() {
+                return LRESULT(0);
+            }
+            crate::win::stop_timer(hwnd, WORK_AREA_TIMER);
+            check(hwnd);
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == CHECK_TIMER => {
@@ -7143,6 +7173,17 @@ unsafe extern "system" fn plain_proc(
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn a_dock_that_gave_up_on_the_work_area_looks_once_more() {
+        // Gave up for the first time: look again after the cooldown.
+        assert_eq!(work_area_followup(true, false), (true, true));
+        // That look failed too: leave it, and don't look a third time.
+        assert_eq!(work_area_followup(true, true), (false, true));
+        // Nothing to give up on: no look, and the next give-up starts over.
+        assert_eq!(work_area_followup(false, true), (false, false));
+        assert_eq!(work_area_followup(false, false), (false, false));
+    }
 
     fn launch(ends: Option<f32>) -> (Launch, Instant) {
         let started = Instant::now();
