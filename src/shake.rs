@@ -162,16 +162,24 @@ fn arrow(size: f32) -> Option<HCURSOR> {
     }
 }
 
+/// How long to wait before asking Windows again after it wouldn't do what was asked. The
+/// thread is started once and never again, so giving up would end shaking for the session.
+const RETRY: Duration = Duration::from_secs(5);
+
 fn watch() {
-    let Some(window) = create_window() else {
-        return;
-    };
+    let mut window = None;
     loop {
         while !ON.load(Ordering::Acquire) {
             std::thread::park();
         }
+        let Some(window) = *window.get_or_insert_with(create_window) else {
+            window = None;
+            std::thread::sleep(RETRY);
+            continue;
+        };
         if !wait_for_mouse(window) {
-            return;
+            std::thread::sleep(RETRY);
+            continue;
         }
         if running::is_fullscreen(unsafe { GetForegroundWindow() }) {
             std::thread::sleep(FULLSCREEN_CHECK);
