@@ -108,6 +108,17 @@ impl Layout {
         self
     }
 
+    /// Moves slot `from`'s width to `to`, as the icon in that slot is moved there, so a small
+    /// spacer stays narrow wherever it is put.
+    pub fn move_slot(&mut self, from: usize, to: usize) {
+        if from.max(to) >= self.widths.len() || from == to {
+            return;
+        }
+        let width = self.widths.remove(from);
+        self.widths.insert(to, width);
+        self.origin = self.widest_reach().ceil() as u32 + 1;
+    }
+
     /// Slot `i`'s width as a part of an icon's.
     fn part(&self, i: usize) -> f32 {
         self.widths.get(i).copied().unwrap_or(1.0)
@@ -922,6 +933,20 @@ mod tests {
             all.push(Layout::new(count, 1.0, 48.0, MAGNIFY, &[2, count - 1]));
         }
         all
+    }
+
+    #[test]
+    fn a_small_spacer_stays_narrow_when_it_is_moved() {
+        let mut moved = layout(4).with_widths(vec![1.0, SMALL_SPACER, 1.0, 1.0]);
+        moved.move_slot(1, 3);
+        let built = layout(4).with_widths(vec![1.0, 1.0, 1.0, SMALL_SPACER]);
+        let (a, b) = (moved.rest(), built.rest());
+        assert_eq!(a.widths, b.widths);
+        assert_eq!(a.lefts, b.lefts);
+        assert_eq!(moved.origin, built.origin);
+        // A move that names no slot changes nothing.
+        moved.move_slot(0, 9);
+        assert_eq!(moved.rest().widths, b.widths);
     }
 
     #[test]
