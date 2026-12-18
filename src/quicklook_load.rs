@@ -29,6 +29,14 @@ use windows::core::{HSTRING, Interface, PCWSTR, w};
 
 /// The longest side a picture is kept at; bigger ones are scaled down as they're read.
 const LARGEST: u32 = 4096;
+/// The most pixels a GIF's canvas, or one of its frames, may have: a file can claim a screen
+/// 65,535 pixels on a side, which no memory holds.
+const MOST_GIF_PIXELS: u64 = (LARGEST as u64) * (LARGEST as u64);
+
+fn gif_fits(width: u32, height: u32) -> bool {
+    width as u64 * height as u64 <= MOST_GIF_PIXELS
+}
+
 /// The most frames kept of an animated GIF, and the most bytes all of them may take.
 const MOST_FRAMES: u32 = 500;
 const MOST_FRAME_BYTES: usize = 384 << 20;
@@ -387,6 +395,9 @@ fn gif(
     let screen = unsafe { decoder.GetMetadataQueryReader() }.ok()?;
     let width = number(&screen, w!("/logscrdesc/Width"))?;
     let height = number(&screen, w!("/logscrdesc/Height"))?;
+    if !gif_fits(width, height) {
+        return None;
+    }
     let mut canvas = Pixmap::new(width, height)?;
     let mut frames = Vec::new();
     let mut bytes = 0;
@@ -405,6 +416,10 @@ fn gif(
         let Some(source) = frame.cast().ok() else {
             break;
         };
+        let (frame_width, frame_height) = size_of_source(&source);
+        if !gif_fits(frame_width, frame_height) {
+            break;
+        }
         let Some(image) = to_pixmap(factory, &source, u32::MAX, WICBitmapTransformRotate0) else {
             break;
         };
@@ -785,6 +800,14 @@ fn until_nul(wide: &[u16]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_gif_claiming_a_huge_screen_is_not_opened() {
+        assert!(gif_fits(1920, 1080));
+        assert!(gif_fits(4096, 4096));
+        assert!(!gif_fits(65535, 65535));
+        assert!(!gif_fits(65535, 5000));
+    }
 
     #[test]
     fn text_is_told_from_binary() {
