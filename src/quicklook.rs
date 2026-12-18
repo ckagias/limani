@@ -66,8 +66,10 @@ const TEXT_SIZE: f32 = 13.0;
 const TEXT_PAD: f32 = 14.0;
 /// The largest an icon is drawn on the details shown of a file, at 100%.
 const ICON: f32 = 256.0;
-/// The most pages drawn of a PDF.
+/// The most pages drawn of a PDF, and the most memory they may take together: a wide window
+/// draws each page at its own width, which adds up quickly.
 const MOST_PAGES: u32 = 60;
+const MOST_PAGE_BYTES: usize = 256 << 20;
 /// Space around and between a PDF's pages, in pixels.
 const PAGE_GAP: f32 = 12.0;
 /// The title bar's height, at 100%.
@@ -84,9 +86,29 @@ const MIN_SIZE: (f32, f32) = (320.0, 240.0);
 const WM_MOUSELEAVE: u32 = 0x02A3;
 const WM_NCMOUSELEAVE: u32 = 0x02A2;
 
-/// What's shown of a file without a preview handler, by the key of the item it's of, until
-/// the window takes it.
-static LOADED: std::sync::Mutex<Option<(String, Loaded)>> = std::sync::Mutex::new(None);
+/// What's shown of files without a preview handler, by the key of the item each is of, until
+/// the window takes it. A file picked and then another before the first is ready has both
+/// ready here, so one finishing late never writes over one the window hasn't taken yet.
+static LOADED: std::sync::Mutex<Vec<(String, Loaded)>> = std::sync::Mutex::new(Vec::new());
+
+/// How many results wait to be taken: the newest two, as a file picked, and then another, is
+/// what can be in flight. A PDF's pages are big, so more must not pile up.
+const MOST_WAITING: usize = 2;
+
+/// Drops the oldest of `results` until no more than `most` are left.
+fn keep_newest<T>(results: &mut Vec<T>, most: usize) {
+    let extra = results.len().saturating_sub(most);
+    results.drain(..extra);
+}
+
+/// The result for `key` among `results`, which are all taken: the newest if there are several,
+/// and none if the file shown has moved on.
+fn result_for<T>(results: Vec<(String, T)>, key: &str) -> Option<T> {
+    results
+        .into_iter()
+        .rev()
+        .find_map(|(k, result)| (k == key).then_some(result))
+}
 
 /// Works out what to show of the file at `path` on a thread of its own, a PDF's pages `width`
 /// pixels wide, and tells `hwnd` once it's ready. `refused` says the file's preview handler
@@ -114,16 +136,23 @@ pub fn load(path: String, key: String, width: u32, hwnd: HWND, refused: bool) {
             info.details
                 .push("Downloaded from the internet, so Windows won't preview it".into());
         }
-        if let Ok(mut slot) = LOADED.lock() {
-            *slot = Some((key, loaded));
+        if let Ok(mut results) = LOADED.lock() {
+            results.push((key, loaded));
+            keep_newest(&mut results, MOST_WAITING);
         }
-        unsafe {
-            let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+        let told = unsafe {
+            windows::Win32::UI::WindowsAndMessaging::PostMessageW(
                 Some(HWND(notify as *mut _)),
                 WM_LOADED,
                 WPARAM(0),
                 LPARAM(0),
-            );
+            )
+        };
+        // The window is gone: nobody will take what was loaded for it.
+        if told.is_err()
+            && let Ok(mut results) = LOADED.lock()
+        {
+            results.clear();
         }
     });
 }
@@ -136,8 +165,12 @@ fn pdf_pages(path: &str, width: u32) -> windows::core::Result<Vec<Pixmap>> {
     const BMP: GUID = GUID::from_u128(0x69be8bb4_d66d_47c8_865a_ed1589433782);
     let file = StorageFile::GetFileFromPathAsync(&HSTRING::from(path))?.join()?;
     let document = PdfDocument::LoadFromFileAsync(&file)?.join()?;
-    let mut pages = Vec::new();
+    let mut pages: Vec<Pixmap> = Vec::new();
     for index in 0..document.PageCount()?.min(MOST_PAGES) {
+        // The pages so far are enough, once they take all the memory they're allowed.
+        if pages.iter().map(|p| p.data().len()).sum::<usize>() >= MOST_PAGE_BYTES {
+            break;
+        }
         let page = document.GetPage(index)?;
         let options = PdfPageRenderOptions::new()?;
         options.SetDestinationWidth(width)?;
@@ -407,6 +440,10 @@ pub fn toggle() {
 
 fn close() {
     crate::hotkeys::set_quick_look_open(false);
+    // Loads still under way finish for a window that's gone.
+    if let Ok(mut results) = LOADED.lock() {
+        results.clear();
+    }
     let Some(look) = LOOK.with_borrow_mut(Option::take) else {
         return;
     };
@@ -585,10 +622,21 @@ fn icon_of(item: &IShellItem, hwnd: HWND) -> Option<Pixmap> {
 
 /// Takes what was worked out of the shown file, if it's still the one shown.
 fn loaded(hwnd: HWND) {
-    let Some((key, loaded)) = LOADED.lock().ok().and_then(|mut p| p.take()) else {
+    let Some(results) = LOADED
+        .lock()
+        .ok()
+        .map(|mut results| std::mem::take(&mut *results))
+    else {
         return;
     };
-    let Some(item) = with(|l| (l.key == key).then(|| l.item.clone()).flatten()).flatten() else {
+    // Results for files no longer shown are let go here, their pictures with them.
+    let Some(shown_key) = with(|l| l.key.clone()) else {
+        return;
+    };
+    let Some(loaded) = result_for(results, &shown_key) else {
+        return;
+    };
+    let Some(item) = with(|l| l.item.clone()).flatten() else {
         return;
     };
     let shown = match loaded {
@@ -1171,6 +1219,32 @@ unsafe extern "system" fn pane_proc(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_newest_results_are_kept_waiting() {
+        let mut results = vec![1, 2, 3, 4];
+        keep_newest(&mut results, 2);
+        assert_eq!(results, [3, 4]);
+        keep_newest(&mut results, 2);
+        assert_eq!(results, [3, 4]);
+        let mut none: Vec<i32> = Vec::new();
+        keep_newest(&mut none, 2);
+        assert!(none.is_empty());
+    }
+
+    #[test]
+    fn a_result_that_finished_late_does_not_replace_the_one_for_the_shown_file() {
+        let results = vec![("b".to_owned(), 2), ("a".to_owned(), 1)];
+        assert_eq!(result_for(results, "b"), Some(2));
+        let results = vec![("a".to_owned(), 1), ("b".to_owned(), 2)];
+        assert_eq!(result_for(results, "a"), Some(1));
+        // The file shown has moved on from all of them.
+        let results = vec![("a".to_owned(), 1)];
+        assert_eq!(result_for(results, "c"), None);
+        // The same file loaded twice shows the newer.
+        let results = vec![("a".to_owned(), 1), ("a".to_owned(), 3)];
+        assert_eq!(result_for(results, "a"), Some(3));
+    }
 
     #[test]
     fn a_bottom_up_24_bit_bmp_reads_the_right_way_up() {

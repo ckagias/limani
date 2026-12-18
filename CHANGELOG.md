@@ -24,6 +24,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - An auto-hiding Dock stayed up while the pointer was on another screen, as long as it was as far down (or, down a side, as far across) as the Dock's own edge. It now goes down once the pointer has left its screen.
 - With the Settings window open, hiding the taskbar from the Dock's menu (or in Windows' settings) and then flipping any switch in Settings switched the hiding back, as the window still held the old value. It now shows the change as it happens.
 - A slider in Settings kept following the pointer after Alt+Tab, or anything else that takes the mouse, came in the middle of dragging it. It is now let go where it was.
+- In Quick Look, moving to another file while the one before was still loading could leave the new one waiting for good, when the slower load finished first. Each load now keeps its own result.
+- Quick Look drew up to 60 pages of a PDF at the window's width at once, hundreds of megabytes in a wide window. It now stops at 256 MB of pages.
 
 ## [0.9.14] - 2026-12-17
 
