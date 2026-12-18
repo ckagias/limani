@@ -18,19 +18,38 @@ pub struct Recent {
     /// When "Clear Menu" was last chosen, in seconds since 1970: documents opened before it
     /// aren't listed.
     cleared: u64,
+    /// The file was there but couldn't be read, so this is empty and mustn't replace it.
+    unreadable: bool,
 }
 
 impl Recent {
     pub fn load() -> Self {
-        path()
-            .and_then(|path| std::fs::read_to_string(path).ok())
-            .map(|text| Self::parse(&text))
-            .unwrap_or_default()
+        path().map_or_else(Self::default, |path| Self::read_from(&path))
+    }
+
+    fn read_from(path: &std::path::Path) -> Self {
+        match crate::files::read(path) {
+            crate::files::Read::Text(text) => Self::parse(&text),
+            crate::files::Read::Unreadable => Self {
+                unreadable: true,
+                ..Self::default()
+            },
+            crate::files::Read::Missing => Self::default(),
+        }
     }
 
     fn save(&self) {
-        let Some(path) = path() else { return };
-        let _ = std::fs::write(path, self.to_text());
+        if let Some(path) = path() {
+            self.save_to(&path);
+        }
+    }
+
+    /// Saves to `path`, unless the file there couldn't be read: this is empty only for that,
+    /// and would replace what the file holds.
+    fn save_to(&self, path: &Path) {
+        if !self.unreadable {
+            let _ = crate::files::write(path, &self.to_text());
+        }
     }
 
     fn parse(text: &str) -> Self {
@@ -136,6 +155,38 @@ fn path() -> Option<PathBuf> {
 mod tests {
     use super::*;
 
+    fn folder(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("limani-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_menu_that_could_not_be_read_does_not_save_over_the_file() {
+        let dir = folder("recent-no-save");
+        let file = dir.join("recent-items.txt");
+        let mut recent = Recent::default();
+        recent.cleared = 7;
+        recent.save_to(&file);
+        assert_eq!(Recent::read_from(&file).cleared, 7);
+        std::fs::write(&file, "cleared 99\n").unwrap();
+        recent.unreadable = true;
+        recent.save_to(&file);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "cleared 99\n");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_menu_that_cannot_be_read_is_not_saved_over_the_file() {
+        let dir = folder("recent-unreadable");
+        let file = dir.join("recent-items.txt");
+        std::fs::create_dir(&file).unwrap();
+        let recent = Recent::read_from(&file);
+        assert!(recent.unreadable);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     fn app(name: &str) -> Kept {
         Kept {
             name: name.to_owned(),
@@ -150,6 +201,7 @@ mod tests {
         let recent = Recent {
             apps: vec![app("A"), app("B")],
             cleared: 42,
+            unreadable: false,
         };
         let back = Recent::parse(&recent.to_text());
         assert_eq!(back.apps, recent.apps);

@@ -23,6 +23,7 @@ mod drag;
 mod drop;
 mod field;
 mod figures;
+mod files;
 mod focus;
 mod forcequit;
 mod genie;
@@ -3789,7 +3790,10 @@ fn shut_down(hwnd: HWND) {
 
 /// Reads the settings file again and takes on whatever changed.
 fn reload_settings(hwnd: HWND) {
-    let settings = settings::Settings::load();
+    // A file held for a moment is read at the next change, not taken for an empty one.
+    let Some(settings) = settings::Settings::reload() else {
+        return;
+    };
     apply_theme(&settings);
     if with_dock(|d| d.apply_settings(settings, false)).unwrap_or(false) {
         fit_to_screen(hwnd);

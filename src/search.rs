@@ -686,7 +686,10 @@ fn uses_path() -> Option<PathBuf> {
 }
 
 fn load_uses() -> HashMap<String, u32> {
-    let Some(text) = uses_path().and_then(|p| std::fs::read_to_string(p).ok()) else {
+    let crate::files::Read::Text(text) = uses_path()
+        .map(|p| crate::files::read(&p))
+        .unwrap_or(crate::files::Read::Missing)
+    else {
         return HashMap::new();
     };
     text.lines()
@@ -703,7 +706,7 @@ fn save_uses(uses: &HashMap<String, u32>) {
         .iter()
         .map(|(target, count)| format!("{count}\t{target}\n"))
         .collect();
-    let _ = std::fs::write(path, text);
+    let _ = crate::files::write(&path, &text);
 }
 
 /// Folders not worth searching: tools' caches and build output.

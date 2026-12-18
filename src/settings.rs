@@ -4,7 +4,8 @@
 use crate::arrangement::Item;
 use crate::control_layout::{Controls, Kind, default_controls};
 use crate::widgets::{Widget, Widgets, default_widgets};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::Storage::FileSystem::{
@@ -1046,19 +1047,32 @@ impl Settings {
 }
 
 impl Settings {
-    /// Reads the settings file. Missing or unreadable values keep their defaults, and a
-    /// missing file is created so there's something to open and edit.
+    /// Reads the settings file. Missing values keep their defaults, and a missing file is
+    /// created so there's something to open and edit. A file that is there but can't be read
+    /// is left alone, and so is every save until it can be.
     pub fn load() -> Self {
+        Self::reload().unwrap_or_default()
+    }
+
+    /// The settings as the file holds them now; None while the file can't be read.
+    pub fn reload() -> Option<Self> {
         let Some(path) = path() else {
-            return Self::default();
+            return Some(Self::default());
         };
-        match std::fs::read_to_string(&path) {
-            Ok(text) => Self::parse(&text),
-            Err(_) => {
+        let read = Self::read_from(&path);
+        UNREADABLE.store(read.is_none(), Ordering::Relaxed);
+        read
+    }
+
+    fn read_from(path: &Path) -> Option<Self> {
+        match crate::files::read(path) {
+            crate::files::Read::Text(text) => Some(Self::parse(&text)),
+            crate::files::Read::Missing => {
                 let settings = Self::default();
-                settings.save();
-                settings
+                settings.save_to(path);
+                Some(settings)
             }
+            crate::files::Read::Unreadable => None,
         }
     }
 
@@ -1334,13 +1348,25 @@ impl Settings {
     }
 
     pub fn save(self) {
-        let Some(path) = path() else { return };
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
+        if let Some(path) = path() {
+            self.save_unless_unreadable(&path);
         }
-        let _ = std::fs::write(path, self.to_text());
+    }
+
+    /// Saving over a file that couldn't be read would lose everything in it.
+    fn save_unless_unreadable(self, path: &Path) {
+        if !UNREADABLE.load(Ordering::Relaxed) {
+            self.save_to(path);
+        }
+    }
+
+    fn save_to(self, path: &Path) {
+        let _ = crate::files::write(path, &self.to_text());
     }
 }
+
+/// The settings file is there but couldn't be read the last time it was looked at.
+static UNREADABLE: AtomicBool = AtomicBool::new(false);
 
 pub fn path() -> Option<PathBuf> {
     let appdata = std::env::var_os("APPDATA")?;
@@ -1386,6 +1412,69 @@ impl Drop for SettingsWatch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn folder(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("limani-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_file_saved_as_utf16_keeps_its_settings() {
+        let dir = folder("settings-utf16");
+        let file = dir.join("settings.ini");
+        let text = "icon_size = 61\n";
+        let bytes: Vec<u8> = [0xFF, 0xFE]
+            .into_iter()
+            .chain(text.encode_utf16().flat_map(u16::to_le_bytes))
+            .collect();
+        std::fs::write(&file, &bytes).unwrap();
+        let settings = Settings::read_from(&file).unwrap();
+        assert_eq!(settings.icon_size, 61.0);
+        // Reading doesn't write: the file is as it was.
+        assert_eq!(std::fs::read(&file).unwrap(), bytes);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn settings_are_not_saved_while_the_file_cannot_be_read() {
+        let dir = folder("settings-no-save");
+        let file = dir.join("settings.ini");
+        std::fs::write(&file, "icon_size = 61\n").unwrap();
+        UNREADABLE.store(true, Ordering::Relaxed);
+        Settings::default().save_unless_unreadable(&file);
+        let kept = std::fs::read_to_string(&file).unwrap();
+        UNREADABLE.store(false, Ordering::Relaxed);
+        assert_eq!(kept, "icon_size = 61\n");
+        // Readable again: saved as usual.
+        Settings::default().save_unless_unreadable(&file);
+        assert_eq!(
+            Settings::read_from(&file).unwrap().icon_size,
+            Settings::default().icon_size
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_not_replaced_by_defaults() {
+        let dir = folder("settings-unreadable");
+        let file = dir.join("settings.ini");
+        std::fs::create_dir(&file).unwrap();
+        assert!(Settings::read_from(&file).is_none());
+        assert!(file.is_dir());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_missing_file_is_made_with_the_defaults() {
+        let dir = folder("settings-missing");
+        let file = dir.join("settings.ini");
+        let settings = Settings::read_from(&file).unwrap();
+        assert_eq!(settings.icon_size, Settings::default().icon_size);
+        assert!(file.is_file());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn every_feature_sits_at_its_own_index() {

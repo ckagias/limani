@@ -672,7 +672,7 @@ fn decode(bytes: &[u8], cut: bool) -> Option<String> {
 }
 
 /// `bytes` read in the code page `page`: `CP_ACP` is Windows' own for the language it's set to.
-fn code_page(bytes: &[u8], page: u32) -> Option<String> {
+pub fn code_page(bytes: &[u8], page: u32) -> Option<String> {
     let flags = MULTI_BYTE_TO_WIDE_CHAR_FLAGS(0);
     let len = unsafe { MultiByteToWideChar(page, flags, bytes, None) };
     if len <= 0 {

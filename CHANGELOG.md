@@ -9,6 +9,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 
 - Starting Limani with a full-screen app in front showed the menu bar over it, where it stayed.
+- A settings or Dock file that couldn't be read for a moment, or had been saved as UTF-16 or in Windows' own code page, was taken for an empty one, and the next save wrote the defaults over it. Such a file is now read as it is, or left alone until it can be, and only a missing one is made afresh.
+- A crash or power cut while Limani was saving could leave a settings or Dock file cut short. Files are now saved whole, or not at all.
 
 ## [0.9.14] - 2026-12-17
 
