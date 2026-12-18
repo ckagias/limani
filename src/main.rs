@@ -3150,16 +3150,18 @@ fn main() -> windows::core::Result<()> {
         shell::hide_taskbar();
         // The dock goes to whichever screen the user wants: Windows' taskbar leaves the others.
         shell::hide_other_taskbars();
+        // A restart can come with a full-screen app already in front.
+        with_dock(|d| d.fullscreen = d.front_fullscreen());
         fit_to_screen(hwnd);
-        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        // The Dock shows, unless that app fills its screen.
+        show_for_fullscreen(hwnd);
         with_dock(|d| {
-            d.sync_glass((1.0 - d.reveal.eased()) * d.layout.hidden_drop());
             let status = d.status.read();
             for bar in d.menubar.all_mut() {
                 bar.set_status(status);
+                bar.appear();
             }
         });
-        let _ = ShowWindow(menubar_window, SW_SHOWNOACTIVATE);
         crate::win::start_timer(menubar_window, STATUS_TIMER, STATUS_MS);
         media::start(menubar_window, WM_NOW_PLAYING);
         load_menu_bar_mark();
