@@ -19,6 +19,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - After a run of quick screen or taskbar changes, Limani gave up on keeping maximized windows clear of the Dock, which then overlapped them or left a gap until something else changed. It now looks once more a few seconds later.
 - When the Dock was busy at the instant one of its timers went off, that timer's work was dropped for good: the check for a full-screen game (so the Dock stayed over it), a changed settings file that was never applied, and the menu bar's animation, which stopped. Those timers now try again on their next tick.
 - After an icon was dragged to a new place in the Dock, Hide, Quit, Force Quit and the window switch for the front app could act on the app that now stood where it had been, so Force Quit could end the wrong app. A small spacer dragged, or an app dragged past one, also left its narrow slot behind, with icons overlapping and clicks landing on the wrong one.
+- A slow moment in the Dock, such as a Display menu opening or a Quick Look load, could make Windows take away Limani's keyboard hook for good. The Windows key, Win+S, Alt+Tab and Force Quit then stopped working until Limani was restarted. The hook now runs on a thread of its own.
 
 ## [0.9.14] - 2026-12-17
 
