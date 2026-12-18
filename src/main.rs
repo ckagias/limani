@@ -1927,7 +1927,7 @@ impl Dock {
         if resized {
             let sizes = (self.layout.icon, self.layout.big);
             self.rebuild_layout();
-            // Down a side, the icons shrink when there are too many for the screen.
+            // The icons shrink when there are too many for the screen.
             if sizes != (self.layout.icon, self.layout.big) {
                 self.reload_icons();
             }
@@ -1979,18 +1979,20 @@ impl Dock {
         }
     }
 
-    /// How long the Dock may be down a side of its screen; None along the bottom.
+    /// How long the Dock may be along its edge of its screen: past that its icons shrink.
     fn room(&self) -> Option<u32> {
-        if !self.settings.dock_side.vertical() {
-            return None;
-        }
         let screen = self.screen().monitor;
         let bar = if self.settings.has(Feature::ShowMenuBar) {
             self.menubar.main().height()
         } else {
             0
         };
-        Some((screen.bottom - screen.top - bar).max(0) as u32)
+        Some(dock_room(
+            self.settings.dock_side.vertical(),
+            &screen,
+            bar,
+            self.scale,
+        ))
     }
 
     fn rebuild_layout(&mut self) {
@@ -2799,6 +2801,17 @@ fn new_layout(
     }
 }
 
+/// How long a Dock may be on `screen`: the screen's height less the menu bar down a side, or
+/// its width less a margin each end along the bottom, where it'd otherwise run off the ends.
+fn dock_room(vertical: bool, screen: &RECT, bar: i32, scale: f32) -> u32 {
+    let length = if vertical {
+        screen.bottom - screen.top - bar
+    } else {
+        screen.right - screen.left - 2 * (8.0 * scale).round() as i32
+    };
+    length.max(0) as u32
+}
+
 /// How wide each app's slot in the Dock is: a whole icon, or half for a small spacer.
 fn slot_widths(apps: &[apps::App]) -> Vec<f32> {
     apps.iter()
@@ -3387,7 +3400,7 @@ fn fit_to_screen(hwnd: HWND) {
     let autohide = shell::taskbar_autohides();
     let primary = shell::primary_screen();
     let every = with_dock(|d| d.settings.dock_on == DockOn::Every).unwrap_or(false);
-    // Down a side, the icons' size goes by the screen's height.
+    // The icons' size goes by the room along the screen's edge.
     with_dock(|d| {
         if d.room != d.room() {
             let sizes = (d.layout.icon, d.layout.big);
@@ -7206,6 +7219,33 @@ unsafe extern "system" fn plain_proc(
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn a_dock_may_be_as_long_as_its_screen_less_what_is_taken() {
+        let screen = RECT {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1080,
+        };
+        assert_eq!(dock_room(false, &screen, 24, 1.0), 1904);
+        assert_eq!(dock_room(false, &screen, 24, 1.5), 1896);
+        assert_eq!(dock_room(true, &screen, 24, 1.0), 1056);
+    }
+
+    #[test]
+    fn a_long_dock_along_the_bottom_shrinks_to_fit_the_screen() {
+        let settings = settings::Settings::default();
+        let layout = |count: usize, room: Option<u32>| {
+            new_layout(count, 1.0, &settings, &[], vec![1.0; count], room)
+        };
+        let room = Some(1904);
+        // A few icons keep their size, and a crowd that wouldn't fit shrinks until it does.
+        assert_eq!(layout(10, room).icon, layout(10, None).icon);
+        let crowded = layout(60, room);
+        assert!(crowded.icon < layout(60, None).icon);
+        assert!(crowded.bar_length() <= 1904);
+    }
 
     #[test]
     fn the_dock_in_use_is_busy_and_not_gone() {
