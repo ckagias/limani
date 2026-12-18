@@ -10,7 +10,8 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::Power::SetSuspendState;
 use windows::Win32::System::Registry::{
-    HKEY_CURRENT_USER, REG_DWORD, RRF_RT_REG_DWORD, RegGetValueW, RegSetKeyValueW,
+    HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, REG_DWORD, REG_SZ, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD,
+    RegCloseKey, RegDeleteValueW, RegGetValueW, RegOpenKeyExW, RegSetKeyValueW, RegSetValueExW,
 };
 use windows::Win32::System::Shutdown::{
     EWX_LOGOFF, ExitWindowsEx, LockWorkStation, SHTDN_REASON_FLAG_PLANNED,
@@ -157,23 +158,35 @@ pub fn unregister_appbar(hwnd: HWND) {
     unsafe { SHAppBarMessage(ABM_REMOVE, &mut data) };
 }
 
+const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+/// Where Task Manager's Startup apps keeps whether each entry is switched on or off.
+const APPROVED_KEY: &str =
+    r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+
 /// Makes Limani start when the user logs in, or stops it doing so, through the same per-user
-/// list Task Manager's Startup apps shows.
+/// list Task Manager's Startup apps shows. Choosing it also undoes a switch-off made there.
 pub fn set_start_at_login(on: bool) {
-    use windows::Win32::System::Registry::{
-        HKEY_CURRENT_USER, KEY_SET_VALUE, REG_SZ, RegCloseKey, RegDeleteValueW, RegOpenKeyExW,
-        RegSetValueExW,
-    };
+    keep_start_at_login(on);
+    if on {
+        allow_start_at_login(HKEY_CURRENT_USER, APPROVED_KEY);
+    }
+}
+
+/// Points the login entry at this copy of Limani, in case it moved, as it is or isn't there
+/// already. Task Manager's switch is left as the user put it.
+pub fn keep_start_at_login(on: bool) {
+    write_login_entry(HKEY_CURRENT_USER, RUN_KEY, on);
+}
+
+/// Whether the user switched Limani off in Task Manager's Startup apps.
+pub fn start_at_login_switched_off() -> bool {
+    switched_off(HKEY_CURRENT_USER, APPROVED_KEY)
+}
+
+fn write_login_entry(root: HKEY, subkey: &str, on: bool) {
     let mut key = Default::default();
-    let opened = unsafe {
-        RegOpenKeyExW(
-            HKEY_CURRENT_USER,
-            w!(r"Software\Microsoft\Windows\CurrentVersion\Run"),
-            None,
-            KEY_SET_VALUE,
-            &mut key,
-        )
-    };
+    let opened =
+        unsafe { RegOpenKeyExW(root, &HSTRING::from(subkey), None, KEY_SET_VALUE, &mut key) };
     if opened.is_err() {
         return;
     }
@@ -188,6 +201,39 @@ pub fn set_start_at_login(on: bool) {
         } else {
             let _ = RegDeleteValueW(key, w!("Limani"));
         }
+        let _ = RegCloseKey(key);
+    }
+}
+
+/// Task Manager writes a value for each startup entry: its first byte is even where the entry
+/// is on and odd where the user switched it off.
+fn switched_off(root: HKEY, subkey: &str) -> bool {
+    let mut value = [0u8; 12];
+    let mut size = value.len() as u32;
+    let read = unsafe {
+        RegGetValueW(
+            root,
+            &HSTRING::from(subkey),
+            w!("Limani"),
+            RRF_RT_REG_BINARY,
+            None,
+            Some(value.as_mut_ptr().cast()),
+            Some(&mut size),
+        )
+    };
+    read.is_ok() && size > 0 && value[0] & 1 == 1
+}
+
+/// Takes away Task Manager's switch-off, which leaves the entry on, as it is without one.
+fn allow_start_at_login(root: HKEY, subkey: &str) {
+    let mut key = Default::default();
+    let opened =
+        unsafe { RegOpenKeyExW(root, &HSTRING::from(subkey), None, KEY_SET_VALUE, &mut key) };
+    if opened.is_err() {
+        return;
+    }
+    unsafe {
+        let _ = RegDeleteValueW(key, w!("Limani"));
         let _ = RegCloseKey(key);
     }
 }
@@ -689,5 +735,128 @@ pub fn pick_folder(owner: HWND) -> Option<String> {
         let text = path.to_string().ok();
         CoTaskMemFree(Some(path.0 as *const _));
         text
+    }
+}
+
+#[cfg(test)]
+mod login_tests {
+    use super::*;
+    use windows::Win32::System::Registry::{
+        KEY_ALL_ACCESS, REG_BINARY, REG_OPTION_NON_VOLATILE, RRF_RT_REG_SZ, RegCreateKeyExW,
+        RegDeleteKeyW,
+    };
+    use windows::core::PCWSTR;
+
+    /// A key of its own, made when the test starts and taken away when it ends.
+    struct Scratch(String);
+
+    impl Scratch {
+        fn new(name: &str) -> Self {
+            let subkey = format!(r"Software\LimaniTest-{}-{name}", std::process::id());
+            let mut key = HKEY::default();
+            unsafe {
+                RegCreateKeyExW(
+                    HKEY_CURRENT_USER,
+                    &HSTRING::from(subkey.as_str()),
+                    None,
+                    PCWSTR::null(),
+                    REG_OPTION_NON_VOLATILE,
+                    KEY_ALL_ACCESS,
+                    None,
+                    &mut key,
+                    None,
+                )
+                .ok()
+                .unwrap();
+                let _ = RegCloseKey(key);
+            }
+            Self(subkey)
+        }
+
+        /// Writes the value Task Manager keeps for Limani, starting with `first`.
+        fn put(&self, first: u8) {
+            let mut key = HKEY::default();
+            let mut value = [0u8; 12];
+            value[0] = first;
+            unsafe {
+                RegOpenKeyExW(
+                    HKEY_CURRENT_USER,
+                    &HSTRING::from(self.0.as_str()),
+                    None,
+                    KEY_SET_VALUE,
+                    &mut key,
+                )
+                .ok()
+                .unwrap();
+                let _ = RegSetValueExW(key, w!("Limani"), None, REG_BINARY, Some(&value));
+                let _ = RegCloseKey(key);
+            }
+        }
+
+        fn command(&self) -> Option<String> {
+            let mut buffer = [0u16; 512];
+            let mut size = size_of_val(&buffer) as u32;
+            unsafe {
+                RegGetValueW(
+                    HKEY_CURRENT_USER,
+                    &HSTRING::from(self.0.as_str()),
+                    w!("Limani"),
+                    RRF_RT_REG_SZ,
+                    None,
+                    Some(buffer.as_mut_ptr().cast()),
+                    Some(&mut size),
+                )
+                .ok()
+                .ok()?;
+            }
+            let end = buffer.iter().position(|&c| c == 0)?;
+            Some(String::from_utf16_lossy(&buffer[..end]))
+        }
+
+        fn switched_off(&self) -> bool {
+            switched_off(HKEY_CURRENT_USER, &self.0)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, &HSTRING::from(self.0.as_str())) };
+        }
+    }
+
+    #[test]
+    fn an_entry_switched_off_in_task_manager_reads_as_off() {
+        let approved = Scratch::new("read");
+        // Nothing written: nobody switched it off.
+        assert!(!approved.switched_off());
+        approved.put(0x03);
+        assert!(approved.switched_off());
+        approved.put(0x07);
+        assert!(approved.switched_off());
+        approved.put(0x02);
+        assert!(!approved.switched_off());
+        approved.put(0x06);
+        assert!(!approved.switched_off());
+    }
+
+    #[test]
+    fn choosing_start_at_login_takes_task_managers_switch_off_away() {
+        let approved = Scratch::new("allow");
+        approved.put(0x03);
+        allow_start_at_login(HKEY_CURRENT_USER, &approved.0);
+        assert!(!approved.switched_off());
+    }
+
+    #[test]
+    fn keeping_the_entry_leaves_task_managers_switch_alone() {
+        let run = Scratch::new("run");
+        let approved = Scratch::new("kept");
+        approved.put(0x03);
+        write_login_entry(HKEY_CURRENT_USER, &run.0, true);
+        let exe = std::env::current_exe().unwrap();
+        assert_eq!(run.command(), Some(format!("\"{}\"", exe.display())));
+        assert!(approved.switched_off());
+        write_login_entry(HKEY_CURRENT_USER, &run.0, false);
+        assert_eq!(run.command(), None);
     }
 }

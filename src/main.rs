@@ -3044,8 +3044,19 @@ fn main() -> windows::core::Result<()> {
 
         let scale = GetDpiForSystem() as f32 / 96.0;
         let preview = preview::Preview::new(preview_window, scale);
-        // Kept pointing at this copy of Limani, in case it moved.
-        shell::set_start_at_login(settings.start_at_login);
+        // Kept pointing at this copy of Limani, in case it moved. A switch-off in Task
+        // Manager's Startup apps counts as the user's choice, so the setting follows it.
+        let settings = if settings.start_at_login && shell::start_at_login_switched_off() {
+            let off = settings::Settings {
+                start_at_login: false,
+                ..settings
+            };
+            off.save();
+            off
+        } else {
+            settings
+        };
+        shell::keep_start_at_login(settings.start_at_login);
         let layout = new_layout(0, scale, &settings, &[], Vec::new(), None);
         let (width, height) = layout.size();
         let canvas = Pixmap::new(width, height).expect("dock size is valid");
