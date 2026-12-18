@@ -2923,6 +2923,13 @@ fn with_dock<R>(f: impl FnOnce(&mut Dock) -> R) -> Option<R> {
     })
 }
 
+/// Whether the dock is in use further up the stack, so `with_dock` would skip what it is
+/// asked. A timer that stops itself before its work would lose that work; it leaves itself
+/// running instead, and the next tick tries again.
+fn dock_busy() -> bool {
+    DOCK.with(|cell| cell.try_borrow_mut().is_err())
+}
+
 fn main() -> windows::core::Result<()> {
     // A helper loading icons for Apps: it touches nothing else, so it comes first.
     if let Some(size) = icon_helper::requested() {
@@ -5180,6 +5187,9 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == STARTUP_HIDE_TIMER => {
+            if dock_busy() {
+                return LRESULT(0);
+            }
             crate::win::stop_timer(hwnd, STARTUP_HIDE_TIMER);
             // Apps' icons load in the background now, not on its first opening.
             let apps_in_use = with_dock(|d| {
@@ -5197,6 +5207,9 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == FOLLOW_TIMER => {
+            if dock_busy() {
+                return LRESULT(0);
+            }
             crate::win::stop_timer(hwnd, FOLLOW_TIMER);
             let pointer = crate::win::cursor();
             let there = shell::screen_at(pointer).monitor;
@@ -5209,6 +5222,9 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == SETTLE_TIMER => {
+            if dock_busy() {
+                return LRESULT(0);
+            }
             crate::win::stop_timer(hwnd, SETTLE_TIMER);
             shell::hide_taskbar();
             with_dock(|d| d.work_area_retries = 0);
@@ -5237,6 +5253,10 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == FOCUS_TIMER => {
+            // Which app is in front, and whether it fills the screen, mustn't go unlooked at.
+            if dock_busy() {
+                return LRESULT(0);
+            }
             crate::win::stop_timer(hwnd, FOCUS_TIMER);
             with_dock(|d| d.update_active());
             check_fullscreen(hwnd);
@@ -5282,6 +5302,10 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == SETTINGS_TIMER => {
+            // A change made in the file is taken on once the dock is free to take it.
+            if dock_busy() {
+                return LRESULT(0);
+            }
             crate::win::stop_timer(hwnd, SETTINGS_TIMER);
             reload_settings(hwnd);
             LRESULT(0)
@@ -5295,6 +5319,9 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == CHECK_TIMER => {
+            if dock_busy() {
+                return LRESULT(0);
+            }
             crate::win::stop_timer(hwnd, CHECK_TIMER);
             check(hwnd);
             LRESULT(0)
@@ -5708,6 +5735,8 @@ unsafe extern "system" fn menubar_proc(
                 d.keep_bar_stepping();
             })
             .is_none()
+                // Busy isn't gone: the bars step again on the next tick.
+                && !dock_busy()
             {
                 crate::win::stop_timer(hwnd, BAR_TIMER);
             }
@@ -7173,6 +7202,17 @@ unsafe extern "system" fn plain_proc(
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn the_dock_in_use_is_busy_and_not_gone() {
+        assert!(!dock_busy());
+        DOCK.with(|cell| {
+            let _in_use = cell.borrow_mut();
+            assert!(dock_busy());
+            assert!(with_dock(|_| ()).is_none());
+        });
+        assert!(!dock_busy());
+    }
 
     #[test]
     fn a_dock_that_gave_up_on_the_work_area_looks_once_more() {
