@@ -102,14 +102,27 @@ pub fn front_window() -> HWND {
     }
 }
 
+/// The folder a program starts in when its path is all it's given, as a shortcut to it would
+/// say: the one it is in. Portable apps and games look for their files there.
+pub fn program_folder(file: &str) -> Option<HSTRING> {
+    let file = file.trim();
+    if !file.to_lowercase().ends_with(".exe") || file.starts_with("::") {
+        return None;
+    }
+    let folder = std::path::Path::new(file).parent()?;
+    (!folder.as_os_str().is_empty()).then(|| HSTRING::from(folder))
+}
+
 /// Has Explorer open `file` as double-clicking it would, and runs `direct` if it can't be
-/// reached. On its own thread, so that a busy Explorer never holds up the Dock.
+/// reached. On its own thread, so that a busy Explorer never holds up the Dock. A program
+/// starts in its own folder unless `directory` says another.
 pub fn open(
     file: HSTRING,
     arguments: Option<HSTRING>,
     directory: Option<HSTRING>,
     direct: impl FnOnce() + Send + 'static,
 ) {
+    let directory = directory.or_else(|| program_folder(&file.to_string_lossy()));
     std::thread::spawn(move || {
         let com =
             unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
@@ -128,11 +141,15 @@ pub fn open(
 
 /// Opens `file` from Limani's own process, for when Explorer can't be reached.
 pub fn here(file: &HSTRING) {
+    let folder = program_folder(&file.to_string_lossy());
     let mut info = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
         // The thread this runs on ends at once, so the launch has to finish first.
         fMask: SEE_MASK_NOASYNC,
         lpFile: PCWSTR(file.as_ptr()),
+        lpDirectory: folder
+            .as_ref()
+            .map_or(PCWSTR::null(), |folder| PCWSTR(folder.as_ptr())),
         nShow: SW_SHOWNORMAL.0,
         ..Default::default()
     };
@@ -191,6 +208,28 @@ fn explorer() -> Result<IShellDispatch2> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_program_starts_in_the_folder_it_is_in() {
+        let folder = |file| program_folder(file).map(|f| f.to_string_lossy());
+        assert_eq!(
+            folder(r"C:\Games\Portable\game.exe").as_deref(),
+            Some(r"C:\Games\Portable")
+        );
+        assert_eq!(folder(r"D:\Tool.EXE").as_deref(), Some(r"D:\"));
+        assert_eq!(folder(r" C:\Games\game.exe ").as_deref(), Some(r"C:\Games"));
+    }
+
+    #[test]
+    fn only_a_program_with_a_folder_gets_one() {
+        let folder = |file| program_folder(file);
+        assert!(folder("notepad.exe").is_none());
+        assert!(folder(r"shell:AppsFolder\Microsoft.Paint_x!App").is_none());
+        assert!(folder("::{20D04FE0-3AEA-1069-A2D8-08002B30309D}").is_none());
+        // A shortcut or a document keeps what it says itself.
+        assert!(folder(r"C:\Users\me\Desktop\Game.lnk").is_none());
+        assert!(folder(r"C:\Users\me\notes.txt").is_none());
+    }
 
     /// Needs a desktop session, so it only runs when asked for. Starts a hidden `ping` and
     /// leaves it for a few seconds, for its parent to be read.
