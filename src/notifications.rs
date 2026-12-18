@@ -213,8 +213,8 @@ impl State {
         self.swapped = None;
     }
 
-    /// Moves the held widget to the place under `(x, y)`; below them all, to the end.
-    /// Returns whether anything moved.
+    /// Moves the held widget to the place under `(x, y)`; below them all, to the last place
+    /// shown. Returns whether anything moved.
     fn move_over(&mut self, x: i32, y: i32) -> bool {
         let Some(moving) = self.moving else {
             return false;
@@ -233,8 +233,12 @@ impl State {
                     .iter()
                     .map(|(_, a)| a[1] + a[3])
                     .fold(0.0, f32::max);
-                if y as f32 >= bottom {
-                    self.options.order.move_to_end(moving);
+                // The last one in view, not the last there is: on a short screen the end of
+                // the list is past what fits, and the widget would drop out of sight.
+                if y as f32 >= bottom
+                    && let Some(&(last, _)) = self.placed.last()
+                {
+                    self.options.order.move_to(moving, last);
                 }
             }
         }
@@ -890,6 +894,31 @@ mod tests {
         painted(&mut state);
         assert_eq!(state.height(), bare);
         assert!(!state.done);
+    }
+
+    #[test]
+    fn a_widget_dragged_below_the_rest_stays_in_view_on_a_short_screen() {
+        let mut state = panel();
+        // Room for two rows of widgets, and more widgets than fit.
+        state.monitor.bottom = 560;
+        state.options.order = Widgets::of(Widget::ALL);
+        state.click(Target::Edit);
+        painted(&mut state);
+        assert!(state.options.order.shown().len() > state.placed.len());
+        let (first, [left, top, side, _]) = state.placed[0];
+        state.start_moving((left + side / 2.0) as i32, (top + side / 2.0) as i32);
+        let below = state
+            .placed
+            .iter()
+            .map(|(_, a)| a[1] + a[3])
+            .fold(0.0, f32::max);
+        assert!(state.move_over(left as i32, below as i32 + 4));
+        painted(&mut state);
+        assert!(
+            state.placed.iter().any(|(widget, _)| *widget == first),
+            "{first:?} dropped out of view"
+        );
+        assert_eq!(state.placed.last().map(|(w, _)| *w), Some(first));
     }
 
     #[test]
