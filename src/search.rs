@@ -322,6 +322,7 @@ pub fn calculate(text: &str) -> Option<String> {
     let mut parser = Sum {
         chars: text.chars().collect(),
         at: 0,
+        depth: 0,
     };
     let value = parser.expression()?;
     if parser.at != parser.chars.len() || !value.is_finite() {
@@ -341,9 +342,26 @@ fn format_number(value: f64) -> String {
 struct Sum {
     chars: Vec<char>,
     at: usize,
+    /// How many brackets, signs and powers are open, which each go a level deeper.
+    depth: usize,
 }
 
+/// The deepest a sum may nest: far past anything typed by hand, and short of what would
+/// overflow the stack.
+const MOST_DEPTH: usize = 100;
+
 impl Sum {
+    /// Runs `inner` one level deeper, unless the sum is nested too far to read.
+    fn nested(&mut self, inner: impl FnOnce(&mut Self) -> Option<f64>) -> Option<f64> {
+        if self.depth >= MOST_DEPTH {
+            return None;
+        }
+        self.depth += 1;
+        let value = inner(self);
+        self.depth -= 1;
+        value
+    }
+
     fn peek(&self) -> Option<char> {
         self.chars.get(self.at).copied()
     }
@@ -394,24 +412,24 @@ impl Sum {
         let base = self.unary()?;
         if self.eat('^') {
             // Right to left: 2^3^2 is 2^9.
-            return Some(base.powf(self.power()?));
+            return Some(base.powf(self.nested(Self::power)?));
         }
         Some(base)
     }
 
     fn unary(&mut self) -> Option<f64> {
         if self.eat('-') {
-            return Some(-self.unary()?);
+            return Some(-self.nested(Self::unary)?);
         }
         if self.eat('+') {
-            return self.unary();
+            return self.nested(Self::unary);
         }
         self.atom()
     }
 
     fn atom(&mut self) -> Option<f64> {
         if self.eat('(') {
-            let value = self.expression()?;
+            let value = self.nested(Self::expression)?;
             // A sum still being typed may not have closed its brackets yet.
             self.eat(')');
             return Some(value);
@@ -777,6 +795,22 @@ fn walk(root: &Path, dir: &Path, depth: usize, entries: &mut Vec<Entry>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sum_nested_too_deep_is_not_a_sum() {
+        for opener in ["(", "-", "+"] {
+            let sum = format!("{}1+2", opener.repeat(5000));
+            assert_eq!(calculate(&sum), None, "{opener}");
+        }
+        assert_eq!(calculate(&format!("1{}", "^2".repeat(5000))), None);
+    }
+
+    #[test]
+    fn a_sum_nested_by_hand_still_works() {
+        assert_eq!(calculate("((1+2)*(3+4))").as_deref(), Some("21"));
+        assert_eq!(calculate("2^3^2").as_deref(), Some("512"));
+        assert_eq!(calculate("-(-3)+1").as_deref(), Some("4"));
+    }
 
     fn entry(name: &str, kind: Kind) -> Entry {
         Entry {

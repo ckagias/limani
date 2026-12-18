@@ -15,6 +15,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Two copies of Limani started within a moment of each other, as by login and a click together, could both run and fight over the screen. The second now hands over to the first.
 - Start at login could show as on in Settings while Task Manager's Startup apps had Limani switched off. Switching it off there now turns it off in Settings too, and turning it on in Settings undoes the switch in Task Manager.
 - A finished check for updates was lost if another alert, such as the countdown to restart, was open at that moment. It now waits and shows once the other one is answered.
+- Limani closed for good on a few odd inputs: a click on a Dock with nothing in it, a Windows without `SystemSettings.dll` when Spotlight looked for Settings pages, a GIF that claimed a screen tens of thousands of pixels wide in Quick Look, and thousands of brackets, minus signs or powers typed into Spotlight's calculator. Each is now met with nothing shown.
 
 ## [0.9.14] - 2026-12-17
 

@@ -4110,9 +4110,11 @@ fn open_icon(index: usize, new_window: bool) {
     let mut stack = None;
     let action = with_dock(|d| {
         d.hide_preview();
+        // A click on a Dock with nothing in it still lands on its one empty slot.
+        let kind = d.apps.get(index)?.kind;
         // Downloads and added folders open as stacks of their newest files, as on macOS.
         if matches!(
-            d.apps[index].kind,
+            kind,
             apps::Kind::Downloads | apps::Kind::Stack | apps::Kind::Group
         ) {
             stack = Some((d.hwnd, index));

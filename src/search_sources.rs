@@ -210,7 +210,8 @@ fn page_links(program: &[u8]) -> HashMap<String, String> {
     for offset in 0..2 {
         let mut strings = Vec::new();
         let mut current = String::new();
-        for pair in program[offset..].chunks_exact(2) {
+        // A program that isn't there, or is a single byte, has no strings to find.
+        for pair in program.get(offset..).unwrap_or_default().chunks_exact(2) {
             let unit = u16::from_le_bytes([pair[0], pair[1]]);
             if (0x20..0x7F).contains(&unit) {
                 current.push(unit as u8 as char);
@@ -274,6 +275,12 @@ mod tests {
         assert!(!is_app("Website", r"C:\x\site.url"));
         assert!(!is_app("Support", "https://support.example.com/"));
         assert!(!is_app("Windows", r"C:\Windows"));
+    }
+
+    #[test]
+    fn a_missing_or_tiny_program_has_no_page_links() {
+        assert!(page_links(&[]).is_empty());
+        assert!(page_links(&[b'S']).is_empty());
     }
 
     #[test]
