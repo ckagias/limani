@@ -21,6 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - After an icon was dragged to a new place in the Dock, Hide, Quit, Force Quit and the window switch for the front app could act on the app that now stood where it had been, so Force Quit could end the wrong app. A small spacer dragged, or an app dragged past one, also left its narrow slot behind, with icons overlapping and clicks landing on the wrong one.
 - A slow moment in the Dock, such as a Display menu opening or a Quick Look load, could make Windows take away Limani's keyboard hook for good. The Windows key, Win+S, Alt+Tab and Force Quit then stopped working until Limani was restarted. The hook now runs on a thread of its own.
 - A Dock along the bottom never shrank its icons to fit: with about 33 icons or more, the ones at each end ran off the screen. It now shrinks them, as a Dock down a side already did.
+- An auto-hiding Dock stayed up while the pointer was on another screen, as long as it was as far down (or, down a side, as far across) as the Dock's own edge. It now goes down once the pointer has left its screen.
 
 ## [0.9.14] - 2026-12-17
 

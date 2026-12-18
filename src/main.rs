@@ -2640,11 +2640,9 @@ impl Dock {
             let (left, top, right, bottom) = self.layout.bar_window(&self.frame);
             let over_bar = x >= left && x < right && y >= top && y < bottom;
             let depth = self.layout.depth() as i32;
-            let on_edge_row = match self.layout.side {
-                DockSide::Bottom => cursor.y >= self.position.y + depth - 1,
-                DockSide::Left => cursor.x <= self.position.x,
-                DockSide::Right => cursor.x >= self.position.x + depth - 1,
-            };
+            let monitor = self.screen().monitor;
+            let on_edge_row =
+                on_dock_edge(self.layout.side, cursor, self.position, depth, &monitor);
             if !over_bar && !on_edge_row {
                 self.reveal.target = 0.0;
                 self.stop_timer(NEAR_TIMER);
@@ -2655,6 +2653,28 @@ impl Dock {
         }
         self.start_animating();
     }
+}
+
+/// Whether the pointer is on the row of pixels along the Dock's edge of its own screen, where
+/// a hidden Dock comes up. A pointer on another screen is never there, however far down or
+/// across it is.
+fn on_dock_edge(
+    side: DockSide,
+    pointer: POINT,
+    position: POINT,
+    depth: i32,
+    screen: &RECT,
+) -> bool {
+    let on_screen = pointer.x >= screen.left
+        && pointer.x < screen.right
+        && pointer.y >= screen.top
+        && pointer.y < screen.bottom;
+    on_screen
+        && match side {
+            DockSide::Bottom => pointer.y >= position.y + depth - 1,
+            DockSide::Left => pointer.x <= position.x,
+            DockSide::Right => pointer.x >= position.x + depth - 1,
+        }
 }
 
 /// The screen place of icon `index` in `frame`, `drop` pixels down as the Dock hides.
@@ -7219,6 +7239,59 @@ unsafe extern "system" fn plain_proc(
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn a_pointer_on_another_screen_is_not_on_the_docks_edge() {
+        let first = RECT {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1080,
+        };
+        let below = |y| POINT { x: 960, y };
+        // The Dock, 100 deep, sits at the bottom of the first screen.
+        let position = POINT { x: 400, y: 980 };
+        assert!(on_dock_edge(
+            DockSide::Bottom,
+            below(1079),
+            position,
+            100,
+            &first
+        ));
+        assert!(!on_dock_edge(
+            DockSide::Bottom,
+            below(600),
+            position,
+            100,
+            &first
+        ));
+        // The same row, on the screen to its right: not the Dock's.
+        let beside = POINT { x: 2500, y: 1079 };
+        assert!(!on_dock_edge(
+            DockSide::Bottom,
+            beside,
+            position,
+            100,
+            &first
+        ));
+        // Down the left edge, the screen to its left is not it either.
+        let left_edge = POINT { x: 0, y: 500 };
+        let there = POINT { x: -500, y: 500 };
+        assert!(on_dock_edge(
+            DockSide::Left,
+            left_edge,
+            POINT { x: 0, y: 0 },
+            100,
+            &first
+        ));
+        assert!(!on_dock_edge(
+            DockSide::Left,
+            there,
+            POINT { x: 0, y: 0 },
+            100,
+            &first
+        ));
+    }
 
     #[test]
     fn a_dock_may_be_as_long_as_its_screen_less_what_is_taken() {
