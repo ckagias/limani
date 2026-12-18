@@ -972,6 +972,10 @@ impl Dock {
                 drag::move_item(&mut self.icons, index, to);
                 drag::move_item(&mut self.running, index, to);
                 drag::move_item(&mut self.active, index, to);
+                // What is kept by place goes with the icons: which app is in front, and
+                // which slots are narrow.
+                self.front = self.front.map(|front| drag::after_move(front, index, to));
+                self.layout.move_slot(index, to);
             }
             if let Some(drag) = self.drag.as_mut() {
                 drag.index = to.min(self.docked_end.saturating_sub(1));

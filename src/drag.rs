@@ -143,9 +143,38 @@ pub fn move_item<T>(items: &mut Vec<T>, from: usize, to: usize) {
     items.insert(to, item);
 }
 
+/// Where what was at `at` is once the item at `from` has been moved to `to`, as `move_item`
+/// does: the moved item goes to `to`, and those it passed step one place the other way.
+pub fn after_move(at: usize, from: usize, to: usize) -> usize {
+    if at == from {
+        to
+    } else if from < at && at <= to {
+        at - 1
+    } else if to <= at && at < from {
+        at + 1
+    } else {
+        at
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn things_kept_by_place_follow_a_move() {
+        let size = 6;
+        for from in 0..size {
+            for to in 0..size {
+                let mut items: Vec<usize> = (0..size).collect();
+                move_item(&mut items, from, to);
+                for at in 0..size {
+                    let now = items.iter().position(|&i| i == at).unwrap();
+                    assert_eq!(after_move(at, from, to), now, "{at} {from}->{to}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn drops_between_the_icons_either_side() {
