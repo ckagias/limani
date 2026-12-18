@@ -32,6 +32,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - On a screen too short for every widget, dragging a widget below the others sent it to the end of the whole list, out of sight. It now goes to the last place in view.
 - In Control Center, clicking the Wi-Fi or Bluetooth switch before the radios had been read opened Windows' settings instead. It now waits for them.
 - The menu bar's battery showed green, as if charging, whenever the computer was plugged in, even with the battery full. It is green only while Windows says it is charging.
+- After the Dock's apps changed (one added, removed or put in another place), the glow under the app in front could stay at the old place, under another app, until the front window changed. It now follows its app.
 
 ## [0.9.14] - 2026-12-17
 
