@@ -847,7 +847,10 @@ fn view_path() -> Option<std::path::PathBuf> {
 
 /// Grid or List, as last chosen.
 fn saved_view() -> View {
-    let text = view_path().and_then(|p| std::fs::read_to_string(p).ok());
+    let text = match view_path().map(|p| crate::files::read(&p)) {
+        Some(crate::files::Read::Text(text)) => Some(text),
+        _ => None,
+    };
     if text.is_some_and(|t| t.trim() == "view=list") {
         View::List
     } else {
@@ -862,7 +865,7 @@ fn save_view(view: View) {
         } else {
             "view=grid\n"
         };
-        let _ = std::fs::write(path, text);
+        let _ = crate::files::write(&path, text);
     }
 }
 

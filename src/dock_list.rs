@@ -19,6 +19,8 @@ pub struct DockList {
     pub stacks: Vec<String>,
     /// Groups of apps, each one icon in the dock that opens a grid of its apps.
     pub groups: Vec<Group>,
+    /// The file was there but couldn't be read, so this list is empty and mustn't replace it.
+    unreadable: bool,
 }
 
 /// Apps put together under one icon in the dock.
@@ -76,18 +78,32 @@ pub struct Kept {
 
 impl DockList {
     pub fn load() -> Self {
-        path()
-            .and_then(|path| std::fs::read_to_string(path).ok())
-            .map(|text| Self::parse(&text))
-            .unwrap_or_default()
+        path().map_or_else(Self::default, |path| Self::read_from(&path))
+    }
+
+    fn read_from(path: &std::path::Path) -> Self {
+        match crate::files::read(path) {
+            crate::files::Read::Text(text) => Self::parse(&text),
+            crate::files::Read::Unreadable => Self {
+                unreadable: true,
+                ..Self::default()
+            },
+            crate::files::Read::Missing => Self::default(),
+        }
     }
 
     pub fn save(&self) {
-        let Some(path) = path() else { return };
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
+        if let Some(path) = path() {
+            self.save_to(&path);
         }
-        let _ = std::fs::write(path, self.to_text());
+    }
+
+    /// Saves to `path`, unless the file there couldn't be read: this list is empty only for
+    /// that, and would replace what the file holds.
+    fn save_to(&self, path: &std::path::Path) {
+        if !self.unreadable {
+            let _ = crate::files::write(path, &self.to_text());
+        }
     }
 
     fn parse(text: &str) -> Self {
@@ -267,6 +283,61 @@ fn path() -> Option<PathBuf> {
 mod tests {
     use super::*;
 
+    fn folder(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("limani-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_list_that_cannot_be_read_is_not_saved_over_the_file() {
+        let dir = folder("dock-unreadable");
+        let file = dir.join("dock.txt");
+        // A folder in the file's place: it is there and can't be read.
+        std::fs::create_dir(&file).unwrap();
+        let list = DockList::read_from(&file);
+        assert!(list.unreadable);
+        assert!(file.is_dir());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_list_that_could_not_be_read_does_not_save_over_the_file() {
+        let dir = folder("dock-no-save");
+        let file = dir.join("dock.txt");
+        let mut list = DockList::default();
+        list.order.push("a".to_owned());
+        // Saved as usual when the file was read, or was not there.
+        list.save_to(&file);
+        assert_eq!(DockList::read_from(&file).order, ["a"]);
+        // The same list, from a file that couldn't be read, leaves the file alone.
+        std::fs::write(&file, "order kept\n").unwrap();
+        let unreadable = DockList {
+            unreadable: true,
+            ..list
+        };
+        unreadable.save_to(&file);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "order kept\n");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_list_saved_as_utf16_keeps_its_pins() {
+        let dir = folder("dock-utf16");
+        let file = dir.join("dock.txt");
+        let text = "order Εικόνα\norder Notepad\n";
+        let bytes: Vec<u8> = [0xFF, 0xFE]
+            .into_iter()
+            .chain(text.encode_utf16().flat_map(u16::to_le_bytes))
+            .collect();
+        std::fs::write(&file, bytes).unwrap();
+        let list = DockList::read_from(&file);
+        assert!(!list.unreadable);
+        assert_eq!(list.order, ["Εικόνα", "Notepad"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn recent_store_apps_known_only_by_path_are_dropped() {
         let path = r"c:\program files\windowsapps\a.notepad_1.0_x64__b\notepad.exe";
@@ -290,6 +361,7 @@ mod tests {
             recent: Vec::new(),
             stacks: Vec::new(),
             groups: Vec::new(),
+            unreadable: false,
         }
     }
 
@@ -379,6 +451,7 @@ mod tests {
                 name: "Work".into(),
                 members: keys(&["a", r"c:\program files\app one\app.exe"]),
             }],
+            unreadable: false,
         };
         assert_eq!(DockList::parse(&l.to_text()), l);
     }

@@ -39,21 +39,24 @@ fn to_text(list: &[(String, String)]) -> String {
         .collect()
 }
 
-fn read() -> Vec<(String, String)> {
-    list_path()
-        .and_then(|path| std::fs::read_to_string(path).ok())
-        .map(|text| parse(&text))
-        .unwrap_or_default()
+/// The list as saved; None while the file is there but can't be read, when nothing may be
+/// saved over it.
+fn read() -> Option<Vec<(String, String)>> {
+    match crate::files::read(&list_path()?) {
+        crate::files::Read::Text(text) => Some(parse(&text)),
+        crate::files::Read::Missing => Some(Vec::new()),
+        crate::files::Read::Unreadable => None,
+    }
 }
 
 fn write(list: &[(String, String)]) {
     let Some(path) = list_path() else { return };
-    let _ = std::fs::write(path, to_text(list));
+    let _ = crate::files::write(&path, &to_text(list));
 }
 
 /// The picture chosen for the app with `key`, if there is one and it's still there.
 pub fn file(key: &str) -> Option<PathBuf> {
-    let name = read().into_iter().find(|(k, _)| k == key)?.1;
+    let name = read()?.into_iter().find(|(k, _)| k == key)?.1;
     let path = dir()?.join(name);
     path.is_file().then_some(path)
 }
@@ -110,7 +113,7 @@ pub fn set(key: &str, picture: &Path) -> bool {
         .extension()
         .map(|e| e.to_string_lossy().to_lowercase())
         .unwrap_or_else(|| "png".into());
-    let mut list = read();
+    let Some(mut list) = read() else { return false };
     let name = file_name(key, &extension, &list);
     if std::fs::copy(picture, dir.join(&name)).is_err() {
         return false;
@@ -130,7 +133,7 @@ pub fn set(key: &str, picture: &Path) -> bool {
 /// Goes back to the app's own icon.
 pub fn clear(key: &str) {
     let Some(dir) = dir() else { return };
-    let mut list = read();
+    let Some(mut list) = read() else { return };
     let Some(at) = list.iter().position(|(k, _)| k == key) else {
         return;
     };

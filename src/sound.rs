@@ -100,10 +100,17 @@ fn list_path() -> Option<PathBuf> {
 }
 
 /// The ids of the outputs the user calls headphones.
+/// None while the file is there but can't be read, when nothing may be saved over it.
+fn read_marked() -> Option<String> {
+    match crate::files::read(&list_path()?) {
+        crate::files::Read::Text(text) => Some(text),
+        crate::files::Read::Missing => Some(String::new()),
+        crate::files::Read::Unreadable => None,
+    }
+}
+
 fn marked_list() -> String {
-    list_path()
-        .and_then(|path| std::fs::read_to_string(path).ok())
-        .unwrap_or_default()
+    read_marked().unwrap_or_default()
 }
 
 fn marked(list: &str, id: &str) -> bool {
@@ -122,10 +129,8 @@ fn with_mark(list: &str, id: &str, on: bool) -> String {
 /// Remembers that `output` is, or isn't, headphones.
 pub fn mark_headphones(output: &Output, on: bool) {
     let Some(path) = list_path() else { return };
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let _ = std::fs::write(path, with_mark(&marked_list(), &output.id, on));
+    let Some(list) = read_marked() else { return };
+    let _ = crate::files::write(&path, &with_mark(&list, &output.id, on));
 }
 
 /// Takes over a string Windows allocated.
