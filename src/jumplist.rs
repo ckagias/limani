@@ -605,6 +605,10 @@ fn run(file: HSTRING, arguments: Option<HSTRING>) {
     crate::launch::open(file, arguments, None, move || {
         let mut info = execute_info();
         info.lpFile = PCWSTR(name.as_ptr());
+        let folder = crate::launch::program_folder(&name.to_string_lossy());
+        if let Some(folder) = &folder {
+            info.lpDirectory = PCWSTR(folder.as_ptr());
+        }
         if let Some(parameters) = &parameters {
             info.lpParameters = PCWSTR(parameters.as_ptr());
         }

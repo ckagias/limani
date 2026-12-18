@@ -33,6 +33,7 @@ use crate::running::{Window, file_name};
 
 /// Starts `target` from Limani's own process.
 fn execute(target: &Target, arguments: Option<&HSTRING>, wait: u32) {
+    let folder;
     let mut info = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
         fMask: SEE_MASK_FLAG_NO_UI | wait,
@@ -51,6 +52,11 @@ fn execute(target: &Target, arguments: Option<&HSTRING>, wait: u32) {
         Target::Parsing(name) => {
             parsing = HSTRING::from(name);
             info.lpFile = PCWSTR(parsing.as_ptr());
+            // A program kept by its path starts where it is, as through a shortcut.
+            folder = crate::launch::program_folder(name);
+            if let Some(folder) = &folder {
+                info.lpDirectory = PCWSTR(folder.as_ptr());
+            }
         }
     }
     unsafe {
