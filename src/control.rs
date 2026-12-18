@@ -761,6 +761,11 @@ impl State {
 
     /// A click let go on `target`.
     fn click(&mut self, target: Target) {
+        // The radios are read as the panel opens: a switch clicked before they're known has
+        // nothing to switch, and isn't a sign that there is no radio.
+        if self.radios.is_none() && matches!(target, Target::WifiSwitch | Target::BluetoothSwitch) {
+            return;
+        }
         let radios = self.radios.unwrap_or_default();
         match target {
             Target::WifiSwitch => match radios.wifi {
@@ -2309,6 +2314,24 @@ mod tests {
         assert_eq!(state.info.controls, default_controls());
         state.click(Target::Done);
         assert!(state.area(Target::Done).is_none() && state.area(Target::Edit).is_some());
+    }
+
+    #[test]
+    fn a_radio_switch_clicked_before_the_radios_are_read_does_nothing() {
+        let mut state = panel(&[0.5], None);
+        state.radios = None;
+        for target in [Target::WifiSwitch, Target::BluetoothSwitch] {
+            state.click(target);
+            assert!(!state.done && state.after.is_none(), "{target:?}");
+            assert!(state.radios.is_none());
+        }
+        // Read, with no Wi-Fi radio on the computer: the switch takes to its settings.
+        state.radios = Some(Radios {
+            wifi: None,
+            bluetooth: Some(true),
+        });
+        state.click(Target::WifiSwitch);
+        assert_eq!(state.after, Some(After::Open(w!("ms-settings:network"))));
     }
 
     #[test]
