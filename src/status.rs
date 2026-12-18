@@ -241,12 +241,43 @@ pub fn volume_of(volume: &IAudioEndpointVolume) -> Option<Volume> {
 fn battery() -> Option<Battery> {
     let mut power = SYSTEM_POWER_STATUS::default();
     unsafe { GetSystemPowerStatus(&mut power) }.ok()?;
+    battery_of(power.BatteryFlag, power.BatteryLifePercent)
+}
+
+/// The battery as Windows describes it by its flags and percent.
+fn battery_of(flag: u8, percent: u8) -> Option<Battery> {
     // 128: no battery; 255: unknown.
-    if power.BatteryFlag & 128 != 0 || power.BatteryLifePercent > 100 {
+    if flag & 128 != 0 || percent > 100 {
         return None;
     }
     Some(Battery {
-        percent: power.BatteryLifePercent,
-        charging: power.ACLineStatus == 1,
+        percent,
+        // 8: charging. Plugged in alone isn't: a full battery, or one held back to spare
+        // it, isn't taking any charge.
+        charging: flag & 8 != 0,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_battery_is_charging_only_when_windows_says_it_charges() {
+        // Plugged in and charging: flag 8.
+        let charging = battery_of(8, 60).unwrap();
+        assert!(charging.charging && charging.percent == 60);
+        // Plugged in and full, or held back: the flag isn't set, so it isn't charging.
+        assert!(!battery_of(1, 100).unwrap().charging);
+        assert!(!battery_of(0, 80).unwrap().charging);
+        // High, low or critical with charging, whatever else the flags say.
+        assert!(battery_of(8 | 2, 30).unwrap().charging);
+    }
+
+    #[test]
+    fn no_battery_or_an_unknown_one_shows_nothing() {
+        assert!(battery_of(128, 0).is_none());
+        assert!(battery_of(255, 255).is_none());
+        assert!(battery_of(0, 255).is_none());
+    }
 }
