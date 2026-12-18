@@ -26,6 +26,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - A slider in Settings kept following the pointer after Alt+Tab, or anything else that takes the mouse, came in the middle of dragging it. It is now let go where it was.
 - In Quick Look, moving to another file while the one before was still loading could leave the new one waiting for good, when the slower load finished first. Each load now keeps its own result.
 - Quick Look drew up to 60 pages of a PDF at the window's width at once, hundreds of megabytes in a wide window. It now stops at 256 MB of pages.
+- While Quick Look was showing, Space was swallowed in every program, closing it instead of typing a space, as was Esc. They now belong to Quick Look only in File Explorer's file list, the desktop and Quick Look's own window.
 
 ## [0.9.14] - 2026-12-17
 

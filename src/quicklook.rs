@@ -373,6 +373,11 @@ fn focus_of(front: HWND) -> Option<HWND> {
     (!typing && !info.hwndFocus.is_invalid()).then_some(info.hwndFocus)
 }
 
+/// The window class of the window in front, for the keyboard hook to ask whose keys these are.
+pub fn front_class() -> String {
+    class_of(unsafe { GetForegroundWindow() })
+}
+
 /// Whether the keyboard is in File Explorer's (or the desktop's) list of files, and not in a
 /// name being typed, the address bar or the search box: only then is Space Quick Look's.
 /// Called from the keyboard hook, so it only asks a few quick questions.

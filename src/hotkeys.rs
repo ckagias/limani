@@ -417,9 +417,13 @@ fn shortcut_key(vk: u32, scan: u32) -> Option<Shortcut> {
         && !alt
         && !shift
         && !win
-        && ((vk == VK_SPACE.0 as u32
-            && (QUICK_LOOK_OPEN.load(Ordering::Relaxed) || crate::quicklook::file_list_focused()))
-            || (vk == VK_ESCAPE.0 as u32 && QUICK_LOOK_OPEN.load(Ordering::Relaxed)))
+        && quick_look_takes(
+            vk == VK_SPACE.0 as u32,
+            vk == VK_ESCAPE.0 as u32,
+            QUICK_LOOK_OPEN.load(Ordering::Relaxed),
+            crate::quicklook::front_class,
+            crate::quicklook::file_list_focused,
+        )
     {
         Shortcut::QuickLook
     } else if on.screenshots && win && shift && !alt && matches!(vk, 0x33..=0x35) {
@@ -436,6 +440,28 @@ fn shortcut_key(vk: u32, scan: u32) -> Option<Shortcut> {
         return Some(shortcut);
     }
     (!fullscreen_front()).then_some(shortcut)
+}
+
+/// Whether this press of Space or Esc is Quick Look's. Space opens or closes it where the files
+/// are listed, or closes it from its own window; Esc closes it from there or File Explorer. In
+/// any other window, with Quick Look showing over it, they are that window's own.
+fn quick_look_takes(
+    space: bool,
+    escape: bool,
+    open: bool,
+    front_class: impl FnOnce() -> String,
+    list_focused: impl FnOnce() -> bool,
+) -> bool {
+    if space {
+        // The file list also says it's File Explorer's: the keyboard may be in a name being typed.
+        return list_focused() || (open && front_class() == "LimaniQuickLook");
+    }
+    escape
+        && open
+        && matches!(
+            front_class().as_str(),
+            "LimaniQuickLook" | "CabinetWClass" | "Progman" | "WorkerW"
+        )
 }
 
 /// Whether a full-screen app (a game or video) is in front, where every key but Force Quit's
@@ -602,6 +628,79 @@ mod tests {
             shortcut: 0,
         };
         assert!(install(target));
+    }
+
+    #[test]
+    fn space_and_escape_are_quick_looks_only_where_it_is_being_used() {
+        let class = |name: &'static str| move || name.to_owned();
+        // In the file list, with Quick Look showing or not: Space.
+        assert!(quick_look_takes(
+            true,
+            false,
+            false,
+            class("CabinetWClass"),
+            || true
+        ));
+        assert!(quick_look_takes(
+            true,
+            false,
+            true,
+            class("CabinetWClass"),
+            || true
+        ));
+        // Typing a name in File Explorer, or in another program, with Quick Look showing.
+        assert!(!quick_look_takes(
+            true,
+            false,
+            true,
+            class("CabinetWClass"),
+            || false
+        ));
+        assert!(!quick_look_takes(
+            true,
+            false,
+            true,
+            class("Chrome_WidgetWin_1"),
+            || false
+        ));
+        // Quick Look's own window in front.
+        assert!(quick_look_takes(
+            true,
+            false,
+            true,
+            class("LimaniQuickLook"),
+            || false
+        ));
+        // Esc closes it from File Explorer or from itself, and is any other window's own.
+        assert!(quick_look_takes(
+            false,
+            true,
+            true,
+            class("CabinetWClass"),
+            || false
+        ));
+        assert!(quick_look_takes(
+            false,
+            true,
+            true,
+            class("LimaniQuickLook"),
+            || false
+        ));
+        assert!(!quick_look_takes(
+            false,
+            true,
+            true,
+            class("Chrome_WidgetWin_1"),
+            || false
+        ));
+        // Nothing to close.
+        assert!(!quick_look_takes(
+            false,
+            true,
+            false,
+            class("CabinetWClass"),
+            || false
+        ));
     }
 
     #[test]
