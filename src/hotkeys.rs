@@ -4,9 +4,11 @@
 //! Apps (or Spotlight) instead of the Start menu (Ctrl+Esc still opens Start). With the app
 //! switcher on, Alt+Tab opens Limani's switcher instead of Windows'. While a full-screen app
 //! (a game or video) is in front, every key but Force Quit's (Ctrl+Alt+Esc) stays Windows' own. A low-level keyboard hook
-//! catches the keys before Windows does; the hook only notes them and posts a message, so
-//! typing never waits on the dock.
+//! catches the keys before Windows does, on a thread of its own; the hook only notes them and
+//! posts a message, so typing never waits on the dock.
 use std::cell::Cell;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::settings::WinTap;
 
@@ -18,8 +20,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_RETURN, VK_RIGHT, VK_RMENU, VK_RWIN, VK_S, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, GetForegroundWindow, HHOOK, KBDLLHOOKSTRUCT, PostMessageW, SetWindowsHookExW,
-    WH_KEYBOARD_LL, WM_KEYDOWN, WM_SYSKEYDOWN,
+    CallNextHookEx, GetForegroundWindow, GetMessageW, HHOOK, KBDLLHOOKSTRUCT, MSG, PostMessageW,
+    SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_KEYDOWN, WM_SYSKEYDOWN,
 };
 
 /// A key no keyboard has. Pressed while Win is down, it makes Windows treat Win as part of a
@@ -113,6 +115,29 @@ pub struct Shortcuts {
 /// wParam of the switcher message that opens it.
 pub const OPEN_SWITCHER: usize = 100;
 
+/// What the dock tells the hook, which runs on a thread of its own. Quick Look is showing, when
+/// Esc closes it.
+static QUICK_LOOK_OPEN: AtomicBool = AtomicBool::new(false);
+/// A full-screen app is in front: Alt+Tab is left to Windows.
+static FULLSCREEN_FRONT: AtomicBool = AtomicBool::new(false);
+static SHORTCUTS: Mutex<Shortcuts> = Mutex::new(Shortcuts {
+    numbers: true,
+    win_s: true,
+    app_switcher: false,
+    win_tap: WinTap::Apps,
+    cycle_windows: false,
+    force_quit: false,
+    hide: false,
+    screenshots: false,
+    quick_look: false,
+});
+
+/// Which shortcuts are on, as last set.
+fn shortcuts() -> Shortcuts {
+    *SHORTCUTS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+// Only the hook's own thread reads these.
 thread_local! {
     static TARGET: Cell<Option<Target>> = const { Cell::new(None) };
     /// A tap of the Windows key opens Spotlight rather than Start.
@@ -129,22 +154,6 @@ thread_local! {
     /// The number key being held as part of a shortcut, so its repeats and release are
     /// swallowed too.
     static HELD: Cell<Option<u32>> = const { Cell::new(None) };
-    static QUICK_LOOK_OPEN: Cell<bool> = const { Cell::new(false) };
-    static SHORTCUTS: Cell<Shortcuts> = const {
-        Cell::new(Shortcuts {
-            numbers: true,
-            win_s: true,
-            app_switcher: false,
-            win_tap: WinTap::Apps,
-            cycle_windows: false,
-            force_quit: false,
-            hide: false,
-            screenshots: false,
-            quick_look: false,
-        })
-    };
-    /// A full-screen app is in front: Alt+Tab is left to Windows.
-    static FULLSCREEN_FRONT: Cell<bool> = const { Cell::new(false) };
     /// The switcher is open: the keys held for it are the switcher's until Alt goes up.
     static SWITCHING: Cell<bool> = const { Cell::new(false) };
     /// This press of Alt+Tab went to Windows (a full-screen app was in front): every Tab until
@@ -155,34 +164,60 @@ thread_local! {
     static SWALLOWED: Cell<[u64; 4]> = const { Cell::new([0; 4]) };
 }
 
-/// Starts watching the keyboard, posting each shortcut to `target`.
-pub fn install(target: Target) -> bool {
-    TARGET.set(Some(target));
-    let instance = unsafe { GetModuleHandleW(None) }.ok();
-    let hook =
-        unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook_proc), instance.map(Into::into), 0) };
-    match hook {
-        Ok(hook) => {
-            HOOK.set(Some(hook));
-            true
-        }
-        Err(_) => false,
+/// `Target` for the hook's thread: its window is only a handle, which any thread may post to.
+struct ForHook(Target);
+
+// SAFETY: a window handle is a number; PostMessageW takes it from any thread.
+unsafe impl Send for ForHook {}
+
+impl ForHook {
+    // A method, so that a closure takes the whole of it and not only the handle inside.
+    fn target(self) -> Target {
+        self.0
     }
+}
+
+/// Starts watching the keyboard, posting each shortcut to `target`. The hook lives on a thread
+/// of its own, so that nothing the dock is busy with can make a key wait: Windows takes away a
+/// keyboard hook that takes too long to answer, and the shortcuts would stop until a restart.
+pub fn install(target: Target) -> bool {
+    let target = ForHook(target);
+    let (ready, started) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        TARGET.set(Some(target.target()));
+        let instance = unsafe { GetModuleHandleW(None) }.ok();
+        let hook = unsafe {
+            SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook_proc), instance.map(Into::into), 0)
+        };
+        let Ok(hook) = hook else {
+            let _ = ready.send(false);
+            return;
+        };
+        HOOK.set(Some(hook));
+        let _ = ready.send(true);
+        // The hook is only called while its thread takes messages.
+        let mut message = MSG::default();
+        while unsafe { GetMessageW(&mut message, None, 0, 0) }.0 > 0 {}
+        unsafe {
+            let _ = UnhookWindowsHookEx(hook);
+        }
+    });
+    started.recv().unwrap_or(false)
 }
 
 /// Which of the macOS shortcuts are on.
 pub fn set_shortcuts(on: Shortcuts) {
-    SHORTCUTS.set(on);
+    *SHORTCUTS.lock().unwrap_or_else(|e| e.into_inner()) = on;
 }
 
 /// Whether Quick Look is showing, when Esc closes it.
 pub fn set_quick_look_open(open: bool) {
-    QUICK_LOOK_OPEN.set(open);
+    QUICK_LOOK_OPEN.store(open, Ordering::Relaxed);
 }
 
 /// Whether a full-screen app is in front, where Alt+Tab is always Windows' own.
 pub fn set_fullscreen_front(on: bool) {
-    FULLSCREEN_FRONT.set(on);
+    FULLSCREEN_FRONT.store(on, Ordering::Relaxed);
 }
 
 /// The dock place a number key stands for: 1 is the first app, 0 the tenth.
@@ -288,7 +323,7 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
         // A tap of Win alone, or the end of Win+S: this release would open Start (or, after
         // Win+S, take the front back from Spotlight). Hold it back, and let Win go after the
         // mask key instead, so Windows sees a finished shortcut, then open Spotlight.
-        let tap = !WIN_USED.get() && SHORTCUTS.get().win_tap != WinTap::Start;
+        let tap = !WIN_USED.get() && shortcuts().win_tap != WinTap::Start;
         let win_s = SPOTLIGHT_PENDING.replace(false);
         // Over a full-screen game a tap is Windows' own, as every other key is.
         if win_s || (tap && !fullscreen_front()) {
@@ -296,7 +331,7 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
             // and keep the keyboard: Esc closes it first, and they wait for it to go.
             let flyout = crate::running::is_start_or_search(unsafe { GetForegroundWindow() });
             mask_win_then(Some(vk), flyout);
-            if win_s || SHORTCUTS.get().win_tap == WinTap::Spotlight {
+            if win_s || shortcuts().win_tap == WinTap::Spotlight {
                 post(|t| t.spotlight, flyout as usize, 0);
             } else {
                 post(|t| t.apps, flyout as usize, 0);
@@ -325,8 +360,8 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
         post(|t| t.shortcut, shortcut.code(), held(VK_CONTROL) as isize);
         return LRESULT(1);
     }
-    let spotlight = vk == VK_S.0 as u32 && SHORTCUTS.get().win_s;
-    let place = place(vk).filter(|_| SHORTCUTS.get().numbers);
+    let spotlight = vk == VK_S.0 as u32 && shortcuts().win_s;
+    let place = place(vk).filter(|_| shortcuts().numbers);
     if !spotlight && place.is_none() {
         return next();
     }
@@ -357,7 +392,7 @@ const GRAVE_SCAN: u32 = 0x29;
 /// The shortcut a key pressed now makes, if it's one that's on. A full-screen app in front (a
 /// game) keeps every key to itself.
 fn shortcut_key(vk: u32, scan: u32) -> Option<Shortcut> {
-    let on = SHORTCUTS.get();
+    let on = shortcuts();
     let ctrl = held(VK_CONTROL);
     let alt = held(VK_MENU);
     let shift = held(VK_SHIFT);
@@ -383,8 +418,8 @@ fn shortcut_key(vk: u32, scan: u32) -> Option<Shortcut> {
         && !shift
         && !win
         && ((vk == VK_SPACE.0 as u32
-            && (QUICK_LOOK_OPEN.get() || crate::quicklook::file_list_focused()))
-            || (vk == VK_ESCAPE.0 as u32 && QUICK_LOOK_OPEN.get()))
+            && (QUICK_LOOK_OPEN.load(Ordering::Relaxed) || crate::quicklook::file_list_focused()))
+            || (vk == VK_ESCAPE.0 as u32 && QUICK_LOOK_OPEN.load(Ordering::Relaxed)))
     {
         Shortcut::QuickLook
     } else if on.screenshots && win && shift && !alt && matches!(vk, 0x33..=0x35) {
@@ -406,7 +441,8 @@ fn shortcut_key(vk: u32, scan: u32) -> Option<Shortcut> {
 /// Whether a full-screen app (a game or video) is in front, where every key but Force Quit's
 /// is Windows' own.
 fn fullscreen_front() -> bool {
-    FULLSCREEN_FRONT.get() || crate::running::is_fullscreen(unsafe { GetForegroundWindow() })
+    FULLSCREEN_FRONT.load(Ordering::Relaxed)
+        || crate::running::is_fullscreen(unsafe { GetForegroundWindow() })
 }
 
 fn is_alt(vk: u32) -> bool {
@@ -452,8 +488,7 @@ fn switcher_key(vk: u32, down: bool) -> Option<bool> {
         if PASSING.get() && (!held(VK_MENU) || (is_alt(vk) && !down)) {
             PASSING.set(false);
         }
-        let alt_tab =
-            down && vk == VK_TAB.0 as u32 && SHORTCUTS.get().app_switcher && held(VK_MENU);
+        let alt_tab = down && vk == VK_TAB.0 as u32 && shortcuts().app_switcher && held(VK_MENU);
         if !alt_tab || PASSING.get() || held(VK_CONTROL) || held(VK_LWIN) || held(VK_RWIN) {
             return None;
         }
@@ -527,6 +562,46 @@ mod tests {
         assert!(!swallowed(VK_TAB.0 as u32, false), "and only once");
         swallowed(0xFE, true);
         assert!(swallowed(0xFE, false), "the highest key codes fit too");
+    }
+
+    #[test]
+    fn what_the_dock_sets_reaches_the_hooks_thread() {
+        set_shortcuts(Shortcuts {
+            app_switcher: true,
+            win_tap: WinTap::Spotlight,
+            ..Default::default()
+        });
+        set_quick_look_open(true);
+        set_fullscreen_front(true);
+        let seen = std::thread::spawn(|| {
+            (
+                shortcuts().app_switcher,
+                shortcuts().win_tap == WinTap::Spotlight,
+                QUICK_LOOK_OPEN.load(Ordering::Relaxed),
+                FULLSCREEN_FRONT.load(Ordering::Relaxed),
+            )
+        })
+        .join()
+        .unwrap();
+        assert_eq!(seen, (true, true, true, true));
+        set_quick_look_open(false);
+        set_fullscreen_front(false);
+    }
+
+    /// Puts a real keyboard hook in place for a moment, so it only runs when asked for.
+    #[test]
+    #[ignore]
+    fn the_hook_starts_on_a_thread_of_its_own() {
+        let target = Target {
+            hwnd: HWND::default(),
+            dock: 0,
+            spotlight: 0,
+            apps: 0,
+            switcher: 0,
+            language: 0,
+            shortcut: 0,
+        };
+        assert!(install(target));
     }
 
     #[test]
