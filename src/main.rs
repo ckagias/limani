@@ -1921,6 +1921,12 @@ impl Dock {
             let key = front.key();
             apps.iter().position(|app| app.key() == key)
         });
+        // What is kept by place goes with its app: the glow under the front one would
+        // otherwise stay at the old place, under whichever app took it.
+        let old_keys: Vec<String> = self.apps.iter().map(apps::App::key).collect();
+        self.active = carry_by_key(&old_keys, &keys, std::mem::take(&mut self.active), || {
+            Animated::new(0.0, 0.15, 0.15)
+        });
         self.apps = apps;
         self.breaks = breaks;
         self.docked_end = pinned;
@@ -2819,6 +2825,27 @@ fn new_layout(
         let fitted = (size * room as f32 / layout.bar_length() as f32).floor();
         size = fitted.min(size - 1.0).max(smallest);
     }
+}
+
+/// `old`, one for each of `old_keys`, as one for each of `new_keys`: each key's own is carried
+/// over, and a key not there before gets a `fresh` one.
+fn carry_by_key<T>(
+    old_keys: &[String],
+    new_keys: &[String],
+    old: Vec<T>,
+    fresh: impl Fn() -> T,
+) -> Vec<T> {
+    let mut old: Vec<Option<T>> = old.into_iter().map(Some).collect();
+    new_keys
+        .iter()
+        .map(|key| {
+            old_keys
+                .iter()
+                .position(|k| k == key)
+                .and_then(|at| old.get_mut(at)?.take())
+                .unwrap_or_else(&fresh)
+        })
+        .collect()
 }
 
 /// How long a Dock may be on `screen`: the screen's height less the menu bar down a side, or
@@ -7245,6 +7272,30 @@ unsafe extern "system" fn plain_proc(
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn what_is_kept_by_place_follows_its_app_when_the_dock_changes() {
+        let keys =
+            |names: &[&str]| -> Vec<String> { names.iter().map(|s| s.to_string()).collect() };
+        let old = keys(&["a", "b", "c"]);
+        // b is the front app (1). An app is added at the front, and c goes.
+        let carried = carry_by_key(&old, &keys(&["x", "a", "b"]), vec![0, 1, 0], || 9);
+        assert_eq!(carried, [9, 0, 1]);
+        // Reordered: b moves to the end.
+        let carried = carry_by_key(&old, &keys(&["a", "c", "b"]), vec![0, 1, 0], || 9);
+        assert_eq!(carried, [0, 0, 1]);
+        // Emptied, and from nothing.
+        assert!(carry_by_key(&old, &[], vec![0, 1, 0], || 9).is_empty());
+        assert_eq!(
+            carry_by_key(&[], &keys(&["a"]), Vec::<i32>::new(), || 9),
+            [9]
+        );
+        // A key twice takes the one it finds once.
+        assert_eq!(
+            carry_by_key(&keys(&["a"]), &keys(&["a", "a"]), vec![5], || 9),
+            [5, 9]
+        );
+    }
 
     #[test]
     fn a_pointer_on_another_screen_is_not_on_the_docks_edge() {
