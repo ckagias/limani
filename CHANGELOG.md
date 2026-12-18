@@ -27,6 +27,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - In Quick Look, moving to another file while the one before was still loading could leave the new one waiting for good, when the slower load finished first. Each load now keeps its own result.
 - Quick Look drew up to 60 pages of a PDF at the window's width at once, hundreds of megabytes in a wide window. It now stops at 256 MB of pages.
 - While Quick Look was showing, Space was swallowed in every program, closing it instead of typing a space, as was Esc. They now belong to Quick Look only in File Explorer's file list, the desktop and Quick Look's own window.
+- If the release of a key used for a shortcut, such as a Win+number, went unseen (behind Ctrl+Alt+Del, say), the next press of that key was swallowed too. A press of that key long after its last repeat now counts as a new one.
 
 ## [0.9.14] - 2026-12-17
 

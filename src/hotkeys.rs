@@ -153,7 +153,7 @@ thread_local! {
     static WIN_DOWN: Cell<bool> = const { Cell::new(false) };
     /// The number key being held as part of a shortcut, so its repeats and release are
     /// swallowed too.
-    static HELD: Cell<Option<u32>> = const { Cell::new(None) };
+    static HELD: Cell<Option<(u32, u32)>> = const { Cell::new(None) };
     /// The switcher is open: the keys held for it are the switcher's until Alt goes up.
     static SWITCHING: Cell<bool> = const { Cell::new(false) };
     /// This press of Alt+Tab went to Windows (a full-screen app was in front): every Tab until
@@ -343,17 +343,24 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
     if down && WIN_DOWN.get() {
         WIN_USED.set(true);
     }
-    if HELD.get() == Some(vk) {
+    match key_used(HELD.get(), vk, down, info.time) {
         // A repeat or the release of a number already used for a shortcut.
-        if !down {
-            HELD.set(None);
+        KeyUsed::Repeat => {
+            HELD.set(Some((vk, info.time)));
+            return LRESULT(1);
         }
-        return LRESULT(1);
+        KeyUsed::Release => {
+            HELD.set(None);
+            return LRESULT(1);
+        }
+        // Its release went unseen (behind Ctrl+Alt+Del, say): this is a new press.
+        KeyUsed::Stale => HELD.set(None),
+        KeyUsed::Not => {}
     }
     if down && let Some(shortcut) = shortcut_key(vk, info.scanCode) {
         // Its repeats and release are swallowed too; the mask key keeps the held Alt or Win
         // from opening the app's menu or Start when let go.
-        HELD.set(Some(vk));
+        HELD.set(Some((vk, info.time)));
         if shortcut != Shortcut::QuickLook {
             mask_win();
         }
@@ -377,13 +384,43 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
     if fullscreen_front() {
         return next();
     }
-    HELD.set(Some(vk));
+    HELD.set(Some((vk, info.time)));
     mask_win();
     match place {
         Some(place) => post(|t| t.dock, place, shift as isize),
         None => SPOTLIGHT_PENDING.set(true),
     }
     LRESULT(1)
+}
+
+/// How long a key used for a shortcut may go without a repeat before a press of it is taken
+/// for a new one: a held key repeats at least every half second after the first delay, which
+/// is a second at the longest.
+const REPEAT_GAP_MS: u32 = 1500;
+
+/// What a press or release of `vk` is, with `used` the key the last shortcut took and when
+/// (Windows' clock, in milliseconds) it was last heard of. Windows can't be asked whether the
+/// key is still down: the hook swallowed it, so Windows never saw it go down.
+#[derive(Debug, PartialEq)]
+enum KeyUsed {
+    /// Not that key.
+    Not,
+    /// The key's repeat, while it's still held.
+    Repeat,
+    Release,
+    /// A press of that key long after its last repeat: it was let go, and the release that
+    /// should have come never did.
+    Stale,
+}
+
+fn key_used(used: Option<(u32, u32)>, vk: u32, down: bool, time: u32) -> KeyUsed {
+    match used {
+        Some((key, _)) if key != vk => KeyUsed::Not,
+        None => KeyUsed::Not,
+        Some(_) if !down => KeyUsed::Release,
+        Some((_, last)) if time.wrapping_sub(last) <= REPEAT_GAP_MS => KeyUsed::Repeat,
+        Some(_) => KeyUsed::Stale,
+    }
 }
 
 /// The scan code of the key left of 1, whatever the layout calls it (` in English).
@@ -701,6 +738,29 @@ mod tests {
             class("CabinetWClass"),
             || false
         ));
+    }
+
+    #[test]
+    fn a_press_after_a_lost_release_is_not_swallowed_as_a_repeat() {
+        let key = 0x32;
+        let used = Some((key, 10_000));
+        // Held down: its repeats, however many, are the shortcut's.
+        assert_eq!(key_used(used, key, true, 10_500), KeyUsed::Repeat);
+        assert_eq!(
+            key_used(used, key, true, 10_000 + REPEAT_GAP_MS),
+            KeyUsed::Repeat
+        );
+        // Let go as it should be.
+        assert_eq!(key_used(used, key, false, 10_100), KeyUsed::Release);
+        // Pressed again long after the last sign of it, with no release between: a new press.
+        assert_eq!(key_used(used, key, true, 12_000), KeyUsed::Stale);
+        // The clock wraps round every 49 days without confusing either.
+        let used = Some((key, u32::MAX - 100));
+        assert_eq!(key_used(used, key, true, 300), KeyUsed::Repeat);
+        assert_eq!(key_used(used, key, true, 5_000), KeyUsed::Stale);
+        // Other keys, and no key used.
+        assert_eq!(key_used(Some((key, 0)), 0x33, true, 10), KeyUsed::Not);
+        assert_eq!(key_used(None, key, true, 10), KeyUsed::Not);
     }
 
     #[test]
