@@ -31,10 +31,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, HTCAPTION, HTCLIENT, IsIconic, SW_MINIMIZE,
     SW_RESTORE, SW_SHOWNORMAL, SetForegroundWindow, ShowWindow, WA_INACTIVE, WINDOW_EX_STYLE,
-    WM_ACTIVATE, WM_CHAR, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST, WM_PAINT,
-    WM_SHOWWINDOW, WM_SIZE, WM_TIMER, WNDCLASSEXW, WS_CAPTION, WS_MINIMIZEBOX, WS_OVERLAPPED,
-    WS_SYSMENU,
+    WM_ACTIVATE, WM_CAPTURECHANGED, WM_CHAR, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST,
+    WM_PAINT, WM_SHOWWINDOW, WM_SIZE, WM_TIMER, WNDCLASSEXW, WS_CAPTION, WS_MINIMIZEBOX,
+    WS_OVERLAPPED, WS_SYSMENU,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     HTMAXBUTTON, IDC_ARROW, IDC_HAND, IDC_IBEAM, IsZoomed, MINMAXINFO, WM_GETMINMAXINFO,
@@ -2207,6 +2207,19 @@ impl Window {
         After::Apply(self.values, false)
     }
 
+    /// The mouse was taken from the window mid-press (Alt+Tab, another window grabbing it): a
+    /// slider being dragged is let go where it is, as if the button had come up, or it would
+    /// follow the pointer when it came back.
+    fn capture_lost(&mut self) -> After {
+        if self.pressed.take().is_some() {
+            self.redraw();
+        }
+        if self.dragging.take().is_none() {
+            return After::Nothing;
+        }
+        After::Apply(self.values, true)
+    }
+
     fn release(&mut self, x: f32, y: f32) -> After {
         if let Some(light) = self.pressed.take() {
             unsafe {
@@ -3714,6 +3727,17 @@ unsafe extern "system" fn settings_proc(
             finish(after);
             LRESULT(0)
         }
+        // Letting go of the mouse sends this too, from inside the window's own handling of the
+        // release, which has already ended the drag: that one is borrowed and left alone.
+        WM_CAPTURECHANGED if lparam.0 != hwnd.0 as isize => {
+            let after = WINDOW.with(|w| {
+                w.try_borrow_mut()
+                    .ok()
+                    .and_then(|mut w| w.as_mut().map(Window::capture_lost))
+            });
+            finish(after);
+            LRESULT(0)
+        }
         WM_KEYDOWN => {
             let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
             let key = wparam.0 as u16;
@@ -4097,6 +4121,18 @@ mod tests {
         w.page = page("Dock");
         w.scroll_by(1.0, -20.0);
         assert!(w.scroll > 0.0 && w.nav_scroll == 0.0);
+    }
+
+    #[test]
+    fn a_slider_dragged_when_the_mouse_is_taken_away_is_let_go() {
+        let mut w = window();
+        w.dragging = Some(Control::Size);
+        w.set_fraction(Control::Size, 0.5);
+        let at = w.values;
+        assert!(matches!(w.capture_lost(), After::Apply(v, true) if v == at));
+        assert!(w.dragging.is_none());
+        // Nothing was held: nothing to let go.
+        assert!(matches!(w.capture_lost(), After::Nothing));
     }
 
     #[test]

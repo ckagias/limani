@@ -3950,7 +3950,11 @@ fn show_menu(hwnd: HWND) {
         MENU_QUIT => unsafe {
             let _ = DestroyWindow(hwnd);
         },
-        MENU_AUTOHIDE => shell::set_taskbar_autohide(!hides),
+        MENU_AUTOHIDE => {
+            shell::set_taskbar_autohide(!hides);
+            // An open Settings window shows it, or its next change would undo this one.
+            settings_ui::show_values(settings_values());
+        }
         MENU_MAGNIFY => change_settings(hwnd, |s| s.magnify = !s.magnify),
         MENU_DOCK_SETTINGS => open_settings(),
         _ => {}
@@ -5361,6 +5365,8 @@ unsafe extern "system" fn window_proc(
             }
             crate::win::stop_timer(hwnd, CHECK_TIMER);
             check(hwnd);
+            // The taskbar's hiding may have been changed in Windows' own settings.
+            settings_ui::show_values(settings_values());
             LRESULT(0)
         }
         WM_RBUTTONUP => {
