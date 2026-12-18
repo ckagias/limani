@@ -33,6 +33,7 @@ mod guard;
 mod hotkeys;
 mod icon_helper;
 mod icons;
+mod instance;
 mod jumplist;
 mod label;
 mod language;
@@ -2947,7 +2948,7 @@ fn main() -> windows::core::Result<()> {
     }
 
     // Limani already runs: a second dock would fight it for the screen, so hand over.
-    if let Some(running) = running::other_limani() {
+    if let instance::Instance::Running(running) = instance::claim() {
         unsafe {
             let _ = PostMessageW(Some(running), WM_OPEN_SETTINGS, WPARAM(0), LPARAM(0));
         }
