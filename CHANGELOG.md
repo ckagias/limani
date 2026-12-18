@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- Starting Limani with a full-screen app in front showed the menu bar over it, where it stayed.
+
 ## [0.9.14] - 2026-12-17
 
 ### Added

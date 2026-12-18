@@ -258,7 +258,8 @@ impl MenuBar {
             pointer_near: false,
             shown: 1.0,
             last_step: std::time::Instant::now(),
-            window_visible: true,
+            // Its window is made out of sight, until `appear`.
+            window_visible: false,
             white_text: None,
             glass: crate::glass::Glass::new(crate::glass::MENU_BAR),
             lens: crate::lens::Lens::new(crate::lens::MENU_BAR),
@@ -269,7 +270,6 @@ impl MenuBar {
     pub fn extra(hwnd: HWND, scale: f32) -> Self {
         Self {
             off: true,
-            window_visible: false,
             ..Self::new(hwnd, scale)
         }
     }
@@ -360,6 +360,12 @@ impl MenuBar {
             self.monitor = *monitor;
             self.draw();
         }
+    }
+
+    /// Puts the bar on the screen as Limani starts, unless it has reason to stay away.
+    pub fn appear(&mut self) {
+        self.update_window();
+        self.draw();
     }
 
     /// Hides the bar while a full-screen app is in front.
@@ -1610,6 +1616,16 @@ mod hiding_tests {
             }
         }
         picture
+    }
+
+    #[test]
+    fn a_bar_told_of_a_full_screen_app_before_it_appears_stays_away() {
+        let mut bar = MenuBar::new(HWND::default(), 1.0);
+        bar.set_hidden(true);
+        bar.appear();
+        assert!(!bar.window_visible);
+        bar.set_hidden(false);
+        assert!(bar.window_visible);
     }
 
     #[test]
