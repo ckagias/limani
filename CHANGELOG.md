@@ -12,6 +12,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Settings › General is in cards (Appearance, This window, Startup, Limani). The shake-to-find pointer moved to Windows & Animations, with the other animations.
 - Settings: a row that depends on another switch hangs under it and folds away with it (peek under window previews, the menu bar on every screen under the menu bar). A row that needs something this PC lacks stays, dimmed, and says what: Show the Dock on and the menu bar on every screen need a second screen, and Glass needs Windows' Transparency effects.
 - Settings › Menu Bar: the battery's percentage sits under the Battery item, and the tray arrow under Apps' tray icons, which they depend on.
+- Settings: shorter explanations (Glass, minimized tiles, Show the Dock on), Genie duration for what was Time to pour, and no key combinations in the names of rows.
+- Settings › General: the Restart button says Restarting… and goes dim once clicked, and a check that finds nothing newer says "You have the latest version." under its row instead of in an alert to click away. A newer version or a failed check still opens an alert.
 
 ## [0.9.16] - 2026-12-19
 

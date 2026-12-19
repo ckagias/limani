@@ -65,6 +65,9 @@ pub struct Values {
     pub dock_hides: bool,
 }
 
+/// Restart was asked for: its button says so while Limani closes.
+static RESTARTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// How the window reaches the dock.
 pub struct Host {
     pub read: fn() -> Values,
@@ -1387,6 +1390,7 @@ impl Window {
             Control::BarExtra(_) => features.has(Feature::ShowMenuBar),
             Control::RecentCount | Control::MenuBarIcon => features.has(Feature::ShowMenuBar),
             Control::Update => !crate::update::busy(),
+            Control::Restart => !RESTARTING.load(std::sync::atomic::Ordering::Relaxed),
             _ => true,
         }
     }
@@ -1515,7 +1519,12 @@ impl Window {
                     target.left()
                 };
                 let room = (edge - left - indent * s - 16.0 * s).max(1.0) as u32;
+                let said = match row.control {
+                    Control::Update => crate::update::note(),
+                    _ => None,
+                };
                 let lines = lacks
+                    .or(said)
                     .or(row.caption)
                     .map(|caption| self.wrapped(caption, room))
                     .unwrap_or_default();
@@ -2776,7 +2785,11 @@ impl Window {
                 Control::Restart => self.draw_button(
                     canvas,
                     target,
-                    "Restart",
+                    if RESTARTING.load(std::sync::atomic::Ordering::Relaxed) {
+                        "Restarting…"
+                    } else {
+                        "Restart"
+                    },
                     ink(if hot { 0.2 } else { 0.11 }),
                     false,
                     dim,
@@ -3797,6 +3810,8 @@ unsafe extern "system" fn settings_proc(
                 Some((Control::Restart, _)) => {
                     let restart = WINDOW.with_borrow(|w| w.as_ref().map(|w| w.host.restart));
                     if let Some(restart) = restart {
+                        RESTARTING.store(true, std::sync::atomic::Ordering::Relaxed);
+                        redraw();
                         restart();
                     }
                     None

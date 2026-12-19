@@ -82,6 +82,8 @@ enum Outcome {
     Failed(&'static str, String),
 }
 
+/// The last check found nothing newer.
+static UP_TO_DATE: AtomicBool = AtomicBool::new(false);
 static CHECKING: AtomicBool = AtomicBool::new(false);
 static DOWNLOADING: AtomicBool = AtomicBool::new(false);
 static OUTCOME: Mutex<Option<Outcome>> = Mutex::new(None);
@@ -89,6 +91,14 @@ static OUTCOME: Mutex<Option<Outcome>> = Mutex::new(None);
 /// Whether a check or a download is under way.
 pub fn busy() -> bool {
     CHECKING.load(Ordering::Relaxed) || DOWNLOADING.load(Ordering::Relaxed)
+}
+
+/// What Settings says under the button once a check found nothing newer, in place of an alert
+/// to click away.
+pub fn note() -> Option<&'static str> {
+    UP_TO_DATE
+        .load(Ordering::Relaxed)
+        .then_some("You have the latest version.")
 }
 
 /// What the button in Settings says.
@@ -108,6 +118,7 @@ pub fn check(notify: HWND, message: u32) {
     if busy() {
         return;
     }
+    UP_TO_DATE.store(false, Ordering::Relaxed);
     in_background(&CHECKING, notify, message, || {
         Some(match latest() {
             Ok(release) if release.version > Version::own() => Outcome::Newer(release),
@@ -179,10 +190,10 @@ pub fn show_result(notify: HWND, message: u32) {
     };
     match outcome {
         None => {}
-        Some(Outcome::Latest) => tell(
-            "You have the latest version.",
-            &format!("Limani {}", Version::own()),
-        ),
+        Some(Outcome::Latest) => {
+            UP_TO_DATE.store(true, Ordering::Relaxed);
+            crate::settings_ui::redraw();
+        }
         Some(Outcome::Failed(title, error)) => tell(title, &error),
         Some(Outcome::Newer(release)) => match offer(&release) {
             Answer::Cancel => {}
