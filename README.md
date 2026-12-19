@@ -272,7 +272,7 @@ Opens with Win+S or the menu bar's magnifying glass (Ctrl+Esc still opens Start,
 
 Select a file in File Explorer and press Space to preview it, as on macOS. The arrow keys still move through the files and the preview follows; Space or Esc closes it. The window has macOS's traffic lights: red closes it and green makes it full screen (rest the pointer on it for Windows' snap layouts). Drag its edges to resize it.
 
-Office files, audio and video, fonts and others come from the same previewers as File Explorer's preview pane. Limani draws the rest itself: pictures at full size (GIFs move, and photos stand the way they were taken), SVGs, PDFs (every page, scrolled with the mouse wheel), text and code, and what's in a zip. Anything else shows its icon with its kind, size and date.
+Office files, audio and video, fonts and others come from the same previewers as File Explorer's preview pane. Limani draws the rest itself: pictures at full size (GIFs move, and photos stand the way they were taken), SVGs, PDFs (scrolled with the mouse wheel), text and code, and what's in a zip. Anything else shows its icon with its kind, size and date.
 
 Space is only taken in File Explorer's list of files, never while you rename a file or type in the address bar or the search box.
 

@@ -25,7 +25,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - With the Settings window open, hiding the taskbar from the Dock's menu (or in Windows' settings) and then flipping any switch in Settings switched the hiding back, as the window still held the old value. It now shows the change as it happens.
 - A slider in Settings kept following the pointer after Alt+Tab, or anything else that takes the mouse, came in the middle of dragging it. It is now let go where it was.
 - In Quick Look, moving to another file while the one before was still loading could leave the new one waiting for good, when the slower load finished first. Each load now keeps its own result.
-- Quick Look drew up to 60 pages of a PDF at the window's width at once, hundreds of megabytes in a wide window. It now stops at 256 MB of pages.
+- Quick Look drew up to 60 pages of a PDF at once, hundreds of megabytes in a wide window, and Windows' PDF renderer then kept some 45 MB in Limani for good. Pages are now drawn as they come into view, a few at a time, by a helper that ends with the preview, and a PDF can have up to 400 pages.
 - While Quick Look was showing, Space was swallowed in every program, closing it instead of typing a space, as was Esc. They now belong to Quick Look only in File Explorer's file list, the desktop and Quick Look's own window.
 - If the release of a key used for a shortcut, such as a Win+number, went unseen (behind Ctrl+Alt+Del, say), the next press of that key was swallowed too. A press of that key long after its last repeat now counts as a new one.
 - Shaking the mouse to find the pointer stopped for the rest of the session if Windows refused, even once, to say when the mouse moved. It now asks again after a few seconds.
