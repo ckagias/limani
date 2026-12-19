@@ -9,6 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 
 - A Restart button in Settings › General closes Limani and starts it again, instead of Quit and opening it from Start.
+- The Settings window pours into its Dock icon with the genie effect when minimized from its yellow button, as other apps' windows do.
 
 ## [0.9.15] - 2026-12-19
 

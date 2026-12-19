@@ -3824,6 +3824,10 @@ unsafe extern "system" fn settings_proc(
         WM_ACTIVATE | WM_SIZE | WM_SHOWWINDOW => {
             // Resized, by an edge, snapped, maximized or full screen: lay the page out again.
             const SIZE_MINIMIZED: usize = 1;
+            // However it was minimized, the Dock pours it into its icon.
+            if message == WM_SIZE && wparam.0 == SIZE_MINIMIZED {
+                crate::running::own_minimized(hwnd);
+            }
             if message == WM_SIZE && wparam.0 != SIZE_MINIMIZED {
                 let (width, height) = (
                     (lparam.0 & 0xFFFF) as f32,

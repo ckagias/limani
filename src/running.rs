@@ -68,6 +68,16 @@ pub fn watch_minimizes(message: u32) {
     MINIMIZE_NOTIFY.set(Some(message));
 }
 
+/// Says the Dock that its own window `hwnd` (Settings) was minimized: the watch above skips
+/// the Dock's own process, so it never hears.
+pub fn own_minimized(hwnd: HWND) {
+    if let (Some(message), Some((dock, _, _))) = (MINIMIZE_NOTIFY.get(), NOTIFY.get()) {
+        unsafe {
+            let _ = PostMessageW(Some(dock), message, WPARAM(hwnd.0 as usize), LPARAM(0));
+        }
+    }
+}
+
 /// Where `hwnd` last was on screen before it was minimized, if it was seen moving.
 pub fn last_place(hwnd: HWND) -> Option<RECT> {
     LAST_PLACE.with_borrow(|places| places.get(&(hwnd.0 as isize)).copied())
