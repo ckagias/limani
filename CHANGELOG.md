@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.9.15] - 2026-12-19
+
 ### Fixed
 
 - Starting Limani with a full-screen app in front showed the menu bar over it, where it stayed.
@@ -358,7 +360,8 @@ The first release, a pre-release: every main feature is in, and some are new. Pl
 
 - A settings window with a switch for every feature, kept in `%APPDATA%\Limani\settings.ini`
 
-[Unreleased]: https://github.com/ckagias/limani/compare/v0.9.14...HEAD
+[Unreleased]: https://github.com/ckagias/limani/compare/v0.9.15...HEAD
+[0.9.15]: https://github.com/ckagias/limani/compare/v0.9.14...v0.9.15
 [0.9.14]: https://github.com/ckagias/limani/compare/v0.9.13...v0.9.14
 [0.9.13]: https://github.com/ckagias/limani/compare/v0.9.12...v0.9.13
 [0.9.12]: https://github.com/ckagias/limani/compare/v0.9.11...v0.9.12
