@@ -249,6 +249,8 @@ pub struct Sources {
     pub documents: bool,
     pub calculator: bool,
     pub web: bool,
+    /// Ctrl+2's filter: nothing but files and folders, not even Limani's own settings.
+    pub only_files: bool,
 }
 
 impl Sources {
@@ -259,13 +261,31 @@ impl Sources {
         documents: true,
         calculator: true,
         web: true,
+        only_files: false,
     };
+
+    /// Only files and folders, whichever of them are on: Ctrl+2's filter.
+    pub fn files_only(self) -> Self {
+        Self {
+            apps: false,
+            settings: false,
+            calculator: false,
+            web: false,
+            only_files: true,
+            ..self
+        }
+    }
+
+    /// Whether any file or folder can be listed.
+    pub fn any_files(self) -> bool {
+        self.folders || self.documents
+    }
 
     fn lists(self, entry: &Entry) -> bool {
         match entry.kind {
             Kind::App => self.apps,
             // Limani's own settings are the way back to these switches.
-            Kind::Setting => self.settings || entry.target == LIMANI_SETTINGS,
+            Kind::Setting => self.settings || (entry.target == LIMANI_SETTINGS && !self.only_files),
             Kind::Folder => self.folders,
             Kind::File => self.documents,
         }
@@ -1054,6 +1074,7 @@ mod tests {
             documents: false,
             calculator: false,
             web: false,
+            only_files: false,
         };
         assert!(find(&entries, "sound", &HashMap::new(), none).is_empty());
         assert!(find(&entries, "2+2", &HashMap::new(), none).is_empty());
@@ -1067,6 +1088,41 @@ mod tests {
         );
         let limani = find(&settings_entries(), "limani", &HashMap::new(), none);
         assert_eq!(hits(&limani), ["Limani Settings"]);
+    }
+
+    #[test]
+    fn the_files_filter_lists_only_files_and_folders() {
+        let mut entries = settings_entries();
+        entries.extend([
+            entry("Sound Recorder", Kind::App),
+            entry("Sounds", Kind::Folder),
+            entry("sound.txt", Kind::File),
+        ]);
+        let only = Sources::ALL.files_only();
+        assert_eq!(
+            hits(&find(&entries, "sound", &HashMap::new(), only)),
+            ["Sounds", "sound.txt"]
+        );
+        // Neither the calculator, the web search nor Limani's settings.
+        let lines = find(&entries, "limani", &HashMap::new(), only);
+        assert!(lines.is_empty());
+        assert!(find(&entries, "2+2", &HashMap::new(), only).is_empty());
+        // Whatever is switched off in Settings stays off.
+        let no_folders = Sources {
+            folders: false,
+            ..Sources::ALL
+        }
+        .files_only();
+        assert_eq!(
+            hits(&find(&entries, "sound", &HashMap::new(), no_folders)),
+            ["sound.txt"]
+        );
+        let neither = Sources {
+            folders: false,
+            documents: false,
+            ..Sources::ALL
+        };
+        assert!(!neither.files_only().any_files());
     }
 
     #[test]

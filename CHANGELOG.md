@@ -12,6 +12,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Settings › Spotlight › Search the web with: the web search can use Google, DuckDuckGo, Bing, Brave Search or Ecosia, or by default the one your browser starts with (Brave Search for Brave, Bing for Edge, Google for the rest). It always used Google.
 - Settings › Spotlight › Remember what I open: switch it off and Spotlight and Apps stop keeping what you open to rank it higher. Switching it off offers to delete what was already kept, which replaces the Delete Search History button.
 - Settings › Spotlight › Another shortcut: click it and press keys such as Alt+Space or Ctrl+Shift+K to open Spotlight with them as well as Win+S. Esc cancels, Delete removes it. Only keys that don't get in the way of typing are taken: an F key, Space with Ctrl or Alt, or a letter or digit with two modifiers.
+- Ctrl+2 in Spotlight lists only files and folders, as Cmd+2 does on macOS, and Ctrl+2 again goes back. It follows the Folders and Documents switches.
 - The Settings window pours into its Dock icon with the genie effect when minimized from its yellow button, as other apps' windows do.
 
 ### Fixed
