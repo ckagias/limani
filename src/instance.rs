@@ -2,12 +2,15 @@
 //! copies started together both look before either has a window. So the first to start
 //! takes a name Windows keeps, and the others see it taken.
 
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{
-    ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, WAIT_ABANDONED, WAIT_OBJECT_0,
+    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, WAIT_ABANDONED, WAIT_OBJECT_0,
 };
-use windows::Win32::System::Threading::{CreateMutexW, WaitForSingleObject};
+use windows::Win32::System::Threading::{
+    CreateMutexW, OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+};
 use windows::core::{PCWSTR, w};
 
 /// How this copy stands among the others.
@@ -65,18 +68,71 @@ fn claim_name(
     }
 }
 
+const RESTART_FLAG: &str = "--restart";
+
+/// The process that started this copy to take its place, if this copy is a restart.
+pub fn restarted_from() -> Option<u32> {
+    after_flag(std::env::args())
+}
+
+fn after_flag(arguments: impl Iterator<Item = String>) -> Option<u32> {
+    let mut arguments = arguments.skip_while(|a| a != RESTART_FLAG);
+    arguments.next()?;
+    arguments.next()?.parse().ok()
+}
+
+/// Starts a new copy that waits for this process to end, then takes over. Called as the
+/// Dock ends, with everything already given back.
+pub fn start_again() {
+    if let Ok(exe) = std::env::current_exe() {
+        let _ = Command::new(exe)
+            .arg(RESTART_FLAG)
+            .arg(std::process::id().to_string())
+            .spawn();
+    }
+}
+
+/// Waits for process `old` to end, but not for longer than `PATIENCE`.
+pub fn wait_for_end(old: u32) {
+    let Ok(process) = (unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, old) }) else {
+        return;
+    };
+    unsafe {
+        WaitForSingleObject(process, PATIENCE.as_millis() as u32);
+        let _ = CloseHandle(process);
+    }
+}
+
 fn wait(mutex: HANDLE, milliseconds: u32) -> windows::Win32::Foundation::WAIT_EVENT {
     unsafe { WaitForSingleObject(mutex, milliseconds) }
 }
 
 fn close(mutex: HANDLE) {
-    let _ = unsafe { windows::Win32::Foundation::CloseHandle(mutex) };
+    let _ = unsafe { CloseHandle(mutex) };
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use windows::core::HSTRING;
+
+    #[test]
+    fn a_restart_names_the_process_it_follows() {
+        let args = |list: &[&str]| list.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            after_flag(args(&["limani.exe", "--restart", "42"]).into_iter()),
+            Some(42)
+        );
+        assert_eq!(after_flag(args(&["limani.exe"]).into_iter()), None);
+        assert_eq!(
+            after_flag(args(&["limani.exe", "--restart"]).into_iter()),
+            None
+        );
+        assert_eq!(
+            after_flag(args(&["limani.exe", "--restart", "x"]).into_iter()),
+            None
+        );
+    }
 
     /// A name no other test, or Limani itself, uses.
     fn name(test: &str) -> HSTRING {
