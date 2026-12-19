@@ -72,6 +72,8 @@ pub struct Host {
     pub apply: fn(&Values, done: bool),
     /// Looks for a newer Limani.
     pub update: fn(),
+    /// Closes the Dock and starts it again.
+    pub restart: fn(),
     /// Takes on a newly chosen menu bar picture.
     pub mark: fn(),
 }
@@ -125,6 +127,8 @@ enum Control {
     Uninstall,
     /// The button that looks for a newer Limani.
     Update,
+    /// The button that closes Limani and starts it again.
+    Restart,
     /// The button that forgets what's been opened from Spotlight and Apps.
     DeleteHistory,
 }
@@ -179,7 +183,11 @@ impl Control {
     fn is_button(self) -> bool {
         matches!(
             self,
-            Control::Uninstall | Control::Update | Control::ClockOptions | Control::DeleteHistory
+            Control::Uninstall
+                | Control::Update
+                | Control::Restart
+                | Control::ClockOptions
+                | Control::DeleteHistory
         )
     }
 }
@@ -331,6 +339,8 @@ const PAGES: [Page; 8] = [
                         concat!("Limani ", env!("CARGO_PKG_VERSION")),
                     )
                     .note("Asks GitHub for a newer version, only when you click."),
+                    Row::new(Control::Restart, "Restart Limani")
+                        .note("Closes the Dock and starts it again."),
                     Row::new(Control::Uninstall, "Uninstall Limani")
                         .note("Asks first. Brings the Windows taskbar back."),
                 ],
@@ -2688,6 +2698,14 @@ impl Window {
                     false,
                     dim,
                 ),
+                Control::Restart => self.draw_button(
+                    canvas,
+                    target,
+                    "Restart",
+                    ink(if hot { 0.2 } else { 0.11 }),
+                    false,
+                    dim,
+                ),
                 Control::DeleteHistory => self.draw_button(
                     canvas,
                     target,
@@ -3682,6 +3700,13 @@ unsafe extern "system" fn settings_proc(
                     redraw();
                     None
                 }
+                Some((Control::Restart, _)) => {
+                    let restart = WINDOW.with_borrow(|w| w.as_ref().map(|w| w.host.restart));
+                    if let Some(restart) = restart {
+                        restart();
+                    }
+                    None
+                }
                 Some((Control::Update, _)) => {
                     let update = WINDOW.with_borrow(|w| w.as_ref().map(|w| w.host.update));
                     if let Some(update) = update {
@@ -3976,6 +4001,7 @@ mod tests {
                 read: || unreachable!(),
                 apply: |_, _| {},
                 update: || {},
+                restart: || {},
                 mark: || {},
             },
             values: Values {

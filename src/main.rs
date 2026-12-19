@@ -3047,6 +3047,11 @@ fn main() -> windows::core::Result<()> {
         std::process::exit(i32::from(!done));
     }
 
+    // Started by a restart: the copy that asked for it is still ending.
+    if let Some(old) = instance::restarted_from() {
+        instance::wait_for_end(old);
+    }
+
     // Limani already runs: a second dock would fight it for the screen, so hand over.
     if let instance::Instance::Running(running) = instance::claim() {
         unsafe {
@@ -3313,6 +3318,9 @@ fn main() -> windows::core::Result<()> {
             }),
         );
         run_message_loop(hwnd);
+        if RESTART_ASKED.load(std::sync::atomic::Ordering::Relaxed) {
+            instance::start_again();
+        }
         // `shut_down` has given everything back. Taking apart what the compositor holds as the
         // process ends can crash inside Windows' CoreMessaging, so it ends here instead, with
         // the exit code the guard reads as quitting.
@@ -4021,7 +4029,21 @@ fn open_settings() {
                 update::check(hwnd, WM_UPDATE);
             }
         },
+        restart,
     });
+}
+
+/// Set when the Dock is closing only so that it can start again.
+static RESTART_ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Closes the Dock the way Quit does; `main` then starts a new copy.
+fn restart() {
+    if let Some(hwnd) = with_dock(|d| d.hwnd) {
+        RESTART_ASKED.store(true, std::sync::atomic::Ordering::Relaxed);
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
+    }
 }
 
 fn settings_values() -> settings_ui::Values {

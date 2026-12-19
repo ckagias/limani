@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- A Restart button in Settings › General closes Limani and starts it again, instead of Quit and opening it from Start.
+
 ## [0.9.15] - 2026-12-19
 
 ### Fixed
