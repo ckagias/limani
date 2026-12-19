@@ -2849,15 +2849,16 @@ fn carry_by_key<T>(
         .collect()
 }
 
-/// How long a Dock may be on `screen`: the screen's height less the menu bar down a side, or
-/// its width less a margin each end along the bottom, where it'd otherwise run off the ends.
-fn dock_room(vertical: bool, screen: &RECT, bar: i32, scale: f32) -> u32 {
+/// How long a Dock may be on `screen`: nine tenths of the screen's width along the bottom, or
+/// of its height less the menu bar down a side. Past that its icons shrink, so the Dock never
+/// runs to the screen's corners.
+fn dock_room(vertical: bool, screen: &RECT, bar: i32, _scale: f32) -> u32 {
     let length = if vertical {
         screen.bottom - screen.top - bar
     } else {
-        screen.right - screen.left - 2 * (8.0 * scale).round() as i32
+        screen.right - screen.left
     };
-    length.max(0) as u32
+    (length.max(0) as f32 * 0.9) as u32
 }
 
 /// How wide each app's slot in the Dock is: a whole icon, or half for a small spacer.
@@ -7364,9 +7365,9 @@ mod tests {
             right: 1920,
             bottom: 1080,
         };
-        assert_eq!(dock_room(false, &screen, 24, 1.0), 1904);
-        assert_eq!(dock_room(false, &screen, 24, 1.5), 1896);
-        assert_eq!(dock_room(true, &screen, 24, 1.0), 1056);
+        assert_eq!(dock_room(false, &screen, 24, 1.0), 1728);
+        assert_eq!(dock_room(false, &screen, 24, 1.5), 1728);
+        assert_eq!(dock_room(true, &screen, 24, 1.0), 950);
     }
 
     #[test]
@@ -7375,12 +7376,12 @@ mod tests {
         let layout = |count: usize, room: Option<u32>| {
             new_layout(count, 1.0, &settings, &[], vec![1.0; count], room)
         };
-        let room = Some(1904);
+        let room = Some(1728);
         // A few icons keep their size, and a crowd that wouldn't fit shrinks until it does.
         assert_eq!(layout(10, room).icon, layout(10, None).icon);
-        let crowded = layout(60, room);
-        assert!(crowded.icon < layout(60, None).icon);
-        assert!(crowded.bar_length() <= 1904);
+        let crowded = layout(40, room);
+        assert!(crowded.icon < layout(40, None).icon);
+        assert!(crowded.bar_length() <= 1728);
     }
 
     #[test]
