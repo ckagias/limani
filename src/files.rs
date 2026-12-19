@@ -79,13 +79,16 @@ pub fn write(path: &Path, text: &str) -> std::io::Result<()> {
         std::fs::create_dir_all(dir)?;
     }
     let copy = copy_path(path);
-    let saved = std::fs::write(&copy, text).and_then(|()| std::fs::rename(&copy, path));
-    if saved.is_err() {
-        // Something holds the file in a way that stops it being replaced: write into it.
-        let _ = std::fs::remove_file(&copy);
-        return std::fs::write(path, text);
+    let written = std::fs::write(&copy, text);
+    if written.is_ok() && std::fs::rename(&copy, path).is_ok() {
+        return Ok(());
     }
-    Ok(())
+    let _ = std::fs::remove_file(&copy);
+    // A copy that couldn't be written whole (a full disk) says nothing about the file, which
+    // stays as it was. Only a file that something holds, so it can't be replaced, is written
+    // into.
+    written?;
+    std::fs::write(path, text)
 }
 
 fn copy_path(path: &Path) -> PathBuf {
@@ -113,6 +116,18 @@ mod tests {
         write(&file, "two\n").unwrap();
         assert_eq!(read(&file), Read::Text("two\n".into()));
         assert!(!copy_path(&file).exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_copy_that_cannot_be_written_leaves_the_file_as_it_was() {
+        let dir = folder("full-disk");
+        let file = dir.join("a.txt");
+        write(&file, "whole").unwrap();
+        // A folder where the copy should go: writing it fails, as it does on a full disk.
+        std::fs::create_dir(copy_path(&file)).unwrap();
+        assert!(write(&file, "new").is_err());
+        assert_eq!(read(&file), Read::Text("whole".into()));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
