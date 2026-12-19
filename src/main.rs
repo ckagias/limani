@@ -136,9 +136,17 @@ const WORK_AREA_COOLDOWN_MS: u32 = 5500;
 const WORK_AREA_TIMER: usize = 64;
 
 /// Whether to look at the work area again after the cooldown, and whether that look has
-/// already been made. A second look that fails too is the last: something else is in charge.
-fn work_area_followup(skipped: bool, looked_again: bool) -> (bool, bool) {
-    (skipped && !looked_again, skipped)
+/// already been made. `skipped` says the dock gave up on a screen, `set` that it had to set
+/// the work area. A look that is followed by giving up again is the last: something else is
+/// in charge. It is made anew only once the work area has been found right without a set.
+fn work_area_followup(skipped: bool, set: bool, looked_again: bool) -> (bool, bool) {
+    if skipped {
+        (!looked_again, true)
+    } else if set {
+        (false, looked_again)
+    } else {
+        (false, false)
+    }
 }
 const SETTLE_TIMER: usize = 4;
 /// After the taskbar setting changes, Explorer slides its taskbar into the new place. Hiding
@@ -3563,7 +3571,7 @@ fn fit_to_screen(hwnd: HWND) {
             d.work_area_retries += 1;
             d.last_work_area_set = Instant::now();
         }
-        let (again, looked) = work_area_followup(skipped, d.work_area_looked_again);
+        let (again, looked) = work_area_followup(skipped, set_any, d.work_area_looked_again);
         d.work_area_looked_again = looked;
         again
     })
@@ -7398,12 +7406,13 @@ mod tests {
     #[test]
     fn a_dock_that_gave_up_on_the_work_area_looks_once_more() {
         // Gave up for the first time: look again after the cooldown.
-        assert_eq!(work_area_followup(true, false), (true, true));
-        // That look failed too: leave it, and don't look a third time.
-        assert_eq!(work_area_followup(true, true), (false, true));
-        // Nothing to give up on: no look, and the next give-up starts over.
-        assert_eq!(work_area_followup(false, true), (false, false));
-        assert_eq!(work_area_followup(false, false), (false, false));
+        assert_eq!(work_area_followup(true, false, false), (true, true));
+        // That look set the work area, and the next check gave up again: leave it.
+        assert_eq!(work_area_followup(false, true, true), (false, true));
+        assert_eq!(work_area_followup(true, false, true), (false, true));
+        // Found right with nothing to set: the next give-up starts over.
+        assert_eq!(work_area_followup(false, false, true), (false, false));
+        assert_eq!(work_area_followup(false, false, false), (false, false));
     }
 
     fn launch(ends: Option<f32>) -> (Launch, Instant) {
