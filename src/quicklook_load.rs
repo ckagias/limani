@@ -48,7 +48,7 @@ const LONGEST_LINE: usize = 1_000;
 /// What Quick Look shows of a file.
 pub enum Loaded {
     /// A PDF's pages, top to bottom.
-    Pages(Vec<Pixmap>),
+    Pages(crate::quicklook::Pdf),
     Picture(Vec<Frame>),
     /// The lines of a text file.
     Text(Vec<String>),

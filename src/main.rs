@@ -45,6 +45,7 @@ mod menubar;
 mod mirrors;
 mod network;
 mod notifications;
+mod pdf_helper;
 mod peek;
 mod player;
 mod preview;
@@ -2998,6 +2999,11 @@ fn main() -> windows::core::Result<()> {
     // A helper loading icons for Apps: it touches nothing else, so it comes first.
     if let Some(size) = icon_helper::requested() {
         icon_helper::run(size);
+        return Ok(());
+    }
+    // One drawing a PDF's pages for Quick Look.
+    if let Some((width, path)) = pdf_helper::requested() {
+        pdf_helper::run(width, &path);
         return Ok(());
     }
     // A helper running one thing as administrator: it too touches nothing else.

@@ -66,10 +66,10 @@ const TEXT_SIZE: f32 = 13.0;
 const TEXT_PAD: f32 = 14.0;
 /// The largest an icon is drawn on the details shown of a file, at 100%.
 const ICON: f32 = 256.0;
-/// The most pages drawn of a PDF, and the most memory they may take together: a wide window
+/// The most pages of a PDF that can be scrolled through. Only the pages in view, and one
+/// either side, are ever drawn at a time: a page is several megabytes of pixels.
 /// draws each page at its own width, which adds up quickly.
-const MOST_PAGES: u32 = 60;
-const MOST_PAGE_BYTES: usize = 256 << 20;
+const MOST_PAGES: u32 = 400;
 /// Space around and between a PDF's pages, in pixels.
 const PAGE_GAP: f32 = 12.0;
 /// The title bar's height, at 100%.
@@ -123,8 +123,8 @@ pub fn load(path: String, key: String, width: u32, hwnd: HWND, refused: bool) {
             )
         };
         let pdf = path.to_lowercase().ends_with(".pdf");
-        let mut loaded = match pdf.then(|| pdf_pages(&path, width)) {
-            Some(Ok(pages)) if !pages.is_empty() => Loaded::Pages(pages),
+        let mut loaded = match pdf.then(|| open_pdf(&path, width)) {
+            Some(Some(pdf)) if !pdf.sizes.is_empty() => Loaded::Pages(pdf),
             Some(_) => Loaded::Info(crate::quicklook_load::info(&path)),
             None => crate::quicklook_load::load(&path),
         };
@@ -157,38 +157,76 @@ pub fn load(path: String, key: String, width: u32, hwnd: HWND, refused: bool) {
     });
 }
 
-fn pdf_pages(path: &str, width: u32) -> windows::core::Result<Vec<Pixmap>> {
-    use windows::Data::Pdf::{PdfDocument, PdfPageRenderOptions};
+/// A PDF opened, with how big each page comes out drawn `width` pixels wide. The pages
+/// themselves are drawn as they come into view, by a helper that ends with the preview.
+pub struct Pdf {
+    session: std::sync::Arc<crate::pdf_helper::Session>,
+    width: u32,
+    /// Each page's size in pixels, drawn `width` across.
+    sizes: Vec<(u32, u32)>,
+}
+
+impl Drop for Pdf {
+    fn drop(&mut self) {
+        // Even while a page is being drawn: nothing is waited for.
+        self.session.stop();
+    }
+}
+
+fn open_pdf(path: &str, width: u32) -> Option<Pdf> {
+    let (session, sizes) = crate::pdf_helper::open(path, width)?;
+    Some(Pdf {
+        session: std::sync::Arc::new(session),
+        width,
+        sizes,
+    })
+}
+
+/// The PDF at `path`, opened. Only the helper that draws pages does this.
+pub fn open_document(path: &str) -> windows::core::Result<windows::Data::Pdf::PdfDocument> {
+    use windows::Data::Pdf::PdfDocument;
     use windows::Storage::StorageFile;
+    let file = StorageFile::GetFileFromPathAsync(&HSTRING::from(path))?.join()?;
+    PdfDocument::LoadFromFileAsync(&file)?.join()
+}
+
+/// How big each page of `document` is, in pixels, drawn `width` across.
+pub fn page_sizes(
+    document: &windows::Data::Pdf::PdfDocument,
+    width: u32,
+) -> windows::core::Result<Vec<(u32, u32)>> {
+    let mut sizes = Vec::new();
+    for index in 0..document.PageCount()?.min(MOST_PAGES) {
+        let size = document.GetPage(index)?.Size()?;
+        let (w, h) = (size.Width.max(1.0), size.Height.max(1.0));
+        sizes.push((width, (width as f32 * h / w).round().max(1.0) as u32));
+    }
+    Ok(sizes)
+}
+
+/// Page `index` drawn by Windows' own PDF renderer, `width` pixels across.
+pub fn render_page(
+    document: &windows::Data::Pdf::PdfDocument,
+    index: u32,
+    width: u32,
+) -> windows::core::Result<Pixmap> {
+    use windows::Data::Pdf::PdfPageRenderOptions;
     use windows::Storage::Streams::{DataReader, InMemoryRandomAccessStream};
     // Windows' BMP encoder: a format simple enough to read here.
     const BMP: GUID = GUID::from_u128(0x69be8bb4_d66d_47c8_865a_ed1589433782);
-    let file = StorageFile::GetFileFromPathAsync(&HSTRING::from(path))?.join()?;
-    let document = PdfDocument::LoadFromFileAsync(&file)?.join()?;
-    let mut pages: Vec<Pixmap> = Vec::new();
-    for index in 0..document.PageCount()?.min(MOST_PAGES) {
-        // The pages so far are enough, once they take all the memory they're allowed.
-        if pages.iter().map(|p| p.data().len()).sum::<usize>() >= MOST_PAGE_BYTES {
-            break;
-        }
-        let page = document.GetPage(index)?;
-        let options = PdfPageRenderOptions::new()?;
-        options.SetDestinationWidth(width)?;
-        options.SetBitmapEncoderId(BMP)?;
-        let stream = InMemoryRandomAccessStream::new()?;
-        page.RenderWithOptionsToStreamAsync(&stream, &options)?
-            .join()?;
-        let size = stream.Size()? as u32;
-        let reader = DataReader::CreateDataReader(&stream.GetInputStreamAt(0)?)?;
-        reader.LoadAsync(size)?.join()?;
-        let mut bytes = vec![0u8; size as usize];
-        reader.ReadBytes(&mut bytes)?;
-        pages.push(
-            read_bmp(&bytes)
-                .ok_or_else(|| windows::core::Error::from(windows::Win32::Foundation::E_FAIL))?,
-        );
-    }
-    Ok(pages)
+    let page = document.GetPage(index)?;
+    let options = PdfPageRenderOptions::new()?;
+    options.SetDestinationWidth(width)?;
+    options.SetBitmapEncoderId(BMP)?;
+    let stream = InMemoryRandomAccessStream::new()?;
+    page.RenderWithOptionsToStreamAsync(&stream, &options)?
+        .join()?;
+    let size = stream.Size()? as u32;
+    let reader = DataReader::CreateDataReader(&stream.GetInputStreamAt(0)?)?;
+    reader.LoadAsync(size)?.join()?;
+    let mut bytes = vec![0u8; size as usize];
+    reader.ReadBytes(&mut bytes)?;
+    read_bmp(&bytes).ok_or_else(|| windows::core::Error::from(windows::Win32::Foundation::E_FAIL))
 }
 
 /// A 24- or 32-bit BMP file's picture, made opaque.
@@ -218,41 +256,185 @@ fn read_bmp(bytes: &[u8]) -> Option<Pixmap> {
     Some(pixmap)
 }
 
-/// How a page is scaled to fill the window's width, less the gaps.
-fn page_scale(page: &Pixmap, width: f32) -> f32 {
-    (width - 2.0 * PAGE_GAP).max(1.0) / page.width() as f32
+/// How a page `drawn` pixels across is scaled to fill the window's width, less the gaps.
+fn page_scale(drawn: u32, width: f32) -> f32 {
+    (width - 2.0 * PAGE_GAP).max(1.0) / drawn.max(1) as f32
 }
 
-/// The height of every page stacked, with the gaps.
-fn pages_height(pages: &[Pixmap], width: f32) -> f32 {
-    pages
+/// Where each page sits in a window `width` pixels wide, with the pages' top and height, and
+/// the height of them all stacked.
+fn page_places(sizes: &[(u32, u32)], width: f32) -> (Vec<(f32, f32)>, f32) {
+    let mut top = PAGE_GAP;
+    let places = sizes
         .iter()
-        .map(|p| p.height() as f32 * page_scale(p, width) + PAGE_GAP)
-        .sum::<f32>()
-        + PAGE_GAP
+        .map(|&(w, h)| {
+            let height = h as f32 * page_scale(w, width);
+            let place = (top, height);
+            top += height + PAGE_GAP;
+            place
+        })
+        .collect();
+    (places, top)
 }
 
-/// Draws the pages down the canvas, scrolled by `scroll`.
-fn draw_pages(canvas: &mut Pixmap, pages: &[Pixmap], scroll: f32) {
+/// The pages of `places` that show in a window `height` tall scrolled by `scroll`, as a range
+/// of their numbers; empty when none do.
+fn pages_in_view(places: &[(f32, f32)], height: f32, scroll: f32) -> std::ops::Range<usize> {
+    let seen = |&(top, h): &(f32, f32)| top + h > scroll && top < scroll + height;
+    let Some(first) = places.iter().position(seen) else {
+        return 0..0;
+    };
+    let last = places.iter().rposition(seen).unwrap_or(first);
+    first..last + 1
+}
+
+/// What of a PDF is held: each page, drawn only while it's in view or beside what is.
+struct PdfView {
+    pdf: Pdf,
+    pages: Vec<Page>,
+}
+
+enum Page {
+    /// Not drawn.
+    Empty,
+    /// Being drawn on a thread of its own.
+    Busy,
+    Ready(Pixmap),
+    /// Windows couldn't draw it.
+    Failed,
+}
+
+impl PdfView {
+    fn new(pdf: Pdf) -> Self {
+        let pages = pdf.sizes.iter().map(|_| Page::Empty).collect();
+        PdfView { pdf, pages }
+    }
+}
+
+/// Draws the pages down the canvas, scrolled by `scroll`; a page not drawn yet shows blank.
+fn draw_pages(canvas: &mut Pixmap, view: &PdfView, scroll: f32) {
     let width = canvas.width() as f32;
-    let mut top = PAGE_GAP - scroll;
-    for page in pages {
-        let scale = page_scale(page, width);
-        let height = page.height() as f32 * scale;
-        if top + height > 0.0 && top < canvas.height() as f32 {
-            canvas.draw_pixmap(
-                0,
-                0,
-                page.as_ref(),
-                &PixmapPaint {
-                    quality: tiny_skia::FilterQuality::Bicubic,
-                    ..PixmapPaint::default()
-                },
-                Transform::from_scale(scale, scale).post_translate(PAGE_GAP, top),
-                None,
-            );
+    let (places, _) = page_places(&view.pdf.sizes, width);
+    let seen = pages_in_view(&places, canvas.height() as f32, scroll);
+    for index in seen {
+        let (top, height) = places[index];
+        let top = top - scroll;
+        match &view.pages[index] {
+            Page::Ready(page) => {
+                let scale = page_scale(page.width(), width);
+                canvas.draw_pixmap(
+                    0,
+                    0,
+                    page.as_ref(),
+                    &PixmapPaint {
+                        quality: tiny_skia::FilterQuality::Bicubic,
+                        ..PixmapPaint::default()
+                    },
+                    Transform::from_scale(scale, scale).post_translate(PAGE_GAP, top),
+                    None,
+                );
+            }
+            _ => {
+                let across = width - 2.0 * PAGE_GAP;
+                if let Some(rect) = tiny_skia::Rect::from_xywh(PAGE_GAP, top, across, height) {
+                    let mut paint = tiny_skia::Paint::default();
+                    paint.set_color_rgba8(255, 255, 255, 255);
+                    canvas.fill_rect(rect, &paint, Transform::identity(), None);
+                }
+            }
         }
-        top += height + PAGE_GAP;
+    }
+}
+
+/// Drawn pages, by the key of the file each is of and its number, until the window takes
+/// them; None for one Windows couldn't draw.
+static DRAWN: std::sync::Mutex<Vec<(String, usize, Option<Pixmap>)>> =
+    std::sync::Mutex::new(Vec::new());
+
+const WM_PAGE: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 2;
+
+/// Lets go of the pages of a PDF that are well out of view, and starts drawing the next one
+/// in view or beside it, if none is being drawn already. `cw` and `ch` are the content's size.
+fn draw_next_page(hwnd: HWND, cw: f32, ch: f32) {
+    let job = with(|l| {
+        let (key, scroll) = (l.key.clone(), l.scroll);
+        let Shown::Pages(view) = &mut l.shown else {
+            return None;
+        };
+        let (places, _) = page_places(&view.pdf.sizes, cw);
+        let seen = pages_in_view(&places, ch, scroll);
+        let near = seen.start.saturating_sub(1)..(seen.end + 1).min(places.len());
+        for (index, page) in view.pages.iter_mut().enumerate() {
+            if !near.contains(&index) && matches!(page, Page::Ready(_)) {
+                *page = Page::Empty;
+            }
+        }
+        if view.pages.iter().any(|page| matches!(page, Page::Busy)) {
+            return None;
+        }
+        // The ones in view first.
+        let next = seen
+            .clone()
+            .chain(near)
+            .find(|&index| matches!(view.pages[index], Page::Empty))?;
+        view.pages[next] = Page::Busy;
+        Some((key, view.pdf.session.clone(), next))
+    })
+    .flatten();
+    let Some((key, session, index)) = job else {
+        return;
+    };
+    let notify = hwnd.0 as usize;
+    std::thread::spawn(move || {
+        let page = session.page(index);
+        drop(session);
+        if let Ok(mut drawn) = DRAWN.lock() {
+            drawn.push((key, index, page));
+        }
+        let told = unsafe {
+            windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                Some(HWND(notify as *mut _)),
+                WM_PAGE,
+                WPARAM(0),
+                LPARAM(0),
+            )
+        };
+        // The window is gone: nobody will take what was drawn for it.
+        if told.is_err()
+            && let Ok(mut drawn) = DRAWN.lock()
+        {
+            drawn.clear();
+        }
+    });
+}
+
+/// Takes the pages drawn for the PDF that's shown.
+fn pages_drawn(hwnd: HWND) {
+    let drawn = DRAWN
+        .lock()
+        .ok()
+        .map(|mut drawn| std::mem::take(&mut *drawn))
+        .unwrap_or_default();
+    with(|l| {
+        let key = l.key.clone();
+        let Shown::Pages(view) = &mut l.shown else {
+            return;
+        };
+        for (of, index, page) in drawn {
+            let width = view.pdf.width;
+            if of != key {
+                continue;
+            }
+            if let Some(slot) = view.pages.get_mut(index) {
+                *slot = match page {
+                    Some(page) if page.width() == width => Page::Ready(page),
+                    _ => Page::Failed,
+                };
+            }
+        }
+    });
+    unsafe {
+        let _ = InvalidateRect(Some(hwnd), None, false);
     }
 }
 
@@ -261,7 +443,7 @@ enum Shown {
     /// Not ready yet, or a preview handler shows the file.
     Nothing,
     /// A PDF's pages, drawn by Windows' own PDF renderer, top to bottom.
-    Pages(Vec<Pixmap>),
+    Pages(PdfView),
     /// A picture, and which of its frames is showing.
     Picture(Vec<Frame>, usize),
     Text(Vec<String>),
@@ -448,6 +630,9 @@ fn close() {
     // Loads still under way finish for a window that's gone.
     if let Ok(mut results) = LOADED.lock() {
         results.clear();
+    }
+    if let Ok(mut drawn) = DRAWN.lock() {
+        drawn.clear();
     }
     let Some(look) = LOOK.with_borrow_mut(Option::take) else {
         return;
@@ -645,7 +830,7 @@ fn loaded(hwnd: HWND) {
         return;
     };
     let shown = match loaded {
-        Loaded::Pages(pages) => Shown::Pages(pages),
+        Loaded::Pages(pdf) => Shown::Pages(PdfView::new(pdf)),
         Loaded::Picture(frames) => {
             if frames.len() > 1 {
                 crate::win::start_timer(hwnd, ANIMATE_TIMER, frames[0].delay_ms);
@@ -686,7 +871,7 @@ fn line_height(s: f32) -> f32 {
 /// How tall what's shown is, scrolled through a window `width` pixels wide.
 fn content_height(shown: &Shown, width: f32, s: f32) -> f32 {
     match shown {
-        Shown::Pages(pages) => pages_height(pages, width),
+        Shown::Pages(view) => page_places(&view.pdf.sizes, width).1,
         Shown::Text(lines) => lines.len() as f32 * line_height(s) + 2.0 * TEXT_PAD * s,
         _ => 0.0,
     }
@@ -833,6 +1018,7 @@ fn paint(hwnd: HWND) {
         && let Some(mut content) = Pixmap::new(cw, ch)
     {
         let (r, g, b) = background();
+        draw_next_page(hwnd, cw as f32, ch as f32);
         // With glass, Windows' acrylic shows through the title bar and around a picture or a
         // file's details, as macOS's Quick Look is see-through; pages and text stay solid.
         let glass = crate::glass::on();
@@ -850,7 +1036,7 @@ fn paint(hwnd: HWND) {
         let bar = with(|l| {
             match &l.shown {
                 Shown::Nothing => {}
-                Shown::Pages(pages) => draw_pages(&mut content, pages, l.scroll),
+                Shown::Pages(view) => draw_pages(&mut content, view, l.scroll),
                 Shown::Picture(frames, at) => draw_picture(&mut content, &frames[*at]),
                 Shown::Text(lines) => draw_text(&mut content, lines, l.scroll, s),
                 Shown::Info(icon, info) => {
@@ -1017,6 +1203,10 @@ unsafe extern "system" fn quick_look_proc(
         }
         WM_LOADED => {
             loaded(hwnd);
+            LRESULT(0)
+        }
+        WM_PAGE => {
+            pages_drawn(hwnd);
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == ANIMATE_TIMER => {
@@ -1276,13 +1466,32 @@ mod tests {
             )
         };
         let path = std::env::var("LIMANI_PDF").unwrap();
-        let pages = pdf_pages(&path, 800).unwrap();
-        println!(
-            "{} pages, first {}x{}",
-            pages.len(),
-            pages[0].width(),
-            pages[0].height()
-        );
-        pages[0].save_png("pdf-page.png").unwrap();
+        let pdf = open_pdf(&path, 800).unwrap();
+        println!("{} pages, first {:?}", pdf.sizes.len(), pdf.sizes[0]);
+        let first = pdf.session.page(0).unwrap();
+        first.save_png("pdf-page.png").unwrap();
+    }
+
+    #[test]
+    fn only_the_pages_in_the_window_are_in_view() {
+        // Ten pages 100 tall, in a window 1000 across: scale 1 less the gaps.
+        let sizes = vec![(1000 - 2 * PAGE_GAP as u32, 100u32); 10];
+        let (places, total) = page_places(&sizes, 1000.0);
+        assert_eq!(places.len(), 10);
+        assert_eq!(total, PAGE_GAP + 10.0 * (100.0 + PAGE_GAP));
+        // The top of a window 250 tall shows the first two pages and a bit of the third.
+        assert_eq!(pages_in_view(&places, 250.0, 0.0), 0..3);
+        // Scrolled to the end, the last page shows and none after it.
+        let end = pages_in_view(&places, 250.0, total - 250.0);
+        assert_eq!(end.end, 10);
+        assert!(end.start >= 7);
+        // Nothing in view in a window with no height to see through.
+        assert!(pages_in_view(&[], 250.0, 0.0).is_empty());
+    }
+
+    #[test]
+    fn a_page_is_drawn_at_the_scale_of_its_width() {
+        assert_eq!(page_scale(800, 800.0 + 2.0 * PAGE_GAP), 1.0);
+        assert_eq!(page_scale(400, 400.0 + 2.0 * PAGE_GAP), 1.0);
     }
 }
