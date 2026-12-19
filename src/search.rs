@@ -594,6 +594,8 @@ pub struct Index {
     pub entries: Vec<Entry>,
     /// How often each target has been opened from Spotlight, so favourites come first.
     pub uses: HashMap<String, u32>,
+    /// The file of uses couldn't be read, so nothing is saved over it until it can be.
+    uses_unreadable: bool,
     gathered: Option<Instant>,
     gathering: bool,
 }
@@ -601,9 +603,11 @@ pub struct Index {
 pub fn index() -> &'static Arc<Mutex<Index>> {
     static INDEX: OnceLock<Arc<Mutex<Index>>> = OnceLock::new();
     INDEX.get_or_init(|| {
+        let uses = load_uses();
         Arc::new(Mutex::new(Index {
             entries: settings_entries(),
-            uses: load_uses(),
+            uses_unreadable: uses.is_none(),
+            uses: uses.unwrap_or_default(),
             gathered: None,
             gathering: false,
         }))
@@ -679,8 +683,16 @@ fn system_settings() -> Vec<Entry> {
 /// Notes that `target` was opened, so it ranks higher next time.
 pub fn used(target: &str) {
     let mut state = index().lock().unwrap_or_else(|e| e.into_inner());
+    if state.uses_unreadable
+        && let Some(uses) = load_uses()
+    {
+        state.uses = uses;
+        state.uses_unreadable = false;
+    }
     *state.uses.entry(target.to_owned()).or_default() += 1;
-    save_uses(&state.uses);
+    if !state.uses_unreadable {
+        save_uses(&state.uses);
+    }
 }
 
 /// Whether anything has been opened that could be forgotten.
@@ -696,26 +708,38 @@ pub fn has_history() -> bool {
 pub fn delete_history() {
     let mut state = index().lock().unwrap_or_else(|e| e.into_inner());
     state.uses.clear();
-    save_uses(&state.uses);
+    // A file that can't be read isn't written over, until it can be.
+    if state.uses_unreadable {
+        state.uses_unreadable = load_uses().is_none();
+    }
+    if !state.uses_unreadable {
+        save_uses(&state.uses);
+    }
 }
 
 fn uses_path() -> Option<PathBuf> {
     Some(crate::settings::path()?.with_file_name("spotlight.txt"))
 }
 
-fn load_uses() -> HashMap<String, u32> {
-    let crate::files::Read::Text(text) = uses_path()
+/// How often each target was opened, as the file has it: empty if there is no file, and None if
+/// there is one that can't be read.
+fn load_uses() -> Option<HashMap<String, u32>> {
+    let text = match uses_path()
         .map(|p| crate::files::read(&p))
         .unwrap_or(crate::files::Read::Missing)
-    else {
-        return HashMap::new();
+    {
+        crate::files::Read::Text(text) => text,
+        crate::files::Read::Missing => return Some(HashMap::new()),
+        crate::files::Read::Unreadable => return None,
     };
-    text.lines()
-        .filter_map(|line| {
-            let (count, target) = line.split_once('\t')?;
-            Some((target.to_owned(), count.parse().ok()?))
-        })
-        .collect()
+    Some(
+        text.lines()
+            .filter_map(|line| {
+                let (count, target) = line.split_once('\t')?;
+                Some((target.to_owned(), count.parse().ok()?))
+            })
+            .collect(),
+    )
 }
 
 fn save_uses(uses: &HashMap<String, u32>) {
