@@ -423,15 +423,6 @@ const PAGES: [Page; 8] = [
                         .note("Drop an app onto another to make a group; click it to see them."),
                 ],
             ),
-            card(
-                "Arranging",
-                &[
-                    switch(
-                        Feature::NumberHotkeys,
-                        "Open Dock apps with Win+1 to 9 and Win+0",
-                    ),
-                ],
-            ),
         ],
     },
     Page {
@@ -549,18 +540,11 @@ const PAGES: [Page; 8] = [
         glyph: Glyph::Search,
         tile: ((79, 208, 138), (23, 148, 79)),
         cards: &[untitled(&[
-            switch(Feature::SpotlightWinS, "Open Spotlight with Win+S"),
-            Row::new(Control::WinKey, "The Windows key opens")
-                .note("A tap of the key alone. Ctrl+Esc still opens Start."),
-            Row::new(Control::SpotlightShortcut, "Another shortcut")
-                .note("Click, then press the keys. Esc cancels, Delete removes it."),
             switch(
                 Feature::SpotlightRunAsAdmin,
                 "Run as administrator with Ctrl+Shift",
             )
             .note("Ctrl+Shift+Enter, Ctrl+Shift+click, or right-click a result."),
-            switch(Feature::ClipboardHistory, "Clipboard history with Ctrl+4")
-                .note("Text you copy, in memory only. Passwords are never kept."),
             switch(Feature::SpotlightHistory, "Remember what I open")
                 .note("To rank what you open most, Limani keeps on this PC what you open from Spotlight and Apps, files and folders included, and how often. It never keeps what you type. Turning this off offers to delete what is kept."),
         ]),
@@ -585,31 +569,35 @@ const PAGES: [Page; 8] = [
         tile: ((125, 122, 255), (75, 71, 214)),
         cards: &[
             card(
-                "Switching",
+                "Launch",
                 &[
-                    switch(Feature::AppSwitcher, "Switch apps with Alt+Tab, as Cmd-Tab")
-                        .note("One icon per app. Q quits, H hides. Games keep Windows' own."),
-                    switch(Feature::CycleWindows, "Cycle an app's windows with Alt+`")
-                        .note("As Cmd+` on macOS. Shift goes back."),
+                    switch(Feature::SpotlightWinS, "Spotlight replaces Windows search")
+                        .note("Win+S opens Spotlight."),
+                    Row::new(Control::WinKey, "The Windows key opens")
+                        .note("A tap of the key alone. Ctrl+Esc still opens Start."),
+                    Row::new(Control::SpotlightShortcut, "Extra Spotlight shortcut")
+                        .note("Click, then press the keys. Esc cancels, Delete removes it."),
+                    switch(Feature::ClipboardHistory, "Clipboard history")
+                        .note("Ctrl+4 in Spotlight lists text you copy, in memory only. Passwords are never kept."),
+                    switch(Feature::NumberHotkeys, "Open Dock apps by number")
+                        .note("Win+1 to 9 and Win+0, as for the taskbar."),
                 ],
             ),
             card(
-                "Shortcuts",
+                "Switching and other",
                 &[
-                    switch(
-                        Feature::ForceQuitWindow,
-                        "Force Quit window with Ctrl+Alt+Esc",
-                    )
-                    .note("As Cmd+Option+Esc. Also in the system menu."),
-                    switch(Feature::HideShortcuts, "Hide apps with Win+H")
-                        .note("Win+Alt+H hides the others. Replaces voice typing's Win+H."),
-                    switch(Feature::QuickLook, "Quick Look (Space in File Explorer)")
-                        .note("Previews the selected file. Never while typing a name."),
-                    switch(
-                        Feature::Screenshots,
-                        "Screenshots with Win+Shift+3, 4 and 5",
-                    )
-                    .note("Screen, part (Space: window) and toolbar. Ctrl copies instead."),
+                    switch(Feature::AppSwitcher, "App Switcher")
+                        .note("Alt+Tab, as Cmd-Tab. One icon per app. Q quits, H hides. Games keep Windows' own."),
+                    switch(Feature::CycleWindows, "Cycle an app's windows")
+                        .note("Alt+`, as Cmd+` on macOS. Shift goes back."),
+                    switch(Feature::ForceQuitWindow, "Force Quit window")
+                        .note("Ctrl+Alt+Esc, as Cmd+Option+Esc. Also in the system menu."),
+                    switch(Feature::HideShortcuts, "Hide apps")
+                        .note("Win+H hides the app, Win+Alt+H the others. Replaces voice typing's Win+H."),
+                    switch(Feature::QuickLook, "Quick Look")
+                        .note("Space in File Explorer previews the selected file. Never while typing a name."),
+                    switch(Feature::Screenshots, "Screenshots")
+                        .note("Win+Shift+3 takes the screen, 4 a part (Space: window), 5 opens the toolbar. Ctrl copies instead."),
                 ],
             ),
         ],
