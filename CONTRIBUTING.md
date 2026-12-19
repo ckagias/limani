@@ -75,7 +75,7 @@ limani/
 │   ├── apps.rs             # The Dock's apps: the taskbar's pins, then running apps
 │   ├── jumplist.rs         # Apps' jump lists, read the way the taskbar reads them
 │   ├── running.rs          # Windows that would show on the taskbar, and what happens to them
-│   ├── spotlight.rs        # Spotlight, with search.rs, search_sources.rs and clipboard.rs
+│   ├── spotlight.rs        # Spotlight, with search.rs, calc.rs, search_sources.rs and clipboard.rs
 │   ├── apps_view.rs        # Apps, the launcher
 │   ├── control.rs          # Control Center
 │   ├── notifications.rs    # Notification Center, with widgets.rs and figures.rs
