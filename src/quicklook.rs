@@ -91,6 +91,10 @@ const WM_NCMOUSELEAVE: u32 = 0x02A2;
 /// ready here, so one finishing late never writes over one the window hasn't taken yet.
 static LOADED: std::sync::Mutex<Vec<(String, Loaded)>> = std::sync::Mutex::new(Vec::new());
 
+/// The key of the file shown, so a load that finishes for another is let go at once, not kept
+/// among the newest where it could crowd out the one that is shown.
+static SHOWN_KEY: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
 /// How many results wait to be taken: the newest two, as a file picked, and then another, is
 /// what can be in flight. A PDF's pages are big, so more must not pile up.
 const MOST_WAITING: usize = 2;
@@ -136,8 +140,9 @@ pub fn load(path: String, key: String, width: u32, hwnd: HWND, refused: bool) {
             info.details
                 .push("Downloaded from the internet, so Windows won't preview it".into());
         }
-        if let Ok(mut results) = LOADED.lock() {
-            results.push((key, loaded));
+        let current = SHOWN_KEY.lock().is_ok_and(|shown| *shown == key);
+        if current && let Ok(mut results) = LOADED.lock() {
+            results.push((key.clone(), loaded));
             keep_newest(&mut results, MOST_WAITING);
         }
         let told = unsafe {
@@ -148,11 +153,12 @@ pub fn load(path: String, key: String, width: u32, hwnd: HWND, refused: bool) {
                 LPARAM(0),
             )
         };
-        // The window is gone: nobody will take what was loaded for it.
+        // The window is gone: nobody will take what was loaded for it. What waits for
+        // another window, one opened since, stays.
         if told.is_err()
             && let Ok(mut results) = LOADED.lock()
         {
-            results.clear();
+            results.retain(|(of, _)| *of != key);
         }
     });
 }
@@ -389,7 +395,7 @@ fn draw_next_page(hwnd: HWND, cw: f32, ch: f32) {
         let page = session.page(index);
         drop(session);
         if let Ok(mut drawn) = DRAWN.lock() {
-            drawn.push((key, index, page));
+            drawn.push((key.clone(), index, page));
         }
         let told = unsafe {
             windows::Win32::UI::WindowsAndMessaging::PostMessageW(
@@ -403,7 +409,7 @@ fn draw_next_page(hwnd: HWND, cw: f32, ch: f32) {
         if told.is_err()
             && let Ok(mut drawn) = DRAWN.lock()
         {
-            drawn.clear();
+            drawn.retain(|(of, at, _)| !(of == &key && *at == index));
         }
     });
 }
@@ -634,6 +640,9 @@ fn close() {
     if let Ok(mut drawn) = DRAWN.lock() {
         drawn.clear();
     }
+    if let Ok(mut shown) = SHOWN_KEY.lock() {
+        shown.clear();
+    }
     let Some(look) = LOOK.with_borrow_mut(Option::take) else {
         return;
     };
@@ -772,6 +781,9 @@ fn show(item: &IShellItem) {
     let key = name(item, SIGDN_DESKTOPABSOLUTEPARSING).unwrap_or_default();
     let Some((hwnd, pane)) = with(|l| {
         l.key = key.clone();
+        if let Ok(mut shown) = SHOWN_KEY.lock() {
+            shown.clone_from(&key);
+        }
         l.item = Some(item.clone());
         l.shown = Shown::Nothing;
         l.scroll = 0.0;
