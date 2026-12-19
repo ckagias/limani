@@ -2103,6 +2103,7 @@ impl Dock {
             hide: s.has(Feature::HideShortcuts),
             screenshots: s.has(Feature::Screenshots),
             quick_look: s.has(Feature::QuickLook),
+            custom: s.spotlight_shortcut,
         });
         clipboard::set_on(self.menubar.main().hwnd, s.has(Feature::ClipboardHistory));
         shake::set_on(s.has(Feature::ShakePointer));

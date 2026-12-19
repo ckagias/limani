@@ -10,7 +10,7 @@ use std::cell::Cell;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::settings::WinTap;
+use crate::settings::{Chord, WinTap};
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -110,6 +110,8 @@ pub struct Shortcuts {
     pub hide: bool,
     pub screenshots: bool,
     pub quick_look: bool,
+    /// An extra shortcut that opens Spotlight.
+    pub custom: Option<Chord>,
 }
 
 /// wParam of the switcher message that opens it.
@@ -130,7 +132,11 @@ static SHORTCUTS: Mutex<Shortcuts> = Mutex::new(Shortcuts {
     hide: false,
     screenshots: false,
     quick_look: false,
+    custom: None,
 });
+/// The Settings window is waiting for a new shortcut to be pressed, so the one set doesn't
+/// open Spotlight meanwhile.
+static RECORDING: AtomicBool = AtomicBool::new(false);
 
 /// Which shortcuts are on, as last set.
 fn shortcuts() -> Shortcuts {
@@ -213,6 +219,35 @@ pub fn set_shortcuts(on: Shortcuts) {
 /// Whether Quick Look is showing, when Esc closes it.
 pub fn set_quick_look_open(open: bool) {
     QUICK_LOOK_OPEN.store(open, Ordering::Relaxed);
+}
+
+/// Whether the Settings window is recording a new shortcut.
+pub fn set_recording(on: bool) {
+    RECORDING.store(on, Ordering::Relaxed);
+}
+
+/// Whether `chord` is what a press of `vk` with `held` modifiers (`Chord::CTRL` and the like)
+/// makes: the modifiers must be exactly those, so Ctrl+Shift+K doesn't take Ctrl+Alt+Shift+K.
+fn chord_pressed(chord: Chord, vk: u32, held: u8) -> bool {
+    chord.key as u32 == vk && chord.mods == held
+}
+
+/// The modifiers held now, as `Chord` counts them; none if Win is held too.
+fn modifiers_held() -> Option<u8> {
+    if WIN_DOWN.get() && (held(VK_LWIN) || held(VK_RWIN)) {
+        return None;
+    }
+    let mut mods = 0;
+    for (key, bit) in [
+        (VK_CONTROL, Chord::CTRL),
+        (VK_MENU, Chord::ALT),
+        (VK_SHIFT, Chord::SHIFT),
+    ] {
+        if held(key) {
+            mods |= bit;
+        }
+    }
+    Some(mods)
 }
 
 /// Whether a full-screen app is in front, where Alt+Tab is always Windows' own.
@@ -356,6 +391,21 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
         // Its release went unseen (behind Ctrl+Alt+Del, say): this is a new press.
         KeyUsed::Stale => HELD.set(None),
         KeyUsed::Not => {}
+    }
+    // The recorded shortcut for Spotlight: a game in front keeps every key to itself.
+    if down
+        && let Some(chord) = shortcuts().custom
+        && chord.key as u32 == vk
+        && !RECORDING.load(Ordering::Relaxed)
+        && modifiers_held().is_some_and(|mods| chord_pressed(chord, vk, mods))
+        && !fullscreen_front()
+    {
+        // Its repeats and release are swallowed, and the mask key keeps a held Alt from
+        // opening the app's menu when let go.
+        HELD.set(Some((vk, info.time)));
+        mask_win();
+        post(|t| t.spotlight, 0, 0);
+        return LRESULT(1);
     }
     if down && let Some(shortcut) = shortcut_key(vk, info.scanCode) {
         // Its repeats and release are swallowed too; the mask key keeps the held Alt or Win
@@ -615,6 +665,16 @@ fn switcher_key(vk: u32, down: bool) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_recorded_shortcut_needs_exactly_its_own_modifiers() {
+        let chord = Chord::from_text("Ctrl+Shift+K").unwrap();
+        let both = Chord::CTRL | Chord::SHIFT;
+        assert!(chord_pressed(chord, 0x4B, both));
+        assert!(!chord_pressed(chord, 0x4B, Chord::CTRL));
+        assert!(!chord_pressed(chord, 0x4B, both | Chord::ALT));
+        assert!(!chord_pressed(chord, 0x4C, both));
+    }
 
     #[test]
     fn only_the_keys_the_switcher_took_are_held_back_when_let_go() {

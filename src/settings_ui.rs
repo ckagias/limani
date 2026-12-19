@@ -26,15 +26,16 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT,
-    TrackMouseEvent, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_RETURN, VK_UP,
+    TrackMouseEvent, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_ESCAPE, VK_MENU,
+    VK_RETURN, VK_SHIFT, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, HTCAPTION, HTCLIENT, IsIconic, SW_MINIMIZE,
     SW_RESTORE, SW_SHOWNORMAL, SetForegroundWindow, ShowWindow, WA_INACTIVE, WINDOW_EX_STYLE,
     WM_ACTIVATE, WM_CAPTURECHANGED, WM_CHAR, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN,
     WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST,
-    WM_PAINT, WM_SHOWWINDOW, WM_SIZE, WM_TIMER, WNDCLASSEXW, WS_CAPTION, WS_MINIMIZEBOX,
-    WS_OVERLAPPED, WS_SYSMENU,
+    WM_PAINT, WM_SHOWWINDOW, WM_SIZE, WM_SYSKEYDOWN, WM_TIMER, WNDCLASSEXW, WS_CAPTION,
+    WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     HTMAXBUTTON, IDC_ARROW, IDC_HAND, IDC_IBEAM, IsZoomed, MINMAXINFO, WM_GETMINMAXINFO,
@@ -49,9 +50,9 @@ use crate::field::{Change, Field, Place};
 use crate::render::Canvas;
 use crate::render::rounded_rect;
 use crate::settings::{
-    Accent, Appearance, DELAY_RANGE, DockOn, DockSide, Extra, Feature, GENIE_RANGE, HIGHLIGHTS,
-    MAGNIFY_RANGE, MinimizeEffect, PreviewWhen, RECENT_COUNTS, SIZE_RANGE, SLIDE_RANGE, Settings,
-    Shown, SidebarSize, highlight_label, recent_label,
+    Accent, Appearance, Chord, DELAY_RANGE, DockOn, DockSide, Extra, Feature, GENIE_RANGE,
+    HIGHLIGHTS, MAGNIFY_RANGE, MinimizeEffect, PreviewWhen, RECENT_COUNTS, SIZE_RANGE, SLIDE_RANGE,
+    Settings, Shown, SidebarSize, highlight_label, recent_label,
 };
 use crate::text;
 use crate::traffic::{self, Light};
@@ -90,6 +91,8 @@ enum Control {
     WinKey,
     /// The search engine of Spotlight's web search, chosen from a menu.
     SearchEngine,
+    /// The extra shortcut for Spotlight, recorded by pressing the keys.
+    SpotlightShortcut,
     /// A feature's on/off switch.
     Feature(Feature),
     /// What a hot corner does, chosen from a menu; its place in `corners::NAMES`.
@@ -186,7 +189,11 @@ impl Control {
     fn is_button(self) -> bool {
         matches!(
             self,
-            Control::Uninstall | Control::Update | Control::Restart | Control::ClockOptions
+            Control::Uninstall
+                | Control::Update
+                | Control::Restart
+                | Control::ClockOptions
+                | Control::SpotlightShortcut
         )
     }
 }
@@ -545,6 +552,8 @@ const PAGES: [Page; 8] = [
             switch(Feature::SpotlightWinS, "Open Spotlight with Win+S"),
             Row::new(Control::WinKey, "The Windows key opens")
                 .note("A tap of the key alone. Ctrl+Esc still opens Start."),
+            Row::new(Control::SpotlightShortcut, "Another shortcut")
+                .note("Click, then press the keys. Esc cancels, Delete removes it."),
             switch(
                 Feature::SpotlightRunAsAdmin,
                 "Run as administrator with Ctrl+Shift",
@@ -1088,6 +1097,8 @@ struct Window {
     /// A choice's button was pressed: its menu opens once the window isn't borrowed, below
     /// this point on screen.
     choice_menu: Option<(Control, POINT)>,
+    /// The shortcut button is waiting for the keys of a new Spotlight shortcut.
+    recording: bool,
     /// The window is in front.
     active: bool,
     /// What the pointer is over.
@@ -1298,6 +1309,7 @@ pub fn open(host: Host) {
             last_live: Instant::now(),
             scroll: 0.0,
             choice_menu: None,
+            recording: false,
             active: true,
             hover: Hover::Nothing,
             pressed: None,
@@ -1816,6 +1828,38 @@ impl Window {
     }
 
     /// Esc empties the search field, then leaves it; false if there was nothing to do.
+    /// Starts or stops waiting for the keys of a new Spotlight shortcut.
+    fn record(&mut self, on: bool) {
+        if self.recording != on {
+            self.recording = on;
+            crate::hotkeys::set_recording(on);
+            self.redraw();
+        }
+    }
+
+    /// A key pressed while the shortcut is being recorded, with the modifiers held: Esc gives
+    /// up, Delete removes the shortcut, and a usable chord becomes the shortcut. Anything else
+    /// (a modifier alone, a key that would stop typing) is waited out.
+    fn record_key(&mut self, key: u16, mods: u8) -> After {
+        let chosen = if key == VK_ESCAPE.0 {
+            Some(self.values.settings.spotlight_shortcut)
+        } else if key == VK_DELETE.0 || key == VK_BACK.0 {
+            Some(None)
+        } else {
+            Chord::new(key, mods).map(Some)
+        };
+        let Some(chosen) = chosen else {
+            return After::Nothing;
+        };
+        self.record(false);
+        if chosen == self.values.settings.spotlight_shortcut {
+            return After::Nothing;
+        }
+        self.values.settings.spotlight_shortcut = chosen;
+        self.redraw();
+        After::Apply(self.values, true)
+    }
+
     fn escape(&mut self) -> bool {
         if self.search.clear() {
             self.search_again();
@@ -2038,6 +2082,11 @@ impl Window {
 
     /// The pointer went down at `(x, y)` in the window.
     fn press(&mut self, x: f32, y: f32) -> After {
+        // Any press ends a recording; one on the button itself only ends it.
+        let was_recording = self.recording;
+        if was_recording {
+            self.record(false);
+        }
         if let Some(light) = self.light_at(x, y) {
             if light != Light::Zoom {
                 self.pressed = Some(light);
@@ -2082,6 +2131,10 @@ impl Window {
         }
         if hit.control == Control::ClockOptions {
             self.show_page(CLOCK);
+            return After::Nothing;
+        }
+        if hit.control == Control::SpotlightShortcut {
+            self.record(!was_recording);
             return After::Nothing;
         }
         if hit.control.is_choice() || hit.control.is_button() {
@@ -2700,6 +2753,22 @@ impl Window {
                     false,
                     dim,
                 ),
+                Control::SpotlightShortcut => {
+                    let text = match self.values.settings.spotlight_shortcut {
+                        _ if self.recording => "Press the keys…".to_owned(),
+                        Some(chord) => chord.text(),
+                        None => "Record Shortcut".to_owned(),
+                    };
+                    let hot = hot || self.recording;
+                    self.draw_button(
+                        canvas,
+                        target,
+                        &text,
+                        ink(if hot { 0.2 } else { 0.11 }),
+                        false,
+                        dim,
+                    )
+                }
                 Control::ClockOptions => self.draw_button(
                     canvas,
                     target,
@@ -3760,6 +3829,25 @@ unsafe extern "system" fn settings_proc(
             finish(after);
             LRESULT(0)
         }
+        WM_KEYDOWN | WM_SYSKEYDOWN
+            if WINDOW.with_borrow(|w| w.as_ref().is_some_and(|w| w.recording)) =>
+        {
+            let down = |key: VIRTUAL_KEY| (unsafe { GetKeyState(key.0 as i32) } < 0);
+            let mut mods = 0;
+            for (key, bit) in [
+                (VK_CONTROL, Chord::CTRL),
+                (VK_MENU, Chord::ALT),
+                (VK_SHIFT, Chord::SHIFT),
+            ] {
+                if down(key) {
+                    mods |= bit;
+                }
+            }
+            let after =
+                WINDOW.with_borrow_mut(|w| w.as_mut().map(|w| w.record_key(wparam.0 as u16, mods)));
+            finish(after);
+            LRESULT(0)
+        }
         WM_KEYDOWN => {
             let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
             let key = wparam.0 as u16;
@@ -3857,6 +3945,9 @@ unsafe extern "system" fn settings_proc(
                         w.active = active;
                         if w.typing {
                             w.blink(active);
+                        }
+                        if !active {
+                            w.record(false);
                         }
                         w.redraw();
                     }
@@ -4024,6 +4115,7 @@ mod tests {
             last_live: Instant::now(),
             scroll: 0.0,
             choice_menu: None,
+            recording: false,
             active: true,
             hover: Hover::Nothing,
             pressed: None,
