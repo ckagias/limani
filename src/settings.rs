@@ -804,15 +804,18 @@ impl Chord {
 
     /// The chord for a key pressed with `mods` held, if it is one that can open Spotlight
     /// without taking a key typing needs: an F key, Space with a modifier, or a letter or
-    /// digit with two modifiers (Ctrl+Alt alone is AltGr on many layouts, so it doesn't count).
+    /// digit with two modifiers. Ctrl together with Alt is AltGr on many layouts, which types
+    /// characters, so only an F key may have both.
     pub fn new(key: u16, mods: u8) -> Option<Chord> {
         let fkey = (Self::F1..=Self::F12).contains(&key);
         let ok = if fkey {
             !(mods == Self::ALT && key == Self::F4)
+        } else if mods & (Self::CTRL | Self::ALT) == Self::CTRL | Self::ALT {
+            false
         } else if key == Self::SPACE {
             mods != 0 && mods != Self::SHIFT
         } else if matches!(key, 0x30..=0x39 | 0x41..=0x5A) {
-            mods.count_ones() >= 2 && mods != Self::CTRL | Self::ALT
+            mods.count_ones() >= 2
         } else {
             false
         };
@@ -1858,6 +1861,8 @@ mod tests {
             "Alt+K",
             "Shift+K",
             "Ctrl+Alt+K",
+            "Ctrl+Alt+Shift+K",
+            "Ctrl+Alt+Space",
             "Shift+Space",
             "Space",
             "Alt+F4",
