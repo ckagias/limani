@@ -11,7 +11,8 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::windows::process::CommandExt;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use tiny_skia::{IntSize, Pixmap};
 
@@ -20,6 +21,9 @@ const FLAG: &str = "--pdf";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// The most memory one page's pixels may take, so a broken answer can't ask for gigabytes.
 pub const MOST_PAGE_BYTES: u64 = 128 << 20;
+/// How long a helper has to say what the file holds, so one stuck on a file that won't come
+/// (an offline share) is ended, not left holding its memory.
+const OPEN_LIMIT: Duration = Duration::from_secs(15);
 /// The most pages a PDF's answer may claim.
 const MOST_PAGES: u32 = 100_000;
 
@@ -82,6 +86,9 @@ pub fn run(width: u32, path: &str) {
     }
 }
 
+/// A helper just started, and each page's size in pixels as it said.
+type Opened = (Arc<Session>, Vec<(u32, u32)>);
+
 /// A helper drawing one PDF. It goes when this is dropped, with all it took.
 pub struct Session {
     child: Mutex<Child>,
@@ -97,9 +104,9 @@ struct Talk {
 
 /// Starts a helper on the PDF at `path`, with its pages `width` pixels across, and waits for
 /// it to say how big each is. None if it can't start, or the file isn't a PDF it can open.
-pub fn open(path: &str, width: u32) -> Option<(Session, Vec<(u32, u32)>)> {
+pub fn open(path: &str, width: u32) -> Option<Opened> {
     let exe = std::env::current_exe().ok()?;
-    let mut child = Command::new(exe)
+    let child = Command::new(exe)
         .arg(FLAG)
         .arg(width.to_string())
         .arg(path)
@@ -109,21 +116,38 @@ pub fn open(path: &str, width: u32) -> Option<(Session, Vec<(u32, u32)>)> {
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()
         .ok()?;
+    adopt(child, OPEN_LIMIT)
+}
+
+/// Takes a started helper in hand and waits up to `limit` for it to say what the file holds.
+/// One that doesn't is ended.
+fn adopt(mut child: Child, limit: Duration) -> Option<Opened> {
     let (Some(input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
         let _ = child.kill();
         let _ = child.wait();
         return None;
     };
-    let session = Session {
+    let session = Arc::new(Session {
         child: Mutex::new(child),
         talk: Mutex::new(Talk {
             input,
             answers: BufReader::new(output),
             broken: false,
         }),
-    };
-    let sizes = session.sizes()?;
-    Some((session, sizes))
+    });
+    // Asked on a thread of its own, which ends with the helper if it has to be stopped.
+    let (told, answer) = std::sync::mpsc::channel();
+    let asking = Arc::clone(&session);
+    std::thread::spawn(move || {
+        let _ = told.send(asking.sizes());
+    });
+    match answer.recv_timeout(limit) {
+        Ok(Some(sizes)) => Some((session, sizes)),
+        _ => {
+            session.stop();
+            None
+        }
+    }
 }
 
 fn read_u32(from: &mut impl Read) -> Option<u32> {
@@ -199,5 +223,34 @@ impl Session {
 impl Drop for Session {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_helper_that_never_answers_is_ended() {
+        // Stands in for a helper stuck on a file that won't come: it says nothing for 30 s.
+        let child = Command::new("ping")
+            .args(["-n", "30", "127.0.0.1"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let started = std::time::Instant::now();
+        assert!(adopt(child, Duration::from_millis(300)).is_none());
+        assert!(started.elapsed() < Duration::from_secs(5));
+        // It is gone, not left running.
+        let running = Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/NH"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .unwrap();
+        assert!(!String::from_utf8_lossy(&running.stdout).contains("ping.exe"));
     }
 }

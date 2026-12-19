@@ -182,7 +182,7 @@ impl Drop for Pdf {
 fn open_pdf(path: &str, width: u32) -> Option<Pdf> {
     let (session, sizes) = crate::pdf_helper::open(path, width)?;
     Some(Pdf {
-        session: std::sync::Arc::new(session),
+        session,
         width,
         sizes,
     })
