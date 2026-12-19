@@ -788,7 +788,14 @@ pub fn has_history() -> bool {
 pub fn delete_history() {
     let mut state = lock(index());
     state.uses.clear();
-    // A file that can't be read isn't written over, until it can be.
+    // A file that can't be read isn't written over, until it can be. Asked to delete, though,
+    // the file goes: left behind, it would come back the next time something is opened.
+    if state.uses_unreadable
+        && let Some(path) = uses_path()
+        && std::fs::remove_file(path).is_ok()
+    {
+        state.uses_unreadable = false;
+    }
     if state.uses_unreadable {
         state.uses_unreadable = load_uses().is_none();
     }
