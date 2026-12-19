@@ -8,7 +8,7 @@
 //! posts a message, so typing never waits on the dock.
 use std::cell::Cell;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use crate::settings::{Chord, WinTap};
 
@@ -137,6 +137,9 @@ static SHORTCUTS: Mutex<Shortcuts> = Mutex::new(Shortcuts {
 /// The Settings window is waiting for a new shortcut to be pressed, so the one set doesn't
 /// open Spotlight meanwhile.
 static RECORDING: AtomicBool = AtomicBool::new(false);
+/// The key a new shortcut was just recorded with, while it is still held: its auto-repeats
+/// aren't the shortcut (0 for none).
+static RECORDED_KEY: AtomicU32 = AtomicU32::new(0);
 
 /// Which shortcuts are on, as last set.
 fn shortcuts() -> Shortcuts {
@@ -224,6 +227,12 @@ pub fn set_quick_look_open(open: bool) {
 /// Whether the Settings window is recording a new shortcut.
 pub fn set_recording(on: bool) {
     RECORDING.store(on, Ordering::Relaxed);
+}
+
+/// A shortcut was just recorded with `vk`, which is still down: it doesn't open Spotlight
+/// until it has been let go and pressed again.
+pub fn recorded(vk: u16) {
+    RECORDED_KEY.store(vk as u32, Ordering::Relaxed);
 }
 
 /// Whether `chord` is what a press of `vk` with `held` modifiers (`Chord::CTRL` and the like)
@@ -392,8 +401,12 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
         KeyUsed::Stale => HELD.set(None),
         KeyUsed::Not => {}
     }
+    if !down && vk == RECORDED_KEY.load(Ordering::Relaxed) {
+        RECORDED_KEY.store(0, Ordering::Relaxed);
+    }
     // The recorded shortcut for Spotlight: a game in front keeps every key to itself.
     if down
+        && vk != RECORDED_KEY.load(Ordering::Relaxed)
         && let Some(chord) = shortcuts().custom
         && chord.key as u32 == vk
         && !RECORDING.load(Ordering::Relaxed)
