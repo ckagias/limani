@@ -17,6 +17,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Choosing a picture for an icon, or a folder for the Dock, left some 4 to 5 MB of Windows' file dialog code loaded in Limani for good, a little more after each use. The picker now runs in a short-lived copy of Limani that takes it along when it ends.
 - Spotlight forgot your files two minutes after it closed, so a search started the moment it opened found none until they were read again. The list of files is now kept in a file and is there as soon as Spotlight opens.
 - One big folder could use up all of Spotlight's room for files, leaving the others unsearched. Each folder now has its own share, and one that is too big loses its deepest files first, not the ones at its top.
 - Spotlight's results ran off the bottom of the screen on a small or highly scaled one. Documents, folders, settings and apps now give way, the least wanted first, until the list fits.

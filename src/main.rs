@@ -47,6 +47,7 @@ mod mirrors;
 mod network;
 mod notifications;
 mod pdf_helper;
+mod picker;
 mod peek;
 mod player;
 mod preview;
@@ -3018,6 +3019,11 @@ fn main() -> windows::core::Result<()> {
     // One drawing a PDF's pages for Quick Look.
     if let Some((width, path)) = pdf_helper::requested() {
         pdf_helper::run(width, &path);
+        return Ok(());
+    }
+    // One showing Windows' file picker, so that what the picker loads goes with it.
+    if let Some((kind, owner)) = picker::requested() {
+        picker::run(kind, owner);
         return Ok(());
     }
     // A helper running one thing as administrator: it too touches nothing else.
