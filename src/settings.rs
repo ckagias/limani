@@ -481,6 +481,8 @@ pub struct Settings {
     pub win_key: WinTap,
     /// What Spotlight's web search uses.
     pub search_engine: SearchEngine,
+    /// An extra shortcut that opens Spotlight, recorded in the Settings window.
+    pub spotlight_shortcut: Option<Chord>,
     pub dock_on: DockOn,
     /// The screen edge the Dock sits along.
     pub dock_side: DockSide,
@@ -779,6 +781,98 @@ impl Appearance {
 
     pub fn from_key(key: &str) -> Option<Appearance> {
         Appearance::ALL.into_iter().find(|a| a.key() == key)
+    }
+}
+
+/// A key with the modifiers held for it, such as Alt+Space: an extra shortcut for Spotlight.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Chord {
+    /// The key's virtual-key code: a letter, a digit, Space or F1 to F12.
+    pub key: u16,
+    /// Which of `Chord::CTRL`, `ALT` and `SHIFT` are held.
+    pub mods: u8,
+}
+
+impl Chord {
+    pub const CTRL: u8 = 1;
+    pub const ALT: u8 = 2;
+    pub const SHIFT: u8 = 4;
+    const SPACE: u16 = 0x20;
+    const F1: u16 = 0x70;
+    const F12: u16 = 0x7B;
+    const F4: u16 = 0x73;
+
+    /// The chord for a key pressed with `mods` held, if it is one that can open Spotlight
+    /// without taking a key typing needs: an F key, Space with a modifier, or a letter or
+    /// digit with two modifiers (Ctrl+Alt alone is AltGr on many layouts, so it doesn't count).
+    pub fn new(key: u16, mods: u8) -> Option<Chord> {
+        let fkey = (Self::F1..=Self::F12).contains(&key);
+        let ok = if fkey {
+            !(mods == Self::ALT && key == Self::F4)
+        } else if key == Self::SPACE {
+            mods != 0 && mods != Self::SHIFT
+        } else if matches!(key, 0x30..=0x39 | 0x41..=0x5A) {
+            mods.count_ones() >= 2 && mods != Self::CTRL | Self::ALT
+        } else {
+            false
+        };
+        ok.then_some(Chord { key, mods })
+    }
+
+    /// How it reads: "Ctrl+Shift+K".
+    pub fn text(self) -> String {
+        let mut text = String::new();
+        for (bit, name) in [
+            (Self::CTRL, "Ctrl"),
+            (Self::ALT, "Alt"),
+            (Self::SHIFT, "Shift"),
+        ] {
+            if self.mods & bit != 0 {
+                text.push_str(name);
+                text.push('+');
+            }
+        }
+        match self.key {
+            Self::SPACE => text.push_str("Space"),
+            Self::F1..=Self::F12 => text.push_str(&format!("F{}", self.key - Self::F1 + 1)),
+            key => text.push(key as u8 as char),
+        }
+        text
+    }
+
+    /// The chord a line of the settings file names; none for an empty or unusable one.
+    pub fn from_text(text: &str) -> Option<Chord> {
+        let mut mods = 0;
+        let mut key = None;
+        for part in text.split('+').map(str::trim) {
+            let bit = match part.to_ascii_lowercase().as_str() {
+                "ctrl" | "control" => Self::CTRL,
+                "alt" => Self::ALT,
+                "shift" => Self::SHIFT,
+                _ => 0,
+            };
+            if bit != 0 {
+                mods |= bit;
+            } else if key.is_some() {
+                return None;
+            } else {
+                key = Some(part.to_ascii_uppercase());
+            }
+        }
+        let key = key?;
+        let code = match key.as_str() {
+            "SPACE" => Self::SPACE,
+            f if f.len() > 1 && f.starts_with('F') => {
+                let n: u16 = f[1..].parse().ok()?;
+                if !(1..=12).contains(&n) {
+                    return None;
+                }
+                Self::F1 + n - 1
+            }
+            k if k.len() == 1 => k.as_bytes()[0] as u16,
+            _ => return None,
+        };
+        Chord::new(code, mods)
     }
 }
 
@@ -1104,6 +1198,7 @@ impl Default for Settings {
             start_at_login: true,
             win_key: WinTap::Apps,
             search_engine: SearchEngine::Automatic,
+            spotlight_shortcut: None,
             dock_on: DockOn::Pointer,
             dock_side: DockSide::Bottom,
             features: Features::default(),
@@ -1203,6 +1298,10 @@ impl Settings {
                 if let Some(side) = DockSide::from_key(value.trim()) {
                     settings.dock_side = side;
                 }
+                continue;
+            }
+            if key.trim() == "spotlight_shortcut" {
+                settings.spotlight_shortcut = Chord::from_text(value.trim());
                 continue;
             }
             if key.trim() == "search_engine" {
@@ -1362,7 +1461,10 @@ impl Settings {
              dock_position = {}\n\
              \n# What Spotlight's web search uses: automatic (the default browser's own), google,\n\
              # duckduckgo, bing, brave or ecosia.\n\
-             search_engine = {}\n",
+             search_engine = {}\n\
+             \n# An extra shortcut that opens Spotlight, such as Alt+Space or Ctrl+Shift+K.\n\
+             # Empty for none; it is set in Settings.\n\
+             spotlight_shortcut = {}\n",
             self.icon_size,
             self.magnification,
             u8::from(self.magnify),
@@ -1375,7 +1477,8 @@ impl Settings {
             self.win_key.key(),
             self.dock_on.key(),
             self.dock_side.key(),
-            self.search_engine.key()
+            self.search_engine.key(),
+            self.spotlight_shortcut.map(Chord::text).unwrap_or_default()
         );
         text.push_str(
             "\n# What each hot corner does: nothing, desktop, task_view, notifications,\n\
@@ -1597,6 +1700,7 @@ mod tests {
             start_at_login: false,
             win_key: WinTap::Spotlight,
             search_engine: SearchEngine::DuckDuckGo,
+            spotlight_shortcut: Chord::from_text("Ctrl+Shift+K"),
             dock_on: DockOn::Third,
             dock_side: DockSide::Left,
             features: {
@@ -1721,6 +1825,57 @@ mod tests {
         assert_eq!(
             Settings::parse(&saved.to_text()).search_engine,
             SearchEngine::Ecosia
+        );
+    }
+
+    #[test]
+    fn the_spotlight_shortcut_is_kept_and_only_safe_ones_count() {
+        assert_eq!(Settings::default().spotlight_shortcut, None);
+        for text in [
+            "Alt+Space",
+            "Ctrl+Space",
+            "Ctrl+Shift+K",
+            "Alt+Shift+4",
+            "F5",
+            "Ctrl+F12",
+        ] {
+            let chord = Chord::from_text(text).unwrap();
+            assert_eq!(chord.text(), text);
+            let saved = Settings {
+                spotlight_shortcut: Some(chord),
+                ..Settings::default()
+            };
+            assert_eq!(
+                Settings::parse(&saved.to_text()).spotlight_shortcut,
+                Some(chord)
+            );
+        }
+        // Keys typing needs, AltGr, Shift alone, Alt+F4 and nonsense are refused.
+        for text in [
+            "",
+            "K",
+            "Ctrl+K",
+            "Alt+K",
+            "Shift+K",
+            "Ctrl+Alt+K",
+            "Shift+Space",
+            "Space",
+            "Alt+F4",
+            "Ctrl+Tab",
+            "F13",
+            "Ctrl+Shift+Ctrl",
+            "Ctrl+K+L",
+            "bogus",
+        ] {
+            assert_eq!(Chord::from_text(text), None, "{text}");
+        }
+        assert_eq!(
+            Chord::from_text("alt + space"),
+            Chord::new(0x20, Chord::ALT)
+        );
+        assert_eq!(
+            Settings::parse("spotlight_shortcut = Alt+K").spotlight_shortcut,
+            None
         );
     }
 }
