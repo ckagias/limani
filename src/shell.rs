@@ -679,9 +679,26 @@ pub fn log_out() {
     }
 }
 
-/// Asks for a folder with Windows' own folder picker; None if cancelled.
-/// Asks for a picture, an icon or a program to take a Dock icon from.
+/// Asks for a picture, an icon or a program to take a Dock icon from; None if cancelled. The
+/// picker runs in a copy of Limani that ends with it (see `picker`), so what Windows loads for
+/// it doesn't stay in the Dock.
 pub fn pick_icon(owner: HWND) -> Option<String> {
+    match crate::picker::ask(crate::picker::Kind::Icon, owner) {
+        Some(answer) => answer,
+        None => pick_icon_here(owner),
+    }
+}
+
+/// Asks for a folder to keep in the Dock; None if cancelled. Through a helper, as `pick_icon`.
+pub fn pick_folder(owner: HWND) -> Option<String> {
+    match crate::picker::ask(crate::picker::Kind::Folder, owner) {
+        Some(answer) => answer,
+        None => pick_folder_here(owner),
+    }
+}
+
+/// The icon picker, shown by this process.
+pub fn pick_icon_here(owner: HWND) -> Option<String> {
     use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
     use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
     use windows::Win32::UI::Shell::{
@@ -716,7 +733,8 @@ pub fn pick_icon(owner: HWND) -> Option<String> {
     }
 }
 
-pub fn pick_folder(owner: HWND) -> Option<String> {
+/// The folder picker, shown by this process.
+pub fn pick_folder_here(owner: HWND) -> Option<String> {
     use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
     use windows::Win32::UI::Shell::{
         FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH,
