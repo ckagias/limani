@@ -196,6 +196,7 @@ impl Control {
                 | Control::Update
                 | Control::Restart
                 | Control::ClockOptions
+                | Control::DeleteHistory
                 | Control::SpotlightShortcut
         )
     }
@@ -549,7 +550,9 @@ const PAGES: [Page; 8] = [
             )
             .note("Ctrl+Shift+Enter, Ctrl+Shift+click, or right-click a result."),
             switch(Feature::SpotlightHistory, "Remember what I open")
-                .note("To rank what you open most, Limani keeps on this PC what you open from Spotlight and Apps, files and folders included, and how often. It never keeps what you type. Turning this off offers to delete what is kept."),
+                .note("Turn off to stop keeping it; what is already kept stays until you delete it."),
+            Row::new(Control::DeleteHistory, "Spotlight Search History")
+                .note("To rank what you open most, Limani keeps on this PC what you open from Spotlight and Apps, and how often. Never what you type."),
         ]),
         card(
             "Show results from",
@@ -1390,6 +1393,7 @@ impl Window {
             Control::BarExtra(_) => features.has(Feature::ShowMenuBar),
             Control::RecentCount | Control::MenuBarIcon => features.has(Feature::ShowMenuBar),
             Control::Update => !crate::update::busy(),
+            Control::DeleteHistory => crate::search::has_history(),
             Control::Restart => !RESTARTING.load(std::sync::atomic::Ordering::Relaxed),
             _ => true,
         }
@@ -2204,14 +2208,6 @@ impl Window {
             return self.drag(x);
         }
         self.flip(hit.control);
-        // Turned off, a switch that keeps a history offers to delete it, once nothing is
-        // borrowed.
-        if hit.control == Control::Feature(Feature::SpotlightHistory)
-            && !self.values.settings.features.has(Feature::SpotlightHistory)
-            && crate::search::has_history()
-        {
-            self.choice_menu = Some((Control::DeleteHistory, POINT::default()));
-        }
         // A switch can fold rows away, and the page grow shorter than where it's scrolled.
         self.clamp_scroll();
         self.redraw();
@@ -2722,7 +2718,22 @@ impl Window {
                 None => p.row.left() + indent,
             };
             let mid = top + p.row.top() + ROW / 2.0 * s;
-            write(canvas, p.label, 13.0 * s, false, x, mid, 0.92 * dim, p.room);
+            // Its words say what Limani keeps, so they stay readable with nothing to delete.
+            let words = if p.control == Control::DeleteHistory {
+                1.0
+            } else {
+                dim
+            };
+            write(
+                canvas,
+                p.label,
+                13.0 * s,
+                false,
+                x,
+                mid,
+                0.92 * words,
+                p.room,
+            );
             for (i, line) in p.lines.iter().enumerate() {
                 write(
                     canvas,
@@ -2731,7 +2742,7 @@ impl Window {
                     false,
                     x,
                     mid + (17.0 + CAPTION_LINE * i as f32) * s,
-                    0.55 * dim,
+                    0.55 * words,
                     p.room,
                 );
             }
@@ -2810,6 +2821,14 @@ impl Window {
                         dim,
                     )
                 }
+                Control::DeleteHistory => self.draw_button(
+                    canvas,
+                    target,
+                    "Delete History…",
+                    ink(if hot { 0.2 } else { 0.11 }),
+                    false,
+                    dim,
+                ),
                 Control::ClockOptions => self.draw_button(
                     canvas,
                     target,
@@ -3789,14 +3808,12 @@ unsafe extern "system" fn settings_proc(
                         picture
                     });
                     let yes = crate::alert::ask(crate::alert::Alert {
-                        title: "Delete what is already kept?".to_owned(),
+                        title: "Delete your search history?".to_owned(),
                         message: Box::new(|_| {
-                            "Spotlight and Apps stop keeping what you open. Delete what they \
-                             kept, and they forget what you open most."
-                                .to_owned()
+                            "Spotlight and Apps forget what you open most.".to_owned()
                         }),
                         confirm: "Delete",
-                        cancel: Some("Keep"),
+                        cancel: Some("Cancel"),
                         other: None,
                         countdown: None,
                         icon,
