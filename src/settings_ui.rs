@@ -34,8 +34,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SW_RESTORE, SW_SHOWNORMAL, SetForegroundWindow, ShowWindow, WA_INACTIVE, WINDOW_EX_STYLE,
     WM_ACTIVATE, WM_CAPTURECHANGED, WM_CHAR, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN,
     WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST,
-    WM_PAINT, WM_SHOWWINDOW, WM_SIZE, WM_SYSKEYDOWN, WM_TIMER, WNDCLASSEXW, WS_CAPTION,
-    WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
+    WM_PAINT, WM_SHOWWINDOW, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER,
+    WNDCLASSEXW, WS_CAPTION, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     HTMAXBUTTON, IDC_ARROW, IDC_HAND, IDC_IBEAM, IsZoomed, MINMAXINFO, WM_GETMINMAXINFO,
@@ -1099,6 +1099,9 @@ struct Window {
     choice_menu: Option<(Control, POINT)>,
     /// The shortcut button is waiting for the keys of a new Spotlight shortcut.
     recording: bool,
+    /// The key of a system key press (with Alt, or F10) the recorder took: what Windows would
+    /// make of it, a menu or a beep, is held back until the key is let go.
+    swallowing: Option<u16>,
     /// The window is in front.
     active: bool,
     /// What the pointer is over.
@@ -1310,6 +1313,7 @@ pub fn open(host: Host) {
             scroll: 0.0,
             choice_menu: None,
             recording: false,
+            swallowing: None,
             active: true,
             hover: Hover::Nothing,
             pressed: None,
@@ -1852,6 +1856,9 @@ impl Window {
             return After::Nothing;
         };
         self.record(false);
+        if let Some(chord) = chosen {
+            crate::hotkeys::recorded(chord.key);
+        }
         if chosen == self.values.settings.spotlight_shortcut {
             return After::Nothing;
         }
@@ -3843,9 +3850,32 @@ unsafe extern "system" fn settings_proc(
                     mods |= bit;
                 }
             }
-            let after =
-                WINDOW.with_borrow_mut(|w| w.as_mut().map(|w| w.record_key(wparam.0 as u16, mods)));
+            // A held Alt let go would open the window's menu, as a lone tap of it does.
+            if mods & Chord::ALT != 0 {
+                crate::hotkeys::mask_alt();
+            }
+            let after = WINDOW.with_borrow_mut(|w| {
+                w.as_mut().map(|w| {
+                    if message == WM_SYSKEYDOWN {
+                        w.swallowing = Some(wparam.0 as u16);
+                    }
+                    w.record_key(wparam.0 as u16, mods)
+                })
+            });
             finish(after);
+            LRESULT(0)
+        }
+        WM_SYSCHAR | WM_SYSKEYUP
+            if WINDOW.with_borrow(|w| {
+                w.as_ref().is_some_and(|w| {
+                    w.swallowing
+                        .is_some_and(|key| message == WM_SYSCHAR || key == wparam.0 as u16)
+                })
+            }) =>
+        {
+            if message == WM_SYSKEYUP {
+                WINDOW.with_borrow_mut(|w| w.as_mut().map(|w| w.swallowing = None));
+            }
             LRESULT(0)
         }
         WM_KEYDOWN => {
@@ -3898,6 +3928,7 @@ unsafe extern "system" fn settings_proc(
             LRESULT(0)
         }
         WM_DESTROY => {
+            crate::hotkeys::set_recording(false);
             FULL.set(None);
             WINDOW.with_borrow_mut(|w| *w = None);
             TEXTS.with_borrow_mut(HashMap::clear);
@@ -4116,6 +4147,7 @@ mod tests {
             scroll: 0.0,
             choice_menu: None,
             recording: false,
+            swallowing: None,
             active: true,
             hover: Hover::Nothing,
             pressed: None,
