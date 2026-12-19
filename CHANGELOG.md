@@ -6,12 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.9.16] - 2026-12-19
+
 ### Added
 
 - A Restart button in Settings › General closes Limani and starts it again, instead of Quit and opening it from Start.
 - Settings › Spotlight › Search the web with: the web search can use Google, DuckDuckGo, Bing, Brave Search or Ecosia, or by default the one your browser starts with (Brave Search for Brave, Bing for Edge, Google for the rest). It always used Google.
 - Settings › Spotlight › Remember what I open: switch it off and Spotlight and Apps stop keeping what you open to rank it higher. Switching it off offers to delete what was already kept, which replaces the Delete Search History button.
-- Settings › Spotlight › Another shortcut: click it and press keys such as Alt+Space or Ctrl+Shift+K to open Spotlight with them as well as Win+S. Esc cancels, Delete removes it. Only keys that don't get in the way of typing are taken: an F key, Space with Ctrl or Alt, or a letter or digit with two modifiers.
+- Settings › Spotlight › Another shortcut: click it and press keys such as Alt+Space or Ctrl+Shift+K to open Spotlight with them as well as Win+S. Esc cancels, Delete removes it. Only keys that don't get in the way of typing are taken: an F key, Space with Ctrl or Alt, or a letter or digit with two modifiers. Ctrl with Alt is left out, as it is AltGr on many keyboards.
 - Ctrl+2 in Spotlight lists only files and folders, as Cmd+2 does on macOS, and Ctrl+2 again goes back. It follows the Folders and Documents switches.
 - The Settings window pours into its Dock icon with the genie effect when minimized from its yellow button, as other apps' windows do.
 
@@ -377,7 +379,8 @@ The first release, a pre-release: every main feature is in, and some are new. Pl
 
 - A settings window with a switch for every feature, kept in `%APPDATA%\Limani\settings.ini`
 
-[Unreleased]: https://github.com/ckagias/limani/compare/v0.9.15...HEAD
+[Unreleased]: https://github.com/ckagias/limani/compare/v0.9.16...HEAD
+[0.9.16]: https://github.com/ckagias/limani/compare/v0.9.15...v0.9.16
 [0.9.15]: https://github.com/ckagias/limani/compare/v0.9.14...v0.9.15
 [0.9.14]: https://github.com/ckagias/limani/compare/v0.9.13...v0.9.14
 [0.9.13]: https://github.com/ckagias/limani/compare/v0.9.12...v0.9.13

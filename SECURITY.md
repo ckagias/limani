@@ -29,7 +29,8 @@ Replacing the taskbar takes more access than most apps need. This is what Limani
 | Key presses | To catch its own shortcuts, such as Win+S | Nowhere: keys that aren't shortcuts are passed on and not kept |
 | Left mouse clicks | Click wallpaper to show desktop, only while it's switched on | Where the button went down and up, not kept |
 | Text you copy | Clipboard history (Ctrl+4 in Spotlight) | Memory only, until Limani quits. Text that apps mark as private is left out |
-| What you open from Spotlight and Apps | To list what you open most first | `%APPDATA%\Limani\spotlight.txt`: each app, setting, file or folder and how often, never what you typed. Kept until you delete it in Settings › Spotlight |
+| What you open from Spotlight and Apps | To list what you open most first | `%APPDATA%\Limani\spotlight.txt`: each app, setting, file or folder and how often, never what you typed. Settings › Spotlight can stop that and delete what is kept |
+| The names of files and folders in the folders Spotlight searches | So Spotlight finds them the moment it opens | `%APPDATA%\Limani\search-index.txt`: their names and places, never what is inside them. It is rewritten when a folder changes |
 | Your open windows | The Dock, window previews and the app switcher | Stays in Limani |
 | Pictures of your wallpaper, and of what's behind a panel as it opens | Glass, which bends them at the panel's edges | Memory only, while they're needed |
 | Pictures of windows you minimize | The genie effect, if you turn it on | Memory only, until Limani quits at the latest |
@@ -48,7 +49,7 @@ Limani isn't signed, which is why Windows warns about it. From 0.9.3 on, GitHub 
 To check that your download is the same file, compare its SHA-256 with the one listed beside it on the [release page](https://github.com/ckagias/limani/releases/latest). In PowerShell:
 
 ```powershell
-Get-FileHash .\limani-0.9.15-setup.exe
+Get-FileHash .\limani-0.9.16-setup.exe
 ```
 
 ## Scope
