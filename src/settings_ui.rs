@@ -88,6 +88,8 @@ enum Control {
     MaximizedHides,
     Login,
     WinKey,
+    /// The search engine of Spotlight's web search, chosen from a menu.
+    SearchEngine,
     /// A feature's on/off switch.
     Feature(Feature),
     /// What a hot corner does, chosen from a menu; its place in `corners::NAMES`.
@@ -152,6 +154,7 @@ impl Control {
             Control::Corner(_)
                 | Control::DownloadsView
                 | Control::WinKey
+                | Control::SearchEngine
                 | Control::MinimizeEffect
                 | Control::PreviewWhen
                 | Control::DockScreen
@@ -566,6 +569,9 @@ const PAGES: [Page; 8] = [
                 switch(Feature::SpotlightDocuments, "Documents"),
                 switch(Feature::SpotlightCalculator, "Calculator"),
                 switch(Feature::SpotlightWeb, "Web search"),
+            Row::new(Control::SearchEngine, "Search the web with")
+                .sub()
+                .note("Windows has no setting for it, so it is chosen here."),
             ],
         )],
     },
@@ -1941,6 +1947,7 @@ impl Window {
             Control::Corner(corner) => s.corners[corner].label(),
             Control::DownloadsView => s.downloads_view.label(),
             Control::WinKey => s.win_key.label(),
+            Control::SearchEngine => s.search_engine.label(),
             Control::MinimizeEffect => MinimizeEffect::of(&s.features).label(),
             Control::PreviewWhen => PreviewWhen::of(&s.features).label(),
             Control::DockScreen => s.dock_on.label(),
@@ -3587,6 +3594,15 @@ unsafe extern "system" fn settings_proc(
                     crate::settings::WinTap::label,
                     |s| s.win_key,
                     |s, v| s.win_key = v,
+                    None,
+                ),
+                Some((Control::SearchEngine, below)) => choose(
+                    hwnd,
+                    below,
+                    &crate::settings::SearchEngine::ALL,
+                    crate::settings::SearchEngine::label,
+                    |s| s.search_engine,
+                    |s, v| s.search_engine = v,
                     None,
                 ),
                 Some((Control::MinimizeEffect, below)) => choose(

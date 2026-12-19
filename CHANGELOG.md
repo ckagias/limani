@@ -9,6 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 
 - A Restart button in Settings › General closes Limani and starts it again, instead of Quit and opening it from Start.
+- Settings › Spotlight › Search the web with: the web search can use Google, DuckDuckGo, Bing, Brave Search or Ecosia, or by default the one your browser starts with (Brave Search for Brave, Bing for Edge, Google for the rest). It always used Google.
 - The Settings window pours into its Dock icon with the genie effect when minimized from its yellow button, as other apps' windows do.
 
 ### Fixed

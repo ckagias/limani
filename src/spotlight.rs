@@ -70,6 +70,8 @@ pub struct Host {
 thread_local! {
     static SPOT: RefCell<Option<Spot>> = const { RefCell::new(None) };
     static SOURCES: Cell<search::Sources> = const { Cell::new(search::Sources::ALL) };
+    static ENGINE: Cell<crate::settings::SearchEngine> =
+        const { Cell::new(crate::settings::SearchEngine::Automatic) };
 }
 
 struct Spot {
@@ -723,6 +725,18 @@ fn open_here(target: &str, wait: u32) {
     crate::launch::here(&HSTRING::from(target));
 }
 
+/// The address of a web search for `query`.
+fn web_address(
+    engine: crate::settings::SearchEngine,
+    browser: Option<&str>,
+    query: &str,
+) -> String {
+    engine
+        .resolved(browser)
+        .address()
+        .replace("%s", &url_encode(query))
+}
+
 /// Percent-encodes `text` for a web address.
 fn url_encode(text: &str) -> String {
     text.bytes()
@@ -751,6 +765,10 @@ static RUN_AS_ADMIN: AtomicBool = AtomicBool::new(true);
 
 pub fn set_sources(sources: search::Sources) {
     SOURCES.set(sources);
+}
+
+pub fn set_engine(engine: crate::settings::SearchEngine) {
+    ENGINE.set(engine);
 }
 
 pub fn set_run_as_admin(on: bool) {
@@ -853,10 +871,7 @@ fn open_selected(how: How) {
         Hit::Sum(answer) => set_clipboard(hwnd, &answer),
         // Copied again, ready to paste where it's wanted, as macOS's clipboard history does.
         Hit::Clip(text) => set_clipboard(hwnd, &text),
-        Hit::Web(query) => shell_open(&format!(
-            "https://www.google.com/search?q={}",
-            url_encode(&query)
-        )),
+        Hit::Web(query) => shell_open(&web_address(ENGINE.get(), browser().as_deref(), &query)),
     }
 }
 
@@ -1118,6 +1133,38 @@ mod tests {
             spot.field.all_selected = all_selected;
             spot.field.caret_on = caret_on;
             spot.paint().unwrap().save_png(file).unwrap();
+        }
+    }
+
+    #[test]
+    fn the_web_search_goes_to_the_chosen_engine_or_the_browsers() {
+        use crate::settings::SearchEngine::*;
+        let brave = Some(r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe");
+        let edge = Some(r"C:\Program Files (x86)\Microsoft\Edge\Application\MSEDGE.EXE");
+        let chrome = Some(r"C:\Program Files\Google\Chrome\Application\chrome.exe");
+        assert_eq!(
+            web_address(Automatic, brave, "rust & c++"),
+            "https://search.brave.com/search?q=rust+%26+c%2B%2B"
+        );
+        assert_eq!(
+            web_address(Automatic, edge, "a"),
+            "https://www.bing.com/search?q=a"
+        );
+        assert_eq!(
+            web_address(Automatic, chrome, "a"),
+            "https://www.google.com/search?q=a"
+        );
+        assert_eq!(
+            web_address(Automatic, None, "a"),
+            "https://www.google.com/search?q=a"
+        );
+        // A chosen engine ignores the browser.
+        assert_eq!(
+            web_address(DuckDuckGo, brave, "a b"),
+            "https://duckduckgo.com/?q=a+b"
+        );
+        for engine in crate::settings::SearchEngine::ALL {
+            assert!(engine.address().contains("%s"), "{engine:?}");
         }
     }
 
