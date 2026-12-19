@@ -734,8 +734,18 @@ fn system_settings() -> Vec<Entry> {
     system
 }
 
-/// Notes that `target` was opened, so it ranks higher next time.
+static REMEMBERING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Whether what's opened is kept, to rank it higher next time.
+pub fn set_remembering(on: bool) {
+    REMEMBERING.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Notes that `target` was opened, so it ranks higher next time, unless that's switched off.
 pub fn used(target: &str) {
+    if !REMEMBERING.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
     let mut state = lock(index());
     if state.uses_unreadable
         && let Some(uses) = load_uses()

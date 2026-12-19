@@ -2109,6 +2109,7 @@ impl Dock {
         desktop_click::set_on(s.has(Feature::ClickWallpaper), self.hwnd, WM_DESKTOP_CLICK);
         badges::set_on(s.has(Feature::Badges), self.hwnd, WM_BADGES);
         spotlight::set_run_as_admin(s.has(Feature::SpotlightRunAsAdmin));
+        search::set_remembering(s.has(Feature::SpotlightHistory));
         spotlight::set_engine(s.search_engine);
         spotlight::set_sources(search::Sources {
             apps: s.has(Feature::SpotlightApps),

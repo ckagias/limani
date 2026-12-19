@@ -77,6 +77,7 @@ pub enum Feature {
     SpotlightDocuments,
     SpotlightCalculator,
     SpotlightWeb,
+    SpotlightHistory,
     AppSwitcher,
     CycleWindows,
     ForceQuitWindow,
@@ -122,7 +123,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 60] = [
+pub const FEATURES: [FeatureInfo; 61] = [
     on(
         Feature::ShowPreviews,
         "show_previews",
@@ -337,6 +338,11 @@ pub const FEATURES: [FeatureInfo; 60] = [
         Feature::SpotlightWeb,
         "spotlight_web",
         "Spotlight offers to search the web",
+    ),
+    on(
+        Feature::SpotlightHistory,
+        "spotlight_history",
+        "Spotlight and Apps remember what you open, so it ranks higher next time",
     ),
     off(
         Feature::AppSwitcher,
