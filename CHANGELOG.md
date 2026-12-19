@@ -14,6 +14,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Settings › Menu Bar: the battery's percentage sits under the Battery item, and the tray arrow under Apps' tray icons, which they depend on.
 - Settings: shorter explanations (Glass, minimized tiles, Show the Dock on), Genie duration for what was Time to pour, and no key combinations in the names of rows.
 - Settings › General: the Restart button says Restarting… and goes dim once clicked, and a check that finds nothing newer says "You have the latest version." under its row instead of in an alert to click away. A newer version or a failed check still opens an alert.
+- Settings › Spotlight: Delete Search History is a button again, in a Spotlight Search History row, as in System Settings. Switching Remember what I open off no longer asks about it.
 
 ## [0.9.16] - 2026-12-19
 
