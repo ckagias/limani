@@ -473,6 +473,8 @@ pub struct Settings {
     pub start_at_login: bool,
     /// What a tap of the Windows key alone opens.
     pub win_key: WinTap,
+    /// What Spotlight's web search uses.
+    pub search_engine: SearchEngine,
     pub dock_on: DockOn,
     /// The screen edge the Dock sits along.
     pub dock_side: DockSide,
@@ -810,6 +812,87 @@ impl WinTap {
     }
 }
 
+/// The search engine Spotlight's web search uses. Windows has no such choice for the whole
+/// system, as macOS has in Safari, so it's made here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum SearchEngine {
+    /// The one the default browser starts with: Brave Search for Brave, Bing for Edge,
+    /// Google for the rest.
+    #[default]
+    Automatic,
+    Google,
+    DuckDuckGo,
+    Bing,
+    Brave,
+    Ecosia,
+}
+
+impl SearchEngine {
+    pub const ALL: [SearchEngine; 6] = [
+        SearchEngine::Automatic,
+        SearchEngine::Google,
+        SearchEngine::DuckDuckGo,
+        SearchEngine::Bing,
+        SearchEngine::Brave,
+        SearchEngine::Ecosia,
+    ];
+
+    /// Its name in the settings file.
+    pub fn key(self) -> &'static str {
+        match self {
+            SearchEngine::Automatic => "automatic",
+            SearchEngine::Google => "google",
+            SearchEngine::DuckDuckGo => "duckduckgo",
+            SearchEngine::Bing => "bing",
+            SearchEngine::Brave => "brave",
+            SearchEngine::Ecosia => "ecosia",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            SearchEngine::Automatic => "Same as my browser",
+            SearchEngine::Google => "Google",
+            SearchEngine::DuckDuckGo => "DuckDuckGo",
+            SearchEngine::Bing => "Bing",
+            SearchEngine::Brave => "Brave Search",
+            SearchEngine::Ecosia => "Ecosia",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<SearchEngine> {
+        SearchEngine::ALL.into_iter().find(|e| e.key() == key)
+    }
+
+    /// The engine this one comes to, given the default browser's program: itself, or for
+    /// Automatic the one that browser starts with.
+    pub fn resolved(self, browser: Option<&str>) -> SearchEngine {
+        if self != SearchEngine::Automatic {
+            return self;
+        }
+        let program = browser
+            .and_then(|path| path.rsplit(['\\', '/']).next())
+            .unwrap_or("")
+            .to_lowercase();
+        match program.as_str() {
+            "brave.exe" => SearchEngine::Brave,
+            "msedge.exe" => SearchEngine::Bing,
+            _ => SearchEngine::Google,
+        }
+    }
+
+    /// The address of a search for `%s`.
+    pub fn address(self) -> &'static str {
+        match self {
+            SearchEngine::Automatic | SearchEngine::Google => "https://www.google.com/search?q=%s",
+            SearchEngine::DuckDuckGo => "https://duckduckgo.com/?q=%s",
+            SearchEngine::Bing => "https://www.bing.com/search?q=%s",
+            SearchEngine::Brave => "https://search.brave.com/search?q=%s",
+            SearchEngine::Ecosia => "https://www.ecosia.org/search?q=%s",
+        }
+    }
+}
+
 /// How a window goes into the Dock when it's minimized. The settings window chooses it as
 /// one thing; the file keeps it as two features.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1014,6 +1097,7 @@ impl Default for Settings {
             hide_over_maximized: true,
             start_at_login: true,
             win_key: WinTap::Apps,
+            search_engine: SearchEngine::Automatic,
             dock_on: DockOn::Pointer,
             dock_side: DockSide::Bottom,
             features: Features::default(),
@@ -1112,6 +1196,12 @@ impl Settings {
             if key.trim() == "dock_position" {
                 if let Some(side) = DockSide::from_key(value.trim()) {
                     settings.dock_side = side;
+                }
+                continue;
+            }
+            if key.trim() == "search_engine" {
+                if let Some(engine) = SearchEngine::from_key(value.trim()) {
+                    settings.search_engine = engine;
                 }
                 continue;
             }
@@ -1263,7 +1353,10 @@ impl Settings {
              \n# The screen the Dock is on: pointer (it follows), every, main, second or third.\n\
              dock_screen = {}\n\
              \n# The screen edge the Dock sits along: left, bottom or right.\n\
-             dock_position = {}\n",
+             dock_position = {}\n\
+             \n# What Spotlight's web search uses: automatic (the default browser's own), google,\n\
+             # duckduckgo, bing, brave or ecosia.\n\
+             search_engine = {}\n",
             self.icon_size,
             self.magnification,
             u8::from(self.magnify),
@@ -1275,7 +1368,8 @@ impl Settings {
             u8::from(self.start_at_login),
             self.win_key.key(),
             self.dock_on.key(),
-            self.dock_side.key()
+            self.dock_side.key(),
+            self.search_engine.key()
         );
         text.push_str(
             "\n# What each hot corner does: nothing, desktop, task_view, notifications,\n\
@@ -1496,6 +1590,7 @@ mod tests {
             hide_over_maximized: false,
             start_at_login: false,
             win_key: WinTap::Spotlight,
+            search_engine: SearchEngine::DuckDuckGo,
             dock_on: DockOn::Third,
             dock_side: DockSide::Left,
             features: {
@@ -1600,5 +1695,26 @@ mod tests {
         let settings = Settings::parse("icon_size = huge\nmagnification = 9\nother = 1\n");
         assert_eq!(settings.icon_size, Settings::default().icon_size);
         assert_eq!(settings.magnification, MAX_MAGNIFY);
+    }
+
+    #[test]
+    fn the_search_engine_is_kept_and_a_bad_one_is_ignored() {
+        assert_eq!(Settings::default().search_engine, SearchEngine::Automatic);
+        for engine in SearchEngine::ALL {
+            let text = format!("search_engine = {}", engine.key());
+            assert_eq!(Settings::parse(&text).search_engine, engine);
+        }
+        assert_eq!(
+            Settings::parse("search_engine = altavista").search_engine,
+            SearchEngine::Automatic
+        );
+        let saved = Settings {
+            search_engine: SearchEngine::Ecosia,
+            ..Settings::default()
+        };
+        assert_eq!(
+            Settings::parse(&saved.to_text()).search_engine,
+            SearchEngine::Ecosia
+        );
     }
 }

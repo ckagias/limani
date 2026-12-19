@@ -388,7 +388,7 @@ No. It uses about 25 MB of memory and close to 0% of the processor while idle.
 
 ## Privacy
 
-Limani runs entirely on your PC. It goes online only when you click **Check for Updates…** in Settings, to ask GitHub for the latest release and, if you agree, download it. Web searches from Spotlight open in your browser. What it keeps is in `%APPDATA%\Limani`: your settings, the Dock's order, what you've opened from Spotlight and Apps and how often (file and folder paths included, never what you typed; Settings › Spotlight can delete it), Recent Items, the Apps view's layout, the Notes widget's note, the outputs you've ticked as headphones, copies of the pictures you've chosen as icons, and your own "Show my taskbar on all displays" choice while Limani has it off, so it can be put back. The clipboard history stays in memory and is never written to disk.
+Limani runs entirely on your PC. It goes online only when you click **Check for Updates…** in Settings, to ask GitHub for the latest release and, if you agree, download it. Web searches from Spotlight open in your browser. What it keeps is in `%APPDATA%\Limani`: your settings, the Dock's order, what you've opened from Spotlight and Apps and how often (file and folder paths included, never what you typed; Settings › Spotlight can delete it), the list of files and folders Spotlight searches, so it has them the moment it opens, Recent Items, the Apps view's layout, the Notes widget's note, the outputs you've ticked as headphones, copies of the pictures you've chosen as icons, and your own "Show my taskbar on all displays" choice while Limani has it off, so it can be put back. The clipboard history stays in memory and is never written to disk.
 
 ## Known limitations
 
