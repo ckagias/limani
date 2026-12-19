@@ -556,6 +556,8 @@ const PAGES: [Page; 8] = [
             .note("Ctrl+Shift+Enter, Ctrl+Shift+click, or right-click a result."),
             switch(Feature::ClipboardHistory, "Clipboard history with Ctrl+4")
                 .note("Text you copy, in memory only. Passwords are never kept."),
+            switch(Feature::SpotlightHistory, "Remember what I open")
+                .note("Turn off to stop keeping it; what is already kept stays until you delete it."),
             Row::new(Control::DeleteHistory, "Delete Search History")
                 .note("To rank what you open most, Limani keeps on this PC what you open from Spotlight and Apps, files and folders included, and how often. It never keeps what you type."),
         ]),
