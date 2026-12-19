@@ -88,6 +88,8 @@ struct Spot {
     previous: Option<HWND>,
     /// The panel's top-left corner on screen.
     origin: POINT,
+    /// How tall the panel may be before it runs off the bottom of the screen.
+    room: f32,
     last_mouse: (i32, i32),
     icons: HashMap<String, Option<Pixmap>>,
     /// Rendered text by words, size, boldness and whether it was for the dark look.
@@ -131,6 +133,7 @@ fn show(host: Host) {
             focus_tries: 0,
             previous: None,
             origin: POINT::default(),
+            room: f32::MAX,
             last_mouse: (-1, -1),
             icons: HashMap::new(),
             texts: HashMap::new(),
@@ -223,6 +226,8 @@ impl Spot {
             x: (screen.left + screen.right - width) / 2,
             y: screen.top + (screen.bottom - screen.top) / 5,
         };
+        // Room for the shadow below it, as above.
+        self.room = (screen.bottom as f32 - self.origin.y as f32 - self.px(MARGIN)).max(0.0);
     }
 
     /// Takes the picture of what's behind, before Spotlight shows. It grows downwards with
@@ -258,7 +263,7 @@ impl Spot {
             let mut lines = vec![Line::Heading(if found.is_empty() {
                 "Nothing copied yet"
             } else {
-                "Clipboard History"
+                search::CLIPBOARD
             })];
             // The newest that fit on screen; typing finds older ones.
             lines.extend(
@@ -271,12 +276,29 @@ impl Spot {
         } else {
             let index = search::index().lock().unwrap_or_else(|e| e.into_inner());
             let query = &self.field.query;
-            search::find(&index.entries, query, &index.uses, SOURCES.get())
+            search::find(index.entries(), query, &index.uses, SOURCES.get())
         };
+        let mut lines = lines;
+        search::fit(&mut lines, self.room, |lines| self.height_of(lines));
         self.lines = lines;
         self.selected = self.lines.iter().position(|l| matches!(l, Line::Hit(_)));
         self.texts.clear();
         self.draw();
+    }
+
+    /// The height of a panel listing `lines`.
+    fn height_of(&self, lines: &[Line]) -> f32 {
+        let rows: f32 = lines
+            .iter()
+            .map(|line| match line {
+                Line::Heading(_) => self.px(HEADING),
+                Line::Hit(_) => self.px(ROW),
+            })
+            .sum();
+        match lines.is_empty() {
+            true => self.px(FIELD),
+            false => self.px(FIELD) + self.px(7.0) + rows + self.px(8.0),
+        }
     }
 
     /// The top and height of each line, from the panel's top.
@@ -297,10 +319,7 @@ impl Spot {
     }
 
     fn panel_height(&self) -> f32 {
-        match self.layout().last() {
-            Some(&(top, h)) => top + h + self.px(8.0),
-            None => self.px(FIELD),
-        }
+        self.height_of(&self.lines)
     }
 
     /// The line under panel point `y`.
@@ -1089,6 +1108,7 @@ mod tests {
                 focus_tries: 0,
                 previous: None,
                 origin: POINT::default(),
+                room: f32::MAX,
                 last_mouse: (-1, -1),
                 icons: HashMap::new(),
                 texts: HashMap::new(),

@@ -1,9 +1,11 @@
 //! What Spotlight finds: the apps of the Start menu (every app in Windows' Apps folder), pages
 //! of Windows Settings, and the files and folders in the user's own folders, plus sums worked
-//! out as they're typed. The apps and files are gathered on a background thread and kept up to
-//! date each time Spotlight opens, so typing only ever searches a list in memory.
+//! out as they're typed (`calc.rs`). The apps and files are gathered on a background thread and
+//! kept up to date each time Spotlight opens, one source at a time, so typing only ever
+//! searches a list in memory. The list of files is also kept in a file, so Spotlight has it
+//! the moment it opens, even after it let go of it from memory.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -59,6 +61,32 @@ pub struct Entry {
     /// Other words that find it, for settings ("wallpaper" finds Background): phrases
     /// separated by `;`, or words by spaces.
     pub keywords: String,
+    /// `name` and `keywords` in lower case, made once so a keystroke doesn't make them again
+    /// for every entry.
+    lower: String,
+    lower_keywords: String,
+}
+
+impl Entry {
+    pub fn new(
+        name: impl Into<String>,
+        kind: Kind,
+        target: impl Into<String>,
+        detail: impl Into<String>,
+        keywords: impl Into<String>,
+    ) -> Self {
+        let name = name.into();
+        let keywords = keywords.into();
+        Entry {
+            lower: name.to_lowercase(),
+            lower_keywords: keywords.to_lowercase(),
+            name,
+            kind,
+            target: target.into(),
+            detail: detail.into(),
+            keywords,
+        }
+    }
 }
 
 /// How well `name` matches `query`, both lower case; 0 is no match.
@@ -159,9 +187,9 @@ fn misses_letter(name: &str, query: &str) -> bool {
 
 /// How well `entry` matches `query` (lower case), counting how often it's been opened.
 fn score(entry: &Entry, query: &str, uses: &HashMap<String, u32>) -> i32 {
-    let name = entry.name.to_lowercase();
-    let mut best = name_score(&name, query);
-    let keywords = entry.keywords.to_lowercase();
+    let name = entry.lower.as_str();
+    let mut best = name_score(name, query);
+    let keywords = entry.lower_keywords.as_str();
     if best == 0 && !keywords.is_empty() {
         best = keywords
             .split(';')
@@ -246,8 +274,8 @@ impl Sources {
 
 /// What Spotlight shows for `query`: the best match as the Top Hit, then the rest by kind, and
 /// last a web search.
-pub fn find(
-    entries: &[Entry],
+pub fn find<'a>(
+    entries: impl IntoIterator<Item = &'a Entry>,
     query: &str,
     uses: &HashMap<String, u32>,
     sources: Sources,
@@ -259,13 +287,13 @@ pub fn find(
     let lower = query.to_lowercase();
     let mut lines = Vec::new();
     if sources.calculator
-        && let Some(answer) = calculate(query)
+        && let Some(answer) = crate::calc::calculate(query)
     {
         lines.push(Line::Heading("Calculator"));
         lines.push(Line::Hit(Hit::Sum(answer)));
     }
     let mut scored: Vec<(i32, &Entry)> = entries
-        .iter()
+        .into_iter()
         .filter(|e| sources.lists(e))
         .map(|e| (score(e, &lower, uses), e))
         .filter(|(s, _)| *s > 0)
@@ -273,7 +301,7 @@ pub fn find(
     scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.name.cmp(&b.1.name)));
     // The same app can be listed twice (a shortcut in two Start folders).
     let mut seen = std::collections::HashSet::new();
-    scored.retain(|(_, e)| seen.insert((e.kind, e.name.to_lowercase(), e.detail.clone())));
+    scored.retain(|(_, e)| seen.insert((e.kind, e.lower.as_str(), e.detail.as_str())));
 
     let mut rest = scored.iter().map(|(_, e)| *e);
     if let Some(top) = rest.next() {
@@ -303,144 +331,51 @@ pub fn find(
     lines
 }
 
-/// Works out `text` if it's a sum, as "12*3" or "(1+2)^3 / 4": the answer, formatted.
-pub fn calculate(text: &str) -> Option<String> {
-    let text: String = text
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .map(|c| match c {
-            '×' | 'x' | 'X' => '*',
-            '÷' => '/',
-            ',' => '.',
-            c => c,
-        })
-        .collect();
-    // A plain number isn't a sum, and neither is anything with no number in it.
-    if !text.chars().any(|c| c.is_ascii_digit()) || !text.chars().any(|c| "+-*/^%(".contains(c)) {
-        return None;
+/// The heading of the clipboard history's rows.
+pub const CLIPBOARD: &str = "Clipboard History";
+
+/// Takes rows off `lines` until they fit in `room`, `height` saying how tall a list is. The
+/// ones that go first are the least wanted: documents and copies from the clipboard, then
+/// folders, settings and apps, each from the bottom up. The top hit, the sum and the web
+/// search always stay, and so does a heading's row until it is the heading's last.
+pub fn fit(lines: &mut Vec<Line>, room: f32, height: impl Fn(&[Line]) -> f32) {
+    while height(lines) > room {
+        let Some(at) = least_wanted(lines) else { break };
+        lines.remove(at);
+        // A heading with no rows left goes with them.
+        let alone = lines.get(at).is_none_or(|l| matches!(l, Line::Heading(_)));
+        if alone && at > 0 && matches!(lines[at - 1], Line::Heading(_)) {
+            lines.remove(at - 1);
+        }
     }
-    let mut parser = Sum {
-        chars: text.chars().collect(),
-        at: 0,
-        depth: 0,
+}
+
+/// The row `fit` takes off next, if any may go.
+fn least_wanted(lines: &[Line]) -> Option<usize> {
+    let rank = |heading: &str| -> Option<u8> {
+        match heading {
+            h if h == Kind::File.heading() || h == CLIPBOARD => Some(0),
+            h if h == Kind::Folder.heading() => Some(1),
+            h if h == Kind::Setting.heading() => Some(2),
+            h if h == Kind::App.heading() => Some(3),
+            _ => None,
+        }
     };
-    let value = parser.expression()?;
-    if parser.at != parser.chars.len() || !value.is_finite() {
-        return None;
-    }
-    Some(format_number(value))
-}
-
-fn format_number(value: f64) -> String {
-    if value == value.trunc() && value.abs() < 1e15 {
-        return format!("{}", value as i64);
-    }
-    let text = format!("{value:.10}");
-    text.trim_end_matches('0').trim_end_matches('.').to_owned()
-}
-
-struct Sum {
-    chars: Vec<char>,
-    at: usize,
-    /// How many brackets, signs and powers are open, which each go a level deeper.
-    depth: usize,
-}
-
-/// The deepest a sum may nest: far past anything typed by hand, and short of what would
-/// overflow the stack.
-const MOST_DEPTH: usize = 100;
-
-impl Sum {
-    /// Runs `inner` one level deeper, unless the sum is nested too far to read.
-    fn nested(&mut self, inner: impl FnOnce(&mut Self) -> Option<f64>) -> Option<f64> {
-        if self.depth >= MOST_DEPTH {
-            return None;
-        }
-        self.depth += 1;
-        let value = inner(self);
-        self.depth -= 1;
-        value
-    }
-
-    fn peek(&self) -> Option<char> {
-        self.chars.get(self.at).copied()
-    }
-
-    fn eat(&mut self, c: char) -> bool {
-        let found = self.peek() == Some(c);
-        if found {
-            self.at += 1;
-        }
-        found
-    }
-
-    fn expression(&mut self) -> Option<f64> {
-        let mut value = self.term()?;
-        loop {
-            if self.eat('+') {
-                value += self.term()?;
-            } else if self.eat('-') {
-                value -= self.term()?;
-            } else {
-                return Some(value);
-            }
-        }
-    }
-
-    fn term(&mut self) -> Option<f64> {
-        let mut value = self.power()?;
-        loop {
-            if self.eat('*') {
-                value *= self.power()?;
-            } else if self.eat('/') {
-                value /= self.power()?;
-            } else if self.eat('%') {
-                // "50%" alone is a percentage; "7 % 3" a remainder.
-                match self.peek() {
-                    Some(c) if c.is_ascii_digit() || c == '(' || c == '.' => {
-                        value %= self.power()?
-                    }
-                    _ => value /= 100.0,
+    let mut under = None;
+    let mut best: Option<(u8, usize)> = None;
+    for (at, line) in lines.iter().enumerate() {
+        match line {
+            Line::Heading(h) => under = rank(h),
+            Line::Hit(_) => {
+                if let Some(r) = under
+                    && best.is_none_or(|(b, _)| r <= b)
+                {
+                    best = Some((r, at));
                 }
-            } else {
-                return Some(value);
             }
         }
     }
-
-    fn power(&mut self) -> Option<f64> {
-        let base = self.unary()?;
-        if self.eat('^') {
-            // Right to left: 2^3^2 is 2^9.
-            return Some(base.powf(self.nested(Self::power)?));
-        }
-        Some(base)
-    }
-
-    fn unary(&mut self) -> Option<f64> {
-        if self.eat('-') {
-            return Some(-self.nested(Self::unary)?);
-        }
-        if self.eat('+') {
-            return self.nested(Self::unary);
-        }
-        self.atom()
-    }
-
-    fn atom(&mut self) -> Option<f64> {
-        if self.eat('(') {
-            let value = self.nested(Self::expression)?;
-            // A sum still being typed may not have closed its brackets yet.
-            self.eat(')');
-            return Some(value);
-        }
-        let start = self.at;
-        while self.peek().is_some_and(|c| c.is_ascii_digit() || c == '.') {
-            self.at += 1;
-        }
-        let number: String = self.chars[start..self.at].iter().collect();
-        number.parse().ok()
-    }
+    best.map(|(_, at)| at)
 }
 
 /// Pages of Windows Settings, with words that find them.
@@ -579,95 +514,214 @@ pub const LIMANI_SETTINGS: &str = "limani:settings";
 fn settings_entries() -> Vec<Entry> {
     SETTINGS
         .iter()
-        .map(|&(name, target, keywords)| Entry {
-            name: name.to_owned(),
-            kind: Kind::Setting,
-            target: target.to_owned(),
-            detail: String::new(),
-            keywords: keywords.to_owned(),
-        })
+        .map(|&(name, target, keywords)| Entry::new(name, Kind::Setting, target, "", keywords))
         .collect()
+}
+
+/// Where a list of entries comes from. Each is gathered on its own and replaces only its
+/// own list when it's ready.
+#[derive(Clone, Debug, PartialEq)]
+enum Source {
+    /// Spotlight's own pages of settings.
+    Settings,
+    Apps,
+    /// Windows' own settings and the Control Panel's tasks.
+    System,
+    /// The files and folders under one of the user's folders.
+    Folder(PathBuf),
+}
+
+struct Part {
+    source: Source,
+    entries: Vec<Entry>,
 }
 
 /// Everything there is to find, shared with the thread that gathers it.
 pub struct Index {
-    pub entries: Vec<Entry>,
+    parts: Vec<Part>,
     /// How often each target has been opened from Spotlight, so favourites come first.
     pub uses: HashMap<String, u32>,
     /// The file of uses couldn't be read, so nothing is saved over it until it can be.
     uses_unreadable: bool,
+    /// Counts the times the index was thrown away. A gather started before that is out of
+    /// date, and what it finds is not kept.
+    generation: u64,
     gathered: Option<Instant>,
-    gathering: bool,
+    /// The generation a gather is running for.
+    gathering: Option<u64>,
+}
+
+impl Index {
+    fn new(uses: Option<HashMap<String, u32>>) -> Self {
+        Index {
+            parts: vec![Part {
+                source: Source::Settings,
+                entries: settings_entries(),
+            }],
+            uses_unreadable: uses.is_none(),
+            uses: uses.unwrap_or_default(),
+            generation: 0,
+            gathered: None,
+            gathering: None,
+        }
+    }
+
+    /// Everything gathered so far.
+    pub fn entries(&self) -> impl Iterator<Item = &Entry> {
+        self.parts.iter().flat_map(|p| p.entries.iter())
+    }
+
+    fn part(&self, source: &Source) -> Option<&[Entry]> {
+        self.parts
+            .iter()
+            .find(|p| p.source == *source)
+            .map(|p| p.entries.as_slice())
+    }
+
+    /// Puts `entries` in place of the list from `source`, unless the gather that found them
+    /// began before the index was last thrown away.
+    fn publish(&mut self, generation: u64, source: Source, entries: Vec<Entry>) -> bool {
+        if generation != self.generation {
+            return false;
+        }
+        match self.parts.iter_mut().find(|p| p.source == source) {
+            Some(part) => part.entries = entries,
+            None => self.parts.push(Part { source, entries }),
+        }
+        true
+    }
+
+    /// Lets go of every list but Spotlight's own pages of settings.
+    fn forget(&mut self) {
+        self.parts.retain(|p| p.source == Source::Settings);
+        self.parts.shrink_to_fit();
+        self.generation += 1;
+        self.gathered = None;
+        self.gathering = None;
+    }
+
+    /// Drops the lists of folders that are no longer searched.
+    fn keep_folders(&mut self, roots: &[PathBuf]) {
+        self.parts.retain(|p| match &p.source {
+            Source::Folder(root) => roots.contains(root),
+            _ => true,
+        });
+    }
+
+    fn has_files(&self) -> bool {
+        self.parts
+            .iter()
+            .any(|p| matches!(p.source, Source::Folder(_)))
+    }
+}
+
+fn lock(index: &Mutex<Index>) -> std::sync::MutexGuard<'_, Index> {
+    index.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 pub fn index() -> &'static Arc<Mutex<Index>> {
     static INDEX: OnceLock<Arc<Mutex<Index>>> = OnceLock::new();
-    INDEX.get_or_init(|| {
-        let uses = load_uses();
-        Arc::new(Mutex::new(Index {
-            entries: settings_entries(),
-            uses_unreadable: uses.is_none(),
-            uses: uses.unwrap_or_default(),
-            gathered: None,
-            gathering: false,
-        }))
-    })
+    INDEX.get_or_init(|| Arc::new(Mutex::new(Index::new(load_uses()))))
 }
 
 /// Lets go of the apps and files gathered, keeping only Spotlight's own items, until the next
-/// `refresh`. Windows' settings are kept apart and stay. Not while they're being gathered.
+/// `refresh`, which reads the files from their cache before it looks again. A gather still
+/// running finds its results are no longer wanted.
 pub fn forget() {
-    let mut state = index().lock().unwrap_or_else(|e| e.into_inner());
-    if !state.gathering {
-        state.entries = settings_entries();
-        state.gathered = None;
-    }
+    lock(index()).forget();
 }
+
+/// How long what was gathered stays as it is when Spotlight opens again.
+const FRESH: Duration = Duration::from_secs(60);
 
 /// Gathers the apps and files again on a background thread if it's been a while, calling
 /// `done` there (to ask the window to search again) each time there's more to search.
 pub fn refresh(done: impl Fn() + Send + 'static) {
     let index = index().clone();
-    {
-        let mut state = index.lock().unwrap_or_else(|e| e.into_inner());
-        let fresh = state
-            .gathered
-            .is_some_and(|at| at.elapsed() < Duration::from_secs(60));
-        if fresh || state.gathering {
+    let generation = {
+        let mut state = lock(&index);
+        let fresh = state.gathered.is_some_and(|at| at.elapsed() < FRESH);
+        if fresh || state.gathering == Some(state.generation) {
             return;
         }
-        state.gathering = true;
-    }
-    std::thread::spawn(move || {
-        let mut entries = settings_entries();
-        entries.extend(crate::search_sources::apps());
-        for root in crate::search_sources::user_folders() {
-            walk(&root, &root, 0, &mut entries);
+        state.gathering = Some(state.generation);
+        state.generation
+    };
+    std::thread::spawn(move || gather(&index, generation, &done));
+}
+
+/// Windows' own settings change only with Windows, so they're read once, after the apps and
+/// files are ready to search, as reading them takes a few seconds.
+static SYSTEM: OnceLock<Vec<Entry>> = OnceLock::new();
+
+/// Finds everything one source at a time, publishing each as soon as it's ready. Stops when
+/// the index has been thrown away meanwhile.
+fn gather(index: &Mutex<Index>, generation: u64, done: &dyn Fn()) {
+    let publish = |source: Source, entries: Vec<Entry>| {
+        let kept = lock(index).publish(generation, source, entries);
+        if kept {
+            done();
         }
-        // Windows' own settings change only with Windows, so they're read once, after the
-        // apps and files are ready to search, as reading them takes a few seconds.
-        static SYSTEM: OnceLock<Vec<Entry>> = OnceLock::new();
-        let publish = |entries: &[Entry], last: bool| {
-            let mut state = index.lock().unwrap_or_else(|e| e.into_inner());
-            state.entries = entries.to_vec();
-            if last {
-                state.gathered = Some(Instant::now());
-                state.gathering = false;
+        kept
+    };
+    let roots = crate::search_sources::user_folders();
+    // The files of the last time, until this look is through: found at once, so a search
+    // started as Spotlight opens has something to search.
+    if !lock(index).has_files() {
+        let cached = cache_path()
+            .map(|p| crate::files::read(&p))
+            .and_then(|read| match read {
+                crate::files::Read::Text(text) => Some(parse_cache(&text, &roots, MAX_PER_FOLDER)),
+                _ => None,
+            })
+            .unwrap_or_default();
+        let any = !cached.is_empty();
+        for (root, entries) in cached {
+            if !lock(index).publish(generation, Source::Folder(root), entries) {
+                return;
             }
-        };
-        if SYSTEM.get().is_none() {
-            publish(&entries, false);
+        }
+        if any {
             done();
-            let system = SYSTEM.get_or_init(system_settings);
-            entries.extend(system.iter().cloned());
-            publish(&entries, true);
-            done();
+        }
+    }
+    if !publish(Source::Apps, crate::search_sources::apps()) {
+        return;
+    }
+    if let Some(system) = SYSTEM.get()
+        && !publish(Source::System, system.clone())
+    {
+        return;
+    }
+    let mut cache = format!("{CACHE_HEADER}\n");
+    let mut changed = false;
+    for root in &roots {
+        let found = walk(root, MAX_PER_FOLDER);
+        let source = Source::Folder(root.clone());
+        changed |= lock(index).part(&source) != Some(found.as_slice());
+        cache.push_str(&cache_section(root, &found));
+        if !publish(source, found) {
             return;
         }
-        entries.extend(SYSTEM.get().into_iter().flatten().cloned());
-        publish(&entries, true);
-        done();
-    });
+    }
+    if SYSTEM.get().is_none() {
+        let system = SYSTEM.get_or_init(system_settings);
+        if !publish(Source::System, system.clone()) {
+            return;
+        }
+    }
+    {
+        let mut state = lock(index);
+        if state.generation != generation {
+            return;
+        }
+        state.keep_folders(&roots);
+        state.gathered = Some(Instant::now());
+        state.gathering = None;
+    }
+    if changed && let Some(path) = cache_path() {
+        let _ = crate::files::write(&path, &cache);
+    }
 }
 
 /// Windows Settings' own settings and the Control Panel's tasks, less the pages Spotlight
@@ -682,7 +736,7 @@ fn system_settings() -> Vec<Entry> {
 
 /// Notes that `target` was opened, so it ranks higher next time.
 pub fn used(target: &str) {
-    let mut state = index().lock().unwrap_or_else(|e| e.into_inner());
+    let mut state = lock(index());
     if state.uses_unreadable
         && let Some(uses) = load_uses()
     {
@@ -697,16 +751,12 @@ pub fn used(target: &str) {
 
 /// Whether anything has been opened that could be forgotten.
 pub fn has_history() -> bool {
-    !index()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .uses
-        .is_empty()
+    !lock(index()).uses.is_empty()
 }
 
 /// Forgets what has been opened and how often, so nothing ranks higher for it any more.
 pub fn delete_history() {
-    let mut state = index().lock().unwrap_or_else(|e| e.into_inner());
+    let mut state = lock(index());
     state.uses.clear();
     // A file that can't be read isn't written over, until it can be.
     if state.uses_unreadable {
@@ -764,86 +814,157 @@ const SKIP: &[&str] = &[
     "dist",
 ];
 const MAX_DEPTH: usize = 6;
-const MAX_FILES: usize = 60_000;
+/// The most entries one folder adds, so a huge one can't use up what the others should have.
+const MAX_PER_FOLDER: usize = 10_000;
 
-fn walk(root: &Path, dir: &Path, depth: usize, entries: &mut Vec<Entry>) {
-    let Ok(read) = std::fs::read_dir(dir) else {
-        return;
-    };
-    let here = dir
-        .strip_prefix(root.parent().unwrap_or(root))
-        .unwrap_or(dir)
-        .to_string_lossy()
-        .replace('\\', " › ");
-    for item in read.flatten() {
-        if entries.len() >= MAX_FILES {
-            return;
-        }
-        let name = item.file_name().to_string_lossy().into_owned();
-        if name.starts_with(['.', '~', '$']) || name.eq_ignore_ascii_case("desktop.ini") {
+/// The files and folders under `root`, at most `limit` of them, the nearest first: a folder is
+/// read through before any folder inside it, so a budget that runs out costs the deepest files
+/// and not the top ones.
+fn walk(root: &Path, limit: usize) -> Vec<Entry> {
+    let mut entries = Vec::new();
+    let mut queue = VecDeque::from([(root.to_path_buf(), 0usize)]);
+    while let Some((dir, depth)) = queue.pop_front() {
+        let Ok(read) = std::fs::read_dir(&dir) else {
             continue;
-        }
-        let Ok(kind) = item.file_type() else { continue };
-        let path = item.path();
-        if kind.is_dir() {
-            if SKIP.iter().any(|s| name.eq_ignore_ascii_case(s)) {
+        };
+        let here = here(root, &dir);
+        for item in read.flatten() {
+            if entries.len() >= limit {
+                return entries;
+            }
+            let name = item.file_name().to_string_lossy().into_owned();
+            if name.starts_with(['.', '~', '$']) || name.eq_ignore_ascii_case("desktop.ini") {
                 continue;
             }
-            entries.push(Entry {
-                name: name.clone(),
-                kind: Kind::Folder,
-                target: path.to_string_lossy().into_owned(),
-                detail: here.clone(),
-                keywords: String::new(),
-            });
-            if depth < MAX_DEPTH {
-                walk(root, &path, depth + 1, entries);
+            let Ok(kind) = item.file_type() else { continue };
+            let path = item.path();
+            if kind.is_dir() {
+                if SKIP.iter().any(|s| name.eq_ignore_ascii_case(s)) {
+                    continue;
+                }
+                if depth < MAX_DEPTH {
+                    queue.push_back((path.clone(), depth + 1));
+                }
+                entries.push(path_entry(&name, path, true, &here));
+            } else if kind.is_file() {
+                entries.push(path_entry(&name, path, false, &here));
             }
-        } else if kind.is_file() {
-            // Shortcuts by the name they show as, without .lnk.
-            let shown = match name.rsplit_once('.') {
-                Some((stem, ext)) if ext.eq_ignore_ascii_case("lnk") => stem.to_owned(),
-                _ => name,
-            };
-            entries.push(Entry {
-                name: shown,
-                kind: Kind::File,
-                target: path.to_string_lossy().into_owned(),
-                detail: here.clone(),
-                keywords: String::new(),
-            });
         }
     }
+    entries
+}
+
+/// Where `dir` is, as shown beside what's in it: "Documents › Work".
+fn here(root: &Path, dir: &Path) -> String {
+    dir.strip_prefix(root.parent().unwrap_or(root))
+        .unwrap_or(dir)
+        .to_string_lossy()
+        .replace('\\', " › ")
+}
+
+fn path_entry(name: &str, path: PathBuf, folder: bool, here: &str) -> Entry {
+    let target = path.to_string_lossy().into_owned();
+    if folder {
+        return Entry::new(name, Kind::Folder, target, here, "");
+    }
+    // Shortcuts by the name they show as, without .lnk.
+    let shown = match name.rsplit_once('.') {
+        Some((stem, ext)) if ext.eq_ignore_ascii_case("lnk") => stem,
+        _ => name,
+    };
+    Entry::new(shown, Kind::File, target, here, "")
+}
+
+const CACHE_HEADER: &str = "limani search cache 1";
+
+fn cache_path() -> Option<PathBuf> {
+    Some(crate::settings::path()?.with_file_name("search-index.txt"))
+}
+
+/// One folder's files and folders as the cache file keeps them: the folder, then a line for
+/// each, `D` or `F` and the path from the folder. Names and the places shown beside them are
+/// worked out again from these when they're read.
+fn cache_section(root: &Path, entries: &[Entry]) -> String {
+    let mut text = format!("R\t{}\n", root.display());
+    for entry in entries {
+        let letter = match entry.kind {
+            Kind::Folder => 'D',
+            Kind::File => 'F',
+            _ => continue,
+        };
+        let Ok(relative) = Path::new(&entry.target).strip_prefix(root) else {
+            continue;
+        };
+        let relative = relative.to_string_lossy();
+        if relative.contains(['\n', '\t', '\r', '\u{FFFD}']) {
+            continue;
+        }
+        text.push(letter);
+        text.push('\t');
+        text.push_str(&relative);
+        text.push('\n');
+    }
+    text
+}
+
+/// The lists the cache file `text` holds for `roots`, at most `limit` entries each. A file
+/// that isn't a cache, or one from another version, gives nothing, and lines that make no
+/// sense are skipped.
+fn parse_cache(text: &str, roots: &[PathBuf], limit: usize) -> Vec<(PathBuf, Vec<Entry>)> {
+    let mut lines = text.lines();
+    if lines.next() != Some(CACHE_HEADER) {
+        return Vec::new();
+    }
+    let mut found: Vec<(PathBuf, Vec<Entry>)> = Vec::new();
+    // The folder being read, and the last place shown, which most lines share.
+    let mut current: Option<usize> = None;
+    let mut shown: (PathBuf, String) = (PathBuf::new(), String::new());
+    for line in lines {
+        let Some((letter, rest)) = line.split_once('\t') else {
+            continue;
+        };
+        if letter == "R" {
+            // A folder listed twice is read once.
+            let root = roots
+                .iter()
+                .find(|r| r.as_os_str() == rest && !found.iter().any(|(f, _)| f == *r));
+            current = root.map(|r| {
+                found.push((r.clone(), Vec::new()));
+                found.len() - 1
+            });
+            continue;
+        }
+        let (Some(at), "D" | "F") = (current, letter) else {
+            continue;
+        };
+        let relative = Path::new(rest);
+        let sound = relative.is_relative()
+            && relative
+                .components()
+                .all(|c| matches!(c, std::path::Component::Normal(_)));
+        let (root, entries) = &mut found[at];
+        if !sound || entries.len() >= limit {
+            continue;
+        }
+        let path = root.join(relative);
+        let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+            continue;
+        };
+        if shown.0 != parent {
+            shown = (parent.to_path_buf(), here(root, parent));
+        }
+        let name = name.to_string_lossy().into_owned();
+        entries.push(path_entry(&name, path, letter == "D", &shown.1));
+    }
+    found
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_sum_nested_too_deep_is_not_a_sum() {
-        for opener in ["(", "-", "+"] {
-            let sum = format!("{}1+2", opener.repeat(5000));
-            assert_eq!(calculate(&sum), None, "{opener}");
-        }
-        assert_eq!(calculate(&format!("1{}", "^2".repeat(5000))), None);
-    }
-
-    #[test]
-    fn a_sum_nested_by_hand_still_works() {
-        assert_eq!(calculate("((1+2)*(3+4))").as_deref(), Some("21"));
-        assert_eq!(calculate("2^3^2").as_deref(), Some("512"));
-        assert_eq!(calculate("-(-3)+1").as_deref(), Some("4"));
-    }
-
     fn entry(name: &str, kind: Kind) -> Entry {
-        Entry {
-            name: name.into(),
-            kind,
-            target: name.into(),
-            detail: String::new(),
-            keywords: String::new(),
-        }
+        Entry::new(name, kind, name, "", "")
     }
 
     fn hits(lines: &[Line]) -> Vec<String> {
@@ -968,8 +1089,13 @@ mod tests {
     fn words_match_in_any_order_and_keyword_phrases_count() {
         assert!(name_score("change mouse pointer speed", "mouse speed") > 0);
         assert_eq!(name_score("change mouse pointer speed", "mouse zebra"), 0);
-        let mut dark = entry("Choose your mode", Kind::Setting);
-        dark.keywords = "theme; dark mode; light mode".into();
+        let dark = Entry::new(
+            "Choose your mode",
+            Kind::Setting,
+            "Choose your mode",
+            "",
+            "theme; dark mode; light mode",
+        );
         let lines = find(&[dark], "dark mode", &HashMap::new(), Sources::ALL);
         assert_eq!(hits(&lines), ["Choose your mode"]);
     }
@@ -1000,20 +1126,303 @@ mod tests {
         }
     }
 
+    /// An empty folder of this test's own, made fresh.
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("limani-search-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn touch(path: &Path) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, b"x").unwrap();
+    }
+
     #[test]
-    fn sums_are_worked_out() {
-        assert_eq!(calculate("12*3").as_deref(), Some("36"));
-        assert_eq!(calculate("(1+2)^2 / 4").as_deref(), Some("2.25"));
-        assert_eq!(calculate("2^3^2").as_deref(), Some("512"));
-        assert_eq!(calculate("-4 + 10").as_deref(), Some("6"));
-        assert_eq!(calculate("50%").as_deref(), Some("0.5"));
-        assert_eq!(calculate("7 % 3").as_deref(), Some("1"));
-        assert_eq!(calculate("3 x 4").as_deref(), Some("12"));
-        assert_eq!(calculate("1/3").as_deref(), Some("0.3333333333"));
-        assert_eq!(calculate("(2+3"), Some("5".into()));
-        assert_eq!(calculate("42"), None);
-        assert_eq!(calculate("steam"), None);
-        assert_eq!(calculate("1/0"), None);
-        assert_eq!(calculate("2+"), None);
+    fn a_folder_that_runs_out_of_budget_loses_its_deepest_files() {
+        let root = scratch("breadth").join("Docs");
+        for n in 0..5 {
+            touch(&root.join(format!("top{n}.txt")));
+        }
+        for n in 0..30 {
+            touch(
+                &root
+                    .join("a")
+                    .join("b")
+                    .join("c")
+                    .join(format!("deep{n}.txt")),
+            );
+        }
+        let found = walk(&root, 12);
+        assert_eq!(found.len(), 12);
+        let names: Vec<&str> = found.iter().map(|e| e.name.as_str()).collect();
+        for n in 0..5 {
+            assert!(names.contains(&format!("top{n}.txt").as_str()), "{names:?}");
+        }
+        assert!(names.contains(&"a") && names.contains(&"b") && names.contains(&"c"));
+        assert!(names.iter().filter(|n| n.starts_with("deep")).count() <= 4);
+        let _ = std::fs::remove_dir_all(root.parent().unwrap());
+    }
+
+    #[test]
+    fn every_folder_has_a_budget_of_its_own() {
+        let base = scratch("budgets");
+        let (big, small) = (base.join("Big"), base.join("Small"));
+        for n in 0..50 {
+            touch(&big.join(format!("{n}.txt")));
+        }
+        touch(&small.join("only.txt"));
+        assert_eq!(walk(&big, 10).len(), 10);
+        let found = walk(&small, 10);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].detail, "Small");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn walking_skips_tool_folders_hidden_names_and_shortcut_endings() {
+        let root = scratch("skips").join("Docs");
+        touch(&root.join("node_modules").join("x.js"));
+        touch(&root.join(".git").join("config"));
+        touch(&root.join("desktop.ini"));
+        touch(&root.join("Notes.lnk"));
+        touch(&root.join("sub").join("a.txt"));
+        let found = walk(&root, 100);
+        let names: Vec<&str> = found.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names.len(), 3, "{names:?}");
+        assert!(names.contains(&"Notes") && names.contains(&"sub") && names.contains(&"a.txt"));
+        let a = found.iter().find(|e| e.name == "a.txt").unwrap();
+        assert_eq!(a.detail, "Docs › sub");
+        let _ = std::fs::remove_dir_all(root.parent().unwrap());
+    }
+
+    #[test]
+    fn the_cache_gives_back_what_was_saved() {
+        let base = scratch("cache");
+        let (docs, music) = (base.join("Docs"), base.join("Music"));
+        touch(&docs.join("a.txt"));
+        touch(&docs.join("Notes.lnk"));
+        touch(&docs.join("sub").join("b.txt"));
+        touch(&music.join("song.mp3"));
+        let roots = vec![docs.clone(), music.clone()];
+        let walked: Vec<_> = roots.iter().map(|r| (r.clone(), walk(r, 100))).collect();
+        let text = walked
+            .iter()
+            .fold(format!("{CACHE_HEADER}\n"), |mut t, (r, e)| {
+                t.push_str(&cache_section(r, e));
+                t
+            });
+        let back = parse_cache(&text, &roots, 100);
+        assert_eq!(back.len(), 2);
+        for ((root, entries), (back_root, back_entries)) in walked.iter().zip(&back) {
+            assert_eq!(root, back_root);
+            let mut entries = entries.clone();
+            let mut back_entries = back_entries.clone();
+            entries.sort_by(|a, b| a.target.cmp(&b.target));
+            back_entries.sort_by(|a, b| a.target.cmp(&b.target));
+            assert_eq!(entries, back_entries);
+        }
+        // Only the folders searched now, and no more than the budget.
+        let only = parse_cache(&text, &roots[1..], 100);
+        assert_eq!(only.len(), 1);
+        assert_eq!(only[0].0, music);
+        assert_eq!(parse_cache(&text, &roots, 1)[0].1.len(), 1);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_damaged_cache_is_ignored_or_read_as_far_as_it_makes_sense() {
+        let root = PathBuf::from(r"C:\Users\x\Docs");
+        let roots = std::slice::from_ref(&root);
+        assert!(parse_cache("", roots, 10).is_empty());
+        assert!(
+            parse_cache("not a cache\nR\tC:\\Users\\x\\Docs\nF\ta.txt\n", roots, 10).is_empty()
+        );
+        assert!(
+            parse_cache(
+                "limani search cache 9\nR\tC:\\Users\\x\\Docs\nF\ta.txt\n",
+                roots,
+                10
+            )
+            .is_empty()
+        );
+        let text = format!(
+            "{CACHE_HEADER}\nF\tbefore-any-folder.txt\ngarbage\nR\tC:\\Elsewhere\nF\tother.txt\nR\t{}\nF\t..\\escape.txt\nF\tC:\\abs.txt\nX\tunknown\nF\tgood.txt\n\n",
+            root.display()
+        );
+        let back = parse_cache(&text, roots, 10);
+        assert_eq!(back.len(), 1);
+        let names: Vec<&str> = back[0].1.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["good.txt"]);
+    }
+
+    #[test]
+    fn an_out_of_date_gather_never_replaces_a_newer_one() {
+        let mut index = Index::new(Some(HashMap::new()));
+        let apps = |name: &str| vec![entry(name, Kind::App)];
+        assert!(index.publish(0, Source::Apps, apps("Old")));
+        assert!(index.publish(0, Source::Apps, apps("Older")));
+        index.forget();
+        // A gather from before the index was thrown away is turned away.
+        assert!(!index.publish(0, Source::Apps, apps("Stale")));
+        assert_eq!(index.entries().count(), settings_entries().len());
+        assert!(index.publish(1, Source::Apps, apps("Fresh")));
+        assert!(index.entries().any(|e| e.name == "Fresh"));
+        assert!(
+            !index
+                .entries()
+                .any(|e| e.name == "Stale" || e.name == "Old")
+        );
+    }
+
+    #[test]
+    fn publishing_replaces_one_source_and_leaves_the_rest() {
+        let mut index = Index::new(Some(HashMap::new()));
+        let docs = PathBuf::from(r"C:\Docs");
+        let gone = PathBuf::from(r"C:\Gone");
+        index.publish(0, Source::Apps, vec![entry("Steam", Kind::App)]);
+        index.publish(
+            0,
+            Source::Folder(docs.clone()),
+            vec![entry("a.txt", Kind::File)],
+        );
+        index.publish(
+            0,
+            Source::Folder(gone.clone()),
+            vec![entry("b.txt", Kind::File)],
+        );
+        index.publish(
+            0,
+            Source::Folder(docs.clone()),
+            vec![entry("c.txt", Kind::File)],
+        );
+        let names = |index: &Index| -> Vec<String> {
+            index
+                .entries()
+                .map(|e| e.name.clone())
+                .filter(|n| n.contains('.') || n == "Steam")
+                .collect()
+        };
+        assert_eq!(names(&index), ["Steam", "c.txt", "b.txt"]);
+        index.keep_folders(std::slice::from_ref(&docs));
+        assert_eq!(names(&index), ["Steam", "c.txt"]);
+        assert!(index.has_files());
+        index.forget();
+        assert!(!index.has_files());
+    }
+
+    fn rows(lines: &[Line]) -> Vec<String> {
+        lines
+            .iter()
+            .map(|l| match l {
+                Line::Heading(h) => format!("# {h}"),
+                Line::Hit(Hit::Entry(e)) => e.name.clone(),
+                Line::Hit(Hit::Sum(s)) => format!("= {s}"),
+                Line::Hit(Hit::Web(w)) => format!("web {w}"),
+                Line::Hit(Hit::Clip(c)) => format!("clip {c}"),
+            })
+            .collect()
+    }
+
+    /// Headings count 1, rows 10.
+    fn tall(lines: &[Line]) -> f32 {
+        lines
+            .iter()
+            .map(|l| {
+                if matches!(l, Line::Heading(_)) {
+                    1.0
+                } else {
+                    10.0
+                }
+            })
+            .sum()
+    }
+
+    fn crowded() -> Vec<Line> {
+        let mut entries = vec![entry("sound", Kind::App), entry("sound app 2", Kind::App)];
+        entries.push(entry("sound settings", Kind::Setting));
+        entries.push(entry("sound folder", Kind::Folder));
+        entries.push(entry("sound a.txt", Kind::File));
+        entries.push(entry("sound b.txt", Kind::File));
+        find(&entries, "sound", &HashMap::new(), Sources::ALL)
+    }
+
+    #[test]
+    fn a_crowded_list_loses_documents_first_and_then_folders_settings_and_apps() {
+        let lines = crowded();
+        assert_eq!(
+            lines.iter().filter(|l| matches!(l, Line::Hit(_))).count(),
+            7
+        );
+        let mut fitted = lines.clone();
+        fit(&mut fitted, tall(&lines), tall);
+        assert_eq!(fitted, lines, "nothing goes while it fits");
+        let mut fitted = lines.clone();
+        fit(&mut fitted, tall(&lines) - 10.0, tall);
+        let shown = rows(&fitted);
+        assert!(!shown.contains(&"sound b.txt".to_owned()), "{shown:?}");
+        assert!(shown.contains(&"sound a.txt".to_owned()), "{shown:?}");
+        // Down to what must stay: the top hit and the web search.
+        let mut least = lines.clone();
+        fit(&mut least, 0.0, tall);
+        assert_eq!(rows(&least), ["# Top Hit", "sound", "# Web", "web sound"]);
+    }
+
+    #[test]
+    fn a_heading_leaves_with_its_last_row_and_fits_always_stop() {
+        let lines = crowded();
+        let mut fitted = lines.clone();
+        // Room for one row less than the documents' two.
+        fit(&mut fitted, tall(&lines) - 20.0 - 1.0, tall);
+        let shown = rows(&fitted);
+        assert!(!shown.contains(&"# Documents".to_owned()), "{shown:?}");
+        assert!(shown.contains(&"# Folders".to_owned()), "{shown:?}");
+        // No heading is ever left standing without a row.
+        for room in (0..=tall(&lines) as i32).map(|r| r as f32) {
+            let mut fitted = lines.clone();
+            fit(&mut fitted, room, tall);
+            for pair in fitted.windows(2) {
+                assert!(
+                    !(matches!(pair[0], Line::Heading(_)) && matches!(pair[1], Line::Heading(_))),
+                    "{room}: {:?}",
+                    rows(&fitted)
+                );
+            }
+            assert!(!matches!(fitted.last(), Some(Line::Heading(_))));
+        }
+    }
+
+    #[test]
+    fn a_calculator_answer_and_the_clipboard_fit_too() {
+        let mut entries = vec![entry("2 apps", Kind::App)];
+        entries.push(entry("2 b.txt", Kind::File));
+        let mut lines = find(&entries, "2*3", &HashMap::new(), Sources::ALL);
+        assert_eq!(rows(&lines)[..2], ["# Calculator", "= 6"]);
+        fit(&mut lines, 0.0, tall);
+        assert_eq!(rows(&lines), ["# Calculator", "= 6", "# Web", "web 2*3"]);
+        let mut clips = vec![Line::Heading(CLIPBOARD)];
+        clips.extend((0..6).map(|n| Line::Hit(Hit::Clip(format!("c{n}")))));
+        fit(&mut clips, 1.0 + 30.0, tall);
+        assert_eq!(
+            rows(&clips),
+            ["# Clipboard History", "clip c0", "clip c1", "clip c2"]
+        );
+    }
+
+    #[test]
+    fn names_are_lowered_once_and_still_found_in_any_case() {
+        let e = Entry::new("Visual Studio CODE", Kind::App, "t", "", "IDE;Editor");
+        assert_eq!(e.lower, "visual studio code");
+        assert_eq!(e.lower_keywords, "ide;editor");
+        let found = find(
+            [&e],
+            "VSC".to_lowercase().as_str(),
+            &HashMap::new(),
+            Sources::ALL,
+        );
+        assert_eq!(hits(&found), ["Visual Studio CODE"]);
+        let found = find([&e], "editor", &HashMap::new(), Sources::ALL);
+        assert_eq!(hits(&found), ["Visual Studio CODE"]);
     }
 }

@@ -11,6 +11,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - A Restart button in Settings › General closes Limani and starts it again, instead of Quit and opening it from Start.
 - The Settings window pours into its Dock icon with the genie effect when minimized from its yellow button, as other apps' windows do.
 
+### Fixed
+
+- Spotlight forgot your files two minutes after it closed, so a search started the moment it opened found none until they were read again. The list of files is now kept in a file and is there as soon as Spotlight opens.
+- One big folder could use up all of Spotlight's room for files, leaving the others unsearched. Each folder now has its own share, and one that is too big loses its deepest files first, not the ones at its top.
+- Spotlight's results ran off the bottom of the screen on a small or highly scaled one. Documents, folders, settings and apps now give way, the least wanted first, until the list fits.
+- Searching is quicker: names are put in lower case once, not again for every file on every key.
+
 ## [0.9.15] - 2026-12-19
 
 ### Fixed

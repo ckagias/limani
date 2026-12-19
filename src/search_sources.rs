@@ -67,13 +67,7 @@ pub fn apps() -> Vec<Entry> {
     folder_items(w!("shell:AppsFolder"), SIGDN_PARENTRELATIVEPARSING)
         .into_iter()
         .filter(|(name, id)| is_app(name, id))
-        .map(|(name, id)| Entry {
-            name,
-            kind: Kind::App,
-            target: format!(r"shell:AppsFolder\{id}"),
-            detail: String::new(),
-            keywords: String::new(),
-        })
+        .map(|(name, id)| Entry::new(name, Kind::App, format!(r"shell:AppsFolder\{id}"), "", ""))
         .collect()
 }
 
@@ -84,13 +78,7 @@ pub fn control_panel_tasks() -> Vec<Entry> {
         SIGDN_DESKTOPABSOLUTEPARSING,
     )
     .into_iter()
-    .map(|(name, id)| Entry {
-        name,
-        kind: Kind::Setting,
-        target: id,
-        detail: "Control Panel".to_owned(),
-        keywords: String::new(),
-    })
+    .map(|(name, id)| Entry::new(name, Kind::Setting, id, "Control Panel", ""))
     .collect()
 }
 
@@ -149,13 +137,13 @@ pub fn system_settings() -> Vec<Entry> {
                 .filter(|title| **title != name)
                 .cloned()
                 .unwrap_or_else(|| "Settings".to_owned());
-            Some(Entry {
+            Some(Entry::new(
                 name,
-                kind: Kind::Setting,
-                target: link.clone(),
+                Kind::Setting,
+                link.clone(),
                 detail,
                 keywords,
-            })
+            ))
         })
         .collect()
 }
