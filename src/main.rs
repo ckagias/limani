@@ -9,6 +9,7 @@ mod apps;
 mod apps_view;
 mod arrangement;
 mod badges;
+mod calc;
 mod clipboard;
 mod compositor;
 mod control;
