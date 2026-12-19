@@ -2119,6 +2119,7 @@ impl Dock {
             documents: s.has(Feature::SpotlightDocuments),
             calculator: s.has(Feature::SpotlightCalculator),
             web: s.has(Feature::SpotlightWeb),
+            only_files: false,
         });
         let parts = menubar::Parts {
             status: s.has(Feature::MenuBarStatus),

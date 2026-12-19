@@ -254,6 +254,7 @@ A tap of the Windows key, or the Apps icon in the Dock, shows every installed ap
 Opens with Win+S, a shortcut you record in Settings, or the menu bar's magnifying glass (Ctrl+Esc still opens Start, and Settings can make a tap of the Windows key open Spotlight instead of Apps). It finds apps (even with a letter left out, as `chrme`), individual Windows settings, and files and folders, works out sums as you type, and searches the web. Return opens the result marked, and results you open often rank higher (Settings › Spotlight can stop that and delete it). Settings also switches off any type of result: applications, Windows settings, folders, documents, the calculator or the web search. Ctrl+Shift+Enter or Ctrl+Shift+click runs an app as administrator, and right-clicking a result offers Open, Run as administrator, Show in File Explorer and Copy Path.
 
 - **Ctrl+1** switches to Apps with what you've typed, as Cmd+1 does on macOS.
+- **Ctrl+2** lists only files and folders, and Ctrl+2 again goes back, as Cmd+2 does on macOS.
 - **Ctrl+4** shows your clipboard history, as Cmd+4 does on macOS Tahoe: the text you copied lately, newest first, filtered as you type. Return copies the one marked back to the clipboard. The history is kept in memory only, so it's gone when Limani quits, and it never holds what apps mark as private, such as passwords copied from a password manager.
 
 ![Spotlight finding apps](docs/spotlight-apps.webp)
@@ -365,7 +366,7 @@ The same settings are kept in `%APPDATA%\Limani\settings.ini`, and changes apply
 | Win+Shift+3, 4, 5 | Screenshots (with Ctrl: to the clipboard) | Win+Shift+3…5 opened taskbar apps 3 to 5 as new windows |
 | Ctrl+Alt+Esc | Force Quit | — |
 | Space (File Explorer) | Quick Look | — |
-| Ctrl+1, Ctrl+4 (Spotlight) | Apps, clipboard history | — |
+| Ctrl+1, Ctrl+2, Ctrl+4 (Spotlight) | Apps, files only, clipboard history | — |
 
 Each of these has a switch in Settings, which gives the keys back to Windows (Ctrl+Esc is never taken, and Ctrl+1 only works inside Spotlight). While a full-screen game or video is in front, Limani leaves every key to Windows, except Ctrl+Alt+Esc for Force Quit.
 

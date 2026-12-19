@@ -1,7 +1,7 @@
 //! Spotlight: a search field in the middle of the screen, as on macOS. Typing lists apps,
 //! settings, files and folders, sums and a web search as you go; Return opens the one marked
 //! (Ctrl+Return shows a file in its folder), the arrows move between them, Ctrl+1 switches to
-//! Apps, Ctrl+4 to the clipboard history, and Esc or a click elsewhere puts it away. It opens with Win+S, or with a tap of the
+//! Apps, Ctrl+2 to files and folders only, Ctrl+4 to the clipboard history, and Esc or a click elsewhere puts it away. It opens with Win+S, or with a tap of the
 //! Windows key if that's chosen in Settings.
 
 use std::cell::{Cell, RefCell};
@@ -98,6 +98,8 @@ struct Spot {
     texts: HashMap<(String, u32, bool, bool), text::Rendered>,
     /// Searching the clipboard history (Ctrl+4) rather than everything.
     clipboard: bool,
+    /// Searching only files and folders (Ctrl+2) rather than everything.
+    files: bool,
     glass: crate::glass::Glass,
     /// What was on the screen where Spotlight opened, which its edge bends.
     behind: Option<crate::lens::Picture>,
@@ -140,6 +142,7 @@ fn show(host: Host) {
             icons: HashMap::new(),
             texts: HashMap::new(),
             clipboard: false,
+            files: false,
             glass: crate::glass::Glass::new(crate::glass::PANEL),
             behind: None,
         }));
@@ -149,6 +152,7 @@ fn show(host: Host) {
         s.previous = usable_previous(front, s.hwnd);
         s.visible = true;
         s.clipboard = false;
+        s.files = false;
         s.field.caret_on = true;
         // The last search stays, marked so typing replaces it, as on macOS.
         s.field.select_all();
@@ -278,7 +282,11 @@ impl Spot {
         } else {
             let index = search::index().lock().unwrap_or_else(|e| e.into_inner());
             let query = &self.field.query;
-            search::find(index.entries(), query, &index.uses, SOURCES.get())
+            let sources = match self.files {
+                true => SOURCES.get().files_only(),
+                false => SOURCES.get(),
+            };
+            search::find(index.entries(), query, &index.uses, sources)
         };
         let mut lines = lines;
         search::fit(&mut lines, self.room, |lines| self.height_of(lines));
@@ -490,6 +498,8 @@ impl Spot {
         let field_size = 22.0 * s;
         let placeholder = if self.clipboard {
             "Search Clipboard"
+        } else if self.files {
+            "Search Files"
         } else {
             "Spotlight Search"
         };
@@ -923,11 +933,23 @@ unsafe extern "system" fn spotlight_proc(
                         crate::apps_view::open_with(&query, previous);
                     }
                 }
+                // Ctrl+2 keeps to files and folders and back, as Cmd+2 does on macOS.
+                0x32 if unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0 => {
+                    with(|s| {
+                        if SOURCES.get().files_only().any_files() {
+                            s.files = !s.files;
+                            s.clipboard = false;
+                            s.field.all_selected = false;
+                            s.search();
+                        }
+                    });
+                }
                 // Ctrl+4 switches to the clipboard history and back, as Cmd+4 on Tahoe.
                 0x34 if unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0 => {
                     if crate::clipboard::on() {
                         with(|s| {
                             s.clipboard = !s.clipboard;
+                            s.files = false;
                             s.field.all_selected = false;
                             s.search();
                         });
@@ -1128,6 +1150,7 @@ mod tests {
                 icons: HashMap::new(),
                 texts: HashMap::new(),
                 clipboard: false,
+                files: false,
                 glass: crate::glass::Glass::new(crate::glass::PANEL),
             };
             spot.field.all_selected = all_selected;
