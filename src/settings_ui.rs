@@ -469,13 +469,6 @@ const PAGES: [Page; 8] = [
                 .note("Always on the desktop; over apps, when the pointer reaches the top."),
                 switch(Feature::MenuBarBackground, "Menu bar background")
                     .note("Off: see-through, as macOS's, with text to suit the wallpaper."),
-                switch(
-                    Feature::MenuBarTrayArrow,
-                    "Tuck apps' tray icons behind an arrow",
-                )
-                .note("Click the arrow to show them, and again to put them away."),
-                switch(Feature::MenuBarBatteryPercent, "Show battery percentage")
-                    .note("Inside its icon, on a PC with a battery."),
             ]),
             card(
                 "Menu bar items",
@@ -510,6 +503,9 @@ const PAGES: [Page; 8] = [
                     switch(Feature::MenuBarBattery, "Battery")
                         .note("On a PC with a battery.")
                         .item(Sign::Battery),
+                    switch(Feature::MenuBarBatteryPercent, "Show the percentage")
+                        .note("Inside its icon.")
+                        .sub(),
                     switch(Feature::MenuBarDeviceBattery, "Bluetooth device battery")
                         .note("Devices that report it, while connected.")
                         .item(Sign::Charge),
@@ -523,6 +519,9 @@ const PAGES: [Page; 8] = [
                         .note("How busy the PC is and how fast the network. Click for more.")
                         .item(Sign::Stats),
                     switch(Feature::MenuBarTray, "Apps' tray icons").item(Sign::Tray),
+                    switch(Feature::MenuBarTrayArrow, "Tuck them behind an arrow")
+                        .note("Click the arrow to show them, and again to put them away.")
+                        .sub(),
                 ],
             ),
             card(
