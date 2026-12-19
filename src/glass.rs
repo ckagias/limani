@@ -136,6 +136,11 @@ pub fn changed() {
     GENERATION.fetch_add(1, Ordering::Relaxed);
 }
 
+/// Whether Windows' "Transparency effects" is on, as last read.
+pub fn transparent() -> bool {
+    CLEAR.load(Ordering::Relaxed)
+}
+
 /// Whether panels have glass under them now.
 pub fn on() -> bool {
     ON.load(Ordering::Relaxed) && CLEAR.load(Ordering::Relaxed)
