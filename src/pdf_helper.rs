@@ -19,7 +19,7 @@ const FLAG: &str = "--pdf";
 /// No console window for the helper.
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// The most memory one page's pixels may take, so a broken answer can't ask for gigabytes.
-const MOST_PAGE_BYTES: u64 = 128 << 20;
+pub const MOST_PAGE_BYTES: u64 = 128 << 20;
 /// The most pages a PDF's answer may claim.
 const MOST_PAGES: u32 = 100_000;
 
@@ -63,7 +63,10 @@ pub fn run(width: u32, path: &str) {
         let Ok(index) = line.trim().parse::<u32>() else {
             return;
         };
-        let page = crate::quicklook::render_page(&document, index, width).ok();
+        // A page too big to send is one that couldn't be drawn, not one to stop at.
+        let page = crate::quicklook::render_page(&document, index, width)
+            .ok()
+            .filter(|page| page.data().len() as u64 <= MOST_PAGE_BYTES);
         let (w, h) = page.as_ref().map_or((0, 0), |p| (p.width(), p.height()));
         let mut answer = Vec::with_capacity(12);
         for n in [index, w, h] {
