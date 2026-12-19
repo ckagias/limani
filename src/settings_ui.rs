@@ -435,7 +435,8 @@ const PAGES: [Page; 8] = [
                 &[
                     Row::new(Control::PreviewWhen, "Show window previews on hover"),
                     switch(Feature::PeekPreviews, "Peek at a window from its preview")
-                        .note("Rest on a preview to see that window in its place."),
+                        .note("Rest on a preview to see that window in its place.")
+                        .sub(),
                     switch(Feature::OtherDesktops, "Show windows from other desktops")
                         .note("Virtual desktops. Picking one of their windows goes there."),
                 ],
@@ -460,7 +461,7 @@ const PAGES: [Page; 8] = [
         cards: &[
             untitled(&[
                 switch(Feature::ShowMenuBar, "Show the menu bar"),
-                switch(Feature::MenuBarAllScreens, "Show it on every screen"),
+                switch(Feature::MenuBarAllScreens, "Show it on every screen").sub(),
                 Row::new(
                     Control::BarHides,
                     "Automatically hide and show the menu bar",
@@ -721,6 +722,21 @@ const CHOICE: (f32, f32) = (170.0, 22.0);
 const CHOICE_EXTRA: f32 = 30.0;
 const BUTTON: (f32, f32) = (160.0, 22.0);
 const OPTIONS_BUTTON: (f32, f32) = (130.0, 22.0);
+
+/// What `control` needs that isn't there: a second screen, Windows' transparency. The menu
+/// bar's own rows say nothing while the bar is off, as they're dimmed for that.
+fn lacks(control: Control, screens: i32, transparent: bool, bar: bool) -> Option<&'static str> {
+    match control {
+        Control::DockScreen if screens < 2 => Some("Needs a second screen."),
+        Control::Feature(Feature::MenuBarAllScreens) if bar && screens < 2 => {
+            Some("Needs a second screen.")
+        }
+        Control::Feature(Feature::Glass) if !transparent => {
+            Some("Needs Windows' Transparency effects.")
+        }
+        _ => None,
+    }
+}
 
 /// The appearance picker: each choice's cell, the picture in it, and the room above it.
 const LOOK_CELL: f32 = 86.0;
@@ -1317,10 +1333,26 @@ pub fn open(host: Host) {
 }
 
 impl Window {
+    /// What a row needs that this PC lacks, in words for its explanation. A row that waits
+    /// on another switch has no such reason: it folds away instead.
+    fn lacks(&self, control: Control) -> Option<&'static str> {
+        lacks(
+            control,
+            crate::devices::screens(),
+            crate::glass::transparent(),
+            self.values.settings.features.has(Feature::ShowMenuBar),
+        )
+    }
+
     fn enabled(&self, control: Control) -> bool {
         let features = &self.values.settings.features;
         let bar = features.has(Feature::ShowMenuBar);
+        if self.lacks(control).is_some() {
+            return false;
+        }
         match control {
+            Control::Feature(Feature::MenuBarAllScreens) => bar,
+            Control::Feature(Feature::PeekPreviews) => features.has(Feature::ShowPreviews),
             Control::GenieSpeed => features.has(Feature::Genie),
             Control::BarHides
             | Control::Feature(
@@ -1403,7 +1435,9 @@ impl Window {
             let top = y;
             let mut index = 0;
             for row in card.rows {
-                if row.sub && !self.enabled(row.control) {
+                // A row that lacks something stays, dimmed, to say what.
+                let lacks = self.lacks(row.control);
+                if row.sub && lacks.is_none() && !self.enabled(row.control) {
                     continue;
                 }
                 if let Some(half) = row.control.half() {
@@ -1482,8 +1516,8 @@ impl Window {
                     target.left()
                 };
                 let room = (edge - left - indent * s - 16.0 * s).max(1.0) as u32;
-                let lines = row
-                    .caption
+                let lines = lacks
+                    .or(row.caption)
                     .map(|caption| self.wrapped(caption, room))
                     .unwrap_or_default();
                 let text = if lines.is_empty() {
@@ -4411,6 +4445,27 @@ mod tests {
         w.flip(Control::Feature(Feature::MenuBarNetwork));
         assert!(!w.enabled(Control::Feature(Feature::WifiMenu)));
         assert!(w.enabled(Control::Feature(Feature::MenuBarBattery)));
+    }
+
+    #[test]
+    fn a_row_that_lacks_something_says_so_and_one_that_waits_folds_away() {
+        let every = Control::Feature(Feature::MenuBarAllScreens);
+        let glass = Control::Feature(Feature::Glass);
+        assert!(lacks(Control::DockScreen, 1, true, true).is_some());
+        assert!(lacks(Control::DockScreen, 2, true, true).is_none());
+        // With the menu bar off its rows are dimmed and say nothing more.
+        assert!(lacks(every, 1, true, true).is_some());
+        assert!(lacks(every, 1, true, false).is_none());
+        assert!(lacks(glass, 2, false, true).is_some());
+        assert!(lacks(glass, 1, true, true).is_none());
+        // Peek hangs under the previews: gone with them, back with them.
+        let peek = Control::Feature(Feature::PeekPreviews);
+        let mut w = window();
+        w.page = page("Windows & Animations");
+        w.values.settings.features.set(Feature::ShowPreviews, true);
+        assert!(w.layout().rows.iter().any(|p| p.control == peek));
+        w.values.settings.features.set(Feature::ShowPreviews, false);
+        assert!(!w.layout().rows.iter().any(|p| p.control == peek));
     }
 
     #[test]

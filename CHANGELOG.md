@@ -9,6 +9,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Changed
 
 - Settings › Shortcuts & Switcher now holds every shortcut, in a Launch card (Spotlight's Win+S, the Windows key, the extra shortcut, Ctrl+4 clipboard history, Win+1 to 9) and a Switching and other card. They were spread over Spotlight and Dock. The key combinations moved from the names into the explanations.
+- Settings › General is in cards (Appearance, This window, Startup, Limani). The shake-to-find pointer moved to Windows & Animations, with the other animations.
+- Settings: a row that depends on another switch hangs under it and folds away with it (peek under window previews, the menu bar on every screen under the menu bar). A row that needs something this PC lacks stays, dimmed, and says what: Show the Dock on and the menu bar on every screen need a second screen, and Glass needs Windows' Transparency effects.
 
 ## [0.9.16] - 2026-12-19
 
