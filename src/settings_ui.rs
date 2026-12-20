@@ -51,8 +51,8 @@ use crate::render::Canvas;
 use crate::render::rounded_rect;
 use crate::settings::{
     Accent, Appearance, Chord, DELAY_RANGE, DockOn, DockSide, Extra, Feature, GENIE_RANGE,
-    HIGHLIGHTS, MAGNIFY_RANGE, MinimizeEffect, PreviewWhen, RECENT_COUNTS, SIZE_RANGE, SLIDE_RANGE,
-    Settings, Shown, SidebarSize, highlight_label, recent_label,
+    HIGHLIGHTS, LiquidGlass, MAGNIFY_RANGE, MinimizeEffect, PreviewWhen, RECENT_COUNTS, SIZE_RANGE,
+    SLIDE_RANGE, Settings, Shown, SidebarSize, highlight_label, recent_label,
 };
 use crate::text;
 use crate::traffic::{self, Light};
@@ -131,6 +131,8 @@ enum Control {
     BarExtra(Extra),
     /// The button that opens the clock's own page.
     ClockOptions,
+    /// Clear or Tinted glass, chosen from a menu.
+    LiquidGlass,
     /// The button that uninstalls Limani.
     Uninstall,
     /// The button that looks for a newer Limani.
@@ -190,7 +192,10 @@ impl Control {
 
     /// Choices laid out as pictures, each picked with one click.
     fn is_picker(self) -> bool {
-        matches!(self, Control::Appearance | Control::Accent)
+        matches!(
+            self,
+            Control::Appearance | Control::LiquidGlass | Control::Accent
+        )
     }
 
     /// A push button.
@@ -437,6 +442,8 @@ const PAGES: [Page; 9] = [
             untitled(&[
                 Row::new(Control::Appearance, "Appearance"),
                 switch(Feature::Glass, "Glass"),
+                Row::new(Control::LiquidGlass, "Liquid Glass")
+                    .note("Choose your preferred look for Liquid Glass."),
             ]),
             card(
                 "Theme",
@@ -851,6 +858,11 @@ fn picker(control: Control) -> (f32, f32, f32) {
             LOOK_CELL * Appearance::ALL.len() as f32,
             LOOK.1 + 6.0 + PICK_NAME,
         ),
+        Control::LiquidGlass => (
+            12.0,
+            LOOK_CELL * LiquidGlass::ALL.len() as f32,
+            LOOK.1 + 6.0 + PICK_NAME,
+        ),
         _ => (
             8.0,
             DOT_CELL * Accent::ALL.len() as f32,
@@ -863,6 +875,7 @@ fn picker(control: Control) -> (f32, f32, f32) {
 fn option_at(control: Control, target: Rect, x: f32, y: f32) -> Option<usize> {
     let count = match control {
         Control::Appearance => Appearance::ALL.len(),
+        Control::LiquidGlass => LiquidGlass::ALL.len(),
         Control::Accent => Accent::ALL.len(),
         _ => return None,
     };
@@ -941,6 +954,71 @@ fn look_picture(s: f32, look: Appearance) -> Option<Pixmap> {
         }
     }
     Some(picture)
+}
+
+/// A small picture of a panel of glass over a wallpaper: Clear lets the wallpaper's colours
+/// through, Tinted holds them back.
+fn glass_picture(s: f32, glass: LiquidGlass) -> Option<Pixmap> {
+    let dark = crate::theme::dark();
+    let mut canvas = miniature(s, dark)?;
+    // Take the window and Dock back off, leaving the wallpaper.
+    let (w, h) = (canvas.width() as f32, canvas.height() as f32);
+    let (top, bottom) = if dark {
+        ((70, 58, 170), (20, 26, 72))
+    } else {
+        ((110, 170, 255), (190, 150, 230))
+    };
+    let shader = LinearGradient::new(
+        Point::from_xy(0.0, 0.0),
+        Point::from_xy(w, h),
+        vec![
+            GradientStop::new(0.0, rgb(top)),
+            GradientStop::new(1.0, rgb(bottom)),
+        ],
+        SpreadMode::Pad,
+        Transform::identity(),
+    )?;
+    canvas.fill_shape(
+        &rounded_rect(0.0, 0.0, w, h, 6.0 * s)?,
+        &Paint {
+            shader,
+            ..Paint::default()
+        },
+    );
+    // Colours for the glass to show, or hide.
+    crate::render::circle(
+        &mut canvas,
+        20.0 * s,
+        29.0 * s,
+        9.0 * s,
+        Color::from_rgba8(255, 92, 150, 230),
+    );
+    crate::render::circle(
+        &mut canvas,
+        46.0 * s,
+        15.0 * s,
+        8.0 * s,
+        Color::from_rgba8(70, 214, 255, 230),
+    );
+    let (x, y, pw, ph, r) = (9.0 * s, 10.0 * s, 46.0 * s, 22.0 * s, 8.0 * s);
+    let fill = match (glass, dark) {
+        (LiquidGlass::Clear, true) => Color::from_rgba8(255, 255, 255, 34),
+        (LiquidGlass::Clear, false) => Color::from_rgba8(255, 255, 255, 70),
+        (LiquidGlass::Tinted, true) => Color::from_rgba8(34, 34, 40, 185),
+        (LiquidGlass::Tinted, false) => Color::from_rgba8(248, 248, 250, 195),
+    };
+    crate::render::fill_rounded(&mut canvas, x, y, pw, ph, r, fill);
+    ring(
+        &mut canvas,
+        x + 0.5,
+        y + 0.5,
+        pw - 1.0,
+        ph - 1.0,
+        r,
+        1.0,
+        Color::from_rgba8(255, 255, 255, 150),
+    );
+    Some(canvas)
 }
 
 /// A ring around a rounded shape, `width` thick.
@@ -1518,6 +1596,7 @@ impl Window {
             }
             Control::BarExtra(_) => features.has(Feature::ShowMenuBar),
             Control::RecentCount | Control::MenuBarIcon => features.has(Feature::ShowMenuBar),
+            Control::LiquidGlass => features.has(Feature::Glass) && crate::glass::transparent(),
             Control::Update => !crate::update::busy(),
             Control::DeleteHistory => crate::search::has_history(),
             Control::Restart => !RESTARTING.load(std::sync::atomic::Ordering::Relaxed),
@@ -2311,6 +2390,7 @@ impl Window {
         let settings = &mut self.values.settings;
         match control {
             Control::Appearance => settings.appearance = Appearance::ALL[i],
+            Control::LiquidGlass => settings.liquid_glass = LiquidGlass::ALL[i],
             Control::Accent => settings.accent = Accent::ALL[i],
             _ => {}
         }
@@ -3060,6 +3140,7 @@ impl Window {
                     );
                 }
                 Control::Appearance => self.draw_looks(canvas, target),
+                Control::LiquidGlass => self.draw_glass_looks(canvas, target, dim),
                 Control::Accent => self.draw_accents(canvas, target, p.row.right() - INDENT * s),
                 Control::BarExtra(extra) => {
                     let on = self.values.settings.extras[extra as usize] != Shown::Never;
@@ -3215,6 +3296,41 @@ impl Window {
                 area.bottom() - PICK_NAME / 2.0 * s,
                 area.right() + INDENT * s,
                 if chosen { 0.92 } else { 0.55 },
+            );
+        }
+    }
+
+    /// Pictures of glass, Clear and Tinted, each over its name, the chosen one ringed in the
+    /// accent. They fade with `dim` while glass is off.
+    fn draw_glass_looks(&self, canvas: &mut Pixmap, area: Rect, dim: f32) {
+        let s = self.scale;
+        let cell = area.width() / LiquidGlass::ALL.len() as f32;
+        for (i, glass) in LiquidGlass::ALL.into_iter().enumerate() {
+            let cx = area.left() + cell * (i as f32 + 0.5);
+            let Some(picture) = glass_picture(s, glass) else {
+                continue;
+            };
+            let (w, h) = (picture.width() as f32, picture.height() as f32);
+            let (x, y) = ((cx - w / 2.0).round(), area.top().round());
+            crate::render::blit(canvas, &picture, x, y, dim);
+            ring(canvas, x, y, w, h, 6.0 * s, 1.0, ink(0.12 * dim));
+            let chosen = self.values.settings.liquid_glass == glass;
+            if chosen {
+                let out = 3.0 * s;
+                let (w, h) = (w + 2.0 * out, h + 2.0 * out);
+                let mut colour = crate::theme::accent_switch(255);
+                colour.apply_opacity(dim);
+                ring(canvas, x - out, y - out, w, h, 8.5 * s, 2.5 * s, colour);
+            }
+            write_centred(
+                canvas,
+                glass.label(),
+                11.0 * s,
+                chosen,
+                cx,
+                area.bottom() - PICK_NAME / 2.0 * s,
+                area.right() + INDENT * s,
+                if chosen { 0.92 } else { 0.55 } * dim,
             );
         }
     }
@@ -4886,8 +5002,13 @@ mod tests {
             w.height = HEIGHT * scale;
             for (control, count) in [
                 (Control::Appearance, Appearance::ALL.len()),
+                (Control::LiquidGlass, LiquidGlass::ALL.len()),
                 (Control::Accent, Accent::ALL.len()),
             ] {
+                // Glass pictures are dim where this PC has no Transparency effects.
+                if !w.enabled(control) {
+                    continue;
+                }
                 for i in (0..count).rev() {
                     let row = w.layout().rows.into_iter().find(|p| p.control == control);
                     let target = row.unwrap().target;
@@ -4899,6 +5020,9 @@ mod tests {
                     match control {
                         Control::Appearance => {
                             assert_eq!(w.values.settings.appearance, Appearance::ALL[i])
+                        }
+                        Control::LiquidGlass => {
+                            assert_eq!(w.values.settings.liquid_glass, LiquidGlass::ALL[i])
                         }
                         _ => assert_eq!(w.values.settings.accent, Accent::ALL[i]),
                     }

@@ -496,6 +496,8 @@ pub struct Settings {
     pub appearance: Appearance,
     /// The colour of switches, highlighted rows, default buttons and selections.
     pub accent: Accent,
+    /// How see-through the glass is.
+    pub liquid_glass: LiquidGlass,
     /// The colour behind selected text; None follows the accent.
     pub highlight: Option<Accent>,
     /// How large the icons and names in the settings window's sidebar are.
@@ -746,6 +748,38 @@ impl Accent {
 
     pub fn from_key(key: &str) -> Option<Accent> {
         Accent::ALL.into_iter().find(|a| a.key() == key)
+    }
+}
+
+/// How see-through the glass is: macOS's two choices for Liquid Glass.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum LiquidGlass {
+    #[default]
+    Clear,
+    /// More solid, so words on it read more easily.
+    Tinted,
+}
+
+impl LiquidGlass {
+    pub const ALL: [LiquidGlass; 2] = [LiquidGlass::Clear, LiquidGlass::Tinted];
+
+    /// Its name in the settings file.
+    pub fn key(self) -> &'static str {
+        match self {
+            LiquidGlass::Clear => "clear",
+            LiquidGlass::Tinted => "tinted",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            LiquidGlass::Clear => "Clear",
+            LiquidGlass::Tinted => "Tinted",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<LiquidGlass> {
+        LiquidGlass::ALL.into_iter().find(|g| g.key() == key)
     }
 }
 
@@ -1209,6 +1243,7 @@ impl Default for Settings {
             downloads_view: crate::stack::View::Fan,
             appearance: Appearance::Auto,
             accent: Accent::Blue,
+            liquid_glass: LiquidGlass::Clear,
             highlight: None,
             sidebar: SidebarSize::Medium,
             recent_count: 10,
@@ -1329,6 +1364,12 @@ impl Settings {
             if key.trim() == "accent" {
                 if let Some(accent) = Accent::from_key(value.trim()) {
                     settings.accent = accent;
+                }
+                continue;
+            }
+            if key.trim() == "liquid_glass" {
+                if let Some(glass) = LiquidGlass::from_key(value.trim()) {
+                    settings.liquid_glass = glass;
                 }
                 continue;
             }
@@ -1502,6 +1543,10 @@ impl Settings {
             "\n# Accent colour: blue, purple, pink, red, orange, yellow, green, graphite or\n\
              # windows (as Windows' own).\naccent = {}\n",
             self.accent.key()
+        ));
+        text.push_str(&format!(
+            "\n# Liquid Glass, while glass is on: clear or tinted (more solid).\nliquid_glass = {}\n",
+            self.liquid_glass.key()
         ));
         text.push_str(&format!(
             "\n# Colour behind selected text: auto (the accent) or one of the accent's colours.\n\
@@ -1721,6 +1766,7 @@ mod tests {
             downloads_view: crate::stack::View::Grid,
             appearance: Appearance::Light,
             accent: Accent::Graphite,
+            liquid_glass: LiquidGlass::Tinted,
             highlight: Some(Accent::Pink),
             sidebar: SidebarSize::Large,
             recent_count: 15,

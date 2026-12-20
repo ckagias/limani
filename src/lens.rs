@@ -127,6 +127,8 @@ pub struct Picture {
     /// Where on the screen it was taken from.
     area: RECT,
     dark: bool,
+    /// Whether it was tinted as Tinted glass.
+    tinted: bool,
     /// How many screen pixels each of `pixels` stands for, each way: a picture that's blurred
     /// heavily is kept at half size.
     shrink: usize,
@@ -163,9 +165,10 @@ impl Picture {
             && top <= self.area.bottom as f32
     }
 
-    /// Taken for the other of light and dark, so it's no longer painted.
+    /// Taken for the other of light and dark, or of Clear and Tinted, so it's no longer
+    /// painted.
     pub fn outdated(&self) -> bool {
-        self.dark != crate::theme::dark()
+        self.dark != crate::theme::dark() || self.tinted != crate::glass::tinted()
     }
 
     /// The colour at `(x, y)` on the screen, between pixels.
@@ -192,7 +195,7 @@ impl Picture {
 
     /// The same picture of the same place, allowing for a little noise.
     fn same(&self, other: &Picture) -> bool {
-        if self.area != other.area || self.dark != other.dark {
+        if self.area != other.area || self.dark != other.dark || self.tinted != other.tinted {
             return false;
         }
         let changed = self
@@ -351,7 +354,7 @@ impl Lens {
         let moved = self
             .last
             .as_ref()
-            .is_some_and(|last| last.area != area || last.dark != dark);
+            .is_some_and(|last| last.area != area || last.dark != dark || last.outdated());
         let due = moved || self.next.is_none_or(|next| now >= next);
         (redraw, Tick { area, dark, due })
     }
@@ -695,6 +698,7 @@ fn crop(all: &[[u8; 4]], place: RECT, area: RECT, style: Style, dark: bool) -> O
     let mut picture = Picture {
         area,
         dark,
+        tinted: crate::glass::tinted(),
         shrink: 1,
         pixels,
         light,
@@ -793,11 +797,12 @@ fn soften(picture: &mut Picture, style: Style) {
         blur_pass(&picture.pixels, &mut other, w, h, radius, true);
         blur_pass(&other, &mut picture.pixels, w, h, radius, false);
     }
-    let [r, g, b, a] = if picture.dark {
+    let colour = if picture.dark {
         style.tint.0
     } else {
         style.tint.1
     };
+    let [r, g, b, a] = crate::glass::tint(colour, picture.tinted);
     let (tint, share) = ([r, g, b].map(f32::from), f32::from(a) / 255.0);
     for pixel in &mut picture.pixels {
         let colour = pixel.map(f32::from);
@@ -1167,6 +1172,7 @@ mod tests {
         Picture {
             area,
             dark: crate::theme::dark(),
+            tinted: false,
             shrink: 1,
             pixels,
             light: 0.0,
