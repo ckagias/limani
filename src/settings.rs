@@ -469,12 +469,14 @@ pub struct Settings {
     pub magnification: f32,
     /// Magnification is on; off keeps the size above for when it's turned back on.
     pub magnify: bool,
-    /// The menu bar shows only on the desktop, sliding down over apps when the pointer
-    /// reaches the top of the screen, and takes no room from them.
+    /// The menu bar stays away until the pointer reaches the top of the screen, and takes no
+    /// room from apps.
     pub hide_menu_bar: bool,
-    /// The Dock and menu bar slide away while a maximized app is in front, as they do for a
-    /// full-screen app on macOS, and take no room from apps so it fills the screen.
+    /// The Dock slides away while a maximized app is in front, as it does for a full-screen
+    /// app on macOS, and takes no room from apps so it fills the screen.
     pub hide_over_maximized: bool,
+    /// The same for the menu bar.
+    pub bar_over_maximized: bool,
     /// Limani starts when the user logs in.
     pub start_at_login: bool,
     /// What a tap of the Windows key alone opens.
@@ -1097,9 +1099,9 @@ impl DockOn {
         DockOn::Third,
     ];
 
-    /// The choices with `screens` screens connected.
-    pub fn choices(screens: usize) -> &'static [DockOn] {
-        &Self::ALL[..2 + screens.clamp(1, 3)]
+    /// The screens it can stay on with `screens` screens connected.
+    pub fn fixed_choices(screens: usize) -> &'static [DockOn] {
+        &Self::ALL[2..2 + screens.clamp(1, 3)]
     }
 
     pub fn label(self) -> &'static str {
@@ -1224,6 +1226,43 @@ impl PreviewWhen {
     }
 }
 
+/// When the Dock or the menu bar keeps out of the way. Each is made of two switches, one that
+/// hides it always and one that hides it over a maximized app.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hiding {
+    Never,
+    Automatic,
+    OverMaximized,
+}
+
+impl Hiding {
+    pub const ALL: [Hiding; 3] = [Hiding::Never, Hiding::Automatic, Hiding::OverMaximized];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Hiding::Never => "Always Visible",
+            Hiding::Automatic => "Automatic",
+            Hiding::OverMaximized => "Over Maximized Apps",
+        }
+    }
+
+    /// What the two switches add up to; hiding always wins over hiding only sometimes.
+    pub fn of(always: bool, over_maximized: bool) -> Hiding {
+        if always {
+            Hiding::Automatic
+        } else if over_maximized {
+            Hiding::OverMaximized
+        } else {
+            Hiding::Never
+        }
+    }
+
+    /// The two switches that make it: hides always, hides over a maximized app.
+    pub fn switches(self) -> (bool, bool) {
+        (self == Hiding::Automatic, self == Hiding::OverMaximized)
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -1235,6 +1274,7 @@ impl Default for Settings {
             magnify: true,
             hide_menu_bar: true,
             hide_over_maximized: true,
+            bar_over_maximized: true,
             start_at_login: true,
             win_key: WinTap::Apps,
             search_engine: SearchEngine::Automatic,
@@ -1313,6 +1353,7 @@ impl Settings {
         // Before the controls could be chosen, a switch: off meant Quick Settings.
         let mut old_screenshot: Option<bool> = None;
         let mut controls_given = false;
+        let mut bar_max_given = false;
         // Switches since dropped: off now goes by the choice that stayed.
         let (mut corners_off, mut recent_off) = (false, false);
         for line in text.lines() {
@@ -1438,6 +1479,10 @@ impl Settings {
                 }
                 "hide_menu_bar" => settings.hide_menu_bar = value != 0.0,
                 "hide_over_maximized" => settings.hide_over_maximized = value != 0.0,
+                "menu_bar_over_maximized" => {
+                    settings.bar_over_maximized = value != 0.0;
+                    bar_max_given = true;
+                }
                 "magnify" => settings.magnify = value != 0.0,
                 "recent_items_count" => {
                     let count = RECENT_COUNTS.into_iter().find(|&c| f32::from(c) == value);
@@ -1456,6 +1501,10 @@ impl Settings {
                     }
                 }
             }
+        }
+        // Before the menu bar had its own, the Dock's switch covered both.
+        if !bar_max_given {
+            settings.bar_over_maximized = settings.hide_over_maximized;
         }
         if !dock_on_given && old_follow == Some(false) {
             settings.dock_on = DockOn::Main;
@@ -1497,13 +1546,16 @@ impl Settings {
              # How long the genie effect takes to pour a window, in seconds (0.25-2).\n\
              genie_seconds = {}\n\
              \n\
-             # 1: the menu bar shows on the desktop, and over apps only when the pointer\n\
-             # reaches the top of the screen. 0: it always shows, and windows fit below it.\n\
+             # 1: the menu bar shows only when the pointer reaches the top of the screen.\n\
+             # 0: it always shows, and windows fit below it.\n\
              hide_menu_bar = {}\n\
              \n\
-             # 1: while a maximized app is in front, the Dock and menu bar slide away and it\n\
-             # fills the screen; they come back when the pointer reaches their edge. 0: they don't.\n\
+             # 1: while a maximized app is in front, the Dock slides away and it fills the\n\
+             # screen; the Dock comes back when the pointer reaches its edge. 0: it doesn't.\n\
              hide_over_maximized = {}\n\
+             \n\
+             # The same for the menu bar.\n\
+             menu_bar_over_maximized = {}\n\
              \n\
              # 1: Limani starts when you log in. 0: it doesn't.\n\
              start_at_login = {}\n\
@@ -1529,6 +1581,7 @@ impl Settings {
             self.genie_seconds,
             u8::from(self.hide_menu_bar),
             u8::from(self.hide_over_maximized),
+            u8::from(self.bar_over_maximized),
             u8::from(self.start_at_login),
             self.win_key.key(),
             self.dock_on.key(),
@@ -1764,6 +1817,7 @@ mod tests {
             magnify: false,
             hide_menu_bar: false,
             hide_over_maximized: false,
+            bar_over_maximized: false,
             start_at_login: false,
             win_key: WinTap::Spotlight,
             search_engine: SearchEngine::DuckDuckGo,
@@ -1810,6 +1864,26 @@ mod tests {
         assert!(!off.shown().contains(&Kind::Screenshot));
         let chosen = "control_center_screenshot = 0\ncontrol_center = screenshot";
         assert_eq!(Settings::parse(chosen).controls.shown(), [Kind::Screenshot]);
+    }
+
+    #[test]
+    fn the_menu_bar_follows_the_old_switch_until_it_has_its_own() {
+        let old = Settings::parse("hide_over_maximized = 0");
+        assert!(!old.hide_over_maximized && !old.bar_over_maximized);
+        let own = Settings::parse("hide_over_maximized = 0\nmenu_bar_over_maximized = 1");
+        assert!(!own.hide_over_maximized && own.bar_over_maximized);
+        let neither = Settings::parse("");
+        assert!(neither.hide_over_maximized && neither.bar_over_maximized);
+    }
+
+    #[test]
+    fn two_switches_make_a_hiding_and_back() {
+        for hiding in Hiding::ALL {
+            let (always, over) = hiding.switches();
+            assert_eq!(Hiding::of(always, over), hiding);
+        }
+        // Hiding always covers hiding only over maximized apps.
+        assert_eq!(Hiding::of(true, true), Hiding::Automatic);
     }
 
     #[test]

@@ -66,7 +66,13 @@ pub fn explorer_tray() -> Option<HWND> {
 /// then, so this listens for Explorer showing a window and hides the taskbar straight away.
 /// The listener is an event callback, not a poll, so it costs nothing while nothing happens.
 pub fn hide_taskbar() {
-    restore_taskbar();
+    // Only the listener is dropped: the taskbar isn't shown on the way, which would flash it.
+    if let Some(hook) = HOOK.take() {
+        unsafe {
+            let _ = UnhookWinEvent(hook);
+        }
+    }
+    TRAY.set(None);
     let Some(tray) = find_tray() else { return };
     TRAY.set(Some(tray));
     unsafe {
@@ -257,6 +263,13 @@ pub fn set_taskbar_autohide(on: bool) {
     };
     data.lParam = LPARAM(state as isize);
     unsafe { SHAppBarMessage(ABM_SETSTATE, &mut data) };
+    // Explorer may show the taskbar as it takes the setting on, and the listener hides it
+    // only when the dock gets to its messages, so it is hidden here without waiting for that.
+    if on && let Some(tray) = TRAY.get() {
+        unsafe {
+            let _ = ShowWindow(tray, SW_HIDE);
+        }
+    }
 }
 
 /// Top of the taskbar when it sits at the bottom of the screen and doesn't auto-hide: the

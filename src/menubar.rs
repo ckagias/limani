@@ -207,9 +207,8 @@ pub struct MenuBar {
     privacy: crate::privacy::InUse,
     /// The user's own picture in place of the mark.
     mark: Option<Mark>,
-    /// Show only on the desktop, or while the pointer is at the top of the screen.
+    /// Show only while the pointer is at the top of the screen.
     auto_hide: bool,
-    on_desktop: bool,
     /// A maximized app is in front on the bar's screen and the bar should give it the room.
     over_maximized: bool,
     /// The pointer reached the top of the screen and hasn't left the bar since.
@@ -253,7 +252,6 @@ impl MenuBar {
             privacy: crate::privacy::InUse::default(),
             mark: None,
             auto_hide: false,
-            on_desktop: true,
             over_maximized: false,
             pointer_near: false,
             shown: 1.0,
@@ -291,7 +289,6 @@ impl MenuBar {
         self.privacy = from.privacy.clone();
         self.mark = from.mark.clone();
         self.auto_hide = from.auto_hide;
-        self.on_desktop = from.on_desktop;
     }
 
     /// Lets go of what a bar on no screen needs none of.
@@ -412,15 +409,10 @@ impl MenuBar {
         }
     }
 
-    /// Whether the bar keeps out of the way of apps, as macOS's "Automatically hide and show
-    /// the menu bar: On desktop only".
+    /// Whether the bar stays away until the pointer reaches the top of the screen, as
+    /// macOS's "Automatically hide and show the menu bar: Always".
     pub fn set_auto_hide(&mut self, auto_hide: bool) {
         self.auto_hide = auto_hide;
-    }
-
-    /// The desktop is in front, rather than an app.
-    pub fn set_on_desktop(&mut self, on_desktop: bool) {
-        self.on_desktop = on_desktop;
     }
 
     /// A maximized app is in front and the bar slides away for it, whatever the auto-hide
@@ -431,7 +423,7 @@ impl MenuBar {
 
     /// Whether the bar stays out of the way unless the pointer brings it down.
     fn keeps_away(&self) -> bool {
-        (self.auto_hide && !self.on_desktop) || self.over_maximized
+        self.auto_hide || self.over_maximized
     }
 
     fn wants_shown(&self) -> bool {
@@ -2064,7 +2056,6 @@ mod hiding_tests {
         let mut bar = MenuBar::new(HWND::default(), 1.0);
         bar.monitor = area(0, 0, 1920, 1080);
         bar.set_auto_hide(true);
-        bar.set_on_desktop(false);
         settle(&mut bar, 500, 500);
         assert_eq!(bar.shown, 0.0);
         settle(&mut bar, 500, -200);
@@ -2072,7 +2063,7 @@ mod hiding_tests {
     }
 
     #[test]
-    fn shows_on_the_desktop_and_over_apps_only_when_the_pointer_is_at_the_top() {
+    fn auto_hide_shows_the_bar_only_when_the_pointer_is_at_the_top() {
         let mut bar = MenuBar::new(HWND::default(), 1.0);
         bar.monitor = RECT {
             left: 0,
@@ -2081,13 +2072,8 @@ mod hiding_tests {
             bottom: 1080,
         };
         bar.set_auto_hide(true);
-        bar.set_on_desktop(true);
         settle(&mut bar, 500, 500);
-        assert_eq!(bar.shown, 1.0, "the desktop shows the bar");
-
-        bar.set_on_desktop(false);
-        settle(&mut bar, 500, 500);
-        assert_eq!(bar.shown, 0.0, "an app hides it");
+        assert_eq!(bar.shown, 0.0, "it keeps away, the desktop or an app");
         assert!(bar.needs_steps(), "it keeps watching for the pointer");
 
         settle(&mut bar, 500, 10);
