@@ -681,6 +681,43 @@ impl MenuBar {
             .map(|(item, _, _)| *item)
     }
 
+    /// Where the Buddy can walk in the bar: the widest free stretch between its items, with its
+    /// feet near the bar's bottom edge. None unless the bar is fully shown with nothing
+    /// open and the stretch is wide enough.
+    pub fn walkway(&self) -> Option<crate::buddy::Stand> {
+        if self.off
+            || self.hidden
+            || self.shown < 1.0
+            || !self.window_visible
+            || self.open.is_some()
+            || self.items.is_empty()
+        {
+            return None;
+        }
+        let mut edges: Vec<(f32, f32)> = self.items.iter().map(|&(_, l, r)| (l, r)).collect();
+        edges.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut best: Option<(f32, f32)> = None;
+        let mut reach = edges[0].1;
+        for &(left, right) in &edges[1..] {
+            if left - reach > best.map_or(0.0, |(a, b)| b - a) {
+                best = Some((reach, left));
+            }
+            reach = reach.max(right);
+        }
+        let (from, to) = best?;
+        let margin = 8.0 * self.scale;
+        if to - from < 120.0 * self.scale {
+            return None;
+        }
+        let height = self.height();
+        Some(crate::buddy::Stand {
+            left: self.monitor.left + (from + margin).round() as i32,
+            right: self.monitor.left + (to - margin).round() as i32,
+            top: self.monitor.top + height - (2.0 * self.scale).round() as i32,
+            room: height - (4.0 * self.scale).round() as i32,
+        })
+    }
+
     /// The bottom-left corner of `item` on screen, where its menu opens.
     pub fn menu_point(&self, item: Item) -> POINT {
         self.below(self.span(item).0)

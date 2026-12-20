@@ -133,6 +133,8 @@ enum Control {
     ClockOptions,
     /// Clear or Tinted glass, chosen from a menu.
     LiquidGlass,
+    /// The Buddy on the Dock, picked from pictures: off, or one of its characters.
+    Buddy,
     /// The button that uninstalls Limani.
     Uninstall,
     /// The button that looks for a newer Limani.
@@ -194,7 +196,7 @@ impl Control {
     fn is_picker(self) -> bool {
         matches!(
             self,
-            Control::Appearance | Control::LiquidGlass | Control::Accent
+            Control::Appearance | Control::LiquidGlass | Control::Buddy | Control::Accent
         )
     }
 
@@ -453,6 +455,9 @@ const PAGES: [Page; 9] = [
                         .keys("text highlight colour"),
                 ],
             ),
+            untitled(&[Row::new(Control::Buddy, "Buddy")
+                .note("A small friend that lives on the Dock.")
+                .keys("companion mascot pet character")]),
             card(
                 "Windows",
                 &[
@@ -844,6 +849,14 @@ fn lacks(control: Control, screens: i32, transparent: bool, bar: bool) -> Option
 /// The appearance picker: each choice's cell, the picture in it, and the room above it.
 const LOOK_CELL: f32 = 86.0;
 const LOOK: (f32, f32) = (64.0, 42.0);
+/// The Buddy picker: Off and each character, one cell each, and the side of a picture.
+const BUDDY_CHOICES: usize = crate::buddy::NAMES.len() + 1;
+const BUDDY_CELL: f32 = 60.0;
+const BUDDY_SAMPLE: f32 = 36.0;
+/// How many sit in a row, and so how many rows there are, and how far one row is from the next.
+const BUDDY_PER_ROW: usize = 7;
+const BUDDY_ROWS: usize = BUDDY_CHOICES.div_ceil(BUDDY_PER_ROW);
+const BUDDY_STRIDE: f32 = BUDDY_SAMPLE + 6.0 + PICK_NAME + 6.0;
 /// The accent picker: each dot's cell and the dot's radius.
 const DOT_CELL: f32 = 28.0;
 const DOT: f32 = 8.0;
@@ -863,6 +876,11 @@ fn picker(control: Control) -> (f32, f32, f32) {
             LOOK_CELL * LiquidGlass::ALL.len() as f32,
             LOOK.1 + 6.0 + PICK_NAME,
         ),
+        Control::Buddy => (
+            12.0,
+            BUDDY_CELL * BUDDY_PER_ROW as f32,
+            BUDDY_ROWS as f32 * BUDDY_STRIDE,
+        ),
         _ => (
             8.0,
             DOT_CELL * Accent::ALL.len() as f32,
@@ -876,11 +894,21 @@ fn option_at(control: Control, target: Rect, x: f32, y: f32) -> Option<usize> {
     let count = match control {
         Control::Appearance => Appearance::ALL.len(),
         Control::LiquidGlass => LiquidGlass::ALL.len(),
+        Control::Buddy => BUDDY_CHOICES,
         Control::Accent => Accent::ALL.len(),
         _ => return None,
     };
     if x < target.left() || x >= target.right() || y < target.top() || y >= target.bottom() {
         return None;
+    }
+    if control == Control::Buddy {
+        // Several to a row: the cell is a column of this row.
+        let cell = target.width() / BUDDY_PER_ROW as f32;
+        let column = (((x - target.left()) / cell) as usize).min(BUDDY_PER_ROW - 1);
+        let stride = target.height() / BUDDY_ROWS as f32;
+        let row = (((y - target.top()) / stride) as usize).min(BUDDY_ROWS - 1);
+        let i = row * BUDDY_PER_ROW + column;
+        return (i < count).then_some(i);
     }
     let cell = target.width() / count as f32;
     Some((((x - target.left()) / cell) as usize).min(count - 1))
@@ -2391,6 +2419,7 @@ impl Window {
         match control {
             Control::Appearance => settings.appearance = Appearance::ALL[i],
             Control::LiquidGlass => settings.liquid_glass = LiquidGlass::ALL[i],
+            Control::Buddy => settings.buddy = i as u8,
             Control::Accent => settings.accent = Accent::ALL[i],
             _ => {}
         }
@@ -3141,6 +3170,7 @@ impl Window {
                 }
                 Control::Appearance => self.draw_looks(canvas, target),
                 Control::LiquidGlass => self.draw_glass_looks(canvas, target, dim),
+                Control::Buddy => self.draw_buddies(canvas, target),
                 Control::Accent => self.draw_accents(canvas, target, p.row.right() - INDENT * s),
                 Control::BarExtra(extra) => {
                     let on = self.values.settings.extras[extra as usize] != Shown::Never;
@@ -3331,6 +3361,76 @@ impl Window {
                 area.bottom() - PICK_NAME / 2.0 * s,
                 area.right() + INDENT * s,
                 if chosen { 0.92 } else { 0.55 } * dim,
+            );
+        }
+    }
+
+    /// Off, and each character's face, over its name, the chosen one ringed in the accent.
+    fn draw_buddies(&self, canvas: &mut Pixmap, area: Rect) {
+        let s = self.scale;
+        let cell = area.width() / BUDDY_PER_ROW as f32;
+        let side = (BUDDY_SAMPLE * s).round();
+        for i in 0..BUDDY_CHOICES {
+            let (row, column) = (i / BUDDY_PER_ROW, i % BUDDY_PER_ROW);
+            let cx = area.left() + cell * (column as f32 + 0.5);
+            let top = area.top() + row as f32 * BUDDY_STRIDE * s;
+            let (x, y) = ((cx - side / 2.0).round(), top.round());
+            let name = if i == 0 {
+                // Off: an empty square with a slash through it.
+                ring(canvas, x, y, side, side, 8.0 * s, 1.5 * s, ink(0.25));
+                let mut slash = PathBuilder::new();
+                slash.move_to(x + side * 0.3, y + side * 0.7);
+                slash.line_to(x + side * 0.7, y + side * 0.3);
+                if let Some(slash) = slash.finish() {
+                    let stroke = Stroke {
+                        width: 1.5 * s,
+                        ..Stroke::default()
+                    };
+                    canvas.stroke_path(
+                        &slash,
+                        &crate::render::paint(ink(0.25)),
+                        &stroke,
+                        Transform::identity(),
+                        None,
+                    );
+                }
+                "Off"
+            } else {
+                let px = (s.round() as u32).max(1);
+                if let Some(picture) = crate::buddy::portrait(i - 1, px) {
+                    let left = (cx - picture.width() as f32 / 2.0).round();
+                    crate::render::blit(canvas, &picture, left, y, 1.0);
+                }
+                crate::buddy::NAMES[i - 1]
+            };
+            let chosen = usize::from(self.values.settings.buddy) == i;
+            if chosen {
+                let out = 3.0 * s;
+                let colour = crate::theme::accent_switch(255);
+                ring(
+                    canvas,
+                    x - out,
+                    y - out,
+                    side + 2.0 * out,
+                    side + 2.0 * out,
+                    10.0 * s,
+                    2.5 * s,
+                    colour,
+                );
+            }
+            let mut label = name.to_owned();
+            if let Some(first) = label.get_mut(0..1) {
+                first.make_ascii_uppercase();
+            }
+            write_centred(
+                canvas,
+                &label,
+                11.0 * s,
+                chosen,
+                cx,
+                top + (BUDDY_SAMPLE + 6.0 + PICK_NAME / 2.0) * s,
+                area.right() + INDENT * s,
+                if chosen { 0.92 } else { 0.55 },
             );
         }
     }
@@ -5003,6 +5103,7 @@ mod tests {
             for (control, count) in [
                 (Control::Appearance, Appearance::ALL.len()),
                 (Control::LiquidGlass, LiquidGlass::ALL.len()),
+                (Control::Buddy, BUDDY_CHOICES),
                 (Control::Accent, Accent::ALL.len()),
             ] {
                 // Glass pictures are dim where this PC has no Transparency effects.
@@ -5012,9 +5113,22 @@ mod tests {
                 for i in (0..count).rev() {
                     let row = w.layout().rows.into_iter().find(|p| p.control == control);
                     let target = row.unwrap().target;
-                    let cell = target.width() / count as f32;
-                    let x = target.left() + cell * (i as f32 + 0.5);
-                    let y = HEADER * scale + (target.top() + target.bottom()) / 2.0;
+                    let (x, y) = if control == Control::Buddy {
+                        let cell = target.width() / BUDDY_PER_ROW as f32;
+                        let stride = target.height() / BUDDY_ROWS as f32;
+                        (
+                            target.left() + cell * ((i % BUDDY_PER_ROW) as f32 + 0.5),
+                            HEADER * scale
+                                + target.top()
+                                + stride * ((i / BUDDY_PER_ROW) as f32 + 0.3),
+                        )
+                    } else {
+                        let cell = target.width() / count as f32;
+                        (
+                            target.left() + cell * (i as f32 + 0.5),
+                            HEADER * scale + (target.top() + target.bottom()) / 2.0,
+                        )
+                    };
                     assert!(w.clickable_at(x, y));
                     w.press(x, y);
                     match control {
@@ -5023,6 +5137,9 @@ mod tests {
                         }
                         Control::LiquidGlass => {
                             assert_eq!(w.values.settings.liquid_glass, LiquidGlass::ALL[i])
+                        }
+                        Control::Buddy => {
+                            assert_eq!(usize::from(w.values.settings.buddy), i)
                         }
                         _ => assert_eq!(w.values.settings.accent, Accent::ALL[i]),
                     }

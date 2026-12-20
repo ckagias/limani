@@ -9,6 +9,7 @@ mod apps;
 mod apps_view;
 mod arrangement;
 mod badges;
+mod buddy;
 mod calc;
 mod clipboard;
 mod compositor;
@@ -47,8 +48,8 @@ mod mirrors;
 mod network;
 mod notifications;
 mod pdf_helper;
-mod picker;
 mod peek;
+mod picker;
 mod player;
 mod preview;
 mod privacy;
@@ -317,6 +318,9 @@ const ATTENTION_TIMER: usize = 28;
 /// after this long, until the pointer has gone.
 const NEAR_TIMER: usize = 29;
 const NEAR_MS: u32 = 250;
+/// Looks where the Dock is again so the Buddy stands on it.
+const BUDDY_TIMER: usize = 65;
+const BUDDY_MS: u32 = 80;
 /// The pointer has waited at the edge as long as the settings ask: the hidden Dock comes.
 const REVEAL_TIMER: usize = 30;
 const ATTENTION_MS: u32 = 2600;
@@ -350,6 +354,7 @@ struct Dock {
     hovered_icon: Option<usize>,
     /// The hovered app's name, above its icon.
     label: label::Label,
+    buddy: buddy::Buddy,
     /// How far each icon is lifted by a launch bounce in the frame last drawn.
     lifts: Vec<f32>,
     /// The pointer is over the previews.
@@ -1277,6 +1282,98 @@ impl Dock {
 
     fn shown(&self) -> bool {
         self.reveal.value == 1.0
+    }
+
+    /// Starts or stops the Buddy's timer as the setting says.
+    fn buddy_sync(&mut self) {
+        if self.settings.buddy > 0 {
+            self.start_timer(BUDDY_TIMER, BUDDY_MS);
+            self.buddy_tick();
+        } else {
+            self.stop_timer(BUDDY_TIMER);
+            self.buddy.update(0, None, None, true, self.scale);
+        }
+    }
+
+    /// Puts the Buddy where the Dock is now.
+    fn buddy_tick(&mut self) {
+        let stand = self.buddy_stand();
+        // It keeps away while the pointer is in the Dock, where the icons grow, or the Dock
+        // is being used in any way.
+        let calm = !self.tracking
+            && self.magnify.value == 0.0
+            && self.magnify.target == 0.0
+            && self.drag.is_none()
+            && !self.preview.visible();
+        let bar = if self.settings.has(Feature::ShowMenuBar) {
+            self.menubar.main().walkway()
+        } else {
+            None
+        };
+        let pace = self.buddy.update(
+            usize::from(self.settings.buddy),
+            stand,
+            bar,
+            calm,
+            self.scale,
+        );
+        if let Some(ms) = pace {
+            self.start_timer(BUDDY_TIMER, ms);
+        }
+    }
+
+    /// Where the Buddy stands: along the bar's top edge, following it as it slides away. On a
+    /// Dock down a side of the screen it stands on the bar's top end. None when the Dock isn't
+    /// showing, a full-screen app fills its screen, or there is no room above a side Dock's end.
+    fn buddy_stand(&self) -> Option<buddy::Stand> {
+        use windows::Win32::UI::WindowsAndMessaging::IsWindowVisible;
+        if !unsafe { IsWindowVisible(self.hwnd) }.as_bool() || self.fullscreen_here() {
+            return None;
+        }
+        let (left, top, right, _) = self.layout.bar_window(&self.frame);
+        let drop = ((1.0 - self.reveal.eased()) * self.layout.hidden_drop()).round() as i32;
+        let monitor = self.screen().monitor;
+        let (left, right, top) = match self.layout.side {
+            DockSide::Bottom => {
+                let y = self.position.y + top.round() as i32 + drop;
+                if y >= monitor.bottom - 2 {
+                    return None;
+                }
+                (left, right, y)
+            }
+            side => {
+                // The bar slides sideways, out of sight at its edge of the screen.
+                let slide = if side == DockSide::Left { -drop } else { drop };
+                let (l, r) = (
+                    self.position.x + left.round() as i32 + slide,
+                    self.position.x + right.round() as i32 + slide,
+                );
+                if r <= monitor.left + 2 || l >= monitor.right - 2 {
+                    return None;
+                }
+                // It needs room above the bar's end, under the menu bar if that shows.
+                let y = self.position.y + top.round() as i32;
+                let bar = if self.settings.has(Feature::ShowMenuBar) {
+                    self.menubar.main().height()
+                } else {
+                    0
+                };
+                if y < monitor.top + bar + (56.0 * self.scale) as i32 {
+                    return None;
+                }
+                (l as f32, r as f32, y)
+            }
+        };
+        let x = match self.layout.side {
+            DockSide::Bottom => self.position.x,
+            _ => 0,
+        };
+        Some(buddy::Stand {
+            left: x + left.round() as i32,
+            right: x + right.round() as i32,
+            top,
+            room: i32::MAX,
+        })
     }
 
     fn redraw(&mut self) {
@@ -2228,6 +2325,7 @@ impl Dock {
             self.work_area_retries = 0;
         }
         self.settings = settings;
+        self.buddy_sync();
         self.apply_reveal_speed();
         self.apply_features();
         if folders_changed {
@@ -3116,6 +3214,9 @@ fn main() -> windows::core::Result<()> {
         register(bare_class(w!("LimaniLabel"), plain_proc));
         let label_window = || popup(style | WS_EX_TRANSPARENT, w!("LimaniLabel"), w!("Limani"));
         let tooltip_window = label_window()?;
+        // Unlike the labels it takes the pointer, where its picture isn't see-through.
+        register(bare_class(w!("LimaniBuddy"), buddy::window_proc));
+        let buddy_window = popup(style, w!("LimaniBuddy"), w!("Limani"))?;
         let floating_window = label_window()?;
         let label_window = label_window()?;
         register(WNDCLASSEXW {
@@ -3188,6 +3289,7 @@ fn main() -> windows::core::Result<()> {
                 peek: peek::Peek::default(),
                 hovered_icon: None,
                 label: label::Label::new(label_window, scale),
+                buddy: buddy::Buddy::new(buddy_window, hwnd),
                 lifts: Vec::new(),
                 tracking_preview: false,
                 scale,
@@ -3306,6 +3408,7 @@ fn main() -> windows::core::Result<()> {
         let icon_size = with_dock(|d| d.menubar.main().tray_icon_size()).unwrap_or(16);
         tray::start(tray_window, menubar_window, WM_TRAY_CHANGED, icon_size);
         crate::win::start_timer(hwnd, STARTUP_HIDE_TIMER, STARTUP_HIDE_MS);
+        with_dock(|d| d.buddy_sync());
 
         // Win+number opens the dock's apps, as it does the taskbar's.
         // Win+S opens Spotlight, and a tap of the Windows key Apps (or Spotlight).
@@ -5586,6 +5689,28 @@ unsafe extern "system" fn window_proc(
                     d.hide_unless_pointer_near();
                 }
             });
+            LRESULT(0)
+        }
+        buddy::WM_BUDDY => {
+            match wparam.0 {
+                buddy::FRAME => {
+                    buddy::frame_taken();
+                    with_dock(|d| d.buddy_tick());
+                }
+                kind => {
+                    with_dock(|d| {
+                        d.buddy.poke(if kind == buddy::CLICK {
+                            buddy::Poke::Click
+                        } else {
+                            buddy::Poke::Hover
+                        })
+                    });
+                }
+            }
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == BUDDY_TIMER => {
+            with_dock(|d| d.buddy_tick());
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == ATTENTION_TIMER => {
