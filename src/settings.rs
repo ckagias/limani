@@ -500,6 +500,9 @@ pub struct Settings {
     pub liquid_glass: LiquidGlass,
     /// The colour behind selected text; None follows the accent.
     pub highlight: Option<Accent>,
+    /// The Buddy standing on the Dock: 0 is off, 1 and up a character from the sheet, in the order of
+    /// `buddy::NAMES`.
+    pub buddy: u8,
     /// How large the icons and names in the settings window's sidebar are.
     pub sidebar: SidebarSize,
     /// How many apps, and how many documents, Recent Items lists.
@@ -1245,6 +1248,7 @@ impl Default for Settings {
             accent: Accent::Blue,
             liquid_glass: LiquidGlass::Clear,
             highlight: None,
+            buddy: 0,
             sidebar: SidebarSize::Medium,
             recent_count: 10,
             extras: EXTRAS,
@@ -1371,6 +1375,14 @@ impl Settings {
                 if let Some(glass) = LiquidGlass::from_key(value.trim()) {
                     settings.liquid_glass = glass;
                 }
+                continue;
+            }
+            if key.trim() == "buddy" {
+                let name = value.trim();
+                settings.buddy = crate::buddy::NAMES
+                    .iter()
+                    .position(|n| *n == name)
+                    .map_or(0, |i| i as u8 + 1);
                 continue;
             }
             if key.trim() == "highlight" {
@@ -1547,6 +1559,13 @@ impl Settings {
         text.push_str(&format!(
             "\n# Liquid Glass, while glass is on: clear or tinted (more solid).\nliquid_glass = {}\n",
             self.liquid_glass.key()
+        ));
+        text.push_str(&format!(
+            "\n# The Buddy on the Dock: off, knight, wizard, santa, elf, gull, cat, turtle, shiba, bunny,\n# penguin, ghost, frog or octopus.\nbuddy = {}\n",
+            self.buddy
+                .checked_sub(1)
+                .and_then(|i| crate::buddy::NAMES.get(usize::from(i)))
+                .unwrap_or(&"off")
         ));
         text.push_str(&format!(
             "\n# Colour behind selected text: auto (the accent) or one of the accent's colours.\n\
@@ -1768,6 +1787,7 @@ mod tests {
             accent: Accent::Graphite,
             liquid_glass: LiquidGlass::Tinted,
             highlight: Some(Accent::Pink),
+            buddy: 4,
             sidebar: SidebarSize::Large,
             recent_count: 15,
             extras: [

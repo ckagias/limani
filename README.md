@@ -162,6 +162,7 @@ The Dock shows the same pinned and running apps as the taskbar, and hides the ta
 - On more than one screen, the Dock follows the pointer to the screen it's on. Settings → Desktop & Dock can put it on every screen instead, or keep it on the main, second or third one
 - The Dock and menu bar slide out of the way over maximized apps, and over snapped windows that fill a screen between them, and come back at the screen's edge
 - Click the wallpaper to show the desktop, and again to bring your windows back, as on macOS. Off until you switch it on in Settings → Desktop & Dock
+- A Buddy, a small pixel character, can live on the Dock: it walks along it, blinks, naps, hops when you hover over it or click it, steps aside when the pointer comes into the Dock, and now and then strolls along the menu bar. Choose one of thirteen (knight, wizard, Santa, elf, gull, cat, turtle, shiba, bunny, penguin, ghost, frog or octopus) in Settings → Appearance. Off until you pick one
 
 ![Magnification and app names](docs/dock-magnification.webp)
 
