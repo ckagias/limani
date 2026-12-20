@@ -139,6 +139,9 @@ enum Control {
     Restart,
     /// The button that forgets what's been opened from Spotlight and Apps.
     DeleteHistory,
+    /// The buttons under Desktop & Dock that open the Shortcuts and Hot Corners pages.
+    OpenShortcuts,
+    OpenCorners,
 }
 
 impl Control {
@@ -198,6 +201,8 @@ impl Control {
                 | Control::ClockOptions
                 | Control::DeleteHistory
                 | Control::SpotlightShortcut
+                | Control::OpenShortcuts
+                | Control::OpenCorners
         )
     }
 }
@@ -230,17 +235,27 @@ enum Sign {
     Display,
     Mirroring,
     Timer,
+    Applications,
+    Gear,
+    Folders,
+    Documents,
+    Calculator,
+    Web,
 }
 
 struct Row {
     control: Control,
     label: &'static str,
     caption: Option<&'static str>,
+    /// Words a search finds the row by that its name and explanation don't hold.
+    keys: &'static str,
     /// Hangs under the row above, and folds away while what it depends on is off.
     sub: bool,
     /// Makes the row a line of a list, as System Settings' list of menu bar items: a
     /// checkbox in place of a switch, then this icon and the name.
     sign: Option<Sign>,
+    /// With a sign: a checkbox before it (a list of items) rather than a switch at the right.
+    check: bool,
 }
 
 impl Row {
@@ -250,13 +265,24 @@ impl Row {
             control,
             label,
             caption: None,
+            keys: "",
             sub: false,
             sign: None,
+            check: false,
         }
     }
 
     /// The same row, as a line of a list with `sign` for its icon.
     const fn item(self, sign: Sign) -> Row {
+        Row {
+            sign: Some(sign),
+            check: true,
+            ..self
+        }
+    }
+
+    /// The same row with `sign` for its icon, and its switch at the right as ever.
+    const fn icon(self, sign: Sign) -> Row {
         Row {
             sign: Some(sign),
             ..self
@@ -269,6 +295,11 @@ impl Row {
             caption: Some(caption),
             ..self
         }
+    }
+
+    /// The same row, found by `keys` too.
+    const fn keys(self, keys: &'static str) -> Row {
+        Row { keys, ..self }
     }
 
     /// The same row, hanging under the one above it.
@@ -285,18 +316,71 @@ const fn switch(feature: Feature, label: &'static str) -> Row {
 /// A rounded panel of rows, with a title above it or none.
 struct Card {
     title: Option<&'static str>,
+    /// A grey line or two under the title, as System Settings' sections have.
+    note: Option<&'static str>,
+    /// A card that only says what the page is: an icon, a name and a few words.
+    intro: Option<Intro>,
     rows: &'static [Row],
+    /// Plain buttons in a line under the page's cards, which lead to other pages.
+    buttons: &'static [Control],
+}
+
+struct Intro {
+    sign: Sign,
+    title: &'static str,
+    text: &'static str,
 }
 
 const fn card(title: &'static str, rows: &'static [Row]) -> Card {
     Card {
         title: Some(title),
+        note: None,
+        intro: None,
         rows,
+        buttons: &[],
+    }
+}
+
+/// A card with a title and a grey explanation of its section under it.
+const fn described(title: &'static str, note: &'static str, rows: &'static [Row]) -> Card {
+    Card {
+        title: Some(title),
+        note: Some(note),
+        intro: None,
+        rows,
+        buttons: &[],
     }
 }
 
 const fn untitled(rows: &'static [Row]) -> Card {
-    Card { title: None, rows }
+    Card {
+        title: None,
+        note: None,
+        intro: None,
+        rows,
+        buttons: &[],
+    }
+}
+
+const fn intro(sign: Sign, title: &'static str, text: &'static str) -> Card {
+    Card {
+        title: None,
+        note: None,
+        intro: Some(Intro { sign, title, text }),
+        rows: &[],
+        buttons: &[],
+    }
+}
+
+/// Buttons under a page's cards, each leading to a page of its own.
+const fn footer(buttons: &'static [Control]) -> Card {
+    Card {
+        title: None,
+        note: None,
+        intro: None,
+        rows: &[],
+        buttons,
+    }
 }
 
 /// The white sign on a page's sidebar tile.
@@ -309,6 +393,7 @@ enum Glyph {
     Keyboard,
     Corners,
     Gear,
+    Appearance,
 }
 
 struct Page {
@@ -319,114 +404,121 @@ struct Page {
     cards: &'static [Card],
 }
 
-const PAGES: [Page; 8] = [
+const PAGES: [Page; 9] = [
     Page {
         name: "General",
         glyph: Glyph::Gear,
         tile: ((161, 161, 166), (110, 110, 115)),
         cards: &[
-            untitled(&[
-                Row::new(Control::Appearance, "Appearance")
-                    .note("Follow Windows takes the mode of the taskbar and Start."),
-                Row::new(Control::Accent, "Accent colour")
-                    .note("Switches, sliders, highlighted rows, default buttons and selections."),
-                Row::new(Control::Highlight, "Text highlight colour")
-                    .note("Behind selected text in Limani's own search fields."),
-                Row::new(Control::SidebarSize, "Sidebar icon size"),
-                switch(Feature::WallpaperTint, "Tint window with wallpaper colour")
-                    .note("This window takes a little of the colour behind it, as on macOS."),
-                switch(Feature::Glass, "Glass")
-                    .note("What's behind the Dock, the menu bar and Limani's panels shows through, bent at the edges as on macOS. Over apps, as on macOS, panels stay flat and the Dock and menu bar turn solid. Needs Windows' Transparency effects."),
-                Row::new(Control::Login, "Open Limani at login"),
-                switch(Feature::ShakePointer, "Shake the mouse to find the pointer")
-                    .note("It grows for a moment. Never over full-screen games."),
-            ]),
             card(
                 "Limani",
                 &[
                     Row::new(
                         Control::Update,
                         concat!("Limani ", env!("CARGO_PKG_VERSION")),
-                    )
-                    .note("Asks GitHub for a newer version, only when you click."),
-                    Row::new(Control::Restart, "Restart Limani")
-                        .note("Closes the Dock and starts it again."),
+                    ),
+                    Row::new(Control::Restart, "Restart Limani"),
                     Row::new(Control::Uninstall, "Uninstall Limani")
-                        .note("Asks first. Brings the Windows taskbar back."),
+                        .note("Brings the Windows taskbar back."),
+                ],
+            ),
+            card("Startup", &[Row::new(Control::Login, "Open Limani at login")]),
+        ],
+    },
+    Page {
+        name: "Appearance",
+        glyph: Glyph::Appearance,
+        tile: ((88, 88, 92), (28, 28, 30)),
+        cards: &[
+            untitled(&[
+                Row::new(Control::Appearance, "Appearance"),
+                switch(Feature::Glass, "Glass"),
+            ]),
+            card(
+                "Theme",
+                &[
+                    Row::new(Control::Accent, "Color").keys("accent colour"),
+                    Row::new(Control::Highlight, "Text highlight color")
+                        .keys("text highlight colour"),
+                ],
+            ),
+            card(
+                "Windows",
+                &[
+                    Row::new(Control::SidebarSize, "Sidebar icon size"),
+                    switch(
+                        Feature::WallpaperTint,
+                        "Tint window background with wallpaper color",
+                    )
+                    .keys("colour"),
                 ],
             ),
         ],
     },
     Page {
-        name: "Dock",
+        name: "Desktop & Dock",
         glyph: Glyph::Dock,
         tile: ((74, 163, 255), (10, 108, 240)),
         cards: &[
+            card(
+                "Dock",
+                &[
+                    Row::new(Control::Size, "Size"),
+                    Row::new(Control::Magnify, "Magnification"),
+                ],
+            ),
             untitled(&[
-                Row::new(Control::Size, "Size"),
-                Row::new(Control::Magnify, "Magnification"),
-            ]),
-            untitled(&[
+                Row::new(Control::DockSide, "Dock position on screen"),
                 Row::new(Control::MinimizeEffect, "Minimized window animation")
-                    .note("The genie effect pours the window into its icon; the scale effect shrinks it."),
-                Row::new(Control::GenieSpeed, "Time to pour").sub(),
+                    .keys("genie scale effect"),
+                Row::new(Control::GenieSpeed, "Genie duration").sub(),
                 switch(
                     Feature::MinimizedTiles,
-                    "Minimized windows get their own tiles",
+                    "Minimize windows into application icon",
+                ),
+            ]),
+            untitled(&[
+                Row::new(Control::DockHides, "Automatically hide and show the Dock"),
+                Row::new(
+                    Control::MaximizedHides,
+                    "Hide the Dock and menu bar over maximized apps",
                 )
-                .note("Past the divider, showing the window. Off: into the app's icon."),
+                .note("They come back at the screen's edge."),
+                Row::new(Control::RevealDelay, "Delay before it shows").sub(),
+                Row::new(Control::RevealSpeed, "Time to slide in").sub(),
+                switch(Feature::ShowIndicators, "Show indicators for open applications"),
+                switch(Feature::RecentApps, "Show recent apps in Dock"),
+                Row::new(Control::DockScreen, "Show the Dock on").note(
+                    "Following the pointer, push it against the Dock's edge of another.",
+                ),
             ]),
             card(
                 "Desktop",
                 &[switch(Feature::ClickWallpaper, "Click wallpaper to show desktop").note(
-                    "Click it again to bring the windows back. Icons and drags are left alone.",
+                    "Click it again to bring the windows back.",
                 )],
-            ),
-            card(
-                "Showing and hiding",
-                &[
-                    Row::new(Control::DockHides, "Automatically hide and show the Dock"),
-                    Row::new(
-                        Control::MaximizedHides,
-                        "Hide the Dock and menu bar over maximized apps",
-                    )
-                    .note("They come back at the screen's edge."),
-                    Row::new(Control::RevealDelay, "Delay before it shows").sub(),
-                    Row::new(Control::RevealSpeed, "Time to slide in").sub(),
-                    Row::new(Control::DockScreen, "Show the Dock on").note(
-                        "With more than one screen. Following the pointer, push it against \
-                         the Dock's edge of another.",
-                    ),
-                    Row::new(Control::DockSide, "Position on screen"),
-                ],
             ),
             card(
                 "Icons",
                 &[
-                    switch(Feature::ShowIndicators, "Show indicators for open apps"),
                     switch(Feature::Badges, "Show badges on icons")
-                        .note("Such as unread counts. An app that's open may need a restart."),
-                    switch(Feature::CustomIcons, "Show custom icons")
-                        .note("Pick one from an app\'s menu: Options, Change Icon."),
+                        .note("An app that's open may need a restart."),
+                    switch(Feature::CustomIcons, "Show custom icons"),
                 ],
             ),
             card(
                 "In the Dock",
                 &[
-                    switch(Feature::AllApps, "Show Apps")
-                        .note("Every installed app, by category, A to Z. Type to search."),
-                    switch(Feature::StartButton, "Show a Start button")
-                        .note("Opens Windows' Start menu."),
+                    switch(Feature::AllApps, "Show Apps"),
+                    switch(Feature::StartButton, "Show a Start button"),
                     switch(Feature::ShowDownloads, "Show the Downloads stack"),
-                    Row::new(Control::DownloadsView, "Open stacks as")
-                        .note("Fan rises from the icon, and is a Grid on the left or right."),
+                    Row::new(Control::DownloadsView, "Open stacks as"),
                     switch(Feature::ShowRecycleBin, "Show the Recycle Bin"),
-                    switch(Feature::RecentApps, "Show recent apps in the Dock")
-                        .note("Up to three apps you closed stay past the divider."),
                     switch(Feature::AppGroups, "Group apps")
                         .note("Drop an app onto another to make a group; click it to see them."),
                 ],
             ),
+            footer(&[Control::OpenShortcuts, Control::OpenCorners]),
         ],
     },
     Page {
@@ -438,22 +530,19 @@ const PAGES: [Page; 8] = [
                 "Windows",
                 &[
                     Row::new(Control::PreviewWhen, "Show window previews on hover"),
-                    switch(Feature::PeekPreviews, "Peek at a window from its preview")
-                        .note("Rest on a preview to see that window in its place.")
-                        .sub(),
-                    switch(Feature::OtherDesktops, "Show windows from other desktops")
-                        .note("Virtual desktops. Picking one of their windows goes there."),
+                    switch(Feature::PeekPreviews, "Peek at a window from its preview").sub(),
+                    switch(Feature::OtherDesktops, "Show windows from other desktops"),
                 ],
             ),
             card(
                 "Animations",
                 &[
-                    switch(Feature::LaunchBounce, "Animate opening apps"),
+                    switch(Feature::LaunchBounce, "Animate opening applications"),
                     switch(
                         Feature::AttentionBounce,
                         "Bounce apps that need your attention",
-                    )
-                    .note("Until you switch to them, where the taskbar would flash them."),
+                    ),
+                    switch(Feature::ShakePointer, "Shake the mouse to find the pointer"),
                 ],
             ),
         ],
@@ -469,72 +558,58 @@ const PAGES: [Page; 8] = [
                 Row::new(
                     Control::BarHides,
                     "Automatically hide and show the menu bar",
-                )
-                .note("Always on the desktop; over apps, when the pointer reaches the top."),
-                switch(Feature::MenuBarBackground, "Menu bar background")
-                    .note("Off: see-through, as macOS's, with text to suit the wallpaper."),
+                ),
+                switch(Feature::MenuBarBackground, "Show menu bar background"),
+                Row::new(Control::RecentCount, "Recent documents and applications"),
             ]),
             card(
-                "Menu bar items",
+                "Menu Bar Controls",
                 &[
                     Row::new(Control::ClockOptions, "Clock").item(Sign::Clock),
                     switch(Feature::ControlCenter, "Control Center")
-                        .note("Wi-Fi, Bluetooth, brightness, sound and what's playing.")
                         .item(Sign::ControlCenter),
                     switch(Feature::MenuBarSpotlight, "Spotlight")
-                        .note("A magnifying glass that opens it, as on macOS.")
                         .item(Sign::Spotlight),
                     switch(Feature::MenuBarVolume, "Sound").item(Sign::Sound),
                     switch(Feature::MenuBarNetwork, "Network").item(Sign::Network),
                     switch(Feature::WifiMenu, "Wi-Fi")
-                        .note("Its own icon and menu, as on macOS, on a PC with Wi-Fi.")
                         .item(Sign::Wifi),
                     Row::new(Control::BarExtra(Extra::Focus), "Focus")
-                        .note("Do Not Disturb. Active while it's on.")
                         .item(Sign::Focus),
                     Row::new(Control::BarExtra(Extra::Bluetooth), "Bluetooth")
-                        .note("Active while Bluetooth is on.")
                         .item(Sign::Bluetooth),
                     Row::new(Control::BarExtra(Extra::Display), "Display")
-                        .note("Brightness. Active with more than one screen.")
                         .item(Sign::Display),
                     Row::new(Control::BarExtra(Extra::Mirroring), "Screen Mirroring")
-                        .note("Active while your screens show the same picture.")
                         .item(Sign::Mirroring),
                     Row::new(Control::BarExtra(Extra::Timer), "Timer")
-                        .note("Start one from its menu. The time left shows beside it.")
                         .item(Sign::Timer),
                     switch(Feature::MenuBarBattery, "Battery")
-                        .note("On a PC with a battery.")
                         .item(Sign::Battery),
                     switch(Feature::MenuBarBatteryPercent, "Show the percentage")
-                        .note("Inside its icon.")
                         .sub(),
                     switch(Feature::MenuBarDeviceBattery, "Bluetooth device battery")
-                        .note("Devices that report it, while connected.")
                         .item(Sign::Charge),
-                    switch(Feature::MenuBarLanguage, "Keyboard language")
-                        .note("Click it to switch languages, as the input menu on macOS.")
+                    switch(Feature::MenuBarLanguage, "Text Input")
                         .item(Sign::Language),
                     switch(Feature::NowPlaying, "Now Playing")
-                        .note("What's playing, with play, pause and skip.")
                         .item(Sign::Playing),
                     switch(Feature::MenuBarStats, "CPU, memory and network")
-                        .note("How busy the PC is and how fast the network. Click for more.")
                         .item(Sign::Stats),
-                    switch(Feature::MenuBarTray, "Apps' tray icons").item(Sign::Tray),
-                    switch(Feature::MenuBarTrayArrow, "Tuck them behind an arrow")
-                        .note("Click the arrow to show them, and again to put them away.")
-                        .sub(),
+                ],
+            ),
+            described(
+                "Allow in the Menu Bar",
+                "Applications can add menu bar items, such as those that run in the background.",
+                &[
+                    switch(Feature::MenuBarTray, "Apps' tray icons").icon(Sign::Tray),
+                    switch(Feature::MenuBarTrayArrow, "Tuck them behind an arrow").sub(),
                 ],
             ),
             card(
                 "System menu",
                 &[
-                    Row::new(Control::MenuBarIcon, "Menu bar icon")
-                        .note("The picture at the far left, which opens this menu."),
-                    Row::new(Control::RecentCount, "Items in each Recent Items list")
-                        .note("Apps and documents you opened lately. None leaves them out."),
+                    Row::new(Control::MenuBarIcon, "Menu bar icon"),
                 ],
             ),
         ],
@@ -543,31 +618,36 @@ const PAGES: [Page; 8] = [
         name: "Spotlight",
         glyph: Glyph::Search,
         tile: ((79, 208, 138), (23, 148, 79)),
-        cards: &[untitled(&[
-            switch(
+        cards: &[
+            intro(
+                Sign::Spotlight,
+                "Spotlight",
+                "Spotlight helps you quickly find things on your PC, such as apps, settings and documents, and shows calculations and suggestions from the web.",
+            ),
+            untitled(&[
+                switch(Feature::SpotlightHistory, "Remember what I open"),
+                Row::new(Control::DeleteHistory, "Spotlight Search History")
+                    .note("Limani keeps on this PC what you open from Spotlight and Apps, to rank it higher. Never what you type."),
+            ]),
+            untitled(&[switch(
                 Feature::SpotlightRunAsAdmin,
-                "Run as administrator with Ctrl+Shift",
+                "Run as administrator",
             )
-            .note("Ctrl+Shift+Enter, Ctrl+Shift+click, or right-click a result."),
-            switch(Feature::SpotlightHistory, "Remember what I open")
-                .note("Turn off to stop keeping it; what is already kept stays until you delete it."),
-            Row::new(Control::DeleteHistory, "Spotlight Search History")
-                .note("To rank what you open most, Limani keeps on this PC what you open from Spotlight and Apps, and how often. Never what you type."),
-        ]),
-        card(
-            "Show results from",
-            &[
-                switch(Feature::SpotlightApps, "Applications"),
-                switch(Feature::SpotlightSettings, "Windows Settings"),
-                switch(Feature::SpotlightFolders, "Folders"),
-                switch(Feature::SpotlightDocuments, "Documents"),
-                switch(Feature::SpotlightCalculator, "Calculator"),
-                switch(Feature::SpotlightWeb, "Web search"),
-            Row::new(Control::SearchEngine, "Search the web with")
-                .sub()
-                .note("Windows has no setting for it, so it is chosen here."),
-            ],
-        )],
+            .note("Ctrl+Shift+Enter or Ctrl+Shift+click, or right-click a result.")]),
+            described(
+                "Search Results",
+                "Allows content from these to appear in Spotlight.",
+                &[
+                    switch(Feature::SpotlightApps, "Applications").icon(Sign::Applications),
+                    switch(Feature::SpotlightSettings, "Windows Settings").icon(Sign::Gear),
+                    switch(Feature::SpotlightFolders, "Folders").icon(Sign::Folders),
+                    switch(Feature::SpotlightDocuments, "Documents").icon(Sign::Documents),
+                    switch(Feature::SpotlightCalculator, "Calculator").icon(Sign::Calculator),
+                    switch(Feature::SpotlightWeb, "Web search").icon(Sign::Web),
+                    Row::new(Control::SearchEngine, "Search the web with").sub(),
+                ],
+            ),
+        ],
     },
     Page {
         name: "Shortcuts & Switcher",
@@ -578,32 +658,32 @@ const PAGES: [Page; 8] = [
                 "Launch",
                 &[
                     switch(Feature::SpotlightWinS, "Spotlight replaces Windows search")
-                        .note("Win+S opens Spotlight."),
+                        .note("Win+S"),
                     Row::new(Control::WinKey, "The Windows key opens")
-                        .note("A tap of the key alone. Ctrl+Esc still opens Start."),
+                        .note("Ctrl+Esc still opens Start."),
                     Row::new(Control::SpotlightShortcut, "Extra Spotlight shortcut")
-                        .note("Click, then press the keys. Esc cancels, Delete removes it."),
+                        .note("Esc cancels, Delete removes it."),
                     switch(Feature::ClipboardHistory, "Clipboard history")
-                        .note("Ctrl+4 in Spotlight lists text you copy, in memory only. Passwords are never kept."),
+                        .note("Ctrl+4 in Spotlight. Passwords are never kept."),
                     switch(Feature::NumberHotkeys, "Open Dock apps by number")
-                        .note("Win+1 to 9 and Win+0, as for the taskbar."),
+                        .note("Win+1 to 9 and Win+0"),
                 ],
             ),
             card(
                 "Switching and other",
                 &[
                     switch(Feature::AppSwitcher, "App Switcher")
-                        .note("Alt+Tab, as Cmd-Tab. One icon per app. Q quits, H hides. Games keep Windows' own."),
+                        .note("Alt+Tab. Games keep Windows' own."),
                     switch(Feature::CycleWindows, "Cycle an app's windows")
-                        .note("Alt+`, as Cmd+` on macOS. Shift goes back."),
+                        .note("Alt+`"),
                     switch(Feature::ForceQuitWindow, "Force Quit window")
-                        .note("Ctrl+Alt+Esc, as Cmd+Option+Esc. Also in the system menu."),
+                        .note("Ctrl+Alt+Esc"),
                     switch(Feature::HideShortcuts, "Hide apps")
-                        .note("Win+H hides the app, Win+Alt+H the others. Replaces voice typing's Win+H."),
+                        .note("Win+H and Win+Alt+H. Replaces voice typing's Win+H."),
                     switch(Feature::QuickLook, "Quick Look")
-                        .note("Space in File Explorer previews the selected file. Never while typing a name."),
+                        .note("Space in File Explorer"),
                     switch(Feature::Screenshots, "Screenshots")
-                        .note("Win+Shift+3 takes the screen, 4 a part (Space: window), 5 opens the toolbar. Ctrl copies instead."),
+                        .note("Win+Shift+3, 4 and 5"),
                 ],
             ),
         ],
@@ -629,24 +709,24 @@ const PAGES: [Page; 8] = [
                 switch(Feature::MenuBarDate, "Show the date"),
                 switch(Feature::ClockWeekday, "Show the day of the week").sub(),
                 switch(Feature::ClockSeconds, "Show seconds"),
-                switch(Feature::Clock24Hour, "Use a 24-hour clock")
-                    .note("Off follows Windows' own time format."),
+                switch(Feature::Clock24Hour, "Use a 24-hour clock"),
             ]),
             untitled(&[
                 switch(
                     Feature::NotificationCenter,
                     "Clicking the clock opens Notification Center",
-                )
-                .note("Widgets and a calendar, as on macOS. Off: Windows' own."),
+                ),
             ]),
         ],
     },
 ];
 
 /// How many of the pages the sidebar lists: the first ones.
-const LISTED: usize = 7;
-const MENU_BAR: usize = 3;
-const CLOCK: usize = 7;
+const LISTED: usize = 8;
+const MENU_BAR: usize = 4;
+const SHORTCUTS: usize = 6;
+const CORNERS: usize = 7;
+const CLOCK: usize = 8;
 
 /// The page the sidebar lights while `page` is shown.
 fn listed(page: usize) -> usize {
@@ -654,7 +734,7 @@ fn listed(page: usize) -> usize {
 }
 
 /// The pages that start a group in the sidebar, set apart by a gap, as System Settings' are.
-const GROUPS: [usize; 2] = [1, 5];
+const GROUPS: [usize; 2] = [2, 6];
 
 /// The window's size at 100% scaling.
 const WIDTH: f32 = 860.0;
@@ -705,8 +785,12 @@ const SWITCH: (f32, f32) = (36.0, 18.0);
 /// stand in from the card's edge.
 const CHECK: f32 = 16.0;
 const SIGN: f32 = 20.0;
+/// The icon on a card that introduces its page.
+const INTRO_ICON: f32 = 32.0;
 const SIGN_INDENT: f32 = INDENT + CHECK + 10.0;
 const ITEM_INDENT: f32 = SIGN_INDENT + SIGN + 8.0;
+/// A row with an icon and a switch: the icon stands at the card's edge, then the name.
+const ICON_INDENT: f32 = INDENT + SIGN + 8.0;
 const SLIDER: (f32, f32) = (256.0, 28.0);
 /// The room the slider leaves for its value at its right.
 const SLIDER_VALUE: f32 = 52.0;
@@ -727,6 +811,9 @@ const CHOICE: (f32, f32) = (170.0, 22.0);
 const CHOICE_EXTRA: f32 = 30.0;
 const BUTTON: (f32, f32) = (160.0, 22.0);
 const OPTIONS_BUTTON: (f32, f32) = (130.0, 22.0);
+/// The buttons under a page's cards, and the space between them.
+const FOOT_BUTTON: (f32, f32) = (110.0, 22.0);
+const FOOT_GAP: f32 = 10.0;
 
 /// What `control` needs that isn't there: a second screen, Windows' transparency. The menu
 /// bar's own rows say nothing while the bar is off, as they're dimmed for that.
@@ -1040,6 +1127,7 @@ fn matches(query: &str) -> Vec<(Entry, &'static str)> {
                         card.title.unwrap_or_default(),
                         row.label,
                         row.caption.unwrap_or_default(),
+                        row.keys,
                     ]
                     .join(" ")
                     .to_lowercase();
@@ -1162,6 +1250,10 @@ struct Placed {
     /// How far the name stands in from the card's edge, at 100%.
     indent: f32,
     sign: Option<Sign>,
+    /// The sign has a checkbox before it, in place of a switch.
+    check: bool,
+    /// How far the sign stands in from the card's edge, at 100%.
+    sign_at: f32,
     label: &'static str,
     /// The width the name and caption have, left of the control.
     room: u32,
@@ -1173,6 +1265,16 @@ struct Placed {
 struct Panel {
     rect: Rect,
     title: Option<(&'static str, f32)>,
+    /// The title's explanation, in lines.
+    note: Vec<String>,
+    intro: Option<IntroLaid>,
+}
+
+struct IntroLaid {
+    sign: Sign,
+    title: &'static str,
+    lines: Vec<String>,
+    room: u32,
 }
 
 struct Laid {
@@ -1430,6 +1532,7 @@ impl Window {
         let mut rows = Vec::new();
         let mut panels: Vec<Panel> = Vec::new();
         for card in PAGES[self.page].cards {
+            let mut note = Vec::new();
             let title = card.title.map(|title| {
                 // A new section stands a little further from the one above.
                 if !panels.is_empty() {
@@ -1437,10 +1540,63 @@ impl Window {
                 }
                 let mid = y + 10.0 * s;
                 y += 28.0 * s;
+                if let Some(text) = card.note {
+                    let room = (right - left - 2.0 * INDENT * s).max(1.0) as u32;
+                    note = self.wrapped(text, room);
+                    y += (CAPTION_LINE * note.len() as f32 - 3.0) * s;
+                }
                 (title, mid)
             });
             let top = y;
+            if let Some(intro) = &card.intro {
+                let room = (right - left - (2.0 * INDENT + INTRO_ICON + 12.0) * s).max(1.0) as u32;
+                let lines = self.wrapped(intro.text, room);
+                let h = (ROW - 3.0 + CAPTION_LINE * lines.len() as f32) * s;
+                if !panels.is_empty() {
+                    y += 6.0 * s;
+                }
+                let top = y;
+                y += h;
+                panels.push(Panel {
+                    rect: Rect::from_ltrb(left, top, right, y).unwrap(),
+                    title: None,
+                    note: Vec::new(),
+                    intro: Some(IntroLaid {
+                        sign: intro.sign,
+                        title: intro.title,
+                        lines,
+                        room,
+                    }),
+                });
+                y += 10.0 * s;
+                continue;
+            }
+            if !card.buttons.is_empty() {
+                let (w, h) = (FOOT_BUTTON.0 * s, FOOT_BUTTON.1 * s);
+                let count = card.buttons.len() as f32;
+                let mut x = right - count * w - (count - 1.0) * FOOT_GAP * s;
+                for &control in card.buttons {
+                    let target = Rect::from_xywh(x, y + 3.0 * s, w, h).unwrap();
+                    rows.push(Placed {
+                        control,
+                        row: target,
+                        target,
+                        index: 0,
+                        indent: INDENT,
+                        sign: None,
+                        check: false,
+                        sign_at: 0.0,
+                        label: "",
+                        room: 0,
+                        lines: Vec::new(),
+                    });
+                    x += w + FOOT_GAP * s;
+                }
+                y += h + 14.0 * s;
+                continue;
+            }
             let mut index = 0;
+            let mut parent_name: Option<f32> = None;
             for row in card.rows {
                 // A row that lacks something stays, dimmed, to say what.
                 let lacks = self.lacks(row.control);
@@ -1459,6 +1615,8 @@ impl Window {
                         index,
                         indent: INDENT,
                         sign: None,
+                        check: false,
+                        sign_at: 0.0,
                         label: row.label,
                         room: width as u32,
                         lines: Vec::new(),
@@ -1502,17 +1660,24 @@ impl Window {
                     target(OPTIONS_BUTTON)
                 } else if row.control.is_button() {
                     target(BUTTON)
-                } else if row.sign.is_some() {
+                } else if row.check {
                     let side = CHECK * s;
                     Rect::from_xywh(left + INDENT * s, mid - side / 2.0, side, side).unwrap()
                 } else {
                     target(SWITCH)
                 };
-                let indent = match (row.sign, row.sub) {
-                    (Some(_), _) => ITEM_INDENT,
-                    (None, true) => SUB_INDENT,
-                    (None, false) => INDENT,
+                let indent = match (row.sign, row.check, row.sub) {
+                    (Some(_), true, _) => ITEM_INDENT,
+                    (Some(_), false, _) => ICON_INDENT,
+                    // Under a row with an icon, a step in from its name.
+                    (None, _, true) => {
+                        parent_name.map_or(SUB_INDENT, |at| at + SUB_INDENT - INDENT)
+                    }
+                    (None, _, false) => INDENT,
                 };
+                if !row.sub {
+                    parent_name = row.sign.map(|_| indent);
+                }
                 // A caption doesn't rewrap when a pop-up's value changes its width.
                 let edge = if row.control.is_choice() {
                     end - CHOICE.0 * s
@@ -1551,6 +1716,8 @@ impl Window {
                     index,
                     indent,
                     sign: row.sign,
+                    check: row.check,
+                    sign_at: if row.check { SIGN_INDENT } else { INDENT },
                     label: row.label,
                     room,
                     lines,
@@ -1562,6 +1729,8 @@ impl Window {
                 panels.push(Panel {
                     rect: Rect::from_ltrb(left, top, right, y).unwrap(),
                     title,
+                    note,
+                    intro: None,
                 });
             }
             y += 10.0 * s;
@@ -1959,6 +2128,20 @@ impl Window {
         })
     }
 
+    /// The extra menu bar item whose checkbox is at `(x, y)` in the page.
+    fn extra_check_at(&self, x: f32, y: f32) -> Option<Extra> {
+        let s = self.scale;
+        self.layout().rows.iter().find_map(|p| {
+            let Control::BarExtra(extra) = p.control else {
+                return None;
+            };
+            let left = p.row.left() + INDENT * s - 4.0 * s;
+            let hit = (left..=left + (CHECK + 8.0) * s).contains(&x)
+                && (p.row.top()..p.row.bottom()).contains(&y);
+            (hit && self.enabled(p.control)).then_some(extra)
+        })
+    }
+
     /// The button or choice in the page at `(x, y)`.
     fn control_at(&self, x: f32, y: f32) -> Option<Control> {
         let s = self.scale;
@@ -2040,7 +2223,11 @@ impl Window {
                 "Custom"
             }
             Control::MenuBarIcon => "Default",
-            Control::BarExtra(extra) => s.extras[extra as usize].label(),
+            // Unticked, the choice it would have waits dimmed, as in System Settings.
+            Control::BarExtra(extra) => match s.extras[extra as usize] {
+                Shown::Never => extra.choices()[1].label(),
+                shown => shown.label(),
+            },
             _ => return None,
         })
     }
@@ -2051,6 +2238,10 @@ impl Window {
             Control::BarHides => self.values.settings.hide_menu_bar,
             Control::MaximizedHides => self.values.settings.hide_over_maximized,
             Control::Login => self.values.settings.start_at_login,
+            // Worded as macOS does: on puts a minimized window into its app's icon.
+            Control::Feature(Feature::MinimizedTiles) => {
+                !self.values.settings.features.has(Feature::MinimizedTiles)
+            }
             Control::Feature(feature) => {
                 let features = &self.values.settings.features;
                 let status = features.has(Feature::MenuBarStatus);
@@ -2164,14 +2355,37 @@ impl Window {
             return After::Nothing;
         }
         let y = y - HEADER * s + self.scroll;
+        if let Some(extra) = self.extra_check_at(x, y) {
+            let shown = &mut self.values.settings.extras[extra as usize];
+            *shown = match *shown {
+                Shown::Never => extra.choices()[1],
+                _ => Shown::Never,
+            };
+            self.redraw();
+            return After::Apply(self.values, true);
+        }
         let Some(hit) = self.pressed_row(x, y) else {
             return After::Nothing;
         };
         if !self.enabled(hit.control) {
             return After::Nothing;
         }
+        // An unticked item's pop-up is dimmed and waits for its box, as in System Settings.
+        if let Control::BarExtra(extra) = hit.control {
+            if self.values.settings.extras[extra as usize] == Shown::Never {
+                return After::Nothing;
+            }
+        }
         if hit.control == Control::ClockOptions {
             self.show_page(CLOCK);
+            return After::Nothing;
+        }
+        if let Some(page) = match hit.control {
+            Control::OpenShortcuts => Some(SHORTCUTS),
+            Control::OpenCorners => Some(CORNERS),
+            _ => None,
+        } {
+            self.show_page(page);
             return After::Nothing;
         }
         if hit.control == Control::SpotlightShortcut {
@@ -2666,12 +2880,52 @@ impl Window {
                     0.92,
                     (r.width()) as u32,
                 );
+                for (i, line) in panel.note.iter().enumerate() {
+                    write(
+                        canvas,
+                        line,
+                        CAPTION_SIZE * s,
+                        false,
+                        r.left() + INDENT * s,
+                        top + mid + (16.0 + CAPTION_LINE * i as f32) * s,
+                        0.55,
+                        (r.width() - 2.0 * INDENT * s) as u32,
+                    );
+                }
             }
             if let Some(shape) =
                 rounded_rect(r.left(), top + r.top(), r.width(), r.height(), 10.0 * s)
             {
                 canvas.fill_shape(&shape, &crate::render::paint(card_fill()));
                 canvas.stroke_shape(&shape, &crate::render::paint(ink(0.09)), &Stroke::default());
+            }
+            if let Some(intro) = &panel.intro {
+                let (x, mid) = (r.left() + INDENT * s, top + r.top() + ROW / 2.0 * s);
+                draw_sign(canvas, intro.sign, x, mid - 10.0 * s, INTRO_ICON * s, 1.0);
+                let x = x + (INTRO_ICON + 12.0) * s;
+                write(
+                    canvas,
+                    intro.title,
+                    13.0 * s,
+                    true,
+                    x,
+                    mid,
+                    0.92,
+                    intro.room,
+                );
+                for (i, line) in intro.lines.iter().enumerate() {
+                    let y = mid + (17.0 + CAPTION_LINE * i as f32) * s;
+                    write(
+                        canvas,
+                        line,
+                        CAPTION_SIZE * s,
+                        false,
+                        x,
+                        y,
+                        0.55,
+                        intro.room,
+                    );
+                }
             }
         }
         for p in &laid.rows {
@@ -2696,7 +2950,7 @@ impl Window {
                 // A hairline between rows, short of the card's edges; a sub row's starts
                 // where its name does, and one in a list at the icon.
                 let from = if p.sign.is_some() {
-                    SIGN_INDENT * s
+                    p.sign_at * s
                 } else {
                     indent
                 };
@@ -2754,7 +3008,7 @@ impl Window {
             );
             let Some(target) = target else { continue };
             if let Some(sign) = p.sign {
-                let (x, side) = (p.row.left() + SIGN_INDENT * s, SIGN * s);
+                let (x, side) = (p.row.left() + p.sign_at * s, SIGN * s);
                 draw_sign(canvas, sign, x, mid - side / 2.0, side, dim);
             }
             match p.control {
@@ -2777,6 +3031,23 @@ impl Window {
                 }
                 Control::Appearance => self.draw_looks(canvas, target),
                 Control::Accent => self.draw_accents(canvas, target, p.row.right() - INDENT * s),
+                Control::BarExtra(extra) => {
+                    let on = self.values.settings.extras[extra as usize] != Shown::Never;
+                    let side = CHECK * s;
+                    let check =
+                        Rect::from_xywh(p.row.left() + INDENT * s, mid - side / 2.0, side, side);
+                    if let Some(check) = check {
+                        self.draw_check(canvas, check, on, dim);
+                    }
+                    let value = self.chosen(p.control).unwrap_or_default();
+                    self.draw_choice(
+                        canvas,
+                        target,
+                        value,
+                        hot && on,
+                        if on { dim } else { dim * 0.5 },
+                    );
+                }
                 c if c.is_choice() => {
                     let value = self.chosen(c).unwrap_or_default();
                     self.draw_choice(canvas, target, value, hot, dim);
@@ -2824,7 +3095,19 @@ impl Window {
                 Control::DeleteHistory => self.draw_button(
                     canvas,
                     target,
-                    "Delete History…",
+                    "Delete Search History…",
+                    ink(if hot { 0.2 } else { 0.11 }),
+                    false,
+                    dim,
+                ),
+                Control::OpenShortcuts | Control::OpenCorners => self.draw_button(
+                    canvas,
+                    target,
+                    if p.control == Control::OpenShortcuts {
+                        "Shortcuts…"
+                    } else {
+                        "Hot Corners…"
+                    },
                     ink(if hot { 0.2 } else { 0.11 }),
                     false,
                     dim,
@@ -2837,7 +3120,7 @@ impl Window {
                     false,
                     dim,
                 ),
-                c if p.sign.is_some() => self.draw_check(canvas, target, self.switched_on(c), dim),
+                c if p.check => self.draw_check(canvas, target, self.switched_on(c), dim),
                 c => self.draw_switch(canvas, target, self.switched_on(c), dim),
             }
         }
@@ -3291,6 +3574,12 @@ fn draw_sign(canvas: &mut Pixmap, sign: Sign, x: f32, y: f32, side: f32, opacity
         Sign::Display => ((90, 200, 250), (30, 140, 220)),
         Sign::Mirroring => GREY,
         Sign::Timer => ((255, 159, 69), (240, 100, 10)),
+        Sign::Applications => ((125, 122, 255), (75, 71, 214)),
+        Sign::Gear => GREY,
+        Sign::Folders => ((90, 200, 250), (30, 140, 220)),
+        Sign::Documents => ((255, 204, 0), (240, 160, 0)),
+        Sign::Calculator => ((99, 99, 102), (58, 58, 60)),
+        Sign::Web => ((74, 163, 255), (10, 108, 240)),
     };
     draw_back(canvas, tile, x, y, side, opacity);
 
@@ -3377,6 +3666,91 @@ fn draw_sign(canvas: &mut Pixmap, sign: Sign, x: f32, y: f32, side: f32, opacity
                 fill(canvas, px, py, 6.0, 6.0, 1.8, white);
             }
         }
+        Sign::Applications => {
+            for row in 0..3 {
+                for column in 0..3 {
+                    let (px, py) = (4.8 + 5.0 * column as f32, 4.8 + 5.0 * row as f32);
+                    fill(canvas, px, py, 3.6, 3.6, 1.0, white);
+                }
+            }
+        }
+        Sign::Gear => gear(canvas, cx, cy + 0.5 * k, k * 0.9, white),
+        Sign::Folders => {
+            fill(canvas, 3.5, 5.5, 8.0, 5.0, 1.8, white);
+            fill(canvas, 3.5, 8.0, 17.0, 11.0, 2.4, white);
+        }
+        Sign::Documents => {
+            fill(canvas, 6.5, 4.0, 11.0, 16.0, 2.0, white);
+            for py in [9.0, 12.0, 15.0] {
+                line(canvas, &[(9.2, py), (14.8, py)], 1.4, dark);
+            }
+        }
+        Sign::Calculator => {
+            fill(canvas, 5.5, 3.5, 13.0, 17.0, 2.6, white);
+            fill(canvas, 7.5, 5.8, 9.0, 3.4, 1.0, dark);
+            for row in 0..3 {
+                for column in 0..3 {
+                    let (px, py) = (7.6 + 3.4 * column as f32, 11.0 + 3.0 * row as f32);
+                    fill(canvas, px, py, 2.2, 2.0, 0.6, dark);
+                }
+            }
+        }
+        Sign::Web => {
+            let stroke = Stroke {
+                width: 1.5 * k,
+                ..Stroke::default()
+            };
+            let mut globe = PathBuilder::new();
+            globe.push_circle(cx, cy, 7.5 * k);
+            if let Some(globe) = globe.finish() {
+                canvas.stroke_shape(&globe, &crate::render::paint(white), &stroke);
+            }
+            let mut meridian = PathBuilder::new();
+            if let Some(oval) = Rect::from_xywh(cx - 3.2 * k, cy - 7.5 * k, 6.4 * k, 15.0 * k) {
+                meridian.push_oval(oval);
+            }
+            if let Some(meridian) = meridian.finish() {
+                canvas.stroke_shape(&meridian, &crate::render::paint(white), &stroke);
+            }
+            line(canvas, &[(4.5, 12.0), (19.5, 12.0)], 1.5, white);
+        }
+    }
+}
+
+/// A gear: eight teeth round a ring, `k` the size of a point on the 24-point grid.
+fn gear(canvas: &mut Pixmap, cx: f32, cy: f32, k: f32, ink: Color) {
+    let solid = crate::render::paint(ink);
+    let mut teeth = PathBuilder::new();
+    for i in 0..8 {
+        let a = (i as f32 * 45.0).to_radians();
+        let (dx, dy) = (a.cos(), a.sin());
+        let (nx, ny) = (-dy, dx);
+        let (inner, outer, half) = (4.5 * k, 8.4 * k, 1.5 * k);
+        teeth.move_to(cx + dx * inner + nx * half, cy + dy * inner + ny * half);
+        teeth.line_to(cx + dx * outer + nx * half, cy + dy * outer + ny * half);
+        teeth.line_to(cx + dx * outer - nx * half, cy + dy * outer - ny * half);
+        teeth.line_to(cx + dx * inner - nx * half, cy + dy * inner - ny * half);
+        teeth.close();
+    }
+    if let Some(teeth) = teeth.finish() {
+        canvas.fill_path(
+            &teeth,
+            &solid,
+            FillRule::Winding,
+            Transform::identity(),
+            None,
+        );
+    }
+    let mut ring = PathBuilder::new();
+    ring.push_circle(cx, cy, 4.6 * k);
+    if let Some(ring) = ring.finish() {
+        let pen = Stroke {
+            width: 3.0 * k,
+            line_cap: LineCap::Round,
+            line_join: LineJoin::Round,
+            ..Stroke::default()
+        };
+        canvas.stroke_path(&ring, &solid, &pen, Transform::identity(), None);
     }
 }
 
@@ -3496,31 +3870,31 @@ fn draw_tile(canvas: &mut Pixmap, page: &Page, x: f32, y: f32, side: f32) {
         }
         Glyph::Gear => {
             let (cx, cy) = p(12.0, 12.5);
-            let mut teeth = PathBuilder::new();
-            for i in 0..8 {
-                let a = (i as f32 * 45.0).to_radians();
-                let (dx, dy) = (a.cos(), a.sin());
-                let (nx, ny) = (-dy, dx);
-                let (inner, outer, half) = (4.5 * k, 8.4 * k, 1.5 * k);
-                teeth.move_to(cx + dx * inner + nx * half, cy + dy * inner + ny * half);
-                teeth.line_to(cx + dx * outer + nx * half, cy + dy * outer + ny * half);
-                teeth.line_to(cx + dx * outer - nx * half, cy + dy * outer - ny * half);
-                teeth.line_to(cx + dx * inner - nx * half, cy + dy * inner - ny * half);
-                teeth.close();
+            gear(canvas, cx, cy, k, Color::WHITE);
+        }
+        Glyph::Appearance => {
+            // A disc, light on one half and dark on the other.
+            let (cx, cy) = p(12.0, 12.0);
+            let mut ring = PathBuilder::new();
+            ring.push_circle(cx, cy, 7.4 * k);
+            if let Some(ring) = ring.finish() {
+                canvas.stroke_path(&ring, &solid, &pen(1.8), Transform::identity(), None);
             }
-            if let Some(teeth) = teeth.finish() {
+            let mut half = PathBuilder::new();
+            half.move_to(cx, cy - 7.4 * k);
+            for i in 0..=24 {
+                let a = (-90.0 + 180.0 * i as f32 / 24.0).to_radians();
+                half.line_to(cx + 7.4 * k * a.cos(), cy + 7.4 * k * a.sin());
+            }
+            half.close();
+            if let Some(half) = half.finish() {
                 canvas.fill_path(
-                    &teeth,
+                    &half,
                     &solid,
                     FillRule::Winding,
                     Transform::identity(),
                     None,
                 );
-            }
-            let mut ring = PathBuilder::new();
-            ring.push_circle(cx, cy, 4.6 * k);
-            if let Some(ring) = ring.finish() {
-                canvas.stroke_path(&ring, &solid, &pen(3.0), Transform::identity(), None);
             }
         }
     }
@@ -3779,7 +4153,7 @@ unsafe extern "system" fn settings_proc(
                 Some((Control::BarExtra(extra), below)) => choose(
                     hwnd,
                     below,
-                    extra.choices(),
+                    &extra.choices()[1..],
                     Shown::label,
                     move |s| s.extras[extra as usize],
                     move |s, v| s.extras[extra as usize] = v,
@@ -4230,16 +4604,23 @@ mod tests {
     #[test]
     fn a_search_finds_pages_and_settings_by_every_word() {
         let names = |query| -> Vec<&str> { matches(query).into_iter().map(|m| m.1).collect() };
-        assert_eq!(names("GENIE"), ["Dock", "Minimized window animation"]);
+        assert_eq!(
+            names("GENIE"),
+            [
+                "Desktop & Dock",
+                "Minimized window animation",
+                "Genie duration"
+            ]
+        );
         assert_eq!(names("spotlight")[0], "Spotlight");
         // A page the search names comes before settings elsewhere that only mention it.
-        assert_eq!(names("dock")[0], "Dock");
+        assert_eq!(names("dock")[0], "Desktop & Dock");
         // The page's name narrows a search, but doesn't list everything on the page.
         assert_eq!(names("menu bar clock24"), Vec::<&str>::new());
         assert!(names("dock magnification").contains(&"Magnification"));
         assert_eq!(names("hot corners")[0], "Hot Corners");
         // An explanation finds its setting too.
-        assert!(names("unread").contains(&"Show badges on icons"));
+        assert!(names("passwords").contains(&"Clipboard history"));
         assert!(matches("   ").is_empty() && matches("qqqq").is_empty());
     }
 
@@ -4249,7 +4630,7 @@ mod tests {
         type_in(&mut w, "recent apps");
         assert!(w.searching());
         w.enter();
-        assert_eq!(w.page, page("Dock"));
+        assert_eq!(w.page, page("Desktop & Dock"));
         assert_eq!(w.found, Some(Control::Feature(Feature::RecentApps)));
         let row = w
             .layout()
@@ -4290,7 +4671,9 @@ mod tests {
         assert_eq!(w.found, Some(Control::MinimizeEffect));
         w.step(true);
         w.step(true);
-        assert_eq!(w.picked, Some(1));
+        assert_eq!(w.picked, Some(2));
+        // Genie's duration is folded away here, so the row it hangs under lights.
+        assert_eq!(w.found, Some(Control::MinimizeEffect));
         // A long list keeps the one picked in view.
         w.height = MIN_SIZE.1;
         w.search.clear();
@@ -4322,7 +4705,7 @@ mod tests {
         assert!(w.search.all_selected);
         // The wheel scrolls the list only with the pointer over it.
         w.height = MIN_SIZE.1;
-        w.page = page("Dock");
+        w.page = page("Desktop & Dock");
         w.scroll_by(1.0, -20.0);
         assert!(w.scroll > 0.0 && w.nav_scroll == 0.0);
     }
@@ -4356,7 +4739,7 @@ mod tests {
     #[test]
     fn magnification_turns_off_at_its_start_and_keeps_its_size() {
         let mut w = window();
-        w.page = page("Dock");
+        w.page = page("Desktop & Dock");
         let track = |w: &Window| {
             let rows = w.layout().rows;
             let of = |c| rows.iter().find(|p| p.control == c).unwrap().target;
@@ -4392,7 +4775,7 @@ mod tests {
     #[test]
     fn a_click_on_a_paired_slider_name_moves_nothing() {
         let mut w = window();
-        w.page = page("Dock");
+        w.page = page("Desktop & Dock");
         for scale in [1.0, 1.5] {
             w.scale = scale;
             w.width = WIDTH * scale;
@@ -4417,7 +4800,7 @@ mod tests {
     #[test]
     fn one_pop_up_picks_the_genie_the_scale_or_no_animation() {
         let mut w = window();
-        w.page = page("Dock");
+        w.page = page("Desktop & Dock");
         for effect in MinimizeEffect::ALL {
             effect.set(&mut w.values.settings.features);
             assert_eq!(MinimizeEffect::of(&w.values.settings.features), effect);
@@ -4428,6 +4811,7 @@ mod tests {
     #[test]
     fn a_click_on_a_picture_or_a_dot_picks_it() {
         let mut w = window();
+        w.page = page("Appearance");
         for scale in [1.0, 1.5] {
             w.scale = scale;
             w.width = WIDTH * scale;
@@ -4497,6 +4881,28 @@ mod tests {
         assert!(w.layout().rows.iter().any(|p| p.control == peek));
         w.values.settings.features.set(Feature::ShowPreviews, false);
         assert!(!w.layout().rows.iter().any(|p| p.control == peek));
+    }
+
+    #[test]
+    fn an_extra_item_is_ticked_by_its_box_and_its_pop_up_waits_while_it_is_not() {
+        let mut w = window();
+        w.page = MENU_BAR;
+        let focus = Control::BarExtra(Extra::Focus);
+        let row = w.layout().rows.into_iter().find(|p| p.control == focus);
+        let row = row.unwrap();
+        let y = HEADER + (row.row.top() + row.row.bottom()) / 2.0 - w.scroll;
+        let boxed = row.row.left() + (INDENT + CHECK / 2.0) * w.scale;
+        let shown = |w: &Window| w.values.settings.extras[Extra::Focus as usize];
+        assert_eq!(shown(&w), Shown::WhenActive);
+        w.press(boxed, y);
+        assert_eq!(shown(&w), Shown::Never);
+        // Unticked, its pop-up does nothing.
+        w.press(row.target.left() + 2.0, y);
+        assert!(w.choice_menu.is_none());
+        w.press(boxed, y);
+        assert_eq!(shown(&w), Shown::WhenActive);
+        w.press(row.target.left() + 2.0, y);
+        assert_eq!(w.choice_menu.map(|c| c.0), Some(focus));
     }
 
     #[test]
@@ -4719,10 +5125,11 @@ mod tests {
         assert_eq!(w.hit_test(60.0, HEADER + 1.0, true), HTCLIENT);
         assert_eq!(w.entry_at(60.0, LIST_TOP + 1.0), Some(0));
         // The gap between two groups is nobody's.
-        assert_eq!(w.entry_at(60.0, LIST_TOP + NAV_ROW + 1.0), None);
+        assert_eq!(w.entry_at(60.0, LIST_TOP + NAV_ROW + 1.0), Some(1));
+        assert_eq!(w.entry_at(60.0, LIST_TOP + 2.0 * NAV_ROW + 1.0), None);
         assert_eq!(
-            w.entry_at(60.0, LIST_TOP + NAV_ROW + GROUP_GAP + 1.0),
-            Some(1)
+            w.entry_at(60.0, LIST_TOP + 2.0 * NAV_ROW + GROUP_GAP + 1.0),
+            Some(2)
         );
         // Every page is in view in the smallest window.
         assert!(w.nav_height() <= MIN_SIZE.1 - LIST_TOP - FOOT);
@@ -4750,6 +5157,14 @@ mod tests {
                     .unwrap()
                     .save_png(format!("settings-{page}-{look}.png"))
                     .unwrap();
+                // The page's end, too, when it's longer than the window.
+                w.scroll = 100_000.0;
+                w.clamp_scroll();
+                w.draw()
+                    .unwrap()
+                    .save_png(format!("settings-{page}-{look}-end.png"))
+                    .unwrap();
+                w.scroll = 0.0;
             }
             for query in ["dock", "qqqq"] {
                 type_in(&mut w, query);

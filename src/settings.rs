@@ -773,7 +773,7 @@ impl Appearance {
 
     pub fn label(self) -> &'static str {
         match self {
-            Appearance::Auto => "Follow Windows",
+            Appearance::Auto => "Auto",
             Appearance::Light => "Light",
             Appearance::Dark => "Dark",
         }
