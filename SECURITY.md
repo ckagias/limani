@@ -49,7 +49,7 @@ Limani isn't signed, which is why Windows warns about it. From 0.9.3 on, GitHub 
 To check that your download is the same file, compare its SHA-256 with the one listed beside it on the [release page](https://github.com/ckagias/limani/releases/latest). In PowerShell:
 
 ```powershell
-Get-FileHash .\limani-0.9.16-setup.exe
+Get-FileHash .\limani-0.9.17-setup.exe
 ```
 
 ## Scope

@@ -335,6 +335,8 @@ The settings window looks like a macOS app, with traffic lights and a sidebar of
 
 ![General settings](docs/settings-general.webp)
 
+![Appearance settings](docs/settings-appearance.webp)
+
 ![Settings, on its Desktop & Dock page](docs/settings.webp)
 
 ![Windows & Animations settings](docs/settings-windows.webp)
