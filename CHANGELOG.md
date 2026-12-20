@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.9.17] - 2026-12-20
+
 ### Changed
 
 - Settings › Shortcuts & Switcher now holds every shortcut, in a Launch card (Spotlight's Win+S, the Windows key, the extra shortcut, Ctrl+4 clipboard history, Win+1 to 9) and a Switching and other card. They were spread over Spotlight and Dock. The key combinations moved from the names into the explanations.
@@ -399,7 +401,8 @@ The first release, a pre-release: every main feature is in, and some are new. Pl
 
 - A settings window with a switch for every feature, kept in `%APPDATA%\Limani\settings.ini`
 
-[Unreleased]: https://github.com/ckagias/limani/compare/v0.9.16...HEAD
+[Unreleased]: https://github.com/ckagias/limani/compare/v0.9.17...HEAD
+[0.9.17]: https://github.com/ckagias/limani/compare/v0.9.16...v0.9.17
 [0.9.16]: https://github.com/ckagias/limani/compare/v0.9.15...v0.9.16
 [0.9.15]: https://github.com/ckagias/limani/compare/v0.9.14...v0.9.15
 [0.9.14]: https://github.com/ckagias/limani/compare/v0.9.13...v0.9.14
