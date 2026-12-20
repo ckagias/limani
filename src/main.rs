@@ -64,6 +64,7 @@ mod search;
 mod search_sources;
 mod settings;
 use settings::{DockOn, DockSide, Extra, Feature, PreviewWhen, Shown};
+mod settings_scenes;
 mod settings_ui;
 mod setup;
 mod shake;
@@ -156,6 +157,9 @@ const SETTLE_TIMER: usize = 4;
 /// it mid-move makes Explorer retry, resetting the work area each time and fighting the
 /// dock, so the taskbar is left alone until that settles.
 const SETTLE_MS: u32 = 600;
+/// The same wait after a change made here: Explorer is done within about 100 ms of the call
+/// coming back, and there is no burst of notifications to let go quiet first.
+const OWN_SETTLE_MS: u32 = 300;
 /// With auto-hide on, how long the dock stays up after launch so you can see it started.
 const STARTUP_HIDE_MS: u32 = 1500;
 const APPS_TIMER: usize = 5;
@@ -483,7 +487,6 @@ struct Dock {
     front_maximized: Vec<RECT>,
     /// While the desktop is in front, the screen it was chosen on: its menu bar shows even
     /// with windows there, and the other screens' go by their own.
-    desktop_screen: Option<RECT>,
     /// The dock slides away until the pointer reaches the bottom of the screen; what
     /// `hides` said when last looked at.
     hiding: bool,
@@ -1180,9 +1183,8 @@ impl Dock {
         for bar in self.menubar.all_mut() {
             let monitor = bar.monitor();
             let window = running::front_app_window_on(monitor);
-            bar.set_on_desktop(window.is_none() || self.desktop_screen == Some(monitor));
             bar.set_over_maximized(
-                self.settings.hide_over_maximized && self.front_maximized.contains(&monitor),
+                self.settings.bar_over_maximized && self.front_maximized.contains(&monitor),
             );
             bar.set_hidden(
                 self.fullscreen == Some(monitor) || window.is_some_and(running::is_fullscreen),
@@ -1738,7 +1740,8 @@ impl Dock {
             bar.set_app_name(&name);
         }
         self.update_language();
-        // The menu bar and Dock show on the desktop. The foreground window alone can't tell:
+        // A maximized app hides the menu bar and Dock, none does on the desktop. The
+        // foreground window alone can't tell:
         // after the last app is minimized Windows may leave that window, its hidden taskbar
         // or the dock in front, so then the window actually showing on top decides.
         let foreground = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
@@ -1753,12 +1756,6 @@ impl Dock {
             Some(foreground)
         };
         self.front_maximized = maximized_screens(front_window);
-        if front_window.is_some() {
-            self.desktop_screen = None;
-        } else if self.desktop_screen.is_none() {
-            // Read once, as the desktop comes to the front: the pointer may move on after.
-            self.desktop_screen = Some(shell::screen_at(crate::win::cursor()).monitor);
-        }
         self.sync_hiding();
         let rebuilt = self.active.len() != self.apps.len();
         if rebuilt {
@@ -3357,7 +3354,6 @@ fn main() -> windows::core::Result<()> {
                 fullscreen: None,
                 told_fullscreen: None,
                 front_maximized: Vec::new(),
-                desktop_screen: None,
                 hiding: shell::taskbar_autohides(),
                 reserving: false,
                 work_area_retries: 0,
@@ -3610,7 +3606,7 @@ fn fit_to_screen(hwnd: HWND) {
                         bar.set_auto_hide(d.settings.hide_menu_bar);
                     }
                     let takes_room = !d.settings.hide_menu_bar
-                        && !d.settings.hide_over_maximized
+                        && !d.settings.bar_over_maximized
                         && d.settings.has(Feature::ShowMenuBar);
                     let bars = d.menubar.all().filter(|_| takes_room);
                     bars.map(|bar| (bar.monitor(), bar.height()))
@@ -3993,9 +3989,11 @@ fn check_soon(hwnd: HWND) {
 
 fn check(hwnd: HWND) {
     let switched = with_dock(|d| d.autohide != shell::taskbar_autohides()).unwrap_or(false);
-    if switched {
+    // Auto-hide coming on needs no wait: the taskbar is hidden already and only slides
+    // further away, so it stays hidden instead of showing behind the dock meanwhile.
+    if switched && !shell::taskbar_autohides() {
         // Let Explorer finish moving its taskbar for the new setting before hiding it again.
-        shell::restore_taskbar();
+        // The taskbar stays hidden meanwhile: showing it for the wait flashed it behind the dock.
         crate::win::start_timer(hwnd, SETTLE_TIMER, SETTLE_MS);
     } else {
         fit_to_screen(hwnd);
@@ -4177,13 +4175,20 @@ fn apply_settings_values(values: &settings_ui::Values, done: bool) {
     let settings = values.settings;
     apply_theme(&settings);
     settings_ui::retint(false);
+    // Auto-hide turned off by this change: Explorer is still moving its taskbar back, and any
+    // call to it meanwhile (the fit asks it for the setting) waits for that to finish.
+    let mut settling = false;
     if done {
         settings.save();
         if values.dock_hides != shell::taskbar_autohides() {
             shell::set_taskbar_autohide(values.dock_hides);
+            settling = !values.dock_hides;
         }
     }
-    if with_dock(|d| d.apply_settings(settings, !done)).unwrap_or(false) {
+    let changed = with_dock(|d| d.apply_settings(settings, !done)).unwrap_or(false);
+    if settling {
+        crate::win::start_timer(hwnd, SETTLE_TIMER, OWN_SETTLE_MS);
+    } else if changed {
         fit_to_screen(hwnd);
     }
 }

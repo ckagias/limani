@@ -50,10 +50,11 @@ use crate::field::{Change, Field, Place};
 use crate::render::Canvas;
 use crate::render::rounded_rect;
 use crate::settings::{
-    Accent, Appearance, Chord, DELAY_RANGE, DockOn, DockSide, Extra, Feature, GENIE_RANGE,
-    HIGHLIGHTS, LiquidGlass, MAGNIFY_RANGE, MinimizeEffect, PreviewWhen, RECENT_COUNTS, SIZE_RANGE,
-    SLIDE_RANGE, Settings, Shown, SidebarSize, highlight_label, recent_label,
+    Accent, Appearance, Chord, DELAY_RANGE, DockOn, Extra, Feature, GENIE_RANGE, HIGHLIGHTS,
+    LiquidGlass, MAGNIFY_RANGE, RECENT_COUNTS, SIZE_RANGE, SLIDE_RANGE, Settings, Shown,
+    SidebarSize, highlight_label, recent_label,
 };
+use crate::settings_scenes::{self, Scene};
 use crate::text;
 use crate::traffic::{self, Light};
 
@@ -87,9 +88,6 @@ enum Control {
     Size,
     /// How large the icons under the pointer grow, or not at all.
     Magnify,
-    DockHides,
-    BarHides,
-    MaximizedHides,
     Login,
     WinKey,
     /// The search engine of Spotlight's web search, chosen from a menu.
@@ -102,13 +100,11 @@ enum Control {
     Corner(usize),
     /// How the Downloads stack opens, chosen from a menu.
     DownloadsView,
-    /// How a window goes into the Dock, chosen from a menu.
-    MinimizeEffect,
-    /// Which apps show window previews on hover, chosen from a menu.
-    PreviewWhen,
-    /// Which screen the Dock is on, chosen from a menu.
+    /// A choice shown as small pictures of the screen: the Dock's side, how a window goes
+    /// into it, when hovering shows previews, when the Dock and menu bar keep out of the way.
+    Scene(Scene),
+    /// Which screen the Dock stays on when it stays on one, chosen from a menu.
     DockScreen,
-    DockSide,
     /// How long the pointer waits at the edge before a hidden Dock comes.
     RevealDelay,
     /// How long a hidden Dock takes to slide in.
@@ -170,10 +166,7 @@ impl Control {
                 | Control::DownloadsView
                 | Control::WinKey
                 | Control::SearchEngine
-                | Control::MinimizeEffect
-                | Control::PreviewWhen
                 | Control::DockScreen
-                | Control::DockSide
                 | Control::Highlight
                 | Control::SidebarSize
                 | Control::RecentCount
@@ -196,7 +189,11 @@ impl Control {
     fn is_picker(self) -> bool {
         matches!(
             self,
-            Control::Appearance | Control::LiquidGlass | Control::Buddy | Control::Accent
+            Control::Appearance
+                | Control::LiquidGlass
+                | Control::Buddy
+                | Control::Accent
+                | Control::Scene(_)
         )
     }
 
@@ -483,31 +480,33 @@ const PAGES: [Page; 9] = [
                     Row::new(Control::Magnify, "Magnification"),
                 ],
             ),
-            untitled(&[
-                Row::new(Control::DockSide, "Dock position on screen"),
-                Row::new(Control::MinimizeEffect, "Minimized window animation")
+            card(
+                "Position & Minimizing",
+                &[
+                Row::new(Control::Scene(Scene::DockSide), "Dock position on screen"),
+                Row::new(Control::Scene(Scene::Minimize), "Minimized window animation")
                     .keys("genie scale effect"),
                 Row::new(Control::GenieSpeed, "Genie duration").sub(),
                 switch(
                     Feature::MinimizedTiles,
                     "Minimize windows into application icon",
                 ),
-            ]),
-            untitled(&[
-                Row::new(Control::DockHides, "Automatically hide and show the Dock"),
-                Row::new(
-                    Control::MaximizedHides,
-                    "Hide the Dock and menu bar over maximized apps",
-                )
-                .note("They come back at the screen's edge."),
+                ],
+            ),
+            card(
+                "Behavior",
+                &[
+                Row::new(Control::Scene(Scene::DockHiding), "Hide and show the Dock")
+                    .keys("automatically auto-hide taskbar maximized"),
                 Row::new(Control::RevealDelay, "Delay before it shows").sub(),
                 Row::new(Control::RevealSpeed, "Time to slide in").sub(),
                 switch(Feature::ShowIndicators, "Show indicators for open applications"),
                 switch(Feature::RecentApps, "Show recent apps in Dock"),
-                Row::new(Control::DockScreen, "Show the Dock on").note(
-                    "Following the pointer, push it against the Dock's edge of another.",
-                ),
-            ]),
+                Row::new(Control::Scene(Scene::DockScreen), "Show the Dock on")
+                    .keys("display monitor screen pointer every main second third"),
+                Row::new(Control::DockScreen, "Screen").sub(),
+                ],
+            ),
             card(
                 "Desktop",
                 &[switch(Feature::ClickWallpaper, "Click wallpaper to show desktop").note(
@@ -545,7 +544,7 @@ const PAGES: [Page; 9] = [
             card(
                 "Windows",
                 &[
-                    Row::new(Control::PreviewWhen, "Show window previews on hover"),
+                    Row::new(Control::Scene(Scene::Previews), "Show window previews on hover"),
                     switch(Feature::PeekPreviews, "Peek at a window from its preview").sub(),
                     switch(Feature::OtherDesktops, "Show windows from other desktops"),
                 ],
@@ -571,10 +570,8 @@ const PAGES: [Page; 9] = [
             untitled(&[
                 switch(Feature::ShowMenuBar, "Show the menu bar"),
                 switch(Feature::MenuBarAllScreens, "Show it on every screen").sub(),
-                Row::new(
-                    Control::BarHides,
-                    "Automatically hide and show the menu bar",
-                ),
+                Row::new(Control::Scene(Scene::BarHiding), "Hide and show the menu bar")
+                    .keys("automatically auto-hide maximized"),
                 switch(Feature::MenuBarBackground, "Show menu bar background"),
                 Row::new(Control::RecentCount, "Recent documents and applications"),
             ]),
@@ -835,7 +832,9 @@ const FOOT_GAP: f32 = 10.0;
 /// bar's own rows say nothing while the bar is off, as they're dimmed for that.
 fn lacks(control: Control, screens: i32, transparent: bool, bar: bool) -> Option<&'static str> {
     match control {
-        Control::DockScreen if screens < 2 => Some("Needs a second screen."),
+        Control::DockScreen | Control::Scene(Scene::DockScreen) if screens < 2 => {
+            Some("Needs a second screen.")
+        }
         Control::Feature(Feature::MenuBarAllScreens) if bar && screens < 2 => {
             Some("Needs a second screen.")
         }
@@ -881,6 +880,11 @@ fn picker(control: Control) -> (f32, f32, f32) {
             BUDDY_CELL * BUDDY_PER_ROW as f32,
             BUDDY_ROWS as f32 * BUDDY_STRIDE,
         ),
+        Control::Scene(_) => (
+            12.0,
+            settings_scenes::CELL * Scene::COUNT as f32,
+            settings_scenes::PICTURE.1 + 6.0 + PICK_NAME,
+        ),
         _ => (
             8.0,
             DOT_CELL * Accent::ALL.len() as f32,
@@ -895,6 +899,7 @@ fn option_at(control: Control, target: Rect, x: f32, y: f32) -> Option<usize> {
         Control::Appearance => Appearance::ALL.len(),
         Control::LiquidGlass => LiquidGlass::ALL.len(),
         Control::Buddy => BUDDY_CHOICES,
+        Control::Scene(_) => Scene::COUNT,
         Control::Accent => Accent::ALL.len(),
         _ => return None,
     };
@@ -1591,7 +1596,8 @@ impl Window {
             Control::Feature(Feature::MenuBarAllScreens) => bar,
             Control::Feature(Feature::PeekPreviews) => features.has(Feature::ShowPreviews),
             Control::GenieSpeed => features.has(Feature::Genie),
-            Control::BarHides
+            Control::DockScreen => self.values.settings.dock_on.fixed().is_some(),
+            Control::Scene(Scene::BarHiding)
             | Control::Feature(
                 Feature::MenuBarTray
                 | Feature::MenuBarDate
@@ -2342,10 +2348,7 @@ impl Window {
             Control::DownloadsView => s.downloads_view.label(),
             Control::WinKey => s.win_key.label(),
             Control::SearchEngine => s.search_engine.label(),
-            Control::MinimizeEffect => MinimizeEffect::of(&s.features).label(),
-            Control::PreviewWhen => PreviewWhen::of(&s.features).label(),
             Control::DockScreen => s.dock_on.label(),
-            Control::DockSide => s.dock_side.label(),
             Control::Highlight => highlight_label(s.highlight),
             Control::SidebarSize => s.sidebar.label(),
             Control::RecentCount => recent_label(s.recent_count),
@@ -2366,9 +2369,6 @@ impl Window {
 
     fn switched_on(&self, control: Control) -> bool {
         match control {
-            Control::DockHides => self.values.dock_hides,
-            Control::BarHides => self.values.settings.hide_menu_bar,
-            Control::MaximizedHides => self.values.settings.hide_over_maximized,
             Control::Login => self.values.settings.start_at_login,
             // Worded as macOS does: on puts a minimized window into its app's icon.
             Control::Feature(Feature::MinimizedTiles) => {
@@ -2391,11 +2391,6 @@ impl Window {
     fn flip(&mut self, control: Control) {
         let v = &mut self.values;
         match control {
-            Control::DockHides => v.dock_hides = !v.dock_hides,
-            Control::BarHides => v.settings.hide_menu_bar = !v.settings.hide_menu_bar,
-            Control::MaximizedHides => {
-                v.settings.hide_over_maximized = !v.settings.hide_over_maximized
-            }
             Control::Login => v.settings.start_at_login = !v.settings.start_at_login,
             Control::Feature(feature) => {
                 let features = &mut v.settings.features;
@@ -2420,6 +2415,7 @@ impl Window {
             Control::Appearance => settings.appearance = Appearance::ALL[i],
             Control::LiquidGlass => settings.liquid_glass = LiquidGlass::ALL[i],
             Control::Buddy => settings.buddy = i as u8,
+            Control::Scene(scene) => scene.set(settings, &mut self.values.dock_hides, i),
             Control::Accent => settings.accent = Accent::ALL[i],
             _ => {}
         }
@@ -3171,6 +3167,7 @@ impl Window {
                 Control::Appearance => self.draw_looks(canvas, target),
                 Control::LiquidGlass => self.draw_glass_looks(canvas, target, dim),
                 Control::Buddy => self.draw_buddies(canvas, target),
+                Control::Scene(scene) => self.draw_scenes(canvas, target, scene, dim),
                 Control::Accent => self.draw_accents(canvas, target, p.row.right() - INDENT * s),
                 Control::BarExtra(extra) => {
                     let on = self.values.settings.extras[extra as usize] != Shown::Never;
@@ -3316,6 +3313,9 @@ impl Window {
                 let (w, h) = (w + 2.0 * out, h + 2.0 * out);
                 let colour = crate::theme::accent_switch(255);
                 ring(canvas, x - out, y - out, w, h, 8.5 * s, 2.5 * s, colour);
+                // And a badge on its corner, for those who don't tell the ring from the rest.
+                let corner = (x + w - 2.0 * out - 5.0 * s, y + h - 2.0 * out - 5.0 * s);
+                self.draw_badge(canvas, corner.0, corner.1, 1.0);
             }
             write_centred(
                 canvas,
@@ -3351,10 +3351,52 @@ impl Window {
                 let mut colour = crate::theme::accent_switch(255);
                 colour.apply_opacity(dim);
                 ring(canvas, x - out, y - out, w, h, 8.5 * s, 2.5 * s, colour);
+                // And a badge on its corner, for those who don't tell the ring from the rest.
+                let corner = (x + w - 2.0 * out - 5.0 * s, y + h - 2.0 * out - 5.0 * s);
+                self.draw_badge(canvas, corner.0, corner.1, dim);
             }
             write_centred(
                 canvas,
                 glass.label(),
+                11.0 * s,
+                chosen,
+                cx,
+                area.bottom() - PICK_NAME / 2.0 * s,
+                area.right() + INDENT * s,
+                if chosen { 0.92 } else { 0.55 } * dim,
+            );
+        }
+    }
+
+    /// Pictures of the screen, one for each choice of `scene`, each over its name, the chosen
+    /// one ringed in the accent. They fade with `dim` while the choice is out of reach.
+    fn draw_scenes(&self, canvas: &mut Pixmap, area: Rect, scene: Scene, dim: f32) {
+        let s = self.scale;
+        let cell = area.width() / Scene::COUNT as f32;
+        let picked = scene.picked(&self.values.settings, self.values.dock_hides);
+        for i in 0..Scene::COUNT {
+            let cx = area.left() + cell * (i as f32 + 0.5);
+            let Some(picture) = settings_scenes::picture(s, scene, i, crate::theme::dark()) else {
+                continue;
+            };
+            let (w, h) = (picture.width() as f32, picture.height() as f32);
+            let (x, y) = ((cx - w / 2.0).round(), area.top().round());
+            crate::render::blit(canvas, &picture, x, y, dim);
+            ring(canvas, x, y, w, h, 6.0 * s, 1.0, ink(0.12 * dim));
+            let chosen = picked == i;
+            if chosen {
+                let out = 3.0 * s;
+                let (w, h) = (w + 2.0 * out, h + 2.0 * out);
+                let mut colour = crate::theme::accent_switch(255);
+                colour.apply_opacity(dim);
+                ring(canvas, x - out, y - out, w, h, 8.5 * s, 2.5 * s, colour);
+                // And a badge on its corner, for those who don't tell the ring from the rest.
+                let corner = (x + w - 2.0 * out - 5.0 * s, y + h - 2.0 * out - 5.0 * s);
+                self.draw_badge(canvas, corner.0, corner.1, dim);
+            }
+            write_centred(
+                canvas,
+                scene.label(i),
                 11.0 * s,
                 chosen,
                 cx,
@@ -3617,6 +3659,30 @@ impl Window {
         tick.line_to(x + side * 0.76, y + side * 0.31);
         let stroke = Stroke {
             width: 1.9 * s,
+            line_cap: LineCap::Round,
+            line_join: LineJoin::Round,
+            ..Stroke::default()
+        };
+        if let Some(tick) = tick.finish() {
+            let mut colour = Color::WHITE;
+            colour.apply_opacity(opacity);
+            canvas.stroke_shape(&tick, &crate::render::paint(colour), &stroke);
+        }
+    }
+
+    /// A round accent badge with a white tick, centred on `(cx, cy)`.
+    fn draw_badge(&self, canvas: &mut Pixmap, cx: f32, cy: f32, opacity: f32) {
+        let s = self.scale;
+        let r = 7.5 * s;
+        let mut fill = crate::theme::accent_switch(255);
+        fill.apply_opacity(opacity);
+        crate::render::circle(canvas, cx, cy, r, fill);
+        let mut tick = PathBuilder::new();
+        tick.move_to(cx - 3.6 * s, cy + 0.2 * s);
+        tick.line_to(cx - 1.2 * s, cy + 2.6 * s);
+        tick.line_to(cx + 3.6 * s, cy - 2.6 * s);
+        let stroke = Stroke {
+            width: 1.7 * s,
             line_cap: LineCap::Round,
             line_join: LineJoin::Round,
             ..Stroke::default()
@@ -4341,40 +4407,13 @@ unsafe extern "system" fn settings_proc(
                     |s, v| s.search_engine = v,
                     None,
                 ),
-                Some((Control::MinimizeEffect, below)) => choose(
-                    hwnd,
-                    below,
-                    &MinimizeEffect::ALL,
-                    MinimizeEffect::label,
-                    |s| MinimizeEffect::of(&s.features),
-                    |s, v| v.set(&mut s.features),
-                    None,
-                ),
-                Some((Control::DockSide, below)) => choose(
-                    hwnd,
-                    below,
-                    &DockSide::ALL,
-                    DockSide::label,
-                    |s| s.dock_side,
-                    |s, v| s.dock_side = v,
-                    None,
-                ),
                 Some((Control::DockScreen, below)) => choose(
                     hwnd,
                     below,
-                    DockOn::choices(crate::shell::screens().len()),
+                    DockOn::fixed_choices(crate::shell::screens().len()),
                     DockOn::label,
                     |s| s.dock_on,
                     |s, v| s.dock_on = v,
-                    Some(DockOn::Every),
-                ),
-                Some((Control::PreviewWhen, below)) => choose(
-                    hwnd,
-                    below,
-                    &PreviewWhen::ALL,
-                    PreviewWhen::label,
-                    |s| PreviewWhen::of(&s.features),
-                    |s, v| v.set(&mut s.features),
                     None,
                 ),
                 Some((Control::Highlight, below)) => choose(
@@ -4952,12 +4991,12 @@ mod tests {
         w.step(true);
         w.step(true);
         assert_eq!(w.picked, Some(1));
-        assert_eq!(w.found, Some(Control::MinimizeEffect));
+        assert_eq!(w.found, Some(Control::Scene(Scene::Minimize)));
         w.step(true);
         w.step(true);
         assert_eq!(w.picked, Some(2));
         // Genie's duration is folded away here, so the row it hangs under lights.
-        assert_eq!(w.found, Some(Control::MinimizeEffect));
+        assert_eq!(w.found, Some(Control::Scene(Scene::Minimize)));
         // A long list keeps the one picked in view.
         w.height = MIN_SIZE.1;
         w.search.clear();
@@ -5082,13 +5121,39 @@ mod tests {
     }
 
     #[test]
-    fn one_pop_up_picks_the_genie_the_scale_or_no_animation() {
+    fn a_click_on_a_picture_of_the_screen_picks_it() {
         let mut w = window();
-        w.page = page("Desktop & Dock");
-        for effect in MinimizeEffect::ALL {
-            effect.set(&mut w.values.settings.features);
-            assert_eq!(MinimizeEffect::of(&w.values.settings.features), effect);
-            assert_eq!(w.chosen(Control::MinimizeEffect), Some(effect.label()));
+        for (name, scene) in [
+            ("Desktop & Dock", Scene::DockSide),
+            ("Desktop & Dock", Scene::Minimize),
+            ("Windows & Animations", Scene::Previews),
+            ("Desktop & Dock", Scene::DockHiding),
+            ("Menu Bar", Scene::BarHiding),
+            ("Desktop & Dock", Scene::DockScreen),
+        ] {
+            w.page = page(name);
+            for scale in [1.0, 1.5] {
+                w.scale = scale;
+                w.width = WIDTH * scale;
+                w.height = HEIGHT * scale;
+                // The pictures of screens are out of reach on a PC with only one.
+                if !w.enabled(Control::Scene(scene)) {
+                    continue;
+                }
+                for i in (0..Scene::COUNT).rev() {
+                    let control = Control::Scene(scene);
+                    let row = w.layout().rows.into_iter().find(|p| p.control == control);
+                    let target = row.unwrap().target;
+                    let cell = target.width() / Scene::COUNT as f32;
+                    let x = target.left() + cell * (i as f32 + 0.5);
+                    let y = HEADER * scale + (target.top() + target.bottom()) / 2.0;
+                    assert!(w.clickable_at(x, y));
+                    w.press(x, y);
+                    assert_eq!(scene.picked(&w.values.settings, w.values.dock_hides), i);
+                    // Picking what's already chosen changes nothing.
+                    assert!(matches!(w.press(x, y), After::Nothing));
+                }
+            }
         }
     }
 
@@ -5177,6 +5242,8 @@ mod tests {
         let glass = Control::Feature(Feature::Glass);
         assert!(lacks(Control::DockScreen, 1, true, true).is_some());
         assert!(lacks(Control::DockScreen, 2, true, true).is_none());
+        assert!(lacks(Control::Scene(Scene::DockScreen), 1, true, true).is_some());
+        assert!(lacks(Control::Scene(Scene::DockScreen), 2, true, true).is_none());
         // With the menu bar off its rows are dimmed and say nothing more.
         assert!(lacks(every, 1, true, true).is_some());
         assert!(lacks(every, 1, true, false).is_none());
