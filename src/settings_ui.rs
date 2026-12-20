@@ -5083,11 +5083,13 @@ mod tests {
                     let (_, used) = text::render(line, &style, 4 * placed.room).unwrap();
                     assert!(used <= placed.room, "{}: {line}", placed.label);
                 }
-                // No word goes missing.
+                // No word goes missing. What this PC lacks, such as a second screen or
+                // Windows' transparency, is said in place of the row's explanation.
                 let caption = all_rows()
                     .find(|row| row.control == placed.control)
                     .and_then(|row| row.caption);
-                assert_eq!(placed.lines.join(" "), caption.unwrap_or_default());
+                let said = w.lacks(placed.control).or(caption);
+                assert_eq!(placed.lines.join(" "), said.unwrap_or_default());
             }
         }
     }
