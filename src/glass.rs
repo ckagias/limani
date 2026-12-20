@@ -117,16 +117,46 @@ const FLAT_RIM: ([u8; 4], [u8; 4]) = ([95, 60, 60, 75], [170, 120, 120, 150]);
 
 /// The Glass setting is on. Off until Limani reads its settings, and so in tests' pictures.
 static ON: AtomicBool = AtomicBool::new(false);
+/// Liquid Glass is set to Tinted.
+static TINTED: AtomicBool = AtomicBool::new(false);
+/// How much of what a tint lets through Tinted takes away.
+const TINTED_SHARE: f32 = 0.45;
 /// Windows' "Transparency effects" is on. Without it Windows hands out a solid colour in place
 /// of the blur, so there's no glass and every panel draws its own background as before.
 static CLEAR: AtomicBool = AtomicBool::new(true);
-/// Counts changes to Windows' transparency and colours; each glass made before the latest is
-/// made afresh.
+/// Counts changes to Windows' transparency and colours, and to Clear or Tinted; each glass made
+/// before the latest is made afresh.
 static GENERATION: AtomicU32 = AtomicU32::new(0);
 
 /// Turns glass on or off everywhere, as the setting says.
 pub fn set_on(on: bool) {
     ON.store(on, Ordering::Relaxed);
+}
+
+/// Makes every glass Tinted or Clear, as the setting says. Returns whether that changed, so
+/// what's showing is drawn again.
+pub fn set_tinted(tinted: bool) -> bool {
+    let changed = TINTED.swap(tinted, Ordering::Relaxed) != tinted;
+    if changed {
+        GENERATION.fetch_add(1, Ordering::Relaxed);
+    }
+    changed
+}
+
+/// Whether glass is Tinted now.
+pub fn tinted() -> bool {
+    TINTED.load(Ordering::Relaxed)
+}
+
+/// A tint's red, green, blue and alpha as the glass takes it: as it is when Clear, more
+/// solid when Tinted.
+pub fn tint(colour: [u8; 4], tinted: bool) -> [u8; 4] {
+    let [r, g, b, a] = colour;
+    if !tinted {
+        return colour;
+    }
+    let more = f32::from(255 - a) * TINTED_SHARE;
+    [r, g, b, a + more.round() as u8]
 }
 
 /// Windows' transparency or colours changed: every glass is made afresh at its next showing,
@@ -448,8 +478,14 @@ impl Scene {
         glass.SetClip(&c.CreateGeometricClipWithGeometry(&outline)?)?;
         let fills: [CompositionBrush; 2] = [
             saturated_backdrop(&c, look.saturation)?.cast()?,
-            c.CreateColorBrushWithColor(pick(if flat { FLAT_TINT } else { look.tint }))?
-                .cast()?,
+            c.CreateColorBrushWithColor(if flat {
+                // Nearly solid already.
+                pick(FLAT_TINT)
+            } else {
+                let (on_dark, on_light) = look.tint;
+                pick((tint(on_dark, tinted()), tint(on_light, tinted())))
+            })?
+            .cast()?,
         ];
         for brush in fills {
             let fill = c.CreateSpriteVisual()?;

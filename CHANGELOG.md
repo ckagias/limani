@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- Settings › Appearance: Liquid Glass, Clear or Tinted, as two pictures to pick from, as in System Settings. Tinted makes the glass more solid, so words on it read more easily. Clear, the default, looks as before. The see-through menu bar and the flat glass of panels over apps are the same in both. It is dim while Glass is off.
 - Settings › General: a Restore Defaults button puts every setting back as it was when Limani was new, after asking. The apps in your Dock, your notes and your own pictures stay. It is dim while everything is already at its default.
 
 ## [0.9.17] - 2026-12-20

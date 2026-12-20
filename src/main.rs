@@ -2154,6 +2154,7 @@ impl Dock {
             bar.set_off(!s.has(Feature::ShowMenuBar));
         }
         glass::set_on(s.has(Feature::Glass));
+        glass::set_tinted(s.liquid_glass == settings::LiquidGlass::Tinted);
         self.apply_stats();
         self.read_extras();
         self.apply_lens();
@@ -3125,6 +3126,7 @@ fn main() -> windows::core::Result<()> {
         let settings = settings::Settings::load();
         theme::apply(settings.appearance, settings.accent, settings.highlight);
         glass::set_on(settings.has(Feature::Glass));
+        glass::set_tinted(settings.liquid_glass == settings::LiquidGlass::Tinted);
         glass::changed();
         // Ready before the window below, which apps ask where their badges go.
         badges::set_on(settings.has(Feature::Badges), HWND::default(), WM_BADGES);
