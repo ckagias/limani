@@ -1011,6 +1011,21 @@ type TextKey = (String, u32, bool, u32, bool);
 type Drawn = Option<(Rc<Pixmap>, u32)>;
 
 thread_local! {
+    /// What each extra menu bar item showed before its box was unticked, to come back when it's
+    /// ticked again; Never until one has been unticked.
+    static KEPT: Cell<[Shown; 5]> = const { Cell::new([Shown::Never; 5]) };
+}
+
+/// What `extra` shows when its box is ticked: what it showed before it was unticked, or its
+/// first choice.
+fn kept(extra: Extra) -> Shown {
+    match KEPT.get()[extra as usize] {
+        Shown::Never => extra.choices()[1],
+        shown => shown,
+    }
+}
+
+thread_local! {
     /// The texts the window has drawn, as DirectWrite made them, while it's open: a page
     /// drawn again for each step of a slider would otherwise render every one again.
     static TEXTS: RefCell<HashMap<TextKey, Drawn>> =
@@ -2225,7 +2240,7 @@ impl Window {
             Control::MenuBarIcon => "Default",
             // Unticked, the choice it would have waits dimmed, as in System Settings.
             Control::BarExtra(extra) => match s.extras[extra as usize] {
-                Shown::Never => extra.choices()[1].label(),
+                Shown::Never => kept(extra).label(),
                 shown => shown.label(),
             },
             _ => return None,
@@ -2358,8 +2373,13 @@ impl Window {
         if let Some(extra) = self.extra_check_at(x, y) {
             let shown = &mut self.values.settings.extras[extra as usize];
             *shown = match *shown {
-                Shown::Never => extra.choices()[1],
-                _ => Shown::Never,
+                Shown::Never => kept(extra),
+                now => {
+                    let mut all = KEPT.get();
+                    all[extra as usize] = now;
+                    KEPT.set(all);
+                    Shown::Never
+                }
             };
             self.redraw();
             return After::Apply(self.values, true);
@@ -4904,6 +4924,13 @@ mod tests {
         assert_eq!(shown(&w), Shown::WhenActive);
         w.press(row.target.left() + 2.0, y);
         assert_eq!(w.choice_menu.map(|c| c.0), Some(focus));
+        // Ticked again, it shows what it showed when it was unticked.
+        w.values.settings.extras[Extra::Focus as usize] = Shown::Always;
+        w.press(boxed, y);
+        assert_eq!(shown(&w), Shown::Never);
+        assert_eq!(w.chosen(focus), Some("Always Show"));
+        w.press(boxed, y);
+        assert_eq!(shown(&w), Shown::Always);
     }
 
     #[test]

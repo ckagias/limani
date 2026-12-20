@@ -20,7 +20,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Settings › Appearance is a page of its own, after General, with Appearance and Glass, a Theme section (Color, Text highlight color) and a Windows section (Sidebar icon size, Tint window background). General keeps Limani (version and update, Restart, Uninstall) and Open Limani at login.
 - Settings › Dock is now Desktop & Dock, in System Settings' order: Size and Magnification, then position, minimize animation and Minimize windows into application icon, then hiding, indicators and recent apps. Minimize windows into application icon is the old "own tiles" switch the other way round, on to begin with as on macOS. Shortcuts… and Hot Corners… buttons under the cards lead to those pages.
 - Settings › Spotlight opens with a card saying what Spotlight is, and Search Results lists its sources with an icon each and a line under its title, as System Settings' lists do.
-- Settings › Menu Bar: Recent documents and applications joined the first group, the apps' tray icons sit under Allow in the Menu Bar, and Focus, Bluetooth, Display and Screen Mirroring have a checkbox with a Show When Active / Always Show pop-up beside it, as on macOS, in place of a pop-up that included Don't Show. Timer has the checkbox and Always Show.
+- Settings › Menu Bar: Recent documents and applications joined the first group, the apps' tray icons sit under Allow in the Menu Bar, and Focus, Bluetooth, Display and Screen Mirroring have a checkbox with a Show When Active / Always Show pop-up beside it, as on macOS, in place of a pop-up that included Don't Show. Timer has the checkbox and Always Show. Unticked, an item keeps what it showed for when it is ticked again.
 
 ### Fixed
 
