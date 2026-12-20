@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- Settings › General: a Restore Defaults button puts every setting back as it was when Limani was new, after asking. The apps in your Dock, your notes and your own pictures stay. It is dim while everything is already at its default.
+
 ## [0.9.17] - 2026-12-20
 
 ### Changed

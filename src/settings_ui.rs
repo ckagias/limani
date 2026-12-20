@@ -137,6 +137,8 @@ enum Control {
     Update,
     /// The button that closes Limani and starts it again.
     Restart,
+    /// The button that puts every setting back as it was when Limani was new.
+    RestoreDefaults,
     /// The button that forgets what's been opened from Spotlight and Apps.
     DeleteHistory,
     /// The buttons under Desktop & Dock that open the Shortcuts and Hot Corners pages.
@@ -198,6 +200,7 @@ impl Control {
             Control::Uninstall
                 | Control::Update
                 | Control::Restart
+                | Control::RestoreDefaults
                 | Control::ClockOptions
                 | Control::DeleteHistory
                 | Control::SpotlightShortcut
@@ -418,6 +421,7 @@ const PAGES: [Page; 9] = [
                         concat!("Limani ", env!("CARGO_PKG_VERSION")),
                     ),
                     Row::new(Control::Restart, "Restart Limani"),
+                    Row::new(Control::RestoreDefaults, "Restore Defaults"),
                     Row::new(Control::Uninstall, "Uninstall Limani")
                         .note("Brings the Windows taskbar back."),
                 ],
@@ -1517,6 +1521,7 @@ impl Window {
             Control::Update => !crate::update::busy(),
             Control::DeleteHistory => crate::search::has_history(),
             Control::Restart => !RESTARTING.load(std::sync::atomic::Ordering::Relaxed),
+            Control::RestoreDefaults => self.values.settings != Settings::default(),
             _ => true,
         }
     }
@@ -3101,6 +3106,14 @@ impl Window {
                     false,
                     dim,
                 ),
+                Control::RestoreDefaults => self.draw_button(
+                    canvas,
+                    target,
+                    "Restore…",
+                    ink(if hot { 0.2 } else { 0.11 }),
+                    false,
+                    dim,
+                ),
                 Control::SpotlightShortcut => {
                     let text = match self.values.settings.spotlight_shortcut {
                         _ if self.recording => "Press the keys…".to_owned(),
@@ -4222,6 +4235,34 @@ unsafe extern "system" fn settings_proc(
                     }
                     redraw();
                     None
+                }
+                Some((Control::RestoreDefaults, _)) => {
+                    // Shows its own window and loop, so nothing may be borrowed.
+                    let yes = crate::alert::ask(crate::alert::Alert {
+                        title: "Restore the default settings?".to_owned(),
+                        message: Box::new(|_| {
+                            "Limani goes back to how it was when you first opened it. The apps in your Dock stay.".to_owned()
+                        }),
+                        confirm: "Restore",
+                        cancel: Some("Cancel"),
+                        other: None,
+                        countdown: None,
+                        icon: None,
+                    });
+                    if yes {
+                        WINDOW.with_borrow_mut(|w| {
+                            if let Some(w) = w.as_mut() {
+                                w.values.settings = Settings::default();
+                                w.clamp_scroll();
+                                w.redraw();
+                            }
+                        });
+                        let values = WINDOW.with_borrow(|w| w.as_ref().map(|w| w.values));
+                        values.map(|v| (v, true))
+                    } else {
+                        redraw();
+                        None
+                    }
                 }
                 Some((Control::Restart, _)) => {
                     let restart = WINDOW.with_borrow(|w| w.as_ref().map(|w| w.host.restart));
