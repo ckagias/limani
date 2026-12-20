@@ -101,6 +101,12 @@ pub fn note() -> Option<&'static str> {
         .then_some("You have the latest version.")
 }
 
+/// Lets go of what a check found, when Settings closes, so a reopened window doesn't say it
+/// long after.
+pub fn forget_result() {
+    UP_TO_DATE.store(false, Ordering::Relaxed);
+}
+
 /// What the button in Settings says.
 pub fn button() -> &'static str {
     if DOWNLOADING.load(Ordering::Relaxed) {
@@ -190,10 +196,16 @@ pub fn show_result(notify: HWND, message: u32) {
     };
     match outcome {
         None => {}
-        Some(Outcome::Latest) => {
+        // Under the button while Settings is open to show it; in an alert if it was closed
+        // while the check ran.
+        Some(Outcome::Latest) if crate::settings_ui::is_open() => {
             UP_TO_DATE.store(true, Ordering::Relaxed);
             crate::settings_ui::redraw();
         }
+        Some(Outcome::Latest) => tell(
+            "You have the latest version.",
+            &format!("Limani {}", Version::own()),
+        ),
         Some(Outcome::Failed(title, error)) => tell(title, &error),
         Some(Outcome::Newer(release)) => match offer(&release) {
             Answer::Cancel => {}

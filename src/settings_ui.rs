@@ -1315,6 +1315,11 @@ pub fn show_values(values: Values) {
     retint(false);
 }
 
+/// Whether the settings window is open.
+pub fn is_open() -> bool {
+    WINDOW.with(|w| w.try_borrow().is_ok_and(|w| w.is_some()))
+}
+
 /// Draws the window again if it's open, after something besides the settings changed.
 pub fn redraw() {
     WINDOW.with(|w| {
@@ -4380,6 +4385,7 @@ unsafe extern "system" fn settings_proc(
             WINDOW.with_borrow_mut(|w| *w = None);
             TEXTS.with_borrow_mut(HashMap::clear);
             crate::running::own_window_changed();
+            crate::update::forget_result();
             crate::win::trim_working_set();
             LRESULT(0)
         }
