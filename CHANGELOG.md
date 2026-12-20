@@ -16,11 +16,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Settings › General: the Restart button says Restarting… and goes dim once clicked, and a check that finds nothing newer says "You have the latest version." under its row instead of in an alert to click away. A newer version or a failed check still opens an alert.
 - Settings › Spotlight: Delete Search History is a button again, in a Spotlight Search History row, as in System Settings. Switching Remember what I open off no longer asks about it.
 - Settings: most of the small explanations under rows are gone, as System Settings has few. What stays says something the name doesn't: a privacy note, a key to know, a restart that may be needed. Searching still finds a setting by the keys on its row.
-- Settings now words its rows as System Settings does, with US spelling: Color and Text highlight color, Tint window background with wallpaper color, Dock position on screen, Animate opening applications, Show indicators for open applications, Show menu bar background, Recent documents and applications, Text Input, Menu Bar Controls, Delete Search History…, and Auto for the appearance that follows Windows.
+- Settings now words its rows as System Settings does, with US spelling: Color and Text highlight color, Tint window background with wallpaper color, Dock position on screen, Animate opening applications, Show indicators for open applications, Show menu bar background, Recent documents and applications, Text Input, Menu Bar Controls, and Auto for the appearance that follows Windows.
 - Settings › Appearance is a page of its own, after General, with Appearance and Glass, a Theme section (Color, Text highlight color) and a Windows section (Sidebar icon size, Tint window background). General keeps Limani (version and update, Restart, Uninstall) and Open Limani at login.
 - Settings › Dock is now Desktop & Dock, in System Settings' order: Size and Magnification, then position, minimize animation and Minimize windows into application icon, then hiding, indicators and recent apps. Minimize windows into application icon is the old "own tiles" switch the other way round, on to begin with as on macOS. Shortcuts… and Hot Corners… buttons under the cards lead to those pages.
 - Settings › Spotlight opens with a card saying what Spotlight is, and Search Results lists its sources with an icon each and a line under its title, as System Settings' lists do.
 - Settings › Menu Bar: Recent documents and applications joined the first group, the apps' tray icons sit under Allow in the Menu Bar, and Focus, Bluetooth, Display and Screen Mirroring have a checkbox with a Show When Active / Always Show pop-up beside it, as on macOS, in place of a pop-up that included Don't Show. Timer has the checkbox and Always Show.
+
+### Fixed
+
+- Task Manager shows less memory for Limani after Settings closes: its private working set a minute later is about 7 MB, where it was about 19. The memory Limani holds is unchanged, about 1 MB above idle.
 
 ## [0.9.16] - 2026-12-19
 

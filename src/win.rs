@@ -137,6 +137,17 @@ pub fn point(lparam: LPARAM) -> (i32, i32) {
     )
 }
 
+/// Lets Windows take back the pages this process isn't using right now. A window that has
+/// just closed leaves its pages in the working set, which Task Manager counts, until Windows
+/// is short of memory; the ones the Dock still needs come back as it touches them.
+pub fn trim_working_set() {
+    use windows::Win32::System::ProcessStatus::K32EmptyWorkingSet;
+    use windows::Win32::System::Threading::GetCurrentProcess;
+    unsafe {
+        let _ = K32EmptyWorkingSet(GetCurrentProcess());
+    }
+}
+
 /// Where the pointer is on the screen.
 pub fn cursor() -> POINT {
     let mut point = POINT::default();

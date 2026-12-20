@@ -4360,6 +4360,7 @@ unsafe extern "system" fn settings_proc(
             WINDOW.with_borrow_mut(|w| *w = None);
             TEXTS.with_borrow_mut(HashMap::clear);
             crate::running::own_window_changed();
+            crate::win::trim_working_set();
             LRESULT(0)
         }
         // The dock shows this window under Limani's icon, and a click there minimizes it
