@@ -1286,10 +1286,10 @@ fn shorten(text: &str, most: usize) -> String {
 /// How many steps high the visualizer's bars go, and how wide the four are together, in
 /// points.
 pub const EQ_STEPS: u8 = 12;
-const EQ_WIDTH: f32 = 14.0;
+pub const EQ_WIDTH: f32 = 14.0;
 
 /// The visualizer's four bars, standing on the line through `mid`, in `ink`.
-fn draw_equalizer(canvas: &mut Pixmap, x: f32, mid: f32, s: f32, bars: &[u8; 4]) {
+pub fn draw_equalizer(canvas: &mut Pixmap, x: f32, mid: f32, s: f32, bars: &[u8; 4]) {
     let (width, gap) = (2.0 * s, 2.0 * s);
     for (i, &step) in bars.iter().enumerate() {
         let high = (2.4 + 9.6 * f32::from(step.min(EQ_STEPS)) / f32::from(EQ_STEPS)) * s;
@@ -1307,7 +1307,7 @@ fn draw_equalizer(canvas: &mut Pixmap, x: f32, mid: f32, s: f32, bars: &[u8; 4])
 }
 
 /// Two bars while something plays (click to pause), a triangle while it's paused.
-fn draw_play_mark(canvas: &mut Pixmap, x: f32, mid: f32, size: f32, playing: bool) {
+pub fn draw_play_mark(canvas: &mut Pixmap, x: f32, mid: f32, size: f32, playing: bool) {
     let paint = ink(230);
     let top = mid - size / 2.0;
     let mut path = PathBuilder::new();
@@ -1660,7 +1660,7 @@ pub fn time_text(hour24: bool) -> String {
 }
 
 /// The date and time in the user's own format, like "Wed 2 Dec  18:49".
-fn clock_text(with_date: bool, clock: ClockFormat) -> String {
+pub fn clock_text(with_date: bool, clock: ClockFormat) -> String {
     let now = unsafe { GetLocalTime() };
     let date_format = if clock.weekday {
         w!("ddd d MMM")
