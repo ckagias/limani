@@ -33,6 +33,7 @@ Replacing the taskbar takes more access than most apps need. This is what Limani
 | The names of files and folders in the folders Spotlight searches | So Spotlight finds them the moment it opens | `%APPDATA%\Limani\search-index.txt`: their names and places, never what is inside them. It is rewritten when a folder changes |
 | Your open windows | The Dock, window previews and the app switcher | Stays in Limani |
 | Pictures of your wallpaper, and of what's behind a panel as it opens | Glass, which bends them at the panel's edges | Memory only, while they're needed |
+| Your wallpaper's file | The small pictures of the screen in Settings | Memory only, while Settings is open; a short-lived copy of Limani reads it |
 | Pictures of windows you minimize | The genie effect, if you turn it on | Memory only, until Limani quits at the latest |
 | Your IP address on the cable | The Ethernet menu, while it is open | Stays in Limani |
 | Wi-Fi network names | The menu bar, Control Center and the Wi-Fi menu | Stays in Limani |

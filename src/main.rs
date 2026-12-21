@@ -69,6 +69,7 @@ mod settings_ui;
 mod setup;
 mod shake;
 mod shell;
+mod sky_helper;
 mod sound;
 mod spotlight;
 mod stack;
@@ -3120,6 +3121,11 @@ fn main() -> windows::core::Result<()> {
     // One showing Windows' file picker, so that what the picker loads goes with it.
     if let Some((kind, owner)) = picker::requested() {
         picker::run(kind, owner);
+        return Ok(());
+    }
+    // One reading the wallpaper for Settings' pictures, for the same reason.
+    if let Some((width, height)) = sky_helper::requested() {
+        sky_helper::run(width, height);
         return Ok(());
     }
     // A helper running one thing as administrator: it too touches nothing else.

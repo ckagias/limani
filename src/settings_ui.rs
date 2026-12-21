@@ -40,7 +40,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::Win32::UI::WindowsAndMessaging::{
     HTMAXBUTTON, IDC_ARROW, IDC_HAND, IDC_IBEAM, IsZoomed, MINMAXINFO, WM_GETMINMAXINFO,
     WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSEMOVE, WM_SETCURSOR,
-    WS_MAXIMIZEBOX, WS_THICKFRAME,
+    WM_SETTINGCHANGE, WS_MAXIMIZEBOX, WS_THICKFRAME,
 };
 use windows::Win32::UI::WindowsAndMessaging::{SM_CXICON, SM_CXSMICON};
 use windows::core::w;
@@ -4767,11 +4767,22 @@ unsafe extern "system" fn settings_proc(
             });
             LRESULT(0)
         }
+        // Windows says the wallpaper changed (SPI_SETDESKWALLPAPER): the pictures take the new one.
+        WM_SETTINGCHANGE if wparam.0 == 0x0014 => {
+            settings_scenes::forget();
+            WINDOW.with_borrow_mut(|w| {
+                if let Some(w) = w.as_mut() {
+                    w.redraw();
+                }
+            });
+            unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+        }
         WM_DESTROY => {
             crate::hotkeys::set_recording(false);
             FULL.set(None);
             WINDOW.with_borrow_mut(|w| *w = None);
             TEXTS.with_borrow_mut(HashMap::clear);
+            settings_scenes::forget();
             crate::running::own_window_changed();
             crate::update::forget_result();
             crate::win::trim_working_set();
@@ -5651,6 +5662,35 @@ mod tests {
         );
         // Every page is in view in the smallest window.
         assert!(w.nav_height() <= MIN_SIZE.1 - LIST_TOP - FOOT);
+    }
+
+    /// Renders the pages with pictures of the screen over this PC's own wallpaper, to
+    /// `wallpaper-<n>.png`. Never for the docs: they hold nobody's wallpaper.
+    #[test]
+    #[ignore]
+    fn preview_over_my_wallpaper() {
+        use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        settings_scenes::show_real_wallpaper(true);
+        let mut w = window();
+        w.scale = 1.5;
+        w.width = WIDTH * 1.5;
+        w.height = HEIGHT * 1.5;
+        for (dark, look) in [(true, "dark"), (false, "light")] {
+            crate::theme::set_dark(dark);
+            for (n, name) in ["Desktop & Dock", "Windows & Animations", "Menu Bar"]
+                .into_iter()
+                .enumerate()
+            {
+                w.page = page(name);
+                w.draw()
+                    .unwrap()
+                    .save_png(format!("wallpaper-{n}-{look}.png"))
+                    .unwrap();
+            }
+        }
+        crate::theme::set_dark(true);
+        settings_scenes::show_real_wallpaper(false);
     }
 
     /// Renders every page to `settings-<n>.png`, to look at without opening the window.
