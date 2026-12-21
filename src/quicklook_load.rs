@@ -31,6 +31,8 @@ use windows::core::{HSTRING, Interface, PCWSTR, w};
 const LARGEST: u32 = 4096;
 /// The most pixels a GIF's canvas, or one of its frames, may have: a file can claim a screen
 /// 65,535 pixels on a side, which no memory holds.
+/// The most bytes all the frames of a moving GIF take before they are kept smaller.
+const GIF_BUDGET: usize = 96 << 20;
 const MOST_GIF_PIXELS: u64 = (LARGEST as u64) * (LARGEST as u64);
 
 fn gif_fits(width: u32, height: u32) -> bool {
@@ -61,6 +63,9 @@ pub struct Frame {
     pub sizes: Vec<Pixmap>,
     /// How long it stays, for a moving picture.
     pub delay_ms: u32,
+    /// How much bigger than its pixels it is meant to show: a long GIF's frames are kept
+    /// smaller to save memory.
+    pub upscale: f32,
 }
 
 impl Frame {
@@ -69,7 +74,11 @@ impl Frame {
         while let Some(half) = sizes.last().and_then(halve) {
             sizes.push(half);
         }
-        Frame { sizes, delay_ms }
+        Frame {
+            sizes,
+            delay_ms,
+            upscale: 1.0,
+        }
     }
 
     /// The smallest of its sizes still at least `width` pixels wide.
@@ -297,8 +306,18 @@ fn decoded(path: &str) -> windows::core::Result<Option<Vec<Frame>>> {
         };
         let frame = decoder.GetFrame(index)?;
         let turn = orientation(&frame);
-        Ok(to_pixmap(&factory, &frame.cast()?, LARGEST, turn).map(|p| vec![Frame::new(p, 0)]))
+        Ok(to_pixmap(&factory, &frame.cast()?, still_longest(), turn)
+            .map(|p| vec![Frame::new(p, 0)]))
     }
+}
+
+/// The longest side a still picture is kept at: what the window can show of it (it opens at
+/// most 80% of the screen across), not the 4096 pixels a camera's photo has to give. A 12000
+/// by 9000 photo kept whole cost 65 MB for as long as it was shown.
+fn still_longest() -> u32 {
+    let work = crate::shell::primary_screen().work;
+    let longest = (work.right - work.left).max(work.bottom - work.top) as f32;
+    ((longest * 0.9) as u32).clamp(1280, LARGEST)
 }
 
 fn size_of_source(source: &IWICBitmapSource) -> (u32, u32) {
@@ -401,6 +420,10 @@ fn gif(
     let mut canvas = Pixmap::new(width, height)?;
     let mut frames = Vec::new();
     let mut bytes = 0;
+    // A long GIF kept whole is hundreds of megabytes (300 frames of 640 by 480 took 370 MB):
+    // past a budget the frames are kept smaller, which a moving picture shows well enough.
+    let wanted = count.min(MOST_FRAMES) as f64 * width as f64 * height as f64 * 4.0;
+    let keep = (GIF_BUDGET as f64 / wanted).sqrt().min(1.0) as f32;
     for index in 0..count.min(MOST_FRAMES) {
         let Ok(frame) = (unsafe { decoder.GetFrame(index) }) else {
             break;
@@ -432,10 +455,13 @@ fn gif(
             Transform::identity(),
             None,
         );
-        bytes += canvas.data().len();
+        let kept = shrunk(&canvas, keep);
+        let kept_width = kept.width();
+        bytes += kept.data().len();
         frames.push(Frame {
-            sizes: vec![canvas.clone()],
+            sizes: vec![kept],
             delay_ms: if delay < 20 { 100 } else { delay },
+            upscale: width as f32 / kept_width as f32,
         });
         if bytes > MOST_FRAME_BYTES {
             break;
@@ -453,6 +479,35 @@ fn gif(
         }
     }
     (!frames.is_empty()).then_some(frames)
+}
+
+/// `picture` at `keep` of its size (a copy of it when that is 1).
+fn shrunk(picture: &Pixmap, keep: f32) -> Pixmap {
+    if keep >= 1.0 {
+        return picture.clone();
+    }
+    let (w, h) = (
+        ((picture.width() as f32 * keep).round() as u32).max(1),
+        ((picture.height() as f32 * keep).round() as u32).max(1),
+    );
+    let Some(mut small) = Pixmap::new(w, h) else {
+        return picture.clone();
+    };
+    small.draw_pixmap(
+        0,
+        0,
+        picture.as_ref(),
+        &PixmapPaint {
+            quality: tiny_skia::FilterQuality::Bilinear,
+            ..PixmapPaint::default()
+        },
+        Transform::from_scale(
+            w as f32 / picture.width() as f32,
+            h as f32 / picture.height() as f32,
+        ),
+        None,
+    );
+    small
 }
 
 /// Makes a rectangle of `canvas` see-through.
