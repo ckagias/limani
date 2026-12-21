@@ -142,7 +142,7 @@ enum Control {
     LiquidGlass,
     /// The Buddy on the Dock, picked from pictures: off, or one of its characters.
     Buddy,
-    /// The season effect over the screen, chosen from a menu.
+    /// The season effect over the screen, picked from pictures.
     Season,
     /// The button that uninstalls Limani.
     Uninstall,
@@ -184,7 +184,6 @@ impl Control {
                 | Control::SearchEngine
                 | Control::RecentCount
                 | Control::MenuBarIcon
-                | Control::Season
         )
     }
 
@@ -218,6 +217,7 @@ impl Control {
             Control::Appearance
                 | Control::LiquidGlass
                 | Control::Buddy
+                | Control::Season
                 | Control::Accent
                 | Control::Highlight
                 | Control::Corners
@@ -231,7 +231,10 @@ impl Control {
     /// A picture that stands in the middle of its card, wider than a choice's, with no name
     /// beside it.
     fn is_wide(self) -> bool {
-        matches!(self, Control::Corners | Control::DockPreview)
+        matches!(
+            self,
+            Control::Corners | Control::DockPreview | Control::Season
+        )
     }
 
     /// A push button.
@@ -522,12 +525,13 @@ const PAGES: [Page; 9] = [
             untitled(&[Row::new(Control::Buddy, "Buddy")
                 .note("A small friend that lives on the Dock.")
                 .keys("companion mascot pet character")]),
-            card(
+            described(
                 "Seasons",
+                "Auto follows the date: spring from March, summer from June, autumn from \
+                 September and winter from December.",
                 &[
-                    Row::new(Control::Season, "Season effect")
-                        .note("It settles on windows and the Dock. Sweep it off with the pointer.")
-                        .keys("snow winter weather"),
+                    Row::new(Control::Season, "Season")
+                        .keys("effect snow winter leaves autumn petals spring fireflies summer auto"),
                     switch(Feature::SeasonIdle, "Only when I'm away").keys("idle"),
                 ],
             ),
@@ -979,18 +983,10 @@ fn lacks(control: Control, screens: i32, transparent: bool, bar: bool) -> Option
 /// The appearance picker: each choice's cell, the picture in it, and the room above it.
 const LOOK_CELL: f32 = 86.0;
 const LOOK: (f32, f32) = (64.0, 42.0);
-/// The season effects a pop-up offers: 0 is off.
-const SEASONS: [u8; 5] = [0, 1, 2, 3, 4];
-
-fn season_label(season: u8) -> &'static str {
-    match season {
-        1 => "Snow",
-        2 => "Autumn Leaves",
-        3 => "Spring Petals",
-        4 => "Summer Fireflies",
-        _ => "Off",
-    }
-}
+/// The season picker: each choice's cell, the picture in it, and its name, off first.
+const SEASON_CELL: f32 = 68.0;
+const SEASON: (f32, f32) = (56.0, 40.0);
+const SEASON_NAMES: [&str; 6] = ["Off", "Auto", "Spring", "Summer", "Autumn", "Winter"];
 
 /// The Buddy picker: Off and each character, one cell each, and the side of a picture.
 const BUDDY_CHOICES: usize = crate::buddy::NAMES.len() + 1;
@@ -1025,6 +1021,11 @@ fn picker(control: Control) -> (f32, f32, f32) {
             12.0,
             BUDDY_CELL * BUDDY_PER_ROW as f32,
             BUDDY_ROWS as f32 * BUDDY_STRIDE,
+        ),
+        Control::Season => (
+            12.0,
+            SEASON_CELL * SEASON_NAMES.len() as f32,
+            SEASON.1 + 6.0 + PICK_NAME,
         ),
         Control::Scene(_) => (
             12.0,
@@ -1125,6 +1126,7 @@ fn option_at(control: Control, target: Rect, x: f32, y: f32) -> Option<usize> {
         Control::Appearance => Appearance::ALL.len(),
         Control::LiquidGlass => LiquidGlass::ALL.len(),
         Control::Buddy => BUDDY_CHOICES,
+        Control::Season => SEASON_NAMES.len(),
         Control::Scene(_) => Scene::COUNT,
         Control::Accent => Accent::ALL.len(),
         Control::Highlight => HIGHLIGHTS.len(),
@@ -1866,6 +1868,7 @@ impl Window {
             }
             // Without glass the bar is solid either way.
             Control::BarBackground => bar && features.has(Feature::Glass),
+            Control::Feature(Feature::SeasonIdle) => self.values.settings.season > 0,
             Control::RevealDelay | Control::RevealSpeed => {
                 self.values.dock_hides || self.values.settings.hide_over_maximized
             }
@@ -2642,7 +2645,6 @@ impl Window {
             Control::Corner(corner) => s.corners[corner].label(),
             Control::SearchEngine => s.search_engine.label(),
             Control::RecentCount => recent_label(s.recent_count),
-            Control::Season => season_label(s.season),
             Control::MenuBarIcon
                 if crate::custom_icons::has(crate::custom_icons::MENU_BAR_MARK) =>
             {
@@ -2701,6 +2703,7 @@ impl Window {
             Control::Appearance => settings.appearance = Appearance::ALL[i],
             Control::LiquidGlass => settings.liquid_glass = LiquidGlass::ALL[i],
             Control::Buddy => settings.buddy = i as u8,
+            Control::Season => settings.season = i as u8,
             Control::Scene(scene) => scene.set(settings, &mut self.values.dock_hides, i),
             Control::Accent => settings.accent = Accent::ALL[i],
             Control::Highlight => settings.highlight = HIGHLIGHTS[i],
@@ -3508,6 +3511,7 @@ impl Window {
                 Control::Appearance => self.draw_looks(canvas, target),
                 Control::LiquidGlass => self.draw_glass_looks(canvas, target, dim),
                 Control::Buddy => self.draw_buddies(canvas, target),
+                Control::Season => self.draw_season_choices(canvas, target),
                 Control::Scene(scene) => self.draw_scenes(canvas, target, scene, dim),
                 Control::Accent => {
                     let all: Vec<_> = Accent::ALL.into_iter().map(Some).collect();
@@ -4142,6 +4146,34 @@ impl Window {
                 if chosen { 0.92 } else { 0.62 } * dim,
             );
         }
+    }
+
+    /// Off, auto and the four seasons, each a small picture over its name.
+    fn draw_season_choices(&self, canvas: &mut Pixmap, area: Rect) {
+        let s = self.scale;
+        let (width, height) = ((SEASON.0 * s).round(), (SEASON.1 * s).round());
+        let picture = |i: usize| {
+            let mut picture = Pixmap::new(width as u32, height as u32)?;
+            let bytes = crate::seasons::preview(i as u8, width as u32, height as u32, s);
+            // The season's pictures are blue first; these are red first.
+            for (to, from) in picture
+                .data_mut()
+                .chunks_exact_mut(4)
+                .zip(bytes.chunks_exact(4))
+            {
+                to.copy_from_slice(&[from[2], from[1], from[0], from[3]]);
+            }
+            Some(picture)
+        };
+        self.draw_pictures(
+            canvas,
+            area,
+            SEASON_NAMES.len(),
+            usize::from(self.values.settings.season),
+            1.0,
+            picture,
+            |i| SEASON_NAMES[i],
+        );
     }
 
     /// Off, and each character's face, over its name, the chosen one ringed in the accent.
@@ -5538,16 +5570,6 @@ unsafe extern "system" fn settings_proc(
                     |s, v| s.recent_count = v,
                     None,
                 ),
-                Some((Control::Season, below)) => choose(
-                    hwnd,
-                    below,
-                    crate::menu::Align::Right,
-                    &SEASONS,
-                    season_label,
-                    |s| s.season,
-                    |s, v| s.season = v,
-                    None,
-                ),
                 Some((Control::MenuBarIcon, below)) => {
                     choose_mark(hwnd, below);
                     None
@@ -6428,6 +6450,7 @@ mod tests {
                 (Control::Appearance, Appearance::ALL.len()),
                 (Control::LiquidGlass, LiquidGlass::ALL.len()),
                 (Control::Buddy, BUDDY_CHOICES),
+                (Control::Season, SEASON_NAMES.len()),
                 (Control::Accent, Accent::ALL.len()),
                 (Control::Highlight, HIGHLIGHTS.len()),
             ] {
@@ -6465,6 +6488,9 @@ mod tests {
                         }
                         Control::Buddy => {
                             assert_eq!(usize::from(w.values.settings.buddy), i)
+                        }
+                        Control::Season => {
+                            assert_eq!(usize::from(w.values.settings.season), i)
                         }
                         Control::Highlight => {
                             assert_eq!(w.values.settings.highlight, HIGHLIGHTS[i])

@@ -517,7 +517,7 @@ pub struct Settings {
     /// The Buddy standing on the Dock: 0 is off, 1 and up a character from the sheet, in the order of
     /// `buddy::NAMES`.
     pub buddy: u8,
-    /// The season effect over the screen: 0 is off, 1 and up an effect, in the
+    /// The season effect over the screen: 0 is off, 1 and up a choice, in the
     /// order of `seasons::NAMES`.
     pub season: u8,
     /// How large the icons and names in the settings window's sidebar are.
@@ -1656,7 +1656,7 @@ impl Settings {
                 .unwrap_or(&"off")
         ));
         text.push_str(&format!(
-            "\n# A season effect over the screen: off, snow, leaves, petals or fireflies.\nseason = {}\n",
+            "\n# A season effect over the screen: off, auto (by the date), spring, summer, autumn or winter.\nseason = {}\n",
             self.season
                 .checked_sub(1)
                 .and_then(|i| crate::seasons::NAMES.get(usize::from(i)))
