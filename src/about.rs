@@ -17,8 +17,8 @@ use windows::Win32::System::SystemInformation::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, GetForegroundWindow, WA_INACTIVE, WM_ACTIVATE, WM_KEYDOWN, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEMOVE,
+    DefWindowProcW, GetForegroundWindow, IDC_ARROW, IDC_HAND, WA_INACTIVE, WM_ACTIVATE, WM_KEYDOWN,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_SETCURSOR,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
@@ -530,6 +530,12 @@ unsafe extern "system" fn about_proc(
                 }
             });
             LRESULT(0)
+        }
+        // A hand over what can be clicked, as in the rest of Limani.
+        WM_SETCURSOR if crate::win::over_inside(lparam) => {
+            let (x, y) = crate::win::cursor_in(hwnd);
+            let over = with(|s| s.button_at(x, y).is_some()).unwrap_or(false);
+            crate::win::show_pointer(if over { IDC_HAND } else { IDC_ARROW })
         }
         WM_LBUTTONDOWN => {
             let (x, y) = point();
