@@ -222,7 +222,7 @@ fn size(bytes: u64) -> String {
 
 /// "Windows 11 Pro 25H2 (26100.4061)". The registry still calls Windows 11 "Windows 10" in
 /// its product name, so the build number decides.
-fn windows_version() -> String {
+pub fn windows_version() -> String {
     let key = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
     let product = reg_string(HKEY_LOCAL_MACHINE, key, "ProductName").unwrap_or_default();
     let build = reg_string(HKEY_LOCAL_MACHINE, key, "CurrentBuild").unwrap_or_default();

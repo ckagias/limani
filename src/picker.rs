@@ -1,5 +1,5 @@
 //! Windows' file and folder pickers, opened in a short-lived copy of Limani
-//! (`limani.exe --pick-icon` or `--pick-folder`). The picker pulls some thirty shell DLLs
+//! (`limani.exe --pick-icon`, `--pick-folder`, `--pick-settings` or `--save-settings`). The picker pulls some thirty shell DLLs
 //! (Explorer's own interface, the device views, the network providers) into the process that
 //! shows it, and Windows never unloads them: some 4 to 5 MB stayed in the Dock after every
 //! first use. In a copy that ends with the dialog they go with it.
@@ -29,6 +29,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 const ICON_FLAG: &str = "--pick-icon";
 const FOLDER_FLAG: &str = "--pick-folder";
+const OPEN_SETTINGS_FLAG: &str = "--pick-settings";
+const SAVE_SETTINGS_FLAG: &str = "--save-settings";
 /// No console window for the helper.
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -38,6 +40,10 @@ pub enum Kind {
     Icon,
     /// A folder to keep in the Dock.
     Folder,
+    /// A settings file to take the settings from.
+    OpenSettings,
+    /// Where to save a copy of the settings.
+    SaveSettings,
 }
 
 impl Kind {
@@ -45,6 +51,8 @@ impl Kind {
         match self {
             Kind::Icon => ICON_FLAG,
             Kind::Folder => FOLDER_FLAG,
+            Kind::OpenSettings => OPEN_SETTINGS_FLAG,
+            Kind::SaveSettings => SAVE_SETTINGS_FLAG,
         }
     }
 }
@@ -52,11 +60,15 @@ impl Kind {
 /// What this copy of Limani was started to ask for, and the window it belongs to, if it's a
 /// helper.
 pub fn requested() -> Option<(Kind, HWND)> {
-    let mut arguments = std::env::args().skip_while(|a| a != ICON_FLAG && a != FOLDER_FLAG);
-    let kind = match arguments.next()?.as_str() {
-        ICON_FLAG => Kind::Icon,
-        _ => Kind::Folder,
-    };
+    let all = [
+        Kind::Icon,
+        Kind::Folder,
+        Kind::OpenSettings,
+        Kind::SaveSettings,
+    ];
+    let mut arguments = std::env::args().skip_while(|a| !all.iter().any(|k| k.flag() == a));
+    let flag = arguments.next()?;
+    let kind = all.into_iter().find(|k| k.flag() == flag)?;
     let owner = arguments.next()?.parse::<isize>().ok()?;
     Some((kind, HWND(owner as _)))
 }
@@ -75,10 +87,97 @@ pub fn run(kind: Kind, owner: HWND) {
     let chosen = match kind {
         Kind::Icon => crate::shell::pick_icon_here(owner),
         Kind::Folder => crate::shell::pick_folder_here(owner),
+        Kind::OpenSettings => open_settings_here(owner),
+        Kind::SaveSettings => save_settings_here(owner),
     };
     if let Some(path) = chosen {
         let mut out = std::io::stdout();
         let _ = out.write_all(path.as_bytes()).and_then(|()| out.flush());
+    }
+}
+
+/// Asks for a settings file to import; None if cancelled. Through a helper, like the others.
+pub fn open_settings(owner: HWND) -> Option<String> {
+    match ask(Kind::OpenSettings, owner) {
+        Some(answer) => answer,
+        None => open_settings_here(owner),
+    }
+}
+
+/// Asks where to save the settings; None if cancelled. Through a helper, like the others.
+pub fn save_settings(owner: HWND) -> Option<String> {
+    match ask(Kind::SaveSettings, owner) {
+        Some(answer) => answer,
+        None => save_settings_here(owner),
+    }
+}
+
+/// What the two settings dialogs list: Limani's own files first.
+fn settings_filters() -> [windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC; 2] {
+    use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+    use windows::core::w;
+    [
+        COMDLG_FILTERSPEC {
+            pszName: w!("Limani settings (*.ini)"),
+            pszSpec: w!("*.ini"),
+        },
+        COMDLG_FILTERSPEC {
+            pszName: w!("All files"),
+            pszSpec: w!("*.*"),
+        },
+    ]
+}
+
+/// The settings file's picker, shown by this process.
+fn open_settings_here(owner: HWND) -> Option<String> {
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
+    use windows::Win32::UI::Shell::{
+        FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH,
+    };
+    use windows::core::w;
+    unsafe {
+        let dialog: IFileOpenDialog =
+            CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let options = dialog.GetOptions().ok()?;
+        dialog
+            .SetOptions(options | FOS_FILEMUSTEXIST | FOS_FORCEFILESYSTEM)
+            .ok()?;
+        let _ = dialog.SetFileTypes(&settings_filters());
+        let _ = dialog.SetTitle(w!("Import Settings"));
+        dialog.Show(Some(owner)).ok()?;
+        let item = dialog.GetResult().ok()?;
+        let path = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let text = path.to_string().ok();
+        CoTaskMemFree(Some(path.0 as *const _));
+        text
+    }
+}
+
+/// The save dialog for the settings, shown by this process.
+fn save_settings_here(owner: HWND) -> Option<String> {
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
+    use windows::Win32::UI::Shell::{
+        FOS_FORCEFILESYSTEM, FOS_OVERWRITEPROMPT, FileSaveDialog, IFileSaveDialog,
+        SIGDN_FILESYSPATH,
+    };
+    use windows::core::w;
+    unsafe {
+        let dialog: IFileSaveDialog =
+            CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let options = dialog.GetOptions().ok()?;
+        dialog
+            .SetOptions(options | FOS_OVERWRITEPROMPT | FOS_FORCEFILESYSTEM)
+            .ok()?;
+        let _ = dialog.SetFileTypes(&settings_filters());
+        let _ = dialog.SetDefaultExtension(w!("ini"));
+        let _ = dialog.SetFileName(w!("Limani settings.ini"));
+        let _ = dialog.SetTitle(w!("Export Settings"));
+        dialog.Show(Some(owner)).ok()?;
+        let item = dialog.GetResult().ok()?;
+        let path = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let text = path.to_string().ok();
+        CoTaskMemFree(Some(path.0 as *const _));
+        text
     }
 }
 
@@ -194,6 +293,16 @@ mod tests {
 
     #[test]
     fn each_kind_has_its_own_flag() {
-        assert_ne!(Kind::Icon.flag(), Kind::Folder.flag());
+        let all = [
+            Kind::Icon,
+            Kind::Folder,
+            Kind::OpenSettings,
+            Kind::SaveSettings,
+        ];
+        for (i, a) in all.iter().enumerate() {
+            for b in &all[i + 1..] {
+                assert_ne!(a.flag(), b.flag());
+            }
+        }
     }
 }

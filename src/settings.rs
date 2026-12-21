@@ -1335,7 +1335,7 @@ impl Settings {
         }
     }
 
-    fn parse(text: &str) -> Self {
+    pub fn parse(text: &str) -> Self {
         let mut settings = Self::default();
         // Before there was a choice, a switch: off meant Start.
         let mut old_win_key: Option<bool> = None;
@@ -1518,7 +1518,26 @@ impl Settings {
         settings
     }
 
-    fn to_text(self) -> String {
+    /// The settings in a file somebody gave, if it holds any: a file with no setting of Limani's
+    /// in it isn't one, and would only put every setting back to its default.
+    pub fn from_file(text: &str) -> Option<Self> {
+        let key = |line: &str| {
+            let line = line.trim();
+            (!line.starts_with('#')).then(|| line.split_once('=').map(|(k, _)| k.trim().to_owned()))
+        };
+        let ours: Vec<String> = Self::default()
+            .to_text()
+            .lines()
+            .filter_map(|l| key(l).flatten())
+            .collect();
+        let holds = text
+            .lines()
+            .filter_map(|l| key(l).flatten())
+            .any(|k| ours.contains(&k));
+        holds.then(|| Self::parse(text))
+    }
+
+    pub fn to_text(self) -> String {
         let mut text = format!(
             "# Limani dock settings. Changes apply as soon as the file is saved.\n\
              \n\
@@ -1733,6 +1752,27 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn only_a_file_with_settings_in_it_is_taken_as_settings() {
+        // Anything else would only put every setting back to its default.
+        for text in [
+            "",
+            "hello\nworld = 1\n",
+            "# icon_size = 52\n",
+            "just some notes",
+        ] {
+            assert!(Settings::from_file(text).is_none(), "{text:?}");
+        }
+        assert!(Settings::from_file("icon_size = 48\n").is_some());
+        // What is exported comes back whole.
+        let mut kept = Settings::default();
+        kept.icon_size = 52.0;
+        kept.hide_menu_bar = !kept.hide_menu_bar;
+        kept.buddy = 3;
+        let back = Settings::from_file(&kept.to_text()).unwrap();
+        assert!(back == kept);
     }
 
     #[test]
