@@ -589,14 +589,6 @@ impl Shown {
         }
     }
 
-    pub fn label(self) -> &'static str {
-        match self {
-            Shown::Never => "Don't Show",
-            Shown::WhenActive => "Show When Active",
-            Shown::Always => "Always Show",
-        }
-    }
-
     /// Whether an item set so shows while it's `active` or not.
     pub fn shows(self, active: bool) -> bool {
         self == Shown::Always || self == Shown::WhenActive && active

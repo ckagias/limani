@@ -98,12 +98,12 @@ enum Control {
     Feature(Feature),
     /// What a hot corner does, chosen from a menu; its place in `corners::NAMES`.
     Corner(usize),
-    /// How the Downloads stack opens, chosen from a menu.
+    /// How the Downloads stack opens, chosen from segments.
     DownloadsView,
     /// A choice shown as small pictures of the screen: the Dock's side, how a window goes
     /// into it, when hovering shows previews, when the Dock and menu bar keep out of the way.
     Scene(Scene),
-    /// Which screen the Dock stays on when it stays on one, chosen from a menu.
+    /// Which screen the Dock stays on when it stays on one, chosen from segments.
     DockScreen,
     /// How long the pointer waits at the edge before a hidden Dock comes.
     RevealDelay,
@@ -117,13 +117,13 @@ enum Control {
     Accent,
     /// The colour behind selected text, chosen from a menu.
     Highlight,
-    /// How large the sidebar's icons are, chosen from a menu.
+    /// How large the sidebar's icons are, chosen from segments.
     SidebarSize,
     /// How many apps and documents Recent Items lists, chosen from a menu.
     RecentCount,
     /// The picture at the menu bar's far left, chosen from a menu.
     MenuBarIcon,
-    /// When an extra item shows in the menu bar, chosen from a menu.
+    /// When an extra item shows in the menu bar, chosen from segments.
     BarExtra(Extra),
     /// The button that opens the clock's own page.
     ClockOptions,
@@ -163,15 +163,23 @@ impl Control {
         matches!(
             self,
             Control::Corner(_)
-                | Control::DownloadsView
-                | Control::WinKey
                 | Control::SearchEngine
-                | Control::DockScreen
                 | Control::Highlight
-                | Control::SidebarSize
                 | Control::RecentCount
                 | Control::MenuBarIcon
+        )
+    }
+
+    /// A choice of up to three short names, shown as a row of segments with every option in
+    /// view and picked with one click. Longer lists, and menus that do something, stay pop-ups.
+    fn is_segmented(self) -> bool {
+        matches!(
+            self,
+            Control::DownloadsView
+                | Control::SidebarSize
                 | Control::BarExtra(_)
+                | Control::WinKey
+                | Control::DockScreen
         )
     }
 
@@ -893,6 +901,41 @@ fn picker(control: Control) -> (f32, f32, f32) {
     }
 }
 
+/// The names on a segmented control's segments, in the order of the choices.
+fn segments(control: Control) -> Vec<&'static str> {
+    match control {
+        Control::DownloadsView => crate::stack::View::ALL
+            .into_iter()
+            .map(crate::stack::View::label)
+            .collect(),
+        Control::SidebarSize => SidebarSize::ALL
+            .into_iter()
+            .map(SidebarSize::label)
+            .collect(),
+        Control::WinKey => crate::settings::WinTap::ALL
+            .into_iter()
+            .map(crate::settings::WinTap::label)
+            .collect(),
+        Control::DockScreen => DockOn::fixed_choices(crate::shell::screens().len())
+            .iter()
+            .map(|screen| screen.label())
+            .collect(),
+        Control::BarExtra(extra) => extra.choices()[1..]
+            .iter()
+            .map(|shown| match shown {
+                Shown::Always => "Always",
+                _ => "When Active",
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The room a segment needs for its name, in points, and the segmented control's height.
+const SEGMENT_PAD: f32 = 12.0;
+const SEGMENT_HEIGHT: f32 = 22.0;
+const SEGMENT_MIN: f32 = 52.0;
+
 /// Which of a picker's choices is at `(x, y)`, `target` being where the picker is.
 fn option_at(control: Control, target: Rect, x: f32, y: f32) -> Option<usize> {
     let count = match control {
@@ -901,6 +944,7 @@ fn option_at(control: Control, target: Rect, x: f32, y: f32) -> Option<usize> {
         Control::Buddy => BUDDY_CHOICES,
         Control::Scene(_) => Scene::COUNT,
         Control::Accent => Accent::ALL.len(),
+        c if c.is_segmented() => segments(c).len(),
         _ => return None,
     };
     if x < target.left() || x >= target.right() || y < target.top() || y >= target.bottom() {
@@ -1785,6 +1829,10 @@ impl Window {
                         h * s,
                     )
                     .unwrap()
+                } else if row.control.is_segmented() {
+                    // Every segment as wide as the longest name, and all in view.
+                    let (w, h) = self.segmented_size(row.control);
+                    target((w, h))
                 } else if let Some(value) = self.chosen(row.control) {
                     // Only as wide as what's drawn: the value, the chevrons and the wash.
                     let style = text::Style {
@@ -2345,12 +2393,8 @@ impl Window {
         let s = &self.values.settings;
         Some(match control {
             Control::Corner(corner) => s.corners[corner].label(),
-            Control::DownloadsView => s.downloads_view.label(),
-            Control::WinKey => s.win_key.label(),
             Control::SearchEngine => s.search_engine.label(),
-            Control::DockScreen => s.dock_on.label(),
             Control::Highlight => highlight_label(s.highlight),
-            Control::SidebarSize => s.sidebar.label(),
             Control::RecentCount => recent_label(s.recent_count),
             Control::MenuBarIcon
                 if crate::custom_icons::has(crate::custom_icons::MENU_BAR_MARK) =>
@@ -2358,11 +2402,6 @@ impl Window {
                 "Custom"
             }
             Control::MenuBarIcon => "Default",
-            // Unticked, the choice it would have waits dimmed, as in System Settings.
-            Control::BarExtra(extra) => match s.extras[extra as usize] {
-                Shown::Never => kept(extra).label(),
-                shown => shown.label(),
-            },
             _ => return None,
         })
     }
@@ -2417,6 +2456,15 @@ impl Window {
             Control::Buddy => settings.buddy = i as u8,
             Control::Scene(scene) => scene.set(settings, &mut self.values.dock_hides, i),
             Control::Accent => settings.accent = Accent::ALL[i],
+            Control::DownloadsView => settings.downloads_view = crate::stack::View::ALL[i],
+            Control::SidebarSize => settings.sidebar = SidebarSize::ALL[i],
+            Control::WinKey => settings.win_key = crate::settings::WinTap::ALL[i],
+            Control::DockScreen => {
+                if let Some(screen) = DockOn::fixed_choices(crate::shell::screens().len()).get(i) {
+                    settings.dock_on = *screen;
+                }
+            }
+            Control::BarExtra(extra) => settings.extras[extra as usize] = extra.choices()[1 + i],
             _ => {}
         }
     }
@@ -2438,7 +2486,8 @@ impl Window {
         self.pressed_row(x, y).is_some_and(|p| {
             // Around a picker's choices there's nothing to click.
             self.enabled(p.control)
-                && (!p.control.is_picker() || option_at(p.control, p.target, x, y).is_some())
+                && (!(p.control.is_picker() || p.control.is_segmented())
+                    || option_at(p.control, p.target, x, y).is_some())
         })
     }
 
@@ -2538,7 +2587,7 @@ impl Window {
             self.choice_menu = Some((hit.control, below));
             return After::Nothing;
         }
-        if hit.control.is_picker() {
+        if hit.control.is_picker() || hit.control.is_segmented() {
             let Some(i) = option_at(hit.control, hit.target, x, y) else {
                 return After::Nothing;
             };
@@ -3177,15 +3226,14 @@ impl Window {
                     if let Some(check) = check {
                         self.draw_check(canvas, check, on, dim);
                     }
-                    let value = self.chosen(p.control).unwrap_or_default();
-                    self.draw_choice(
+                    self.draw_segmented(
                         canvas,
                         target,
-                        value,
-                        hot && on,
+                        p.control,
                         if on { dim } else { dim * 0.5 },
                     );
                 }
+                c if c.is_segmented() => self.draw_segmented(canvas, target, c, dim),
                 c if c.is_choice() => {
                     let value = self.chosen(c).unwrap_or_default();
                     self.draw_choice(canvas, target, value, hot, dim);
@@ -3723,6 +3771,95 @@ impl Window {
                 crate::render::blit(canvas, &glyphs, tx, ty, opacity);
             } else {
                 crate::render::blit_text(canvas, &glyphs, tx, ty, opacity);
+            }
+        }
+    }
+
+    /// The size, in points, of a segmented control: every segment as wide as the longest name.
+    fn segmented_size(&self, control: Control) -> (f32, f32) {
+        let s = self.scale;
+        let style = text::Style {
+            size: 12.5 * s,
+            bold: false,
+        };
+        let names = segments(control);
+        let longest = names
+            .iter()
+            .filter_map(|name| render(name, &style, (CHOICE.0 * s) as u32))
+            .map(|(_, used)| used as f32 / s)
+            .fold(0.0, f32::max);
+        let each = (longest + 2.0 * SEGMENT_PAD).max(SEGMENT_MIN).ceil();
+        (each * names.len() as f32, SEGMENT_HEIGHT)
+    }
+
+    /// Which segment of a segmented control is on. An unticked menu bar item holds the one it
+    /// would show when ticked again.
+    fn segment_on(&self, control: Control) -> usize {
+        let s = &self.values.settings;
+        match control {
+            Control::DownloadsView => crate::stack::View::ALL
+                .iter()
+                .position(|v| *v == s.downloads_view),
+            Control::SidebarSize => SidebarSize::ALL.iter().position(|v| *v == s.sidebar),
+            Control::WinKey => crate::settings::WinTap::ALL
+                .iter()
+                .position(|v| *v == s.win_key),
+            Control::DockScreen => DockOn::fixed_choices(crate::shell::screens().len())
+                .iter()
+                .position(|v| *v == s.dock_on),
+            Control::BarExtra(extra) => {
+                let shown = match s.extras[extra as usize] {
+                    Shown::Never => kept(extra),
+                    shown => shown,
+                };
+                extra.choices()[1..].iter().position(|v| *v == shown)
+            }
+            _ => None,
+        }
+        .unwrap_or(0)
+    }
+
+    /// A row of segments in a track, the one that's on filled with the accent.
+    fn draw_segmented(&self, canvas: &mut Pixmap, area: Rect, control: Control, opacity: f32) {
+        let s = self.scale;
+        let names = segments(control);
+        if names.is_empty() {
+            return;
+        }
+        let fade = |mut c: Color| {
+            c.apply_opacity(opacity);
+            c
+        };
+        let (x, y, w, h) = (area.left(), area.top(), area.width(), area.height());
+        crate::render::fill_rounded(canvas, x, y, w, h, 6.0 * s, fade(ink(0.1)));
+        let each = w / names.len() as f32;
+        let on = self.segment_on(control);
+        let style = text::Style {
+            size: 12.5 * s,
+            bold: false,
+        };
+        for (i, name) in names.iter().enumerate() {
+            let left = x + each * i as f32;
+            if i == on {
+                let inset = 2.0 * s;
+                crate::render::fill_rounded(
+                    canvas,
+                    left + inset,
+                    y + inset,
+                    each - 2.0 * inset,
+                    h - 2.0 * inset,
+                    4.5 * s,
+                    fade(crate::theme::accent_switch(255)),
+                );
+            }
+            if let Some((glyphs, used)) = render(name, &style, each as u32) {
+                let tx = left + (each - used as f32) / 2.0;
+                let ty = y + (h - glyphs.height() as f32) / 2.0;
+                if i == on {
+                    crate::render::blit(canvas, &glyphs, tx, ty, opacity);
+                } else {
+                    crate::render::blit_text(canvas, &glyphs, tx, ty, 0.85 * opacity);
+                }
             }
         }
     }
@@ -4380,24 +4517,6 @@ unsafe extern "system" fn settings_proc(
                     |s, v| s.corners[corner] = v,
                     Some(Action::Nothing),
                 ),
-                Some((Control::DownloadsView, below)) => choose(
-                    hwnd,
-                    below,
-                    &crate::stack::View::ALL,
-                    crate::stack::View::label,
-                    |s| s.downloads_view,
-                    |s, v| s.downloads_view = v,
-                    None,
-                ),
-                Some((Control::WinKey, below)) => choose(
-                    hwnd,
-                    below,
-                    &crate::settings::WinTap::ALL,
-                    crate::settings::WinTap::label,
-                    |s| s.win_key,
-                    |s, v| s.win_key = v,
-                    None,
-                ),
                 Some((Control::SearchEngine, below)) => choose(
                     hwnd,
                     below,
@@ -4405,15 +4524,6 @@ unsafe extern "system" fn settings_proc(
                     crate::settings::SearchEngine::label,
                     |s| s.search_engine,
                     |s, v| s.search_engine = v,
-                    None,
-                ),
-                Some((Control::DockScreen, below)) => choose(
-                    hwnd,
-                    below,
-                    DockOn::fixed_choices(crate::shell::screens().len()),
-                    DockOn::label,
-                    |s| s.dock_on,
-                    |s, v| s.dock_on = v,
                     None,
                 ),
                 Some((Control::Highlight, below)) => choose(
@@ -4425,15 +4535,6 @@ unsafe extern "system" fn settings_proc(
                     |s, v| s.highlight = v,
                     Some(None),
                 ),
-                Some((Control::SidebarSize, below)) => choose(
-                    hwnd,
-                    below,
-                    &SidebarSize::ALL,
-                    SidebarSize::label,
-                    |s| s.sidebar,
-                    |s, v| s.sidebar = v,
-                    None,
-                ),
                 Some((Control::RecentCount, below)) => choose(
                     hwnd,
                     below,
@@ -4441,15 +4542,6 @@ unsafe extern "system" fn settings_proc(
                     recent_label,
                     |s| s.recent_count,
                     |s, v| s.recent_count = v,
-                    None,
-                ),
-                Some((Control::BarExtra(extra), below)) => choose(
-                    hwnd,
-                    below,
-                    &extra.choices()[1..],
-                    Shown::label,
-                    move |s| s.extras[extra as usize],
-                    move |s, v| s.extras[extra as usize] = v,
                     None,
                 ),
                 Some((Control::MenuBarIcon, below)) => {
@@ -5158,6 +5250,43 @@ mod tests {
     }
 
     #[test]
+    fn a_click_on_a_segment_picks_it() {
+        let mut w = window();
+        for (name, control) in [
+            ("Desktop & Dock", Control::DownloadsView),
+            ("Appearance", Control::SidebarSize),
+            ("Shortcuts & Switcher", Control::WinKey),
+            ("Desktop & Dock", Control::DockScreen),
+        ] {
+            w.page = page(name);
+            // The Dock's screens are out of reach on a PC with only one.
+            w.values.settings.dock_on = DockOn::Main;
+            if !w.enabled(control) {
+                continue;
+            }
+            for scale in [1.0, 1.5] {
+                w.scale = scale;
+                w.width = WIDTH * scale;
+                w.height = HEIGHT * scale;
+                let count = segments(control).len();
+                assert!(count >= 2);
+                for i in (0..count).rev() {
+                    let row = w.layout().rows.into_iter().find(|p| p.control == control);
+                    let target = row.unwrap().target;
+                    let cell = target.width() / count as f32;
+                    let x = target.left() + cell * (i as f32 + 0.5);
+                    let y = HEADER * scale + (target.top() + target.bottom()) / 2.0 - w.scroll;
+                    assert!(w.clickable_at(x, y));
+                    w.press(x, y);
+                    assert_eq!(w.segment_on(control), i);
+                    // Picking what's already on changes nothing.
+                    assert!(matches!(w.press(x, y), After::Nothing));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_click_on_a_picture_or_a_dot_picks_it() {
         let mut w = window();
         w.page = page("Appearance");
@@ -5272,18 +5401,22 @@ mod tests {
         assert_eq!(shown(&w), Shown::WhenActive);
         w.press(boxed, y);
         assert_eq!(shown(&w), Shown::Never);
-        // Unticked, its pop-up does nothing.
-        w.press(row.target.left() + 2.0, y);
-        assert!(w.choice_menu.is_none());
+        // Unticked, its segments do nothing.
+        let (first, last) = (row.target.left() + 2.0, row.target.right() - 2.0);
+        w.press(last, y);
+        assert_eq!(shown(&w), Shown::Never);
         w.press(boxed, y);
         assert_eq!(shown(&w), Shown::WhenActive);
-        w.press(row.target.left() + 2.0, y);
-        assert_eq!(w.choice_menu.map(|c| c.0), Some(focus));
+        // Ticked, each segment is one click.
+        w.press(last, y);
+        assert_eq!(shown(&w), Shown::Always);
+        w.press(first, y);
+        assert_eq!(shown(&w), Shown::WhenActive);
+        w.press(last, y);
         // Ticked again, it shows what it showed when it was unticked.
-        w.values.settings.extras[Extra::Focus as usize] = Shown::Always;
         w.press(boxed, y);
         assert_eq!(shown(&w), Shown::Never);
-        assert_eq!(w.chosen(focus), Some("Always Show"));
+        assert_eq!(w.segment_on(focus), 1);
         w.press(boxed, y);
         assert_eq!(shown(&w), Shown::Always);
     }
