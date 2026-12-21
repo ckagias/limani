@@ -50,7 +50,7 @@ use windows::core::{HSTRING, Interface, h, w};
 use windows_numerics::{Vector2, Vector3};
 
 /// The effects, in the order of the `season` setting: 0 is off, 1 and up are these.
-pub const NAMES: [&str; 1] = ["snow"];
+pub const NAMES: [&str; 2] = ["snow", "leaves"];
 
 /// The Dock is told to look at the snow: sent by the thread that waits for the screen's frames.
 pub const WM_SEASON: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 25;
@@ -62,24 +62,123 @@ const FADE_IN: Duration = Duration::from_millis(1800);
 const FADE_OUT: Duration = Duration::from_millis(600);
 /// How often the Dock looks at how long the PC has been left alone, while nothing shows.
 pub const WAITING_MS: u32 = 1000;
-/// One flake for each this many pixels of the screen.
-const AREA_PER_FLAKE: f32 = 8000.0;
 /// The flakes' colour: a white with a touch of blue.
 const COLOUR: [f32; 3] = [236.0, 244.0, 255.0];
 /// The flake pictures: radii from 1 to 3 pixels, in this many steps.
 const SIZES: usize = 5;
 
+/// What falls.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Effect {
+    Snow,
+    Leaves,
+}
+
+/// The colours of the leaves: orange, red, yellow, brown, amber and olive.
+const LEAF_COLOURS: [[f32; 3]; 6] = [
+    [214.0, 84.0, 28.0],
+    [178.0, 34.0, 34.0],
+    [232.0, 168.0, 36.0],
+    [140.0, 84.0, 32.0],
+    [200.0, 122.0, 40.0],
+    [128.0, 104.0, 32.0],
+];
+
+impl Effect {
+    /// The effect the setting asks for, if any.
+    fn from_setting(setting: u8) -> Option<Effect> {
+        match setting {
+            1 => Some(Effect::Snow),
+            2 => Some(Effect::Leaves),
+            _ => None,
+        }
+    }
+
+    /// How many pictures of each size there are: leaves come in several colours.
+    fn variants(self) -> usize {
+        match self {
+            Effect::Snow => 1,
+            Effect::Leaves => LEAF_COLOURS.len(),
+        }
+    }
+
+    /// One flake for each this many pixels of the screen.
+    fn area_per_flake(self) -> f32 {
+        match self {
+            Effect::Snow => 8000.0,
+            Effect::Leaves => 42000.0,
+        }
+    }
+
+    /// The radius of flakes of size `size`, in pixels.
+    fn radius(self, size: usize, scale: f32) -> f32 {
+        let along = size as f32 / (SIZES - 1) as f32;
+        match self {
+            Effect::Snow => (1.0 + 2.0 * along) * scale,
+            Effect::Leaves => (6.0 + 4.0 * along) * scale,
+        }
+    }
+
+    /// How fast a flake of `depth` (0 far, 1 near) falls, in pixels a second.
+    fn speed(self, depth: f32) -> f32 {
+        match self {
+            Effect::Snow => 28.0 + 70.0 * depth,
+            Effect::Leaves => 34.0 + 34.0 * depth,
+        }
+    }
+
+    /// How far a flake sways to each side, a little and a lot, before scaling.
+    fn sway(self) -> (f32, f32) {
+        match self {
+            Effect::Snow => (6.0, 20.0),
+            Effect::Leaves => (14.0, 38.0),
+        }
+    }
+
+    /// Flakes a second onto each pixel of a window's top edge.
+    fn ledge_rate(self) -> f32 {
+        match self {
+            Effect::Snow => 0.018,
+            Effect::Leaves => 0.0035,
+        }
+    }
+
+    /// How high a drift grows, in pixels.
+    fn drift_max(self) -> f32 {
+        match self {
+            Effect::Snow => 16.0,
+            Effect::Leaves => 9.0,
+        }
+    }
+
+    /// How much higher than its neighbour a column may stand before it slumps.
+    fn slope(self) -> f32 {
+        match self {
+            Effect::Snow => 1.1,
+            Effect::Leaves => 2.2,
+        }
+    }
+
+    /// How much a flake that lands adds to its drift, by its radius.
+    fn deposit(self, radius: f32) -> f32 {
+        match self {
+            Effect::Snow => radius,
+            Effect::Leaves => radius * 0.55,
+        }
+    }
+
+    /// Whether the flakes turn as they fall.
+    fn turns(self) -> bool {
+        self == Effect::Leaves
+    }
+}
+
 /// The key of the Dock's drift, in place of a window's handle.
 const DOCK_KEY: isize = -1;
 /// A drift is measured in columns this many pixels wide.
 const COLUMN: i32 = 2;
-/// How much higher than its neighbour a column of snow may stand before it slumps.
-const SLOPE: f32 = 1.1;
-/// How high a drift grows, in pixels, and how many rows its picture has.
-const DRIFT_MAX: f32 = 16.0;
+/// How many rows a drift's picture has.
 const ROWS: i32 = 18;
-/// How many flakes a second fall onto each pixel of a window's top edge.
-const LEDGE_RATE: f32 = 0.018;
 /// A window narrower than this gets no snow.
 const LEDGE_MIN: i32 = 140;
 /// How often the list of windows is made again, besides when Windows says they changed.
@@ -207,13 +306,14 @@ struct Stage {
     flakes: VisualCollection,
     /// A picture of a flake of each size, and its side in pixels.
     sprites: Vec<(CompositionDrawingSurface, f32)>,
-    /// Flakes that have finished, ready to be sent again, of each size.
+    /// Flakes that have finished, ready to be sent again, of each size and colour.
     spare: Vec<Vec<SpriteVisual>>,
+    effect: Effect,
     _target: DesktopWindowTarget,
 }
 
 impl Stage {
-    fn new(area: RECT, scale: f32) -> windows::core::Result<Self> {
+    fn new(area: RECT, scale: f32, effect: Effect) -> windows::core::Result<Self> {
         unsafe {
             let compositor = crate::compositor::get()?;
             // Only to hand pictures over, so Windows' own software device does.
@@ -269,13 +369,16 @@ impl Stage {
                 drifts: drifts_layer.Children()?,
                 flakes: flakes_layer.Children()?,
                 sprites: Vec::new(),
-                spare: vec![Vec::new(); SIZES],
+                spare: vec![Vec::new(); SIZES * effect.variants()],
+                effect,
                 _target: target,
             };
             for size in 0..SIZES {
-                let (side, bytes) = disc(radius_of(size, scale));
-                let surface = stage.surface(side, side, &bytes)?;
-                stage.sprites.push((surface, side as f32));
+                for variant in 0..effect.variants() {
+                    let (side, bytes) = picture(effect, effect.radius(size, scale), variant, scale);
+                    let surface = stage.surface(side, side, &bytes)?;
+                    stage.sprites.push((surface, side as f32));
+                }
             }
             let _ = SetWindowPos(
                 hwnd,
@@ -344,23 +447,30 @@ impl Stage {
     }
 
     /// A flake of size `size`, not yet moving: one that has finished, or a new one.
-    fn sprite(&mut self, size: usize) -> windows::core::Result<SpriteVisual> {
-        if let Some(visual) = self.spare[size].pop() {
+    fn sprite(&mut self, size: usize, variant: usize) -> windows::core::Result<SpriteVisual> {
+        let index = size * self.effect.variants() + variant;
+        if let Some(visual) = self.spare[index].pop() {
             return Ok(visual);
         }
-        let (surface, side) = &self.sprites[size];
+        let (surface, side) = &self.sprites[index];
         let brush = self.compositor.CreateSurfaceBrushWithSurface(surface)?;
         let visual = self.compositor.CreateSpriteVisual()?;
         visual.SetSize(Vector2 { x: *side, y: *side })?;
         visual.SetBrush(&brush)?;
+        // A leaf turns about its middle.
+        visual.SetCenterPoint(Vector3 {
+            x: side / 2.0,
+            y: side / 2.0,
+            z: 0.0,
+        })?;
         self.flakes.InsertAtTop(&visual)?;
         Ok(visual)
     }
 
     /// Puts a flake that has finished away, out of sight, to be sent again.
-    fn put_away(&mut self, size: usize, visual: SpriteVisual) {
+    fn put_away(&mut self, size: usize, variant: usize, visual: SpriteVisual) {
         let _ = visual.SetOpacity(0.0);
-        self.spare[size].push(visual);
+        self.spare[size * self.effect.variants() + variant].push(visual);
     }
 
     /// Makes `visual`'s `property` go through `keys` (how far along, from 0 to 1, and the
@@ -404,9 +514,13 @@ impl Drop for Stage {
     }
 }
 
-/// The radius of flakes of size `size`, in pixels.
-fn radius_of(size: usize, scale: f32) -> f32 {
-    (1.0 + 2.0 * size as f32 / (SIZES - 1) as f32) * scale
+/// A picture of a flake of `radius`, its side and its pixels: a round, soft-edged dot of
+/// snow, or a leaf of colour number `variant`.
+fn picture(effect: Effect, radius: f32, variant: usize, scale: f32) -> (u32, Vec<u8>) {
+    match effect {
+        Effect::Snow => disc(radius),
+        Effect::Leaves => leaf(radius, variant, scale),
+    }
 }
 
 /// A picture of a flake of `radius`: a round, soft-edged dot, its side and its pixels.
@@ -431,6 +545,49 @@ fn disc(radius: f32) -> (u32, Vec<u8>) {
     (side, bytes)
 }
 
+/// A picture of a leaf as long as `radius` is wide, pointed at both ends and tilted a little,
+/// with a darker rib along it, lit from one side, in the colour number `variant`.
+fn leaf(radius: f32, variant: usize, scale: f32) -> (u32, Vec<u8>) {
+    let side = (radius * 2.0).ceil() as u32 + 2;
+    let middle = side as f32 / 2.0;
+    let colour = LEAF_COLOURS[variant % LEAF_COLOURS.len()];
+    let tilt = -0.45_f32;
+    let (sin, cos) = tilt.sin_cos();
+    let mut bytes = vec![0u8; (side * side * 4) as usize];
+    for row in 0..side {
+        for column in 0..side {
+            let (dx, dy) = (column as f32 + 0.5 - middle, row as f32 + 0.5 - middle);
+            // Along the leaf, from -1 at the stalk to 1 at the tip, and across it in pixels.
+            let along = (dx * cos - dy * sin) / radius;
+            let across = dx * sin + dy * cos;
+            if along.abs() > 1.0 + 0.6 / radius {
+                continue;
+            }
+            let half = 0.55 * radius * (1.0 - along * along).max(0.0).powf(0.8);
+            let inside = (half - across.abs() + 0.5).clamp(0.0, 1.0);
+            // The ends are cut off softly too.
+            let ends = ((1.0 - along.abs()) * radius + 0.5).clamp(0.0, 1.0);
+            let alpha = inside * ends;
+            if alpha <= 0.0 {
+                continue;
+            }
+            let mut shade = if across < 0.0 { 1.1 } else { 0.9 };
+            if across.abs() < 0.55 * scale.max(1.0) && along > -0.8 && along < 0.9 {
+                shade *= 0.72;
+            }
+            let at = ((row * side + column) * 4) as usize;
+            bytes[at] = (colour[2] * shade).min(255.0) as u8;
+            bytes[at + 1] = (colour[1] * shade).min(255.0) as u8;
+            bytes[at + 2] = (colour[0] * shade).min(255.0) as u8;
+            bytes[at] = (f32::from(bytes[at]) * alpha) as u8;
+            bytes[at + 1] = (f32::from(bytes[at + 1]) * alpha) as u8;
+            bytes[at + 2] = (f32::from(bytes[at + 2]) * alpha) as u8;
+            bytes[at + 3] = (255.0 * alpha) as u8;
+        }
+    }
+    (side, bytes)
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
     /// Falls over the whole screen and starts again at the top.
@@ -449,12 +606,14 @@ enum Kind {
 struct Flake {
     visual: SpriteVisual,
     size: usize,
+    variant: usize,
     kind: Kind,
     ends: Instant,
 }
 
 /// The snow along the top edge of a window.
 struct Drift {
+    effect: Effect,
     hwnd: isize,
     /// The window's frame, in the snow window's own coordinates.
     frame: RECT,
@@ -476,6 +635,7 @@ struct Drift {
 
 /// What is showing.
 struct Show {
+    effect: Effect,
     stage: Stage,
     /// The screen it is for, and the part of it the window covers.
     screen: RECT,
@@ -529,20 +689,24 @@ impl Seasons {
         dock: Option<RECT>,
     ) -> Option<u32> {
         let now = Instant::now();
-        let wanted = effect > 0 && allowed && !locked() && !battery_saver();
-        match &mut self.show {
-            None => {
+        let kind = Effect::from_setting(effect);
+        let wanted = kind.is_some() && allowed && !locked() && !battery_saver();
+        match (&mut self.show, kind) {
+            (None, Some(kind)) => {
                 if wanted && (!idle_only || idle() >= IDLE_AFTER) {
-                    self.begin(area, scale, now, dock);
+                    self.begin(kind, area, scale, now, dock);
                 }
             }
-            Some(show) => {
+            (None, None) => {}
+            (Some(show), kind) => {
                 show.dock = dock;
                 // With the choice made, anything done at the PC ends it; so does anything that
                 // keeps it away.
                 let moved = (show.screen.left, show.screen.top) != (area.left, area.top);
                 let busy = idle_only && idle() < IDLE_AFTER;
-                if show.leaving.is_none() && (!wanted || busy || moved) {
+                // Another season was picked.
+                let changed = kind != Some(show.effect);
+                if show.leaving.is_none() && (!wanted || busy || moved || changed) {
                     show.leaving = Some(now);
                     show.stage.fade(0.0, FADE_OUT.as_secs_f32());
                 }
@@ -553,7 +717,14 @@ impl Seasons {
         (std::mem::replace(&mut self.timer_ms, ms) != ms).then_some(ms)
     }
 
-    fn begin(&mut self, screen: RECT, scale: f32, now: Instant, dock: Option<RECT>) {
+    fn begin(
+        &mut self,
+        effect: Effect,
+        screen: RECT,
+        scale: f32,
+        now: Instant,
+        dock: Option<RECT>,
+    ) {
         // One pixel short of the screen's edges all round: a window that covers the whole
         // screen is taken by Windows for a full-screen app, and the Dock would hide.
         let area = RECT {
@@ -562,7 +733,7 @@ impl Seasons {
             right: screen.right - 1,
             bottom: screen.bottom - 1,
         };
-        let Ok(stage) = Stage::new(area, scale) else {
+        let Ok(stage) = Stage::new(area, scale, effect) else {
             return;
         };
         let seed = std::time::SystemTime::now()
@@ -570,6 +741,7 @@ impl Seasons {
             .map_or(0, |d| d.subsec_nanos())
             | 0x9E37_79B9;
         let mut show = Show {
+            effect,
             stage,
             screen,
             area,
@@ -586,7 +758,7 @@ impl Seasons {
             seed,
         };
         let (width, height) = show.size();
-        let count = (width * height / (AREA_PER_FLAKE * scale * scale)) as usize;
+        let count = (width * height / (effect.area_per_flake() * scale * scale)) as usize;
         for _ in 0..count {
             show.start_ambient(None, now, true);
         }
@@ -648,16 +820,20 @@ impl Show {
     fn start_ambient(&mut self, flake: Option<Flake>, now: Instant, at_start: bool) {
         let (width, height) = self.size();
         let scale = self.scale;
+        let effect = self.effect;
         let seed = &mut self.seed;
         // Near flakes are big, fast and bright; far ones small, slow and faint.
-        let size = flake.as_ref().map_or_else(
-            || (random(seed) * SIZES as f32) as usize % SIZES,
-            |f| f.size,
-        );
+        let (size, variant) = match &flake {
+            Some(f) => (f.size, f.variant),
+            None => (
+                (random(seed) * SIZES as f32) as usize % SIZES,
+                (random(seed) * effect.variants() as f32) as usize % effect.variants(),
+            ),
+        };
         let depth = size as f32 / (SIZES - 1) as f32;
-        let radius = radius_of(size, scale);
+        let radius = effect.radius(size, scale);
         let side = radius * 2.0 + 2.0;
-        let speed = (28.0 + 70.0 * depth) * scale * (0.85 + 0.3 * random(seed));
+        let speed = effect.speed(depth) * scale * (0.85 + 0.3 * random(seed));
         let from = if at_start {
             -side + random(seed) * (height + side)
         } else {
@@ -666,29 +842,47 @@ impl Show {
         let to = height + side;
         let seconds = (to - from) / speed;
         // It sways from side to side as it falls.
-        let rate = 0.6 + 1.4 * random(seed);
-        let sway = (6.0 + 14.0 * random(seed)) * scale / rate;
+        let rate = match effect {
+            Effect::Snow => 0.6 + 1.4 * random(seed),
+            Effect::Leaves => 0.5 + 0.6 * random(seed),
+        };
+        let (least, most) = effect.sway();
+        let sway = (least + (most - least) * random(seed)) * scale / rate;
         let phase = random(seed) * std::f32::consts::TAU;
         let x = random(seed) * width;
         let cycles = (seconds * rate / std::f32::consts::TAU).max(0.5);
         let steps = ((cycles * 8.0).ceil() as usize).clamp(4, 80);
+        let wave = |along: f32| (phase + along * cycles * std::f32::consts::TAU).sin();
         let sideways: Vec<(f32, f32)> = (0..=steps)
             .map(|i| {
                 let along = i as f32 / steps as f32;
-                (
-                    along,
-                    x - side / 2.0 + sway * (phase + along * cycles * std::f32::consts::TAU).sin(),
-                )
+                (along, x - side / 2.0 + sway * wave(along))
             })
             .collect();
+        // A leaf rocks with its sway and turns slowly as it comes down.
+        let turning: Option<Vec<(f32, f32)>> = effect.turns().then(|| {
+            let spin = (random(seed) - 0.5) * 2.0 * 360.0 * (0.3 + 0.7 * random(seed));
+            let rock = 25.0 + 35.0 * random(seed);
+            let base = random(seed) * 360.0;
+            (0..=steps)
+                .map(|i| {
+                    let along = i as f32 / steps as f32;
+                    (along, base + spin * along + rock * wave(along + 0.2))
+                })
+                .collect()
+        });
         let visual = match flake {
             Some(f) => f.visual,
-            None => match self.stage.sprite(size) {
+            None => match self.stage.sprite(size, variant) {
                 Ok(visual) => visual,
                 Err(_) => return,
             },
         };
-        let _ = visual.SetOpacity(0.45 + 0.5 * depth);
+        let opacity = match effect {
+            Effect::Snow => 0.45 + 0.5 * depth,
+            Effect::Leaves => 0.8 + 0.2 * depth,
+        };
+        let _ = visual.SetOpacity(opacity);
         let _ = visual.SetOffset(Vector3 {
             x: x - side / 2.0,
             y: from,
@@ -700,12 +894,23 @@ impl Show {
         let _ = self
             .stage
             .animate(&visual, h!("Offset.Y"), seconds, &[(0.0, from), (1.0, to)]);
+        if let Some(turning) = turning {
+            let _ = self
+                .stage
+                .animate(&visual, h!("RotationAngleInDegrees"), seconds, &turning);
+        }
         self.flakes.push(Flake {
             visual,
             size,
+            variant,
             kind: Kind::Ambient,
             ends: now + Duration::from_secs_f32(seconds),
         });
+    }
+
+    /// A colour for a flake of a kind that comes in several.
+    fn variant(&mut self) -> usize {
+        (random(&mut self.seed) * self.effect.variants() as f32) as usize % self.effect.variants()
     }
 
     /// Sends a flake from `from` down to `to`, onto the drift `key`'s column.
@@ -718,16 +923,32 @@ impl Show {
         now: Instant,
     ) {
         let scale = self.scale;
+        let effect = self.effect;
         let size = (random(&mut self.seed) * SIZES as f32) as usize % SIZES;
+        let variant = self.variant();
         let depth = size as f32 / (SIZES - 1) as f32;
-        let radius = radius_of(size, scale);
+        let radius = effect.radius(size, scale);
         let half = radius + 1.0;
-        let speed = (28.0 + 70.0 * depth) * scale;
+        let speed = effect.speed(depth) * scale;
         let seconds = ((to.1 - from.1) / speed).max(0.05);
-        let Ok(visual) = self.stage.sprite(size) else {
+        let Ok(visual) = self.stage.sprite(size, variant) else {
             return;
         };
-        let _ = visual.SetOpacity(0.45 + 0.5 * depth);
+        let opacity = match effect {
+            Effect::Snow => 0.45 + 0.5 * depth,
+            Effect::Leaves => 0.8 + 0.2 * depth,
+        };
+        let _ = visual.SetOpacity(opacity);
+        if effect.turns() {
+            let start = random(&mut self.seed) * 360.0;
+            let turn = (random(&mut self.seed) - 0.5) * 200.0;
+            let _ = self.stage.animate(
+                &visual,
+                h!("RotationAngleInDegrees"),
+                seconds,
+                &[(0.0, start), (1.0, start + turn)],
+            );
+        }
         let _ = visual.SetOffset(Vector3 {
             x: from.0 - half,
             y: from.1 - half,
@@ -748,10 +969,11 @@ impl Show {
         self.flakes.push(Flake {
             visual,
             size,
+            variant,
             kind: Kind::Ledge {
                 key,
                 column,
-                amount: radius,
+                amount: effect.deposit(radius),
             },
             ends: now + Duration::from_secs_f32(seconds),
         });
@@ -770,10 +992,21 @@ impl Show {
         if self.flakes.len() >= MOST_FLAKES {
             return;
         }
-        let Ok(visual) = self.stage.sprite(size) else {
+        let variant = self.variant();
+        let Ok(visual) = self.stage.sprite(size, variant) else {
             return;
         };
-        let radius = radius_of(size, self.scale);
+        if self.effect.turns() {
+            let start = random(&mut self.seed) * 360.0;
+            let turn = (random(&mut self.seed) - 0.5) * 2.0 * 720.0 * life;
+            let _ = self.stage.animate(
+                &visual,
+                h!("RotationAngleInDegrees"),
+                life,
+                &[(0.0, start), (1.0, start + turn)],
+            );
+        }
+        let radius = self.effect.radius(size, self.scale);
         let half = radius + 1.0;
         let gravity = 420.0 * self.scale;
         let steps = 6;
@@ -809,6 +1042,7 @@ impl Show {
         self.flakes.push(Flake {
             visual,
             size,
+            variant,
             kind: Kind::Spray,
             ends: now + Duration::from_secs_f32(life),
         });
@@ -842,9 +1076,9 @@ impl Show {
                     {
                         drift.add(column, amount * self.scale.max(1.0));
                     }
-                    self.stage.put_away(flake.size, flake.visual);
+                    self.stage.put_away(flake.size, flake.variant, flake.visual);
                 }
-                _ => self.stage.put_away(flake.size, flake.visual),
+                _ => self.stage.put_away(flake.size, flake.variant, flake.visual),
             }
         }
         flying
@@ -878,7 +1112,10 @@ impl Show {
             if let Some(slot) = self.frames.get_mut(z) {
                 *slot = frame;
             }
-            let old = std::mem::replace(&mut self.drifts[index], Drift::new(key, frame, z));
+            let old = std::mem::replace(
+                &mut self.drifts[index],
+                Drift::new(self.effect, key, frame, z),
+            );
             self.drop_snow(old);
             self.attach(index);
         }
@@ -936,12 +1173,12 @@ impl Show {
                 }
                 (Some(drift), true) => {
                     self.drop_snow(drift);
-                    self.drifts.push(Drift::new(key, frame, z));
+                    self.drifts.push(Drift::new(self.effect, key, frame, z));
                     self.attach(at);
                 }
                 (Some(drift), false) => self.drop_snow(drift),
                 (None, true) => {
-                    self.drifts.push(Drift::new(key, frame, z));
+                    self.drifts.push(Drift::new(self.effect, key, frame, z));
                     self.attach(at);
                 }
                 (None, false) => {}
@@ -1054,7 +1291,7 @@ impl Show {
                 (d.frame.left, d.frame.right, d.frame.top, d.z, d.hwnd)
             };
             let width = (right - left) as f32;
-            self.drifts[index].owed += LEDGE_RATE * width * dt;
+            self.drifts[index].owed += self.effect.ledge_rate() * width * dt;
             while self.drifts[index].owed >= 1.0 {
                 self.drifts[index].owed -= 1.0;
                 if self.flakes.len() >= MOST_FLAKES {
@@ -1114,7 +1351,7 @@ impl Show {
             let top = drift.frame.top as f32;
             if here.0 < drift.frame.left as f32 - reach
                 || here.0 > drift.frame.right as f32 + reach
-                || here.1 < top - DRIFT_MAX - 60.0 * scale
+                || here.1 < top - self.effect.drift_max() - 60.0 * scale
                 || here.1 > top + 40.0 * scale
             {
                 continue;
@@ -1174,10 +1411,11 @@ impl Show {
 }
 
 impl Drift {
-    fn new(hwnd: isize, frame: RECT, z: usize) -> Self {
+    fn new(effect: Effect, hwnd: isize, frame: RECT, z: usize) -> Self {
         let columns = ((frame.right - frame.left) / COLUMN + 1) as usize;
         let width = (frame.right - frame.left).clamp(0, 4096);
         Self {
+            effect,
             hwnd,
             frame,
             z,
@@ -1238,32 +1476,32 @@ impl Drift {
             let at = column as isize + k as isize - 2;
             if at >= 0 && (at as usize) < self.height.len() {
                 let height = &mut self.height[at as usize];
-                *height = (*height + amount * share).min(DRIFT_MAX);
+                *height = (*height + amount * share).min(self.effect.drift_max());
             }
         }
         let from = column.saturating_sub(18);
         let to = (column + 18).min(self.height.len());
-        slump(&mut self.height, from, to);
+        slump(&mut self.height, from, to, self.effect.slope());
         self.mark(from as i32 * COLUMN, to as i32 * COLUMN + COLUMN);
     }
 }
 
-/// The columns from `from` to `to` settle: a column standing more than `SLOPE` higher than the
+/// The columns from `from` to `to` settle: a column standing more than `slope` higher than the
 /// next gives half of the excess to it. Past the ends of the drift there's nothing, and what
 /// slides over is lost.
-fn slump(height: &mut [f32], from: usize, to: usize) {
+fn slump(height: &mut [f32], from: usize, to: usize, slope: f32) {
     for _ in 0..3 {
-        if from == 0 && height[0] > SLOPE {
-            height[0] -= (height[0] - SLOPE) / 2.0;
+        if from == 0 && height[0] > slope {
+            height[0] -= (height[0] - slope) / 2.0;
         }
         let last = height.len() - 1;
-        if to >= last && height[last] > SLOPE {
-            height[last] -= (height[last] - SLOPE) / 2.0;
+        if to >= last && height[last] > slope {
+            height[last] -= (height[last] - slope) / 2.0;
         }
         for i in from.saturating_sub(1)..to.min(height.len().saturating_sub(1)) {
             let difference = height[i] - height[i + 1];
-            if difference.abs() > SLOPE {
-                let moved = (difference.abs() - SLOPE) / 2.0;
+            if difference.abs() > slope {
+                let moved = (difference.abs() - slope) / 2.0;
                 let sign = difference.signum();
                 height[i] -= moved * sign;
                 height[i + 1] += moved * sign;
@@ -1322,31 +1560,66 @@ fn paint_drift(drift: &mut Drift, in_front: &[RECT], from: i32, to: i32) {
         if high < 0.25 || covered(in_front, drift.frame.left + x, top - 1) {
             continue;
         }
+        // Leaves lie in an uneven litter: its top is ragged, and each leaf is its own colour.
+        let high = match drift.effect {
+            Effect::Snow => high,
+            Effect::Leaves => high * (0.72 + 0.5 * unit(hash(x as u32 / 3, 7))),
+        };
         for k in 0..high.ceil() as i32 {
             let row = ROWS - 1 - k;
             if row < 0 {
                 break;
             }
             let cover = (high - k as f32).clamp(0.0, 1.0);
-            // Bright at the surface, bluer lower down, darkest against the window's edge.
             let depth = (high - 1.0 - k as f32).max(0.0);
-            let shade = (depth / 5.0).min(1.0);
-            let mut colour = [
-                250.0 - 34.0 * shade,
-                252.0 - 23.0 * shade,
-                255.0 - 8.0 * shade,
-            ];
-            if k == 0 {
-                colour = [196.0, 212.0, 238.0];
-            }
-            let alpha = 0.97 * cover;
+            let (colour, alpha) = match drift.effect {
+                // Bright at the surface, bluer lower down, darkest against the window's edge.
+                Effect::Snow => {
+                    let shade = (depth / 5.0).min(1.0);
+                    let colour = if k == 0 {
+                        [196.0, 212.0, 238.0]
+                    } else {
+                        [
+                            250.0 - 34.0 * shade,
+                            252.0 - 23.0 * shade,
+                            255.0 - 8.0 * shade,
+                        ]
+                    };
+                    (colour, 0.97 * cover)
+                }
+                Effect::Leaves => {
+                    let leaf = LEAF_COLOURS
+                        [hash(x as u32 / 2, k as u32 + 11) as usize % LEAF_COLOURS.len()];
+                    // Darker deeper down and against the window's edge.
+                    let shade = if k == 0 {
+                        0.5
+                    } else {
+                        (1.05 - 0.5 * (depth / 9.0).min(1.0))
+                            * (0.9 + 0.2 * unit(hash(x as u32, k as u32)))
+                    };
+                    ([leaf[0] * shade, leaf[1] * shade, leaf[2] * shade], cover)
+                }
+            };
             let index = ((row * width + x) * 4) as usize;
-            drift.bytes[index] = (colour[2] * alpha) as u8;
-            drift.bytes[index + 1] = (colour[1] * alpha) as u8;
-            drift.bytes[index + 2] = (colour[0] * alpha) as u8;
+            drift.bytes[index] = (colour[2].min(255.0) * alpha) as u8;
+            drift.bytes[index + 1] = (colour[1].min(255.0) * alpha) as u8;
+            drift.bytes[index + 2] = (colour[0].min(255.0) * alpha) as u8;
             drift.bytes[index + 3] = (255.0 * alpha) as u8;
         }
     }
+}
+
+/// A number made from `a` and `b` that looks random but is always the same for them.
+fn hash(a: u32, b: u32) -> u32 {
+    let mut h = a.wrapping_mul(0x9E37_79B1) ^ b.wrapping_mul(0x85EB_CA6B);
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x2C1B_3C6D);
+    h ^ (h >> 12)
+}
+
+/// A number from 0 up to 1 made from `h`.
+fn unit(h: u32) -> f32 {
+    (h & 0xFFFF) as f32 / 65535.0
 }
 
 #[cfg(test)]
@@ -1382,29 +1655,34 @@ mod tests {
 
     #[test]
     fn flake_sizes_run_from_one_pixel_to_three() {
-        assert_eq!(radius_of(0, 1.0), 1.0);
-        assert_eq!(radius_of(SIZES - 1, 1.0), 3.0);
-        assert_eq!(radius_of(SIZES - 1, 2.0), 6.0);
+        assert_eq!(Effect::Snow.radius(0, 1.0), 1.0);
+        assert_eq!(Effect::Snow.radius(SIZES - 1, 1.0), 3.0);
+        assert_eq!(Effect::Snow.radius(SIZES - 1, 2.0), 6.0);
+        // Leaves are bigger.
+        assert!(Effect::Leaves.radius(0, 1.0) >= 5.0);
     }
 
     #[test]
     fn snow_piles_up_in_the_middle_and_slumps_toward_the_ends() {
-        let mut drift = Drift::new(1, frame(100, 200, 500, 600), 0);
+        let mut drift = Drift::new(Effect::Snow, 1, frame(100, 200, 500, 600), 0);
         for _ in 0..400 {
             drift.add(100, 2.5);
         }
         let middle = drift.height[100];
-        assert!(middle > 5.0 && middle <= DRIFT_MAX);
+        assert!(middle > 5.0 && middle <= Effect::Snow.drift_max());
         // No column stands much higher than its neighbour.
         for pair in drift.height.windows(2) {
-            assert!((pair[0] - pair[1]).abs() <= SLOPE * 1.6, "{pair:?}");
+            assert!(
+                (pair[0] - pair[1]).abs() <= Effect::Snow.slope() * 1.6,
+                "{pair:?}"
+            );
         }
         assert!(drift.height[100] > drift.height[60]);
     }
 
     #[test]
     fn a_refitted_drift_keeps_its_snow_where_it_lay() {
-        let mut drift = Drift::new(DOCK_KEY, frame(100, 200, 500, 260), 0);
+        let mut drift = Drift::new(Effect::Snow, DOCK_KEY, frame(100, 200, 500, 260), 0);
         for _ in 0..200 {
             drift.add(100, 2.5);
         }
@@ -1421,16 +1699,21 @@ mod tests {
 
     #[test]
     fn a_drift_stops_growing_at_its_limit() {
-        let mut drift = Drift::new(1, frame(0, 100, 100, 200), 0);
+        let mut drift = Drift::new(Effect::Snow, 1, frame(0, 100, 100, 200), 0);
         for _ in 0..5000 {
             drift.add(25, 3.0);
         }
-        assert!(drift.height.iter().all(|h| *h <= DRIFT_MAX + 0.001));
+        assert!(
+            drift
+                .height
+                .iter()
+                .all(|h| *h <= Effect::Snow.drift_max() + 0.001)
+        );
     }
 
     #[test]
     fn the_part_that_changed_is_what_is_marked() {
-        let mut drift = Drift::new(1, frame(0, 100, 400, 200), 0);
+        let mut drift = Drift::new(Effect::Snow, 1, frame(0, 100, 400, 200), 0);
         assert_eq!(drift.dirty, None);
         drift.add(100, 2.0);
         let (from, to) = drift.dirty.unwrap();
@@ -1439,7 +1722,7 @@ mod tests {
 
     #[test]
     fn a_drift_is_drawn_above_its_windows_edge() {
-        let mut drift = Drift::new(1, frame(20, 60, 180, 110), 0);
+        let mut drift = Drift::new(Effect::Snow, 1, frame(20, 60, 180, 110), 0);
         for _ in 0..100 {
             drift.add(20, 2.0);
         }
@@ -1459,7 +1742,7 @@ mod tests {
 
     #[test]
     fn a_window_in_front_hides_the_snow_behind_it() {
-        let mut drift = Drift::new(1, frame(20, 60, 180, 110), 1);
+        let mut drift = Drift::new(Effect::Snow, 1, frame(20, 60, 180, 110), 1);
         for _ in 0..100 {
             drift.add(40, 2.0);
         }
@@ -1468,7 +1751,7 @@ mod tests {
         let whole = drift.width();
         paint_drift(&mut drift, &front, 0, whole);
         assert_eq!(alpha(&drift, 80, 0), 0);
-        let mut bare = Drift::new(1, frame(20, 60, 180, 110), 1);
+        let mut bare = Drift::new(Effect::Snow, 1, frame(20, 60, 180, 110), 1);
         for _ in 0..100 {
             bare.add(40, 2.0);
         }
@@ -1478,8 +1761,63 @@ mod tests {
     }
 
     #[test]
+    fn a_leaf_picture_has_its_colour_and_fits_its_square() {
+        for variant in 0..LEAF_COLOURS.len() {
+            let (side, bytes) = leaf(8.0, variant, 1.0);
+            assert_eq!(bytes.len(), (side * side * 4) as usize);
+            let mut opaque = 0;
+            for pixel in bytes.chunks_exact(4) {
+                assert!(pixel[0] <= pixel[3] && pixel[1] <= pixel[3] && pixel[2] <= pixel[3]);
+                opaque += usize::from(pixel[3] > 200);
+            }
+            // A leaf is a good part of its square but not all of it.
+            let share = opaque as f32 / (side * side) as f32;
+            assert!(share > 0.12 && share < 0.6, "{share}");
+        }
+        // The first colour is orange: more red than blue.
+        let (side, bytes) = leaf(8.0, 0, 1.0);
+        let (mut red, mut blue) = (0u32, 0u32);
+        for pixel in bytes.chunks_exact(4) {
+            blue += u32::from(pixel[0]);
+            red += u32::from(pixel[2]);
+        }
+        assert!(red > blue * 2, "{side}");
+    }
+
+    #[test]
+    fn leaves_lie_in_a_lower_ragged_litter_of_many_colours() {
+        let mut drift = Drift::new(Effect::Leaves, 1, frame(0, 100, 400, 200), 0);
+        for _ in 0..3000 {
+            drift.add(100, 4.0);
+        }
+        assert!(
+            drift
+                .height
+                .iter()
+                .all(|h| *h <= Effect::Leaves.drift_max() + 0.001)
+        );
+        let whole = drift.width();
+        paint_drift(&mut drift, &[], 0, whole);
+        // Several different colours show along the heap.
+        let mut colours = std::collections::HashSet::new();
+        for x in 150..250 {
+            let at = (((ROWS - 2) * whole + x) * 4) as usize;
+            colours.insert((drift.bytes[at], drift.bytes[at + 1], drift.bytes[at + 2]));
+        }
+        assert!(colours.len() > 5, "{}", colours.len());
+    }
+
+    #[test]
+    fn the_seasons_come_from_the_setting() {
+        assert_eq!(Effect::from_setting(0), None);
+        assert_eq!(Effect::from_setting(1), Some(Effect::Snow));
+        assert_eq!(Effect::from_setting(2), Some(Effect::Leaves));
+        assert_eq!(NAMES.len(), 2);
+    }
+
+    #[test]
     fn only_windows_in_front_that_reach_the_edge_hide_a_drift() {
-        let drift = Drift::new(1, frame(20, 60, 180, 110), 3);
+        let drift = Drift::new(Effect::Snow, 1, frame(20, 60, 180, 110), 3);
         let frames = [
             frame(0, 30, 120, 100),   // covers the row above the edge
             frame(0, 200, 120, 300),  // far below
