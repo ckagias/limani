@@ -638,6 +638,8 @@ const PAGES: [Page; 9] = [
                         .item(Sign::Language),
                     switch(Feature::NowPlaying, "Now Playing")
                         .item(Sign::Playing),
+                    switch(Feature::MusicVisualizer, "Music visualizer")
+                        .sub(),
                     switch(Feature::MenuBarStats, "CPU, memory and network")
                         .item(Sign::Stats),
                 ],
@@ -1679,6 +1681,7 @@ impl Window {
                 | Feature::NotificationCenter,
             ) => bar,
             Control::Feature(Feature::ClockWeekday) => bar && features.has(Feature::MenuBarDate),
+            Control::Feature(Feature::MusicVisualizer) => bar && features.has(Feature::NowPlaying),
             Control::Feature(Feature::MenuBarTrayArrow) => {
                 bar && features.has(Feature::MenuBarTray)
             }

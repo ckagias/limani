@@ -200,6 +200,8 @@ pub struct MenuBar {
     /// The keyboard language's two-letter code, like "EN".
     language: String,
     now_playing: Option<crate::media::NowPlaying>,
+    /// How high the music visualizer's four bars are, each from 0 to `EQ_STEPS`.
+    bars: [u8; 4],
     /// The processor, memory and network, while they're shown.
     usage: Option<Usage>,
     /// The charges of Bluetooth devices by kind, right to left.
@@ -247,6 +249,7 @@ impl MenuBar {
             parts: Parts::default(),
             language: String::new(),
             now_playing: None,
+            bars: [0; 4],
             usage: None,
             charges: Vec::new(),
             privacy: crate::privacy::InUse::default(),
@@ -284,6 +287,7 @@ impl MenuBar {
         self.parts = from.parts;
         self.language = from.language.clone();
         self.now_playing = from.now_playing.clone();
+        self.bars = from.bars;
         self.usage = from.usage;
         self.charges = from.charges.clone();
         self.privacy = from.privacy.clone();
@@ -534,6 +538,43 @@ impl MenuBar {
 
     pub fn control_center(&self) -> bool {
         self.parts.control_center
+    }
+
+    /// Something is playing, and the Now Playing item shows it.
+    pub fn playing(&self) -> bool {
+        self.parts.now_playing && self.now_playing.as_ref().is_some_and(|now| now.playing)
+    }
+
+    /// The play or pause mark after the title, or with the visualizer the four bars while it plays.
+    fn paint_mark(
+        &self,
+        canvas: &mut Pixmap,
+        x: f32,
+        mid: f32,
+        room: f32,
+        mark: f32,
+        playing: bool,
+    ) {
+        if self.parts.visualizer && playing {
+            draw_equalizer(canvas, x, mid, room / EQ_WIDTH, &self.bars);
+        } else {
+            draw_play_mark(canvas, x + (room - mark) / 2.0, mid, mark, playing);
+        }
+    }
+
+    /// The bar is on the screen at the moment, not hidden away.
+    pub fn showing(&self) -> bool {
+        self.can_show() && !self.waiting()
+    }
+
+    /// The visualizer's bars have moved: draws them if they are showing.
+    pub fn set_bars(&mut self, bars: [u8; 4]) {
+        if bars != self.bars {
+            self.bars = bars;
+            if self.parts.visualizer && self.playing() {
+                self.draw();
+            }
+        }
     }
 
     pub fn set_now_playing(&mut self, now: Option<crate::media::NowPlaying>) {
@@ -984,9 +1025,16 @@ impl MenuBar {
             let title = shorten(&now.title, 32);
             if let Some((text, used)) = self.text(&title, false) {
                 let (mark, side) = (9.0 * s, 18.0 * s);
+                // With the visualizer the room after the title is the bars' even when paused,
+                // so the capsule keeps its width as the music stops and starts.
+                let room = if self.parts.visualizer {
+                    EQ_WIDTH * s
+                } else {
+                    mark
+                };
                 let wide = match now.art {
-                    Some(_) => 2.0 * s + side + 7.0 * s + used + 9.0 * s + mark + 10.0 * s,
-                    None => 10.0 * s + mark + 6.0 * s + used + 11.0 * s,
+                    Some(_) => 2.0 * s + side + 7.0 * s + used + 9.0 * s + room + 10.0 * s,
+                    None => 10.0 * s + room + 6.0 * s + used + 11.0 * s,
                 };
                 if right - wide - spacing > width / 2.0 {
                     let left = self.capsule(canvas, Item::NowPlaying, &mut right, wide);
@@ -996,12 +1044,13 @@ impl MenuBar {
                             crate::render::rounded_picture(canvas, art, x, y, side, side / 2.0);
                             let x = x + side + 7.0 * s;
                             draw_text(canvas, &text, x, height);
-                            draw_play_mark(canvas, x + used + 9.0 * s, mid, mark, now.playing);
+                            let at = x + used + 9.0 * s;
+                            self.paint_mark(canvas, at, mid, room, mark, now.playing);
                         }
                         None => {
                             let x = left + 10.0 * s;
-                            draw_play_mark(canvas, x, mid, mark, now.playing);
-                            draw_text(canvas, &text, x + mark + 6.0 * s, height);
+                            self.paint_mark(canvas, x, mid, room, mark, now.playing);
+                            draw_text(canvas, &text, x + room + 6.0 * s, height);
                         }
                     }
                 }
@@ -1232,6 +1281,29 @@ fn shorten(text: &str, most: usize) -> String {
     }
     let cut: String = text.chars().take(most - 1).collect();
     format!("{}…", cut.trim_end())
+}
+
+/// How many steps high the visualizer's bars go, and how wide the four are together, in
+/// points.
+pub const EQ_STEPS: u8 = 12;
+const EQ_WIDTH: f32 = 14.0;
+
+/// The visualizer's four bars, standing on the line through `mid`, in `ink`.
+fn draw_equalizer(canvas: &mut Pixmap, x: f32, mid: f32, s: f32, bars: &[u8; 4]) {
+    let (width, gap) = (2.0 * s, 2.0 * s);
+    for (i, &step) in bars.iter().enumerate() {
+        let high = (2.4 + 9.6 * f32::from(step.min(EQ_STEPS)) / f32::from(EQ_STEPS)) * s;
+        let left = x + i as f32 * (width + gap);
+        crate::render::fill_rounded(
+            canvas,
+            left,
+            mid - high / 2.0,
+            width,
+            high,
+            width / 2.0,
+            crate::theme::ink(225),
+        );
+    }
 }
 
 /// Two bars while something plays (click to pause), a triangle while it's paused.
@@ -1517,6 +1589,8 @@ pub struct Parts {
     pub date: bool,
     pub clock: ClockFormat,
     pub now_playing: bool,
+    /// Four bars beside the title that move to the music.
+    pub visualizer: bool,
     /// The processor, memory and network.
     pub stats: bool,
     /// The Control Center item; with it, the status icons open Control Center too.
@@ -1543,6 +1617,7 @@ impl Default for Parts {
             date: true,
             clock: ClockFormat::default(),
             now_playing: true,
+            visualizer: false,
             stats: false,
             control_center: true,
             spotlight: true,

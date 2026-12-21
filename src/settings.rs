@@ -95,6 +95,7 @@ pub enum Feature {
     OtherDesktops,
     AppGroups,
     StartButton,
+    MusicVisualizer,
 }
 
 /// Each feature's key in the settings file, whether it starts on, and the file's comment.
@@ -123,7 +124,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 61] = [
+pub const FEATURES: [FeatureInfo; 62] = [
     on(
         Feature::ShowPreviews,
         "show_previews",
@@ -428,6 +429,11 @@ pub const FEATURES: [FeatureInfo; 61] = [
         Feature::StartButton,
         "start_button",
         "a Start icon in the Dock opens Windows' Start menu",
+    ),
+    off(
+        Feature::MusicVisualizer,
+        "music_visualizer",
+        "four bars beside the title in the menu bar's Now Playing item that move to the music; Limani listens to what the PC plays only while something plays and the bar shows, in memory, and keeps none of it",
     ),
 ];
 
