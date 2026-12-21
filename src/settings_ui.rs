@@ -526,7 +526,7 @@ const PAGES: [Page; 9] = [
                 "Seasons",
                 &[
                     Row::new(Control::Season, "Season effect")
-                        .note("Snow settles on windows and the Dock. Sweep it off with the pointer.")
+                        .note("It settles on windows and the Dock. Sweep it off with the pointer.")
                         .keys("snow winter weather"),
                     switch(Feature::SeasonIdle, "Only when I'm away").keys("idle"),
                 ],
@@ -980,11 +980,12 @@ fn lacks(control: Control, screens: i32, transparent: bool, bar: bool) -> Option
 const LOOK_CELL: f32 = 86.0;
 const LOOK: (f32, f32) = (64.0, 42.0);
 /// The season effects a pop-up offers: 0 is off.
-const SEASONS: [u8; 2] = [0, 1];
+const SEASONS: [u8; 3] = [0, 1, 2];
 
 fn season_label(season: u8) -> &'static str {
     match season {
         1 => "Snow",
+        2 => "Autumn Leaves",
         _ => "Off",
     }
 }
