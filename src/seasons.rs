@@ -50,7 +50,7 @@ use windows::core::{HSTRING, Interface, h, w};
 use windows_numerics::{Vector2, Vector3};
 
 /// The effects, in the order of the `season` setting: 0 is off, 1 and up are these.
-pub const NAMES: [&str; 3] = ["snow", "leaves", "petals"];
+pub const NAMES: [&str; 4] = ["snow", "leaves", "petals", "fireflies"];
 
 /// The Dock is told to look at the snow: sent by the thread that waits for the screen's frames.
 pub const WM_SEASON: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 25;
@@ -73,6 +73,7 @@ enum Effect {
     Snow,
     Leaves,
     Petals,
+    Fireflies,
 }
 
 /// The colours of the leaves: orange, red, yellow, brown, amber and olive.
@@ -93,6 +94,10 @@ const PETAL_COLOURS: [[f32; 3]; 4] = [
     [255.0, 240.0, 244.0],
 ];
 
+/// A firefly's light: the hot middle and the glow around it.
+const GLOW_CORE: [f32; 3] = [255.0, 250.0, 186.0];
+const GLOW_HALO: [f32; 3] = [198.0, 232.0, 72.0];
+
 impl Effect {
     /// The effect the setting asks for, if any.
     fn from_setting(setting: u8) -> Option<Effect> {
@@ -100,6 +105,7 @@ impl Effect {
             1 => Some(Effect::Snow),
             2 => Some(Effect::Leaves),
             3 => Some(Effect::Petals),
+            4 => Some(Effect::Fireflies),
             _ => None,
         }
     }
@@ -107,7 +113,7 @@ impl Effect {
     /// How many pictures of each size there are: leaves come in several colours.
     fn variants(self) -> usize {
         match self {
-            Effect::Snow => 1,
+            Effect::Snow | Effect::Fireflies => 1,
             Effect::Leaves => LEAF_COLOURS.len(),
             Effect::Petals => PETAL_COLOURS.len(),
         }
@@ -119,6 +125,7 @@ impl Effect {
             Effect::Snow => 8000.0,
             Effect::Leaves => 42000.0,
             Effect::Petals => 30000.0,
+            Effect::Fireflies => 55000.0,
         }
     }
 
@@ -129,6 +136,8 @@ impl Effect {
             Effect::Snow => (1.0 + 2.0 * along) * scale,
             Effect::Leaves => (6.0 + 4.0 * along) * scale,
             Effect::Petals => (4.0 + 3.0 * along) * scale,
+            // The whole of the glow; the light itself is the small middle of it.
+            Effect::Fireflies => (7.0 + 5.0 * along) * scale,
         }
     }
 
@@ -138,6 +147,7 @@ impl Effect {
             Effect::Snow => 28.0 + 70.0 * depth,
             Effect::Leaves => 34.0 + 34.0 * depth,
             Effect::Petals => 24.0 + 30.0 * depth,
+            Effect::Fireflies => 16.0 + 22.0 * depth,
         }
     }
 
@@ -147,6 +157,7 @@ impl Effect {
             Effect::Snow => (6.0, 20.0),
             Effect::Leaves => (14.0, 38.0),
             Effect::Petals => (18.0, 48.0),
+            Effect::Fireflies => (0.0, 0.0),
         }
     }
 
@@ -156,6 +167,7 @@ impl Effect {
             Effect::Snow => 0.018,
             Effect::Leaves => 0.0035,
             Effect::Petals => 0.0045,
+            Effect::Fireflies => 0.0,
         }
     }
 
@@ -165,6 +177,7 @@ impl Effect {
             Effect::Snow => 16.0,
             Effect::Leaves => 9.0,
             Effect::Petals => 7.0,
+            Effect::Fireflies => 0.0,
         }
     }
 
@@ -174,6 +187,7 @@ impl Effect {
             Effect::Snow => 1.1,
             Effect::Leaves => 2.2,
             Effect::Petals => 1.8,
+            Effect::Fireflies => 0.0,
         }
     }
 
@@ -183,6 +197,7 @@ impl Effect {
             Effect::Snow => radius,
             Effect::Leaves => radius * 0.55,
             Effect::Petals => radius * 0.5,
+            Effect::Fireflies => 0.0,
         }
     }
 
@@ -197,6 +212,7 @@ impl Effect {
             Effect::Snow => 0.45 + 0.5 * depth,
             Effect::Leaves => 0.8 + 0.2 * depth,
             Effect::Petals => 0.75 + 0.2 * depth,
+            Effect::Fireflies => 1.0,
         }
     }
 
@@ -206,6 +222,7 @@ impl Effect {
             Effect::Snow => &[COLOUR],
             Effect::Leaves => &LEAF_COLOURS,
             Effect::Petals => &PETAL_COLOURS,
+            Effect::Fireflies => &[GLOW_HALO],
         }
     }
 }
@@ -558,6 +575,61 @@ fn picture(effect: Effect, radius: f32, variant: usize, scale: f32) -> (u32, Vec
         Effect::Snow => disc(radius),
         Effect::Leaves => leaf(radius, variant, scale),
         Effect::Petals => petal(radius, variant),
+        Effect::Fireflies => glow(radius),
+    }
+}
+
+/// A picture of a firefly `radius` across its glow: a small bright light in a soft halo.
+fn glow(radius: f32) -> (u32, Vec<u8>) {
+    let side = (radius * 2.0).ceil() as u32 + 2;
+    let middle = side as f32 / 2.0;
+    let mut bytes = vec![0u8; (side * side * 4) as usize];
+    for row in 0..side {
+        for column in 0..side {
+            let distance = ((column as f32 + 0.5 - middle).powi(2)
+                + (row as f32 + 0.5 - middle).powi(2))
+            .sqrt();
+            let core = (radius * 0.24 + 0.5 - distance).clamp(0.0, 1.0);
+            let halo = (1.0 - distance / radius).max(0.0).powi(2) * 0.85;
+            let alpha = core.max(halo);
+            let at = ((row * side + column) * 4) as usize;
+            for (k, channel) in [2, 1, 0].into_iter().enumerate() {
+                let part = GLOW_HALO[channel] + (GLOW_CORE[channel] - GLOW_HALO[channel]) * core;
+                bytes[at + k] = (part * alpha) as u8;
+            }
+            bytes[at + 3] = (255.0 * alpha) as u8;
+        }
+    }
+    (side, bytes)
+}
+
+/// A firefly's way from one place to another, bending toward `via`.
+#[derive(Clone, Copy, PartialEq)]
+struct Path {
+    from: (f32, f32),
+    via: (f32, f32),
+    to: (f32, f32),
+    began: Instant,
+    seconds: f32,
+    /// It is darting away from the pointer.
+    fleeing: bool,
+}
+
+impl Path {
+    /// Where it is `along` the way, from 0 to 1.
+    fn at(&self, along: f32) -> (f32, f32) {
+        let t = along.clamp(0.0, 1.0);
+        let mix = |a: f32, b: f32, c: f32| {
+            (1.0 - t) * (1.0 - t) * a + 2.0 * (1.0 - t) * t * b + t * t * c
+        };
+        (
+            mix(self.from.0, self.via.0, self.to.0),
+            mix(self.from.1, self.via.1, self.to.1),
+        )
+    }
+
+    fn now(&self, now: Instant) -> (f32, f32) {
+        self.at((now - self.began).as_secs_f32() / self.seconds)
     }
 }
 
@@ -677,6 +749,8 @@ enum Kind {
     },
     /// A piece of snow thrown up, which falls and fades.
     Spray,
+    /// A firefly, wandering.
+    Glow(Path),
 }
 
 /// A flake: the compositor moves it, and this says when its fall ends.
@@ -837,7 +911,11 @@ impl Seasons {
         let (width, height) = show.size();
         let count = (width * height / (effect.area_per_flake() * scale * scale)) as usize;
         for _ in 0..count {
-            show.start_ambient(None, now, true);
+            if effect == Effect::Fireflies {
+                show.start_firefly(None, None, None, now);
+            } else {
+                show.start_ambient(None, now, true);
+            }
         }
         show.stage.fade(1.0, FADE_IN.as_secs_f32());
         self.show = Some(show);
@@ -923,6 +1001,7 @@ impl Show {
             Effect::Snow => 0.6 + 1.4 * random(seed),
             Effect::Leaves => 0.5 + 0.6 * random(seed),
             Effect::Petals => 0.6 + 0.8 * random(seed),
+            Effect::Fireflies => 1.0,
         };
         let (least, most) = effect.sway();
         let sway = (least + (most - least) * random(seed)) * scale / rate;
@@ -981,6 +1060,143 @@ impl Show {
             kind: Kind::Ambient,
             ends: now + Duration::from_secs_f32(seconds),
         });
+    }
+
+    /// Sends a firefly on its next stretch: `flake` on from `from`, or a new one anywhere.
+    /// `away` sends it darting off in that direction instead of wandering.
+    fn start_firefly(
+        &mut self,
+        flake: Option<Flake>,
+        from: Option<(f32, f32)>,
+        away: Option<(f32, f32)>,
+        now: Instant,
+    ) {
+        let (width, height) = self.size();
+        let scale = self.scale;
+        let seed = &mut self.seed;
+        let size = match &flake {
+            Some(f) => f.size,
+            None => (random(seed) * SIZES as f32) as usize % SIZES,
+        };
+        let depth = size as f32 / (SIZES - 1) as f32;
+        // Fireflies keep to the lower part of the screen, more than the very top.
+        let top = height * 0.12;
+        let from = from.unwrap_or_else(|| {
+            (
+                random(seed) * width,
+                top + random(seed).sqrt() * (height - top),
+            )
+        });
+        let keep = |p: (f32, f32)| {
+            (
+                p.0.clamp(0.0, width),
+                p.1.clamp(top, (height - 8.0).max(top)),
+            )
+        };
+        let (via, to, seconds) = match away {
+            Some((x, y)) => {
+                let via = (from.0 + x * 110.0 * scale, from.1 + y * 110.0 * scale);
+                let to = (
+                    via.0 + (random(seed) - 0.5) * 70.0 * scale,
+                    via.1 + (random(seed) - 0.5) * 70.0 * scale,
+                );
+                (keep(via), keep(to), 0.8)
+            }
+            None => {
+                let to = keep((
+                    from.0 + (random(seed) - 0.5) * 260.0 * scale,
+                    from.1 + (random(seed) - 0.5) * 180.0 * scale,
+                ));
+                let via = keep((
+                    (from.0 + to.0) / 2.0 + (random(seed) - 0.5) * 200.0 * scale,
+                    (from.1 + to.1) / 2.0 + (random(seed) - 0.5) * 160.0 * scale,
+                ));
+                let way = (to.0 - from.0).hypot(to.1 - from.1);
+                let speed = self.effect.speed(depth) * scale;
+                (via, to, (way / speed).clamp(2.0, 7.0))
+            }
+        };
+        let path = Path {
+            from,
+            via,
+            to,
+            began: now,
+            seconds,
+            fleeing: away.is_some(),
+        };
+        // Dim, a flash, dim again, and sometimes a second flash.
+        let blink: [(f32, f32); 5] = if path.fleeing {
+            [(0.0, 1.0), (0.25, 0.9), (0.5, 0.6), (0.75, 0.3), (1.0, 0.1)]
+        } else {
+            let first = 0.15 + 0.2 * random(seed);
+            let dark = first + 0.2 + 0.2 * random(seed);
+            let second = if random(seed) < 0.5 { 0.8 } else { 0.1 };
+            [
+                (0.0, 0.1),
+                (first, 1.0),
+                (dark, 0.1),
+                (dark + 0.1, second),
+                (1.0, 0.1),
+            ]
+        };
+        let visual = match flake {
+            Some(f) => f.visual,
+            None => match self.stage.sprite(size, 0) {
+                Ok(visual) => visual,
+                Err(_) => return,
+            },
+        };
+        let half = self.effect.radius(size, scale) + 1.0;
+        const STEPS: usize = 10;
+        let (mut across, mut down) = (Vec::new(), Vec::new());
+        for i in 0..=STEPS {
+            let along = i as f32 / STEPS as f32;
+            let (x, y) = path.at(along);
+            across.push((along, x - half));
+            down.push((along, y - half));
+        }
+        let _ = visual.SetOffset(Vector3 {
+            x: from.0 - half,
+            y: from.1 - half,
+            z: 0.0,
+        });
+        let _ = self
+            .stage
+            .animate(&visual, h!("Offset.X"), seconds, &across);
+        let _ = self.stage.animate(&visual, h!("Offset.Y"), seconds, &down);
+        let _ = self.stage.animate(&visual, h!("Opacity"), seconds, &blink);
+        self.flakes.push(Flake {
+            visual,
+            size,
+            variant: 0,
+            kind: Kind::Glow(path),
+            ends: now + Duration::from_secs_f32(seconds),
+        });
+    }
+
+    /// Sends off the fireflies the pointer moves fast among. Returns whether it is moving
+    /// near any.
+    fn scatter(&mut self, here: (f32, f32), speed: f32, now: Instant) -> bool {
+        let scale = self.scale;
+        let mut near = false;
+        let mut index = self.flakes.len();
+        // Backwards: one that is sent off goes to the end of the list.
+        while index > 0 {
+            index -= 1;
+            let Kind::Glow(path) = self.flakes[index].kind else {
+                continue;
+            };
+            let at = path.now(now);
+            let (dx, dy) = (at.0 - here.0, at.1 - here.1);
+            let distance = dx.hypot(dy);
+            near |= distance < 140.0 * scale;
+            if distance < 70.0 * scale && speed >= SWEEP_SPEED * scale && !path.fleeing {
+                let apart = distance.max(1.0);
+                let flake = self.flakes.swap_remove(index);
+                self.start_firefly(Some(flake), Some(at), Some((dx / apart, dy / apart)), now);
+            }
+        }
+        near && speed > 20.0 * scale
     }
 
     /// A colour for a flake of a kind that comes in several.
@@ -1138,6 +1354,9 @@ impl Show {
         for flake in done {
             match flake.kind {
                 Kind::Ambient if !leaving => self.start_ambient(Some(flake), now, false),
+                Kind::Glow(path) if !leaving => {
+                    self.start_firefly(Some(flake), Some(path.to), None, now)
+                }
                 Kind::Ledge {
                     key,
                     column,
@@ -1197,6 +1416,10 @@ impl Show {
     /// Looks at the windows again: each one that has a bare top edge gets a drift, and a
     /// window that has been closed or minimized drops its snow.
     fn look_at_windows(&mut self) {
+        // Fireflies don't settle anywhere.
+        if self.effect == Effect::Fireflies {
+            return;
+        }
         let found = crate::running::app_frames(self.screen);
         let (dx, dy) = (-self.area.left, -self.area.top);
         let (_, height) = self.size();
@@ -1415,6 +1638,9 @@ impl Show {
         }
         let (mx, my) = (here.0 - before.0, here.1 - before.1);
         let speed = (mx * mx + my * my).sqrt() / dt;
+        if self.effect == Effect::Fireflies {
+            return self.scatter(here, speed, Instant::now());
+        }
         let reach = 16.0 * scale;
         let mut near_snow = false;
         let mut thrown = 0.0;
@@ -1635,7 +1861,9 @@ fn paint_drift(drift: &mut Drift, in_front: &[RECT], from: i32, to: i32) {
         // Leaves lie in an uneven litter: its top is ragged, and each leaf is its own colour.
         let high = match drift.effect {
             Effect::Snow => high,
-            Effect::Leaves | Effect::Petals => high * (0.72 + 0.5 * unit(hash(x as u32 / 3, 7))),
+            Effect::Leaves | Effect::Petals | Effect::Fireflies => {
+                high * (0.72 + 0.5 * unit(hash(x as u32 / 3, 7)))
+            }
         };
         for k in 0..high.ceil() as i32 {
             let row = ROWS - 1 - k;
@@ -1659,7 +1887,7 @@ fn paint_drift(drift: &mut Drift, in_front: &[RECT], from: i32, to: i32) {
                     };
                     (colour, 0.97 * cover)
                 }
-                Effect::Leaves | Effect::Petals => {
+                Effect::Leaves | Effect::Petals | Effect::Fireflies => {
                     let colours = drift.effect.colours();
                     let one = colours[hash(x as u32 / 2, k as u32 + 11) as usize % colours.len()];
                     // Darker deeper down and against the window's edge; petals only a little.
@@ -1901,12 +2129,42 @@ mod tests {
     }
 
     #[test]
+    fn a_firefly_is_a_bright_middle_in_a_fading_glow() {
+        let (side, bytes) = glow(10.0);
+        let alpha = |x: u32| bytes[((side / 2 * side + x) * 4 + 3) as usize];
+        assert_eq!(alpha(side / 2), 255);
+        assert!(alpha(side / 2 + 5) > 20 && alpha(side / 2 + 5) < 120);
+        assert_eq!(alpha(0), 0);
+        for pixel in bytes.chunks_exact(4) {
+            assert!(pixel[0] <= pixel[3] && pixel[1] <= pixel[3] && pixel[2] <= pixel[3]);
+        }
+    }
+
+    #[test]
+    fn a_fireflys_way_starts_and_ends_where_it_says() {
+        let began = Instant::now();
+        let path = Path {
+            from: (10.0, 20.0),
+            via: (60.0, 100.0),
+            to: (110.0, 20.0),
+            began,
+            seconds: 4.0,
+            fleeing: false,
+        };
+        assert_eq!(path.at(0.0), (10.0, 20.0));
+        assert_eq!(path.at(1.0), (110.0, 20.0));
+        assert_eq!(path.now(began + Duration::from_secs(2)), (60.0, 60.0));
+        assert_eq!(path.now(began + Duration::from_secs(9)), (110.0, 20.0));
+    }
+
+    #[test]
     fn the_seasons_come_from_the_setting() {
         assert_eq!(Effect::from_setting(0), None);
         assert_eq!(Effect::from_setting(1), Some(Effect::Snow));
         assert_eq!(Effect::from_setting(2), Some(Effect::Leaves));
         assert_eq!(Effect::from_setting(3), Some(Effect::Petals));
-        assert_eq!(NAMES.len(), 3);
+        assert_eq!(Effect::from_setting(4), Some(Effect::Fireflies));
+        assert_eq!(NAMES.len(), 4);
     }
 
     #[test]

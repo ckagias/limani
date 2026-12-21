@@ -980,13 +980,14 @@ fn lacks(control: Control, screens: i32, transparent: bool, bar: bool) -> Option
 const LOOK_CELL: f32 = 86.0;
 const LOOK: (f32, f32) = (64.0, 42.0);
 /// The season effects a pop-up offers: 0 is off.
-const SEASONS: [u8; 4] = [0, 1, 2, 3];
+const SEASONS: [u8; 5] = [0, 1, 2, 3, 4];
 
 fn season_label(season: u8) -> &'static str {
     match season {
         1 => "Snow",
         2 => "Autumn Leaves",
         3 => "Spring Petals",
+        4 => "Summer Fireflies",
         _ => "Off",
     }
 }
