@@ -959,8 +959,10 @@ const CHIP_GAP: f32 = 18.0;
 const STACK_BELOW: f32 = 610.0;
 
 fn stacks(control: Control, card_width: f32, scale: f32) -> bool {
-    matches!(control, Control::Scene(_) | Control::BarBackground)
-        && card_width < STACK_BELOW * scale
+    matches!(
+        control,
+        Control::Scene(_) | Control::BarBackground | Control::Buddy
+    ) && card_width < STACK_BELOW * scale
 }
 
 /// What `control` needs that isn't there: a second screen, Windows' transparency. The menu
@@ -2124,6 +2126,15 @@ impl Window {
                     Rect::from_xywh(
                         target.left(),
                         target.top() + level,
+                        target.width(),
+                        target.height(),
+                    )
+                    .unwrap()
+                } else if stacked {
+                    // Pictures under their name stand under its explanation too.
+                    Rect::from_xywh(
+                        target.left(),
+                        target.top() + (text - ROW) * s,
                         target.width(),
                         target.height(),
                     )
