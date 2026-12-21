@@ -362,6 +362,51 @@ fn covered(area: RECT, frames: &[RECT]) -> bool {
     })
 }
 
+/// The frames, as seen, of the app windows showing on the screen `monitor`, front to back:
+/// every window with a taskbar button that isn't minimized, the dock's own included, whose
+/// middle is on that screen.
+pub fn app_frames(monitor: RECT) -> Vec<(HWND, RECT)> {
+    struct Search {
+        monitor: RECT,
+        found: Vec<(HWND, RECT)>,
+    }
+    unsafe extern "system" fn visit_frames(hwnd: HWND, search: LPARAM) -> BOOL {
+        let search = unsafe { &mut *(search.0 as *mut Search) };
+        if is_desktop_view(hwnd) {
+            return false.into();
+        }
+        if !is_taskbar_window(hwnd)
+            || unsafe { IsIconic(hwnd).as_bool() }
+            || SHELL_CLASSES.contains(&class_name(hwnd).as_str())
+        {
+            return true.into();
+        }
+        let mut frame = RECT::default();
+        let seen = unsafe {
+            DwmGetWindowAttribute(
+                hwnd,
+                DWMWA_EXTENDED_FRAME_BOUNDS,
+                (&raw mut frame).cast(),
+                size_of::<RECT>() as u32,
+            )
+        };
+        if seen.is_ok()
+            && crate::shell::screen_at(crate::shell::centre(&frame)).monitor == search.monitor
+        {
+            search.found.push((hwnd, frame));
+        }
+        true.into()
+    }
+    let mut search = Search {
+        monitor,
+        found: Vec::new(),
+    };
+    unsafe {
+        let _ = EnumWindows(Some(visit_frames), LPARAM((&raw mut search) as isize));
+    }
+    search.found
+}
+
 fn first_app_window(on: Option<RECT>) -> Option<HWND> {
     struct Search {
         on: Option<RECT>,
