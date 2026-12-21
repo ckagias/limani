@@ -1656,7 +1656,7 @@ impl Settings {
                 .unwrap_or(&"off")
         ));
         text.push_str(&format!(
-            "\n# A season effect over the screen: off, snow or leaves.\nseason = {}\n",
+            "\n# A season effect over the screen: off, snow, leaves or petals.\nseason = {}\n",
             self.season
                 .checked_sub(1)
                 .and_then(|i| crate::seasons::NAMES.get(usize::from(i)))
