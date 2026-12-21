@@ -1,7 +1,8 @@
 //! Choices in Settings that are shown as small pictures of the screen: where the Dock stands,
 //! how a window goes into it, when hovering an app shows its windows, and when the Dock and
 //! the menu bar keep out of the way. Each picture is a wallpaper with a menu bar, a Dock and
-//! whatever the choice changes, drawn here and not kept.
+//! whatever the choice changes, drawn here and not kept; the wallpaper is the user's own while
+//! Settings is open.
 
 use tiny_skia::{
     Color, GradientStop, LinearGradient, Paint, PathBuilder, Pixmap, Point, SpreadMode, Stroke,
@@ -462,8 +463,173 @@ fn screens(canvas: &mut Pixmap, s: f32, which: usize, dark: bool) {
     }
 }
 
-/// The sky, as a gradient from one corner to the other.
+/// The user's own wallpaper, cropped to fill a picture of `width` by `height` pixels. It is
+/// read while Settings is open, again when the wallpaper changes, and let go when it closes.
+struct Sky {
+    width: u32,
+    height: u32,
+    /// Which wallpaper it is, as of `checked`.
+    stamp: Stamp,
+    checked: std::time::Instant,
+    picture: Option<Pixmap>,
+}
+
+/// What says the wallpaper is the same one: its file and when that changed, and when
+/// Windows' own copy of it did.
+type Stamp = (
+    Option<std::path::PathBuf>,
+    Option<std::time::SystemTime>,
+    Option<std::time::SystemTime>,
+);
+
+/// How often the wallpaper is looked at again while pictures are drawn.
+const LOOK_AGAIN: std::time::Duration = std::time::Duration::from_secs(1);
+
+thread_local! {
+    static SKY: std::cell::RefCell<Option<Sky>> = const { std::cell::RefCell::new(None) };
+    /// Tests keep to the drawn sky, so the pictures made for the docs hold nobody's wallpaper.
+    #[cfg(test)]
+    static REAL_SKY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether the pictures made by a test hold this PC's wallpaper, which they don't by default.
+#[cfg(test)]
+pub fn show_real_wallpaper(on: bool) {
+    REAL_SKY.set(on);
+    forget();
+}
+
+/// Lets the wallpaper go; the next picture reads it again.
+pub fn forget() {
+    SKY.with_borrow_mut(|sky| *sky = None);
+}
+
+/// The file Windows shows as the wallpaper, if it names one.
+fn wallpaper_file() -> Option<std::path::PathBuf> {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SPI_GETDESKWALLPAPER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
+    };
+    let mut path = [0u16; 260];
+    unsafe {
+        SystemParametersInfoW(
+            SPI_GETDESKWALLPAPER,
+            path.len() as u32,
+            Some(path.as_mut_ptr().cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    }
+    .ok()?;
+    let end = path.iter().position(|c| *c == 0)?;
+    (end > 0).then(|| String::from_utf16_lossy(&path[..end]).into())
+}
+
+/// Windows' own copy of the wallpaper, which has no extension and is there for a slideshow,
+/// Windows Spotlight and a wallpaper whose file has moved.
+fn transcoded_wallpaper() -> Option<std::path::PathBuf> {
+    let appdata = std::env::var_os("APPDATA")?;
+    Some(std::path::PathBuf::from(appdata).join(r"Microsoft\Windows\Themes\TranscodedWallpaper"))
+}
+
+fn stamp() -> Stamp {
+    let changed = |path: &std::path::Path| std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    let file = wallpaper_file();
+    let first = file.as_deref().and_then(changed);
+    let second = transcoded_wallpaper().as_deref().and_then(changed);
+    (file, first, second)
+}
+
+/// The wallpaper scaled to cover `width` by `height`, its middle kept. Not for the Dock
+/// itself to call: what it loads would stay (see `sky_helper`).
+pub fn read_sky(width: u32, height: u32) -> Option<Pixmap> {
+    // By what is in the file, not its name: Windows' own copy has none.
+    let whole = [wallpaper_file(), transcoded_wallpaper()]
+        .into_iter()
+        .flatten()
+        .find_map(|file| {
+            let frames = crate::quicklook_load::picture(file.to_str()?)?;
+            Some(frames.first()?.at_least(width as f32 * 2.0).clone())
+        })?;
+    let (w, h) = (whole.width() as f32, whole.height() as f32);
+    let scale = (width as f32 / w).max(height as f32 / h);
+    let mut sky = Pixmap::new(width, height)?;
+    sky.draw_pixmap(
+        0,
+        0,
+        whole.as_ref(),
+        &tiny_skia::PixmapPaint {
+            quality: tiny_skia::FilterQuality::Bicubic,
+            ..tiny_skia::PixmapPaint::default()
+        },
+        Transform::from_scale(scale, scale).post_translate(
+            (width as f32 - w * scale) / 2.0,
+            (height as f32 - h * scale) / 2.0,
+        ),
+        None,
+    );
+    Some(sky)
+}
+
+/// The wallpaper at this size, read by a helper so that what Windows loads for it goes too.
+fn load_sky(width: u32, height: u32) -> Option<Pixmap> {
+    #[cfg(test)]
+    {
+        read_sky(width, height)
+    }
+    #[cfg(not(test))]
+    {
+        crate::sky_helper::ask(width, height)
+    }
+}
+
+/// The user's wallpaper in a rounded picture, or None where there's none to show.
+fn real_wallpaper(canvas: &mut Pixmap, s: f32) -> Option<()> {
+    #[cfg(test)]
+    if !REAL_SKY.get() {
+        return None;
+    }
+    let (w, h) = (canvas.width(), canvas.height());
+    SKY.with_borrow_mut(|sky| {
+        // A wallpaper changed while Settings is open is read again, within a second.
+        let stale = sky.as_mut().is_some_and(|k| {
+            let due = k.checked.elapsed() >= LOOK_AGAIN;
+            if due {
+                k.checked = std::time::Instant::now();
+            }
+            due && stamp() != k.stamp
+        });
+        if stale || sky.as_ref().is_none_or(|k| (k.width, k.height) != (w, h)) {
+            *sky = Some(Sky {
+                width: w,
+                height: h,
+                stamp: stamp(),
+                checked: std::time::Instant::now(),
+                picture: load_sky(w, h),
+            });
+        }
+        let picture = sky.as_ref()?.picture.as_ref()?;
+        let paint = Paint {
+            shader: tiny_skia::Pattern::new(
+                picture.as_ref(),
+                SpreadMode::Pad,
+                tiny_skia::FilterQuality::Nearest,
+                1.0,
+                Transform::identity(),
+            ),
+            ..Paint::default()
+        };
+        canvas.fill_shape(
+            &rounded_rect(0.0, 0.0, w as f32, h as f32, 6.0 * s)?,
+            &paint,
+        );
+        Some(())
+    })
+}
+
+/// The sky: the user's wallpaper, or else a gradient from one corner to the other.
 fn wallpaper(canvas: &mut Pixmap, s: f32, dark: bool) -> Option<()> {
+    if real_wallpaper(canvas, s).is_some() {
+        return Some(());
+    }
     let (w, h) = (canvas.width() as f32, canvas.height() as f32);
     let (top, bottom) = if dark {
         ((70, 58, 170), (20, 26, 72))
