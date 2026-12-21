@@ -96,6 +96,7 @@ pub enum Feature {
     AppGroups,
     StartButton,
     MusicVisualizer,
+    SeasonIdle,
 }
 
 /// Each feature's key in the settings file, whether it starts on, and the file's comment.
@@ -124,7 +125,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 62] = [
+pub const FEATURES: [FeatureInfo; 63] = [
     on(
         Feature::ShowPreviews,
         "show_previews",
@@ -435,6 +436,11 @@ pub const FEATURES: [FeatureInfo; 62] = [
         "music_visualizer",
         "four bars beside the title in the menu bar's Now Playing item that move to the music; Limani listens to what the PC plays only while something plays and the bar shows, in memory, and keeps none of it",
     ),
+    on(
+        Feature::SeasonIdle,
+        "season_only_when_away",
+        "the season effect only shows while the PC has been left alone for a little while, and goes at the first touch; off, it shows all the time and the pointer can sweep snow off the windows",
+    ),
 ];
 
 /// Which features are on, indexed by `Feature as usize`.
@@ -511,6 +517,9 @@ pub struct Settings {
     /// The Buddy standing on the Dock: 0 is off, 1 and up a character from the sheet, in the order of
     /// `buddy::NAMES`.
     pub buddy: u8,
+    /// The season effect over the screen: 0 is off, 1 and up an effect, in the
+    /// order of `seasons::NAMES`.
+    pub season: u8,
     /// How large the icons and names in the settings window's sidebar are.
     pub sidebar: SidebarSize,
     /// How many apps, and how many documents, Recent Items lists.
@@ -1287,6 +1296,7 @@ impl Default for Settings {
             liquid_glass: LiquidGlass::Clear,
             highlight: None,
             buddy: 0,
+            season: 0,
             sidebar: SidebarSize::Medium,
             recent_count: 10,
             extras: EXTRAS,
@@ -1419,6 +1429,14 @@ impl Settings {
             if key.trim() == "buddy" {
                 let name = value.trim();
                 settings.buddy = crate::buddy::NAMES
+                    .iter()
+                    .position(|n| *n == name)
+                    .map_or(0, |i| i as u8 + 1);
+                continue;
+            }
+            if key.trim() == "season" {
+                let name = value.trim();
+                settings.season = crate::seasons::NAMES
                     .iter()
                     .position(|n| *n == name)
                     .map_or(0, |i| i as u8 + 1);
@@ -1635,6 +1653,13 @@ impl Settings {
             self.buddy
                 .checked_sub(1)
                 .and_then(|i| crate::buddy::NAMES.get(usize::from(i)))
+                .unwrap_or(&"off")
+        ));
+        text.push_str(&format!(
+            "\n# A season effect over the screen: off or snow.\nseason = {}\n",
+            self.season
+                .checked_sub(1)
+                .and_then(|i| crate::seasons::NAMES.get(usize::from(i)))
                 .unwrap_or(&"off")
         ));
         text.push_str(&format!(
@@ -1880,6 +1905,7 @@ mod tests {
             liquid_glass: LiquidGlass::Tinted,
             highlight: Some(Accent::Pink),
             buddy: 4,
+            season: 1,
             sidebar: SidebarSize::Large,
             recent_count: 15,
             extras: [

@@ -142,6 +142,8 @@ enum Control {
     LiquidGlass,
     /// The Buddy on the Dock, picked from pictures: off, or one of its characters.
     Buddy,
+    /// The season effect over the screen, chosen from a menu.
+    Season,
     /// The button that uninstalls Limani.
     Uninstall,
     /// The button that looks for a newer Limani.
@@ -182,6 +184,7 @@ impl Control {
                 | Control::SearchEngine
                 | Control::RecentCount
                 | Control::MenuBarIcon
+                | Control::Season
         )
     }
 
@@ -519,6 +522,15 @@ const PAGES: [Page; 9] = [
             untitled(&[Row::new(Control::Buddy, "Buddy")
                 .note("A small friend that lives on the Dock.")
                 .keys("companion mascot pet character")]),
+            card(
+                "Seasons",
+                &[
+                    Row::new(Control::Season, "Season effect")
+                        .note("Snow settles on windows and the Dock. Sweep it off with the pointer.")
+                        .keys("snow winter weather"),
+                    switch(Feature::SeasonIdle, "Only when I'm away").keys("idle"),
+                ],
+            ),
             card(
                 "Windows & Sidebar",
                 &[
@@ -967,6 +979,16 @@ fn lacks(control: Control, screens: i32, transparent: bool, bar: bool) -> Option
 /// The appearance picker: each choice's cell, the picture in it, and the room above it.
 const LOOK_CELL: f32 = 86.0;
 const LOOK: (f32, f32) = (64.0, 42.0);
+/// The season effects a pop-up offers: 0 is off.
+const SEASONS: [u8; 2] = [0, 1];
+
+fn season_label(season: u8) -> &'static str {
+    match season {
+        1 => "Snow",
+        _ => "Off",
+    }
+}
+
 /// The Buddy picker: Off and each character, one cell each, and the side of a picture.
 const BUDDY_CHOICES: usize = crate::buddy::NAMES.len() + 1;
 const BUDDY_CELL: f32 = 60.0;
@@ -2617,6 +2639,7 @@ impl Window {
             Control::Corner(corner) => s.corners[corner].label(),
             Control::SearchEngine => s.search_engine.label(),
             Control::RecentCount => recent_label(s.recent_count),
+            Control::Season => season_label(s.season),
             Control::MenuBarIcon
                 if crate::custom_icons::has(crate::custom_icons::MENU_BAR_MARK) =>
             {
@@ -5510,6 +5533,16 @@ unsafe extern "system" fn settings_proc(
                     recent_label,
                     |s| s.recent_count,
                     |s, v| s.recent_count = v,
+                    None,
+                ),
+                Some((Control::Season, below)) => choose(
+                    hwnd,
+                    below,
+                    crate::menu::Align::Right,
+                    &SEASONS,
+                    season_label,
+                    |s| s.season,
+                    |s, v| s.season = v,
                     None,
                 ),
                 Some((Control::MenuBarIcon, below)) => {

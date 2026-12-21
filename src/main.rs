@@ -63,7 +63,9 @@ mod running;
 mod screenshot;
 mod search;
 mod search_sources;
+mod seasons;
 mod settings;
+mod visualizer;
 use settings::{DockOn, DockSide, Extra, Feature, PreviewWhen, Shown};
 mod settings_scenes;
 mod settings_ui;
@@ -85,7 +87,6 @@ mod timer;
 mod traffic;
 mod tray;
 mod update;
-mod visualizer;
 mod widgets;
 mod win;
 mod zoom;
@@ -327,6 +328,8 @@ const NEAR_TIMER: usize = 29;
 const NEAR_MS: u32 = 250;
 /// Looks where the Dock is again so the Buddy stands on it.
 const BUDDY_TIMER: usize = 65;
+/// Looks at how long the PC has been left alone, to start the season effect, and keeps it going.
+const SEASON_TIMER: usize = 67;
 const BUDDY_MS: u32 = 80;
 /// Moves the Now Playing item's bars to the music, about twenty times a second.
 const EQ_TIMER: usize = 66;
@@ -365,6 +368,8 @@ struct Dock {
     /// The hovered app's name, above its icon.
     label: label::Label,
     buddy: buddy::Buddy,
+    /// The season effect over the screen while the PC is left alone.
+    seasons: seasons::Seasons,
     /// Listening to the music for the Now Playing item's bars, while they show.
     equalizer: Option<visualizer::Tap>,
     /// How far each icon is lifted by a launch bounce in the frame last drawn.
@@ -1302,6 +1307,42 @@ impl Dock {
         } else {
             self.stop_timer(BUDDY_TIMER);
             self.buddy.update(0, None, None, true, self.scale);
+        }
+    }
+
+    /// Starts or stops the timer that watches for the PC being left alone, as the setting says.
+    fn seasons_sync(&mut self) {
+        if self.settings.season > 0 {
+            self.start_timer(SEASON_TIMER, seasons::WAITING_MS);
+        } else {
+            self.stop_timer(SEASON_TIMER);
+        }
+        self.seasons_tick();
+    }
+
+    /// Starts, moves on or ends the season effect.
+    fn seasons_tick(&mut self) {
+        let area = self.screen().monitor;
+        // Snow settles on the Dock's bar when it is along the bottom of the screen.
+        let dock = self
+            .buddy_stand()
+            .filter(|_| self.layout.side == DockSide::Bottom)
+            .map(|stand| RECT {
+                left: stand.left,
+                top: stand.top,
+                right: stand.right,
+                bottom: area.bottom - 1,
+            });
+        let pace = self.seasons.update(
+            self.settings.season,
+            self.settings.has(Feature::SeasonIdle),
+            area,
+            self.fullscreen.is_none(),
+            self.scale,
+            dock,
+        );
+        if let (Some(ms), true) = (pace, self.settings.season > 0) {
+            self.start_timer(SEASON_TIMER, ms);
         }
     }
 
@@ -2363,6 +2404,7 @@ impl Dock {
         self.settings = settings;
         self.equalizer_sync();
         self.buddy_sync();
+        self.seasons_sync();
         self.apply_reveal_speed();
         self.apply_features();
         if folders_changed {
@@ -3259,6 +3301,8 @@ fn main() -> windows::core::Result<()> {
         // Unlike the labels it takes the pointer, where its picture isn't see-through.
         register(bare_class(w!("LimaniBuddy"), buddy::window_proc));
         let buddy_window = popup(style, w!("LimaniBuddy"), w!("Limani"))?;
+        // The snow's window, which the snow makes when it falls, lets the pointer through too.
+        register(bare_class(w!("LimaniSeason"), plain_proc));
         let floating_window = label_window()?;
         let label_window = label_window()?;
         register(WNDCLASSEXW {
@@ -3332,6 +3376,7 @@ fn main() -> windows::core::Result<()> {
                 hovered_icon: None,
                 label: label::Label::new(label_window, scale),
                 buddy: buddy::Buddy::new(buddy_window, hwnd),
+                seasons: seasons::Seasons::new(hwnd),
                 equalizer: None,
                 lifts: Vec::new(),
                 tracking_preview: false,
@@ -3450,7 +3495,10 @@ fn main() -> windows::core::Result<()> {
         let icon_size = with_dock(|d| d.menubar.main().tray_icon_size()).unwrap_or(16);
         tray::start(tray_window, menubar_window, WM_TRAY_CHANGED, icon_size);
         crate::win::start_timer(hwnd, STARTUP_HIDE_TIMER, STARTUP_HIDE_MS);
-        with_dock(|d| d.buddy_sync());
+        with_dock(|d| {
+            d.buddy_sync();
+            d.seasons_sync();
+        });
 
         // Win+number opens the dock's apps, as it does the taskbar's.
         // Win+S opens Spotlight, and a tap of the Windows key Apps (or Spotlight).
@@ -5511,10 +5559,12 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_WINDOWS_CHANGED => {
+            seasons::windows_changed();
             schedule_refresh(hwnd, false);
             LRESULT(0)
         }
         WM_FOCUS_CHANGED => {
+            seasons::windows_changed();
             crate::win::start_timer(hwnd, FOCUS_TIMER, FOCUS_MS);
             LRESULT(0)
         }
@@ -5760,6 +5810,15 @@ unsafe extern "system" fn window_proc(
                     });
                 }
             }
+            LRESULT(0)
+        }
+        seasons::WM_SEASON => {
+            seasons::frame_taken();
+            with_dock(|d| d.seasons_tick());
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == SEASON_TIMER => {
+            with_dock(|d| d.seasons_tick());
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == EQ_TIMER => {
