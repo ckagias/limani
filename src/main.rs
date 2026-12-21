@@ -85,6 +85,7 @@ mod timer;
 mod traffic;
 mod tray;
 mod update;
+mod visualizer;
 mod widgets;
 mod win;
 mod zoom;
@@ -327,6 +328,9 @@ const NEAR_MS: u32 = 250;
 /// Looks where the Dock is again so the Buddy stands on it.
 const BUDDY_TIMER: usize = 65;
 const BUDDY_MS: u32 = 80;
+/// Moves the Now Playing item's bars to the music, about twenty times a second.
+const EQ_TIMER: usize = 66;
+const EQ_MS: u32 = 50;
 /// The pointer has waited at the edge as long as the settings ask: the hidden Dock comes.
 const REVEAL_TIMER: usize = 30;
 const ATTENTION_MS: u32 = 2600;
@@ -361,6 +365,8 @@ struct Dock {
     /// The hovered app's name, above its icon.
     label: label::Label,
     buddy: buddy::Buddy,
+    /// Listening to the music for the Now Playing item's bars, while they show.
+    equalizer: Option<visualizer::Tap>,
     /// How far each icon is lifted by a launch bounce in the frame last drawn.
     lifts: Vec<f32>,
     /// The pointer is over the previews.
@@ -1299,6 +1305,36 @@ impl Dock {
         }
     }
 
+    /// Listens to the music while the Now Playing item shows bars for it, and stops otherwise.
+    fn equalizer_sync(&mut self) {
+        let wanted = self.settings.has(Feature::MusicVisualizer)
+            && self.settings.has(Feature::ShowMenuBar)
+            && self.menubar.main().playing();
+        if wanted && self.equalizer.is_none() {
+            self.equalizer = Some(visualizer::Tap::start());
+            self.start_timer(EQ_TIMER, EQ_MS);
+        } else if !wanted && self.equalizer.take().is_some() {
+            self.stop_timer(EQ_TIMER);
+            for bar in self.menubar.all_mut() {
+                bar.set_bars([0; 4]);
+            }
+        }
+    }
+
+    /// Takes the music's latest bars to the menu bars that are showing.
+    fn equalizer_tick(&mut self) {
+        let Some(tap) = &self.equalizer else { return };
+        if self.fullscreen.is_some() {
+            return;
+        }
+        let bars = visualizer::four(&tap.bars(), menubar::EQ_STEPS);
+        for bar in self.menubar.all_mut() {
+            if bar.showing() {
+                bar.set_bars(bars);
+            }
+        }
+    }
+
     /// Puts the Buddy where the Dock is now.
     fn buddy_tick(&mut self) {
         let stand = self.buddy_stand();
@@ -2234,6 +2270,7 @@ impl Dock {
                 hour24: s.has(Feature::Clock24Hour),
             },
             now_playing: s.has(Feature::NowPlaying),
+            visualizer: s.has(Feature::MusicVisualizer),
             stats: s.has(Feature::MenuBarStats),
             control_center: s.has(Feature::ControlCenter),
             spotlight: s.has(Feature::MenuBarSpotlight),
@@ -2324,6 +2361,7 @@ impl Dock {
             self.work_area_retries = 0;
         }
         self.settings = settings;
+        self.equalizer_sync();
         self.buddy_sync();
         self.apply_reveal_speed();
         self.apply_features();
@@ -3294,6 +3332,7 @@ fn main() -> windows::core::Result<()> {
                 hovered_icon: None,
                 label: label::Label::new(label_window, scale),
                 buddy: buddy::Buddy::new(buddy_window, hwnd),
+                equalizer: None,
                 lifts: Vec::new(),
                 tracking_preview: false,
                 scale,
@@ -5723,6 +5762,10 @@ unsafe extern "system" fn window_proc(
             }
             LRESULT(0)
         }
+        WM_TIMER if wparam.0 == EQ_TIMER => {
+            with_dock(|d| d.equalizer_tick());
+            LRESULT(0)
+        }
         WM_TIMER if wparam.0 == BUDDY_TIMER => {
             with_dock(|d| d.buddy_tick());
             LRESULT(0)
@@ -6095,6 +6138,7 @@ unsafe extern "system" fn menubar_proc(
                 for bar in d.menubar.all_mut() {
                     bar.set_now_playing(now.clone());
                 }
+                d.equalizer_sync();
             });
             LRESULT(0)
         }
