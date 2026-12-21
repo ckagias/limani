@@ -36,6 +36,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Settings: Open stacks as, Sidebar icon size and when each extra menu bar item shows are a row of segments with every choice in view, one click each, in place of pop-up menus. An unticked menu bar item's segments wait dimmed for its box, as before.
 - Settings: the chosen picture has a tick badge on its corner as well as the ring, for Appearance, Liquid Glass and each choice picked from pictures of the screen.
 - Settings › Desktop & Dock: the two cards without a heading are called Position & Minimizing and Behavior.
+- Settings: Open stacks as, Sidebar icon size and when each extra menu bar item shows are a row of segments with every choice in view, one click each, in place of pop-up menus. An unticked menu bar item's segments wait dimmed for its box, as before.
 
 ## [0.9.17] - 2026-12-20
 
