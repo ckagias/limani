@@ -9,9 +9,9 @@ use tiny_skia::Pixmap;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_ESCAPE, VK_RETURN, VK_UP};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CS_DBLCLKS, DefWindowProcW, GetForegroundWindow, IsHungAppWindow, WA_INACTIVE, WM_ACTIVATE,
-    WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_TIMER, WNDCLASSEXW,
+    CS_DBLCLKS, DefWindowProcW, GetForegroundWindow, IDC_ARROW, IDC_HAND, IsHungAppWindow,
+    WA_INACTIVE, WM_ACTIVATE, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_SETCURSOR, WM_TIMER, WNDCLASSEXW,
 };
 use windows::core::w;
 
@@ -431,6 +431,12 @@ unsafe extern "system" fn force_quit_proc(
                 }
             });
             LRESULT(0)
+        }
+        // A hand over what can be clicked, as in the rest of Limani.
+        WM_SETCURSOR if crate::win::over_inside(lparam) => {
+            let (x, y) = crate::win::cursor_in(hwnd);
+            let over = with(|s| s.button_at(x, y).is_some()).unwrap_or(false);
+            crate::win::show_pointer(if over { IDC_HAND } else { IDC_ARROW })
         }
         WM_MOUSEWHEEL => {
             let notches = (wparam.0 >> 16) as i16 as i32 / 120;
