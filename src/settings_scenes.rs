@@ -5,12 +5,20 @@
 //! Settings is open.
 
 use tiny_skia::{
-    Color, GradientStop, LinearGradient, Paint, PathBuilder, Pixmap, Point, SpreadMode, Stroke,
-    Transform,
+    Color, GradientStop, LineCap, LinearGradient, Paint, PathBuilder, Pixmap, PixmapPaint, Point,
+    SpreadMode, Stroke, Transform,
 };
 
 use crate::render::{Canvas, circle, fill_rounded, paint, rounded_rect};
-use crate::settings::{DockOn, DockSide, Hiding, MinimizeEffect, PreviewWhen, Settings};
+use crate::settings::{DockOn, DockSide, Feature, Hiding, MinimizeEffect, PreviewWhen, Settings};
+
+/// The hot corners' picture: the screen the four corner choices sit in, and the size of one
+/// of the choices' buttons, in logical pixels.
+pub const CORNERS: (f32, f32) = (420.0, 236.0);
+pub const CORNER_BUTTON: (f32, f32) = (132.0, 22.0);
+/// How far a corner's button stands from the picture's edge, and its top ones from the top.
+pub const CORNER_INSET: f32 = 10.0;
+pub const CORNER_TOP: f32 = 22.0;
 
 /// A picture's size and its cell's width, in logical pixels.
 pub const PICTURE: (f32, f32) = (108.0, 66.0);
@@ -111,6 +119,442 @@ const ICONS: [(u8, u8, u8); 5] = [
 
 fn grey(v: u8, alpha: u8) -> Color {
     Color::from_rgba8(v, v, v, alpha)
+}
+
+/// The menu bar's marks along the top of a picture `w` points wide: a mark and two names at
+/// the left and a few marks at the right.
+fn bar_marks(canvas: &mut Pixmap, s: f32, w: f32, dark: bool) {
+    let mark = grey(255, if dark { 170 } else { 235 });
+    let fill = |canvas: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, r: f32| {
+        fill_rounded(canvas, x * s, y * s, w * s, h * s, r * s, mark);
+    };
+    circle(canvas, 15.0 * s, 8.0 * s, 3.2 * s, mark);
+    fill(canvas, 25.0, 6.0, 26.0, 4.0, 2.0);
+    fill(canvas, 57.0, 6.0, 20.0, 4.0, 2.0);
+    for k in 0..3 {
+        circle(
+            canvas,
+            (w - 66.0 + 9.0 * k as f32) * s,
+            8.0 * s,
+            2.2 * s,
+            mark,
+        );
+    }
+    fill(canvas, w - 34.0, 6.0, 24.0, 4.0, 2.0);
+}
+
+/// The menu bar over a wallpaper, see-through or blurred, in a picture of the usual size.
+pub fn bar_background(s: f32, blurred: bool, dark: bool) -> Option<Pixmap> {
+    let (w, h) = PICTURE;
+    let mut canvas = Pixmap::new((w * s).round() as u32, (h * s).round() as u32)?;
+    wallpaper(&mut canvas, s, dark)?;
+    // Something bright under the bar, for the blur to soften.
+    circle(
+        &mut canvas,
+        30.0 * s,
+        20.0 * s,
+        9.0 * s,
+        Color::from_rgba8(255, 92, 150, 235),
+    );
+    circle(
+        &mut canvas,
+        74.0 * s,
+        15.0 * s,
+        7.0 * s,
+        Color::from_rgba8(70, 214, 255, 235),
+    );
+    if blurred {
+        let strip = if dark { grey(20, 150) } else { grey(255, 150) };
+        fill_rounded(
+            &mut canvas,
+            2.0 * s,
+            2.0 * s,
+            (w - 4.0) * s,
+            14.0 * s,
+            4.0 * s,
+            strip,
+        );
+    }
+    let mark = if blurred {
+        grey(if dark { 255 } else { 40 }, 220)
+    } else {
+        grey(255, 240)
+    };
+    let fill = |canvas: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, r: f32| {
+        fill_rounded(canvas, x * s, y * s, w * s, h * s, r * s, mark);
+    };
+    circle(&mut canvas, 11.0 * s, 9.0 * s, 2.6 * s, mark);
+    fill(&mut canvas, 18.0, 7.2, 18.0, 3.6, 1.8);
+    fill(&mut canvas, 40.0, 7.2, 14.0, 3.6, 1.8);
+    for k in 0..3 {
+        circle(
+            &mut canvas,
+            (w - 40.0 + 7.0 * k as f32) * s,
+            9.0 * s,
+            1.8 * s,
+            mark,
+        );
+    }
+    fill(&mut canvas, w - 16.0, 7.2, 10.0, 3.6, 1.8);
+    // A window below.
+    let pane = if dark { grey(18, 150) } else { grey(255, 175) };
+    fill_rounded(
+        &mut canvas,
+        22.0 * s,
+        28.0 * s,
+        64.0 * s,
+        30.0 * s,
+        4.0 * s,
+        pane,
+    );
+    Some(canvas)
+}
+
+/// The Dock preview's size in points: a screen with a Dock standing as the settings say.
+pub const DOCK_PREVIEW: (f32, f32) = (420.0, 150.0);
+/// How deep, in points, the Dock's own picture is: its bar and the icons that grow out of it.
+const DOCK_DEPTH: f32 = 112.0;
+/// A preview icon is this part of a real one's size.
+const PREVIEW_SCALE: f32 = 0.42;
+
+/// What stands in the preview Dock's row.
+#[derive(Clone, Copy, PartialEq)]
+enum Piece {
+    App(usize),
+    Start,
+    Apps,
+    Downloads,
+    Bin,
+    Divider,
+}
+
+const APP_COLOURS: [(u8, u8, u8); 9] = [
+    (66, 133, 244),
+    (251, 188, 5),
+    (155, 109, 220),
+    (52, 168, 120),
+    (234, 90, 120),
+    (245, 130, 50),
+    (60, 190, 210),
+    (130, 140, 230),
+    (200, 110, 170),
+];
+
+/// A screen with the Dock as it is set up: its side, the size of its icons, how much the one
+/// under the pointer grows, and the indicators, badges, recent apps and other items it has.
+pub fn dock_preview(s: f32, settings: &Settings, dark: bool) -> Option<Pixmap> {
+    let (w, h) = DOCK_PREVIEW;
+    let mut canvas = Pixmap::new((w * s).round() as u32, (h * s).round() as u32)?;
+    wallpaper(&mut canvas, s, dark)?;
+    if settings.has(Feature::ShowMenuBar) {
+        bar_marks(&mut canvas, s, w, dark);
+    }
+    // A window, behind the Dock.
+    let pane = if dark { grey(18, 150) } else { grey(255, 170) };
+    fill_rounded(
+        &mut canvas,
+        150.0 * s,
+        26.0 * s,
+        120.0 * s,
+        62.0 * s,
+        7.0 * s,
+        pane,
+    );
+    let side = settings.dock_side;
+    let vertical = side != DockSide::Bottom;
+    let length = if vertical { h } else { w };
+    let layer = dock_layer(s, settings, dark, length)?;
+    let depth = DOCK_DEPTH * s;
+    let transform = match side {
+        DockSide::Bottom => Transform::from_translate(0.0, h * s - depth),
+        DockSide::Left => Transform::from_row(0.0, 1.0, -1.0, 0.0, depth, 0.0),
+        DockSide::Right => Transform::from_row(0.0, 1.0, 1.0, 0.0, w * s - depth, 0.0),
+    };
+    canvas.draw_pixmap(
+        0,
+        0,
+        layer.as_ref(),
+        &PixmapPaint::default(),
+        transform,
+        None,
+    );
+    Some(canvas)
+}
+
+/// The Dock along the bottom of a picture `length` points wide, its bar at the foot.
+fn dock_layer(s: f32, settings: &Settings, dark: bool, length: f32) -> Option<Pixmap> {
+    let depth = DOCK_DEPTH;
+    let mut layer = Pixmap::new((length * s).round() as u32, (depth * s).round() as u32)?;
+    let has = |f: Feature| settings.has(f);
+    let mut pieces = Vec::new();
+    if has(Feature::StartButton) {
+        pieces.push(Piece::Start);
+    }
+    if has(Feature::AllApps) {
+        pieces.push(Piece::Apps);
+    }
+    pieces.extend((0..7).map(Piece::App));
+    if has(Feature::RecentApps) {
+        pieces.extend([Piece::Divider, Piece::App(7), Piece::App(8)]);
+    }
+    if has(Feature::ShowDownloads) || has(Feature::ShowRecycleBin) {
+        pieces.push(Piece::Divider);
+        if has(Feature::ShowDownloads) {
+            pieces.push(Piece::Downloads);
+        }
+        if has(Feature::ShowRecycleBin) {
+            pieces.push(Piece::Bin);
+        }
+    }
+    // The icon the pointer is on, and how far each is from it.
+    let focus = pieces.iter().position(|&p| p == Piece::App(3)).unwrap_or(0);
+    let grow = if settings.magnify {
+        settings.magnification - 1.0
+    } else {
+        0.0
+    };
+    let sizes = |base: f32| -> Vec<f32> {
+        pieces
+            .iter()
+            .enumerate()
+            .map(|(j, &piece)| {
+                if piece == Piece::Divider {
+                    return 0.0;
+                }
+                let away = (j as f32 - focus as f32).abs();
+                let falloff = (away * 0.63).cos().max(0.0);
+                let room = depth - 0.48 * base - 8.0;
+                (base * (1.0 + grow * falloff)).min(room)
+            })
+            .collect()
+    };
+    let across = |base: f32| -> f32 {
+        let gap = base * 0.2;
+        let widths: f32 = sizes(base)
+            .iter()
+            .map(|&size| {
+                if size == 0.0 {
+                    2.0 * gap + 1.0
+                } else {
+                    size + gap
+                }
+            })
+            .sum();
+        widths + base * 0.48
+    };
+    let base = (settings.icon_size * PREVIEW_SCALE).clamp(9.0, 40.0);
+    // Shrunk to fit the room along the edge.
+    let base = base * ((length - 16.0) / across(base)).min(1.0);
+    let (gap, pad) = (base * 0.2, base * 0.24);
+    let sizes = sizes(base);
+    let total = across(base);
+    let height = base + 2.0 * pad;
+    let (x0, foot) = ((length - total) / 2.0, depth - 1.0);
+    let bar = if dark { grey(20, 195) } else { grey(255, 210) };
+    fill_rounded(
+        &mut layer,
+        x0 * s,
+        (foot - height) * s,
+        total * s,
+        height * s,
+        (height * 0.3).min(14.0) * s,
+        bar,
+    );
+    let mut x = x0 + pad;
+    for (&piece, &size) in pieces.iter().zip(&sizes) {
+        if piece == Piece::Divider {
+            let line = grey(if dark { 255 } else { 20 }, 70);
+            fill_rounded(
+                &mut layer,
+                (x + gap) * s,
+                (foot - pad - base * 0.9) * s,
+                s,
+                base * 0.9 * s,
+                0.5 * s,
+                line,
+            );
+            x += 2.0 * gap + 1.0;
+            continue;
+        }
+        let (left, top) = (x + gap / 2.0, foot - pad - size);
+        piece_icon(&mut layer, s, piece, left, top, size);
+        if let Piece::App(n) = piece {
+            if has(Feature::ShowIndicators) && matches!(n, 0 | 2 | 3) {
+                let dot = grey(if dark { 255 } else { 30 }, 190);
+                circle(
+                    &mut layer,
+                    (left + size / 2.0) * s,
+                    (foot - pad * 0.5) * s,
+                    (base * 0.05).max(1.1) * s,
+                    dot,
+                );
+            }
+            if has(Feature::Badges) && n == 1 {
+                let r = (size * 0.2).max(2.0);
+                circle(
+                    &mut layer,
+                    (left + size - r * 0.4) * s,
+                    (top + r * 0.4) * s,
+                    r * s,
+                    Color::from_rgba8(255, 59, 48, 255),
+                );
+            }
+        }
+        x += size + gap;
+    }
+    Some(layer)
+}
+
+/// One icon of the preview Dock, its top left at `(x, y)`, `size` points across.
+fn piece_icon(canvas: &mut Pixmap, s: f32, piece: Piece, x: f32, y: f32, size: f32) {
+    let rounded = |canvas: &mut Pixmap, c: (u8, u8, u8)| {
+        fill_rounded(
+            canvas,
+            x * s,
+            y * s,
+            size * s,
+            size * s,
+            size * 0.24 * s,
+            Color::from_rgba8(c.0, c.1, c.2, 255),
+        );
+    };
+    let white = |a: u8| Color::from_rgba8(255, 255, 255, a);
+    let (cx, cy) = (x + size / 2.0, y + size / 2.0);
+    match piece {
+        Piece::App(n) => {
+            rounded(canvas, APP_COLOURS[n % APP_COLOURS.len()]);
+            circle(canvas, cx * s, cy * s, size * 0.2 * s, white(120));
+        }
+        Piece::Start => {
+            rounded(canvas, (50, 130, 250));
+            let (q, g) = (size * 0.2, size * 0.06);
+            for (i, j) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
+                fill_rounded(
+                    canvas,
+                    (cx - q - g / 2.0 + i * (q + g)) * s,
+                    (cy - q - g / 2.0 + j * (q + g)) * s,
+                    q * s,
+                    q * s,
+                    q * 0.2 * s,
+                    white(235),
+                );
+            }
+        }
+        Piece::Apps => {
+            rounded(canvas, (72, 74, 84));
+            for i in -1..=1 {
+                for j in -1..=1 {
+                    circle(
+                        canvas,
+                        (cx + i as f32 * size * 0.22) * s,
+                        (cy + j as f32 * size * 0.22) * s,
+                        size * 0.055 * s,
+                        white(230),
+                    );
+                }
+            }
+        }
+        Piece::Downloads => {
+            rounded(canvas, (52, 178, 118));
+            let mut arrow = PathBuilder::new();
+            arrow.move_to(cx * s, (y + size * 0.24) * s);
+            arrow.line_to(cx * s, (y + size * 0.6) * s);
+            arrow.move_to((cx - size * 0.16) * s, (y + size * 0.46) * s);
+            arrow.line_to(cx * s, (y + size * 0.62) * s);
+            arrow.line_to((cx + size * 0.16) * s, (y + size * 0.46) * s);
+            arrow.move_to((cx - size * 0.2) * s, (y + size * 0.76) * s);
+            arrow.line_to((cx + size * 0.2) * s, (y + size * 0.76) * s);
+            if let Some(path) = arrow.finish() {
+                let stroke = Stroke {
+                    width: (size * 0.09).max(1.0) * s,
+                    line_cap: LineCap::Round,
+                    ..Stroke::default()
+                };
+                canvas.stroke_shape(&path, &paint(white(240)), &stroke);
+            }
+        }
+        Piece::Bin => {
+            rounded(canvas, (140, 144, 156));
+            fill_rounded(
+                canvas,
+                (cx - size * 0.17) * s,
+                (y + size * 0.36) * s,
+                size * 0.34 * s,
+                size * 0.38 * s,
+                size * 0.05 * s,
+                white(230),
+            );
+            fill_rounded(
+                canvas,
+                (cx - size * 0.23) * s,
+                (y + size * 0.27) * s,
+                size * 0.46 * s,
+                size * 0.07 * s,
+                size * 0.03 * s,
+                white(230),
+            );
+        }
+        Piece::Divider => {}
+    }
+}
+
+/// A screen with a window, a Dock and a menu bar's marks, with room in its four corners for
+/// the buttons that choose what each does, `s` times the logical size, light or dark.
+pub fn corners(s: f32, dark: bool) -> Option<Pixmap> {
+    let (w, h) = CORNERS;
+    let mut canvas = Pixmap::new((w * s).round() as u32, (h * s).round() as u32)?;
+    wallpaper(&mut canvas, s, dark)?;
+    let fill = |canvas: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, r: f32, c: Color| {
+        fill_rounded(canvas, x * s, y * s, w * s, h * s, r * s, c);
+    };
+    bar_marks(&mut canvas, s, w, dark);
+    // A window.
+    let pane = if dark { grey(18, 165) } else { grey(255, 190) };
+    let (x, y, ww, wh) = (150.0, 56.0, 120.0, 84.0);
+    fill(&mut canvas, x, y, ww, wh, 7.0, pane);
+    for (k, c) in [(255, 95, 87), (254, 188, 46), (40, 200, 64)]
+        .into_iter()
+        .enumerate()
+    {
+        let c = Color::from_rgba8(c.0, c.1, c.2, 255);
+        circle(
+            &mut canvas,
+            (x + 9.0 + 7.5 * k as f32) * s,
+            (y + 8.0) * s,
+            2.4 * s,
+            c,
+        );
+    }
+    let line = grey(if dark { 255 } else { 30 }, if dark { 60 } else { 55 });
+    for (k, wide) in [86.0, 70.0, 78.0].into_iter().enumerate() {
+        fill(
+            &mut canvas,
+            x + 10.0,
+            y + 24.0 + 12.0 * k as f32,
+            wide,
+            4.0,
+            2.0,
+            line,
+        );
+    }
+    // The Dock.
+    let pill = if dark { grey(20, 190) } else { grey(255, 205) };
+    let (dw, dh) = (112.0, 18.0);
+    let (dx, dy) = ((w - dw) / 2.0, h - dh - CORNER_INSET);
+    fill(&mut canvas, dx, dy, dw, dh, 9.0, pill);
+    for (k, c) in ICONS.iter().enumerate() {
+        let c = Color::from_rgba8(c.0, c.1, c.2, 255);
+        fill(
+            &mut canvas,
+            dx + 7.0 + 19.0 * k as f32,
+            dy + 3.0,
+            12.0,
+            12.0,
+            3.4,
+            c,
+        );
+    }
+    Some(canvas)
 }
 
 /// Picture `i` of `scene`, `s` times the logical size, light or dark.
@@ -486,7 +930,9 @@ type Stamp = (
 const LOOK_AGAIN: std::time::Duration = std::time::Duration::from_secs(1);
 
 thread_local! {
-    static SKY: std::cell::RefCell<Option<Sky>> = const { std::cell::RefCell::new(None) };
+    /// The wallpaper at each size drawn: the pictures of the screen and the hot corners' are
+    /// not the same size.
+    static SKY: std::cell::RefCell<Vec<Sky>> = const { std::cell::RefCell::new(Vec::new()) };
     /// Tests keep to the drawn sky, so the pictures made for the docs hold nobody's wallpaper.
     #[cfg(test)]
     static REAL_SKY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -501,7 +947,7 @@ pub fn show_real_wallpaper(on: bool) {
 
 /// Lets the wallpaper go; the next picture reads it again.
 pub fn forget() {
-    SKY.with_borrow_mut(|sky| *sky = None);
+    SKY.with_borrow_mut(Vec::clear);
 }
 
 /// The file Windows shows as the wallpaper, if it names one.
@@ -588,25 +1034,38 @@ fn real_wallpaper(canvas: &mut Pixmap, s: f32) -> Option<()> {
         return None;
     }
     let (w, h) = (canvas.width(), canvas.height());
-    SKY.with_borrow_mut(|sky| {
+    SKY.with_borrow_mut(|skies| {
+        let of = |skies: &[Sky]| skies.iter().position(|k| (k.width, k.height) == (w, h));
         // A wallpaper changed while Settings is open is read again, within a second.
-        let stale = sky.as_mut().is_some_and(|k| {
+        let stale = of(skies).is_some_and(|i| {
+            let k = &mut skies[i];
             let due = k.checked.elapsed() >= LOOK_AGAIN;
             if due {
                 k.checked = std::time::Instant::now();
             }
             due && stamp() != k.stamp
         });
-        if stale || sky.as_ref().is_none_or(|k| (k.width, k.height) != (w, h)) {
-            *sky = Some(Sky {
-                width: w,
-                height: h,
-                stamp: stamp(),
-                checked: std::time::Instant::now(),
-                picture: load_sky(w, h),
-            });
+        if stale {
+            skies.clear();
         }
-        let picture = sky.as_ref()?.picture.as_ref()?;
+        let at = match of(skies) {
+            Some(at) => at,
+            None => {
+                // A few sizes at most.
+                if skies.len() >= 3 {
+                    skies.remove(0);
+                }
+                skies.push(Sky {
+                    width: w,
+                    height: h,
+                    stamp: stamp(),
+                    checked: std::time::Instant::now(),
+                    picture: load_sky(w, h),
+                });
+                skies.len() - 1
+            }
+        };
+        let picture = skies[at].picture.as_ref()?;
         let paint = Paint {
             shader: tiny_skia::Pattern::new(
                 picture.as_ref(),
@@ -630,6 +1089,18 @@ fn wallpaper(canvas: &mut Pixmap, s: f32, dark: bool) -> Option<()> {
     if real_wallpaper(canvas, s).is_some() {
         return Some(());
     }
+    gradient(canvas, s, dark)
+}
+
+/// A strip of sky, as wide as `w` by `h` points, for what has no room for the wallpaper: the
+/// gradient from one corner to the other, as the pictures have without one.
+pub fn strip(s: f32, w: f32, h: f32, dark: bool) -> Option<Pixmap> {
+    let mut canvas = Pixmap::new((w * s).round() as u32, (h * s).round() as u32)?;
+    gradient(&mut canvas, s, dark)?;
+    Some(canvas)
+}
+
+fn gradient(canvas: &mut Pixmap, s: f32, dark: bool) -> Option<()> {
     let (w, h) = (canvas.width() as f32, canvas.height() as f32);
     let (top, bottom) = if dark {
         ((70, 58, 170), (20, 26, 72))
@@ -755,6 +1226,83 @@ fn pointer(canvas: &mut Pixmap, s: f32, x: f32, y: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_dock_preview_draws_for_every_side_size_and_set_of_items() {
+        for side in [DockSide::Bottom, DockSide::Left, DockSide::Right] {
+            for (size, magnify, on) in
+                [(24.0, false, false), (60.0, true, true), (96.0, true, true)]
+            {
+                let mut settings = Settings::default();
+                settings.dock_side = side;
+                settings.icon_size = size;
+                settings.magnify = magnify;
+                settings.magnification = 2.5;
+                for feature in [
+                    Feature::StartButton,
+                    Feature::AllApps,
+                    Feature::RecentApps,
+                    Feature::ShowDownloads,
+                    Feature::ShowRecycleBin,
+                    Feature::Badges,
+                    Feature::ShowIndicators,
+                ] {
+                    settings.features.set(feature, on);
+                }
+                for dark in [false, true] {
+                    let picture = dock_preview(1.5, &settings, dark).unwrap();
+                    assert_eq!(picture.width(), (DOCK_PREVIEW.0 * 1.5).round() as u32);
+                    assert_eq!(picture.height(), (DOCK_PREVIEW.1 * 1.5).round() as u32);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_bigger_dock_icon_makes_a_taller_preview_dock() {
+        let mut small = Settings::default();
+        small.icon_size = 30.0;
+        small.magnify = false;
+        let mut large = small;
+        large.icon_size = 80.0;
+        // Count the pixels in the bottom rows that aren't the wallpaper's own.
+        let lit = |settings: &Settings| {
+            let picture = dock_preview(1.0, settings, true).unwrap();
+            let (w, h) = (picture.width() as usize, picture.height() as usize);
+            let data = picture.data();
+            (0..h)
+                .filter(|&y| {
+                    let row = &data[y * w * 4..(y + 1) * w * 4];
+                    // A row with an icon in it has more than one colour of bright pixel.
+                    row.chunks(4)
+                        .filter(|p| p[0].max(p[1]).max(p[2]) > 170)
+                        .count()
+                        > 8
+                })
+                .count()
+        };
+        assert!(lit(&large) > lit(&small));
+    }
+
+    #[test]
+    fn the_menu_bar_pictures_draw_and_differ() {
+        for dark in [false, true] {
+            let see = bar_background(1.0, false, dark).unwrap();
+            let blur = bar_background(1.0, true, dark).unwrap();
+            assert_ne!(see.data(), blur.data());
+        }
+    }
+
+    #[test]
+    fn the_hot_corners_picture_draws_light_and_dark_at_its_size() {
+        for dark in [false, true] {
+            for s in [1.0, 1.5, 2.0] {
+                let picture = corners(s, dark).unwrap();
+                assert_eq!(picture.width(), (CORNERS.0 * s).round() as u32);
+                assert_eq!(picture.height(), (CORNERS.1 * s).round() as u32);
+            }
+        }
+    }
 
     const ALL: [Scene; 6] = [
         Scene::DockSide,
