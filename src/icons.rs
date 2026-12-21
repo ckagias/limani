@@ -37,7 +37,7 @@ fn is_own(item: &IShellItem) -> bool {
 
 /// Limani's own icon, from the copy built into the program: Windows caches an exe's icon by its
 /// path, and can go on showing the old one after an update.
-fn own(size: u32) -> Option<Pixmap> {
+pub fn own(size: u32) -> Option<Pixmap> {
     let picture = Pixmap::decode_png(include_bytes!("../assets/limani.png")).ok()?;
     if size <= picture.width() {
         shrunk(&picture, size)

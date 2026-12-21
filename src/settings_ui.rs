@@ -66,6 +66,9 @@ pub struct Values {
     pub dock_hides: bool,
 }
 
+/// The diagnostics were copied: their button says so until the window closes.
+static COPIED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Restart was asked for: its button says so while Limani closes.
 static RESTARTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -139,6 +142,11 @@ enum Control {
     Restart,
     /// The button that puts every setting back as it was when Limani was new.
     RestoreDefaults,
+    /// The buttons that save the settings to a file of the user's choosing, take them from
+    /// one, and copy a report of them for someone helping.
+    ExportSettings,
+    ImportSettings,
+    CopyDiagnostics,
     /// The button that forgets what's been opened from Spotlight and Apps.
     DeleteHistory,
     /// The buttons under Desktop & Dock that open the Shortcuts and Hot Corners pages.
@@ -213,6 +221,9 @@ impl Control {
                 | Control::Update
                 | Control::Restart
                 | Control::RestoreDefaults
+                | Control::ExportSettings
+                | Control::ImportSettings
+                | Control::CopyDiagnostics
                 | Control::ClockOptions
                 | Control::DeleteHistory
                 | Control::SpotlightShortcut
@@ -439,6 +450,18 @@ const PAGES: [Page; 9] = [
                 ],
             ),
             card("Startup", &[Row::new(Control::Login, "Open Limani at login")]),
+            card(
+                "Backup & Support",
+                &[
+                    Row::new(Control::ExportSettings, "Export Settings")
+                        .keys("backup save copy file ini"),
+                    Row::new(Control::ImportSettings, "Import Settings")
+                        .keys("restore load backup file ini"),
+                    Row::new(Control::CopyDiagnostics, "Diagnostics")
+                        .note("Copies the versions, screens and settings to paste when asking for help.")
+                        .keys("report bug help support issue"),
+                ],
+            ),
         ],
     },
     Page {
@@ -3270,6 +3293,22 @@ impl Window {
                     false,
                     dim,
                 ),
+                Control::ExportSettings | Control::ImportSettings | Control::CopyDiagnostics => {
+                    let text = match p.control {
+                        Control::ExportSettings => "Export…",
+                        Control::ImportSettings => "Import…",
+                        _ if COPIED.load(std::sync::atomic::Ordering::Relaxed) => "Copied",
+                        _ => "Copy",
+                    };
+                    self.draw_button(
+                        canvas,
+                        target,
+                        text,
+                        ink(if hot { 0.2 } else { 0.11 }),
+                        false,
+                        dim,
+                    )
+                }
                 Control::SpotlightShortcut => {
                     let text = match self.values.settings.spotlight_shortcut {
                         _ if self.recording => "Press the keys…".to_owned(),
@@ -4611,6 +4650,26 @@ unsafe extern "system" fn settings_proc(
                         None
                     }
                 }
+                Some((Control::ExportSettings, _)) => {
+                    export_settings(hwnd);
+                    redraw();
+                    None
+                }
+                Some((Control::ImportSettings, _)) => {
+                    let taken = import_settings(hwnd);
+                    redraw();
+                    taken.and_then(adopt_settings)
+                }
+                Some((Control::CopyDiagnostics, _)) => {
+                    let settings = WINDOW.with_borrow(|w| w.as_ref().map(|w| w.values.settings));
+                    if let Some(settings) = settings {
+                        let said = crate::diagnostics::report(settings);
+                        let copied = crate::clipboard::set_text(hwnd, &said);
+                        COPIED.store(copied, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    redraw();
+                    None
+                }
                 Some((Control::Restart, _)) => {
                     let restart = WINDOW.with_borrow(|w| w.as_ref().map(|w| w.host.restart));
                     if let Some(restart) = restart {
@@ -4783,6 +4842,7 @@ unsafe extern "system" fn settings_proc(
             WINDOW.with_borrow_mut(|w| *w = None);
             TEXTS.with_borrow_mut(HashMap::clear);
             settings_scenes::forget();
+            COPIED.store(false, std::sync::atomic::Ordering::Relaxed);
             crate::running::own_window_changed();
             crate::update::forget_result();
             crate::win::trim_working_set();
@@ -4854,6 +4914,86 @@ fn slider(settings: &mut Settings, control: Control) -> (&mut f32, (f32, f32), f
         Control::GenieSpeed => (&mut settings.genie_seconds, GENIE_RANGE, 20.0),
         _ => (&mut settings.magnification, MAGNIFY_RANGE, 100.0),
     }
+}
+
+/// Limani's own icon, the size alerts draw their picture at.
+fn limani_icon() -> Option<Pixmap> {
+    let side = (64.0 * unsafe { GetDpiForSystem() } as f32 / 96.0).round();
+    crate::icons::own(side as u32)
+}
+
+/// What came of a settings file: it said something that wasn't what was asked, so the person
+/// is told. Shows its own window and loop, so nothing may be borrowed.
+fn tell(title: &str, message: &'static str) {
+    crate::alert::ask(crate::alert::Alert {
+        title: title.to_owned(),
+        message: Box::new(move |_| message.to_owned()),
+        confirm: "OK",
+        cancel: None,
+        other: None,
+        countdown: None,
+        icon: limani_icon(),
+    });
+}
+
+/// The largest settings file that's taken: the real one is a few kilobytes.
+const MOST_SETTINGS_BYTES: u64 = 256 * 1024;
+
+/// Asks where to save the settings and writes them there.
+fn export_settings(hwnd: HWND) {
+    let Some(path) = crate::picker::save_settings(hwnd) else {
+        return;
+    };
+    let settings = WINDOW.with_borrow(|w| w.as_ref().map(|w| w.values.settings));
+    let saved = settings
+        .is_some_and(|s| crate::files::write(std::path::Path::new(&path), &s.to_text()).is_ok());
+    if !saved {
+        tell(
+            "Couldn't save the settings",
+            "The file couldn't be written there. Pick another folder.",
+        );
+    }
+}
+
+/// Asks for a settings file and, once the person has agreed, gives the settings in it.
+fn import_settings(hwnd: HWND) -> Option<Settings> {
+    let path = std::path::PathBuf::from(crate::picker::open_settings(hwnd)?);
+    let small = std::fs::metadata(&path).is_ok_and(|m| m.len() <= MOST_SETTINGS_BYTES);
+    let found = match crate::files::read(&path) {
+        crate::files::Read::Text(text) if small => Settings::from_file(&text),
+        _ => None,
+    };
+    let Some(settings) = found else {
+        tell(
+            "That isn't a settings file",
+            "It holds none of Limani's settings, or couldn't be read.",
+        );
+        return None;
+    };
+    let name = path.file_name()?.to_string_lossy().into_owned();
+    let yes = crate::alert::ask(crate::alert::Alert {
+        title: "Import these settings?".to_owned(),
+        message: Box::new(move |_| {
+            format!("Your settings are replaced by the ones in {name}. The apps in your Dock stay.")
+        }),
+        confirm: "Import",
+        cancel: Some("Cancel"),
+        other: None,
+        countdown: None,
+        icon: limani_icon(),
+    });
+    yes.then_some(settings)
+}
+
+/// Takes `settings` as the ones in the window, and gives the values to apply.
+fn adopt_settings(settings: Settings) -> Option<(Values, bool)> {
+    WINDOW.with_borrow_mut(|w| {
+        let w = w.as_mut()?;
+        w.values.settings = settings;
+        w.clamp_scroll();
+        w.redraw();
+        Some((w.values, true))
+    })
 }
 
 /// Shows the choices `all` in a menu below `below`, the one `get` finds in the settings

@@ -19,6 +19,7 @@ mod corners;
 mod custom_icons;
 mod desktop_click;
 mod devices;
+mod diagnostics;
 mod dialog;
 mod dock_list;
 mod drag;

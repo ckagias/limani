@@ -7,10 +7,13 @@ use std::cell::{Cell, RefCell};
 
 use windows::Win32::Foundation::{HGLOBAL, HWND};
 use windows::Win32::System::DataExchange::{
-    AddClipboardFormatListener, CloseClipboard, GetClipboardData, IsClipboardFormatAvailable,
-    OpenClipboard, RegisterClipboardFormatW, RemoveClipboardFormatListener,
+    AddClipboardFormatListener, CloseClipboard, EmptyClipboard, GetClipboardData,
+    IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW,
+    RemoveClipboardFormatListener, SetClipboardData,
 };
-use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+use windows::Win32::System::Memory::{
+    GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
+};
 use windows::core::w;
 
 /// How many copies are kept.
@@ -41,6 +44,32 @@ pub fn set_on(hwnd: HWND, on: bool) {
             HISTORY.with_borrow_mut(Vec::clear);
         }
         _ => {}
+    }
+}
+
+/// Puts `text` on the clipboard, for the user to paste. Whether it got there.
+pub fn set_text(hwnd: HWND, text: &str) -> bool {
+    let wide: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
+    unsafe {
+        if OpenClipboard(Some(hwnd)).is_err() {
+            return false;
+        }
+        let _ = EmptyClipboard();
+        let mut placed = false;
+        if let Ok(memory) = GlobalAlloc(GMEM_MOVEABLE, wide.len() * 2) {
+            let target = GlobalLock(memory).cast::<u16>();
+            if !target.is_null() {
+                std::ptr::copy_nonoverlapping(wide.as_ptr(), target, wide.len());
+                let _ = GlobalUnlock(memory);
+                placed = SetClipboardData(
+                    CF_UNICODETEXT,
+                    Some(windows::Win32::Foundation::HANDLE(memory.0)),
+                )
+                .is_ok();
+            }
+        }
+        let _ = CloseClipboard();
+        placed
     }
 }
 
