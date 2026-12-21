@@ -50,7 +50,7 @@ use windows::core::{HSTRING, Interface, h, w};
 use windows_numerics::{Vector2, Vector3};
 
 /// The effects, in the order of the `season` setting: 0 is off, 1 and up are these.
-pub const NAMES: [&str; 2] = ["snow", "leaves"];
+pub const NAMES: [&str; 3] = ["snow", "leaves", "petals"];
 
 /// The Dock is told to look at the snow: sent by the thread that waits for the screen's frames.
 pub const WM_SEASON: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 25;
@@ -72,6 +72,7 @@ const SIZES: usize = 5;
 enum Effect {
     Snow,
     Leaves,
+    Petals,
 }
 
 /// The colours of the leaves: orange, red, yellow, brown, amber and olive.
@@ -84,12 +85,21 @@ const LEAF_COLOURS: [[f32; 3]; 6] = [
     [128.0, 104.0, 32.0],
 ];
 
+/// The colours of the blossom petals, from nearly white to rose.
+const PETAL_COLOURS: [[f32; 3]; 4] = [
+    [255.0, 222.0, 232.0],
+    [255.0, 196.0, 214.0],
+    [248.0, 168.0, 196.0],
+    [255.0, 240.0, 244.0],
+];
+
 impl Effect {
     /// The effect the setting asks for, if any.
     fn from_setting(setting: u8) -> Option<Effect> {
         match setting {
             1 => Some(Effect::Snow),
             2 => Some(Effect::Leaves),
+            3 => Some(Effect::Petals),
             _ => None,
         }
     }
@@ -99,6 +109,7 @@ impl Effect {
         match self {
             Effect::Snow => 1,
             Effect::Leaves => LEAF_COLOURS.len(),
+            Effect::Petals => PETAL_COLOURS.len(),
         }
     }
 
@@ -107,6 +118,7 @@ impl Effect {
         match self {
             Effect::Snow => 8000.0,
             Effect::Leaves => 42000.0,
+            Effect::Petals => 30000.0,
         }
     }
 
@@ -116,6 +128,7 @@ impl Effect {
         match self {
             Effect::Snow => (1.0 + 2.0 * along) * scale,
             Effect::Leaves => (6.0 + 4.0 * along) * scale,
+            Effect::Petals => (4.0 + 3.0 * along) * scale,
         }
     }
 
@@ -124,6 +137,7 @@ impl Effect {
         match self {
             Effect::Snow => 28.0 + 70.0 * depth,
             Effect::Leaves => 34.0 + 34.0 * depth,
+            Effect::Petals => 24.0 + 30.0 * depth,
         }
     }
 
@@ -132,6 +146,7 @@ impl Effect {
         match self {
             Effect::Snow => (6.0, 20.0),
             Effect::Leaves => (14.0, 38.0),
+            Effect::Petals => (18.0, 48.0),
         }
     }
 
@@ -140,6 +155,7 @@ impl Effect {
         match self {
             Effect::Snow => 0.018,
             Effect::Leaves => 0.0035,
+            Effect::Petals => 0.0045,
         }
     }
 
@@ -148,6 +164,7 @@ impl Effect {
         match self {
             Effect::Snow => 16.0,
             Effect::Leaves => 9.0,
+            Effect::Petals => 7.0,
         }
     }
 
@@ -156,6 +173,7 @@ impl Effect {
         match self {
             Effect::Snow => 1.1,
             Effect::Leaves => 2.2,
+            Effect::Petals => 1.8,
         }
     }
 
@@ -164,12 +182,31 @@ impl Effect {
         match self {
             Effect::Snow => radius,
             Effect::Leaves => radius * 0.55,
+            Effect::Petals => radius * 0.5,
         }
     }
 
     /// Whether the flakes turn as they fall.
     fn turns(self) -> bool {
-        self == Effect::Leaves
+        matches!(self, Effect::Leaves | Effect::Petals)
+    }
+
+    /// How solid a flake of `depth` (0 far, 1 near) looks.
+    fn opacity(self, depth: f32) -> f32 {
+        match self {
+            Effect::Snow => 0.45 + 0.5 * depth,
+            Effect::Leaves => 0.8 + 0.2 * depth,
+            Effect::Petals => 0.75 + 0.2 * depth,
+        }
+    }
+
+    /// The colours its drifts are speckled with.
+    fn colours(self) -> &'static [[f32; 3]] {
+        match self {
+            Effect::Snow => &[COLOUR],
+            Effect::Leaves => &LEAF_COLOURS,
+            Effect::Petals => &PETAL_COLOURS,
+        }
     }
 }
 
@@ -520,7 +557,47 @@ fn picture(effect: Effect, radius: f32, variant: usize, scale: f32) -> (u32, Vec
     match effect {
         Effect::Snow => disc(radius),
         Effect::Leaves => leaf(radius, variant, scale),
+        Effect::Petals => petal(radius, variant),
     }
+}
+
+/// A picture of a blossom petal as long as `radius` is wide: narrow where it grew, broad and
+/// notched at the far end, paler toward the stem, in the colour number `variant`.
+fn petal(radius: f32, variant: usize) -> (u32, Vec<u8>) {
+    let side = (radius * 2.0).ceil() as u32 + 2;
+    let middle = side as f32 / 2.0;
+    let colour = PETAL_COLOURS[variant % PETAL_COLOURS.len()];
+    let (sin, cos) = (-0.6_f32).sin_cos();
+    let mut bytes = vec![0u8; (side * side * 4) as usize];
+    for row in 0..side {
+        for column in 0..side {
+            let (dx, dy) = (column as f32 + 0.5 - middle, row as f32 + 0.5 - middle);
+            let along = (dx * cos - dy * sin) / radius;
+            let across = dx * sin + dy * cos;
+            if along.abs() > 1.0 {
+                continue;
+            }
+            // Wider toward the far end.
+            let half = 0.72 * radius * (1.0 - along * along).sqrt() * (0.7 + 0.3 * along);
+            let inside = (half - across.abs() + 0.5).clamp(0.0, 1.0);
+            // The notch: a small wedge out of the far end.
+            let notch = ((along - 0.68) * radius * 0.9 - across.abs() + 0.5).clamp(0.0, 1.0);
+            let ends = ((1.0 - along.abs()) * radius + 0.5).clamp(0.0, 1.0);
+            let alpha = inside * ends * (1.0 - notch);
+            if alpha <= 0.0 {
+                continue;
+            }
+            let pale = (-along).max(0.0) * 0.6;
+            let shade = if across < 0.0 { 1.03 } else { 0.94 };
+            let at = ((row * side + column) * 4) as usize;
+            for (k, part) in [colour[2], colour[1], colour[0]].into_iter().enumerate() {
+                let part = ((part + (255.0 - part) * pale) * shade).min(255.0);
+                bytes[at + k] = (part * alpha) as u8;
+            }
+            bytes[at + 3] = (255.0 * alpha) as u8;
+        }
+    }
+    (side, bytes)
 }
 
 /// A picture of a flake of `radius`: a round, soft-edged dot, its side and its pixels.
@@ -845,6 +922,7 @@ impl Show {
         let rate = match effect {
             Effect::Snow => 0.6 + 1.4 * random(seed),
             Effect::Leaves => 0.5 + 0.6 * random(seed),
+            Effect::Petals => 0.6 + 0.8 * random(seed),
         };
         let (least, most) = effect.sway();
         let sway = (least + (most - least) * random(seed)) * scale / rate;
@@ -878,10 +956,7 @@ impl Show {
                 Err(_) => return,
             },
         };
-        let opacity = match effect {
-            Effect::Snow => 0.45 + 0.5 * depth,
-            Effect::Leaves => 0.8 + 0.2 * depth,
-        };
+        let opacity = effect.opacity(depth);
         let _ = visual.SetOpacity(opacity);
         let _ = visual.SetOffset(Vector3 {
             x: x - side / 2.0,
@@ -934,10 +1009,7 @@ impl Show {
         let Ok(visual) = self.stage.sprite(size, variant) else {
             return;
         };
-        let opacity = match effect {
-            Effect::Snow => 0.45 + 0.5 * depth,
-            Effect::Leaves => 0.8 + 0.2 * depth,
-        };
+        let opacity = effect.opacity(depth);
         let _ = visual.SetOpacity(opacity);
         if effect.turns() {
             let start = random(&mut self.seed) * 360.0;
@@ -1563,7 +1635,7 @@ fn paint_drift(drift: &mut Drift, in_front: &[RECT], from: i32, to: i32) {
         // Leaves lie in an uneven litter: its top is ragged, and each leaf is its own colour.
         let high = match drift.effect {
             Effect::Snow => high,
-            Effect::Leaves => high * (0.72 + 0.5 * unit(hash(x as u32 / 3, 7))),
+            Effect::Leaves | Effect::Petals => high * (0.72 + 0.5 * unit(hash(x as u32 / 3, 7))),
         };
         for k in 0..high.ceil() as i32 {
             let row = ROWS - 1 - k;
@@ -1587,17 +1659,22 @@ fn paint_drift(drift: &mut Drift, in_front: &[RECT], from: i32, to: i32) {
                     };
                     (colour, 0.97 * cover)
                 }
-                Effect::Leaves => {
-                    let leaf = LEAF_COLOURS
-                        [hash(x as u32 / 2, k as u32 + 11) as usize % LEAF_COLOURS.len()];
-                    // Darker deeper down and against the window's edge.
-                    let shade = if k == 0 {
-                        0.5
+                Effect::Leaves | Effect::Petals => {
+                    let colours = drift.effect.colours();
+                    let one = colours[hash(x as u32 / 2, k as u32 + 11) as usize % colours.len()];
+                    // Darker deeper down and against the window's edge; petals only a little.
+                    let (edge, fall) = if drift.effect == Effect::Petals {
+                        (0.8, 0.18)
                     } else {
-                        (1.05 - 0.5 * (depth / 9.0).min(1.0))
+                        (0.5, 0.5)
+                    };
+                    let shade = if k == 0 {
+                        edge
+                    } else {
+                        (1.05 - fall * (depth / 9.0).min(1.0))
                             * (0.9 + 0.2 * unit(hash(x as u32, k as u32)))
                     };
-                    ([leaf[0] * shade, leaf[1] * shade, leaf[2] * shade], cover)
+                    ([one[0] * shade, one[1] * shade, one[2] * shade], cover)
                 }
             };
             let index = ((row * width + x) * 4) as usize;
@@ -1808,11 +1885,28 @@ mod tests {
     }
 
     #[test]
+    fn a_petal_picture_is_pink_and_notched() {
+        for variant in 0..PETAL_COLOURS.len() {
+            let (side, bytes) = petal(8.0, variant);
+            assert_eq!(bytes.len(), (side * side * 4) as usize);
+            let mut opaque = 0;
+            for pixel in bytes.chunks_exact(4) {
+                assert!(pixel[0] <= pixel[3] && pixel[1] <= pixel[3] && pixel[2] <= pixel[3]);
+                assert!(pixel[2] >= pixel[1], "no greener than it is red");
+                opaque += usize::from(pixel[3] > 200);
+            }
+            let share = opaque as f32 / (side * side) as f32;
+            assert!(share > 0.15 && share < 0.7, "{share}");
+        }
+    }
+
+    #[test]
     fn the_seasons_come_from_the_setting() {
         assert_eq!(Effect::from_setting(0), None);
         assert_eq!(Effect::from_setting(1), Some(Effect::Snow));
         assert_eq!(Effect::from_setting(2), Some(Effect::Leaves));
-        assert_eq!(NAMES.len(), 2);
+        assert_eq!(Effect::from_setting(3), Some(Effect::Petals));
+        assert_eq!(NAMES.len(), 3);
     }
 
     #[test]
