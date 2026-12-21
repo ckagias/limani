@@ -4011,6 +4011,8 @@ fn shut_down(hwnd: HWND) {
     // Quitting may come in the middle of a peek, which would stay on.
     with_dock(|d| d.peek.hide());
     shake::set_on(false);
+    // A preview that's open ends here, so an app it started (Word) doesn't outlive Limani.
+    quicklook::shut_down();
     // A window on its way out of the Dock still comes back.
     let restore = with_dock(|d| {
         d.genie.stop();

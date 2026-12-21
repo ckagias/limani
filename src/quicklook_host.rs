@@ -52,12 +52,16 @@ enum Ask {
     Resize(RECT),
     /// Quick Look closed: let the shown file go.
     Unload,
+    /// Limani is quitting: let the file go, then say so.
+    Finish(std::sync::mpsc::Sender<()>),
 }
 
 // The window handle is only passed on.
 unsafe impl Send for Ask {}
 
 static ASKED: Mutex<VecDeque<Ask>> = Mutex::new(VecDeque::new());
+/// Whether the thread was ever started.
+static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Shows the file at `path` in `pane`; see [`Ask::Show`].
 pub fn show(key: String, path: String, host: HWND, pane: HWND, rect: RECT, width: u32) {
@@ -79,6 +83,15 @@ pub fn unload() {
     ask(Ask::Unload);
 }
 
+/// Waits (up to two seconds) for what was asked of the thread to be done, if it was ever started.
+pub fn finish() {
+    if STARTED.load(std::sync::atomic::Ordering::Relaxed) {
+        let (done, wait) = std::sync::mpsc::channel();
+        ask(Ask::Finish(done));
+        let _ = wait.recv_timeout(std::time::Duration::from_secs(2));
+    }
+}
+
 fn ask(asked: Ask) {
     if let Ok(mut queue) = ASKED.lock() {
         queue.push_back(asked);
@@ -96,6 +109,7 @@ fn thread() -> Option<&'static u32> {
     THREAD
         .get_or_init(|| {
             let (ready, wait) = std::sync::mpsc::channel();
+            STARTED.store(true, std::sync::atomic::Ordering::Relaxed);
             std::thread::Builder::new()
                 .name("quick-look".into())
                 .spawn(move || run(ready))
@@ -137,7 +151,12 @@ fn let_go(shown: &mut Option<(IPreviewHandler, HWND)>) {
     if let Some((handler, pane)) = shown.take() {
         unsafe {
             let _ = ShowWindowAsync(pane, SW_HIDE);
+            // As File Explorer ends a preview: Unload first, then the site is let go, so the app
+            // that drew it (Word) isn't kept alive by a reference to Limani's frame.
             let _ = handler.Unload();
+            if let Ok(site) = handler.cast::<IObjectWithSite>() {
+                let _ = site.SetSite(None::<&windows::core::IUnknown>);
+            }
         }
     }
 }
@@ -165,14 +184,40 @@ fn handle(shown: &mut Option<(IPreviewHandler, HWND)>) {
                         // The pane comes out only now: until then Limani's own drawing shows.
                         let _ = unsafe { ShowWindowAsync(pane, SW_SHOWNA) };
                         *shown = Some((handler, pane));
+                        let _ = unsafe {
+                            windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                                Some(host),
+                                crate::quicklook::WM_HANDLED,
+                                WPARAM(0),
+                                LPARAM(0),
+                            )
+                        };
                     }
-                    Err(refused) => crate::quicklook::load(path, key, width, host, refused),
+                    Err(refused) => {
+                        // A handler that was started and failed may have an app running
+                        // (Word) until the window it was given is gone.
+                        if refused {
+                            let _ = unsafe {
+                                windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                                    Some(host),
+                                    crate::quicklook::WM_HANDLED,
+                                    WPARAM(1),
+                                    LPARAM(0),
+                                )
+                            };
+                        }
+                        crate::quicklook::load(path, key, width, host, refused)
+                    }
                 }
             }
             Ask::Resize(rect) => {
                 if let Some((handler, _)) = shown {
                     let _ = unsafe { handler.SetRect(&rect) };
                 }
+            }
+            Ask::Finish(done) => {
+                let_go(shown);
+                let _ = done.send(());
             }
             Ask::Unload => let_go(shown),
         }
@@ -329,7 +374,170 @@ fn preview(path: &str, host: HWND, rect: RECT) -> Result<IPreviewHandler, bool> 
     if clsid == MEDIA_PLAYER_PREVIEW && crate::quicklook_load::is_text(path) {
         return Err(false);
     }
-    start(path, host, rect, &clsid).ok_or(true)
+    // Windows' own text previewer draws white and ignores the colours Quick Look gives it, and
+    // reads the whole file: Limani's text view is dark like the rest, and reads the first part.
+    if matches!(
+        std::path::Path::new(path)
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_lowercase)
+            .as_deref(),
+        Some("txt" | "csv" | "tsv" | "log" | "ini" | "cfg" | "conf")
+    ) {
+        return Err(false);
+    }
+    let office = is_office_file(path);
+    if office && !office_file_opens(path) {
+        return Err(true);
+    }
+    // Word, Excel and PowerPoint start an app of their own to preview; one whose preview
+    // failed can stay running for good, so any that appeared are ended again.
+    let before = if office {
+        office_processes()
+    } else {
+        Vec::new()
+    };
+    let started = start(path, host, rect, &clsid);
+    if started.is_none() && office {
+        end_new_office_processes(before);
+    }
+    started.ok_or(true)
+}
+
+/// Whether `path` is a Word, Excel or PowerPoint file, whose previewers run the Office app.
+fn is_office_file(path: &str) -> bool {
+    matches!(
+        std::path::Path::new(path)
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_lowercase)
+            .as_deref(),
+        Some(
+            "doc"
+                | "docx"
+                | "docm"
+                | "dot"
+                | "dotx"
+                | "dotm"
+                | "xls"
+                | "xlsx"
+                | "xlsm"
+                | "xlsb"
+                | "xlt"
+                | "xltx"
+                | "xltm"
+                | "ppt"
+                | "pptx"
+                | "pptm"
+                | "pps"
+                | "ppsx"
+                | "pot"
+                | "potx"
+        )
+    )
+}
+
+/// Whether Office would preview the file at all, so its app isn't started for nothing: Office
+/// refuses a file downloaded from the internet (as it does in File Explorer), and one that
+/// isn't an Office file inside. Either left the app running with nothing to show.
+fn office_file_opens(path: &str) -> bool {
+    use std::io::Read;
+    if crate::quicklook_load::downloaded(path) {
+        return false;
+    }
+    let mut head = [0u8; 4];
+    std::fs::File::open(path)
+        .and_then(|mut f| f.read_exact(&mut head))
+        .is_ok()
+        // A zip (the newer formats), or an old compound file (the older ones, and the
+        // password-protected).
+        && (head == *b"PK\x03\x04" || head == [0xD0, 0xCF, 0x11, 0xE0])
+}
+
+/// The ids of the Word, Excel and PowerPoint processes running.
+fn office_processes() -> Vec<u32> {
+    use windows::Win32::System::ProcessStatus::EnumProcesses;
+    use windows::Win32::System::Threading::{
+        OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+        QueryFullProcessImageNameW,
+    };
+    let mut ids = vec![0u32; 4096];
+    let mut bytes = 0u32;
+    if unsafe { EnumProcesses(ids.as_mut_ptr(), (ids.len() * 4) as u32, &mut bytes) }.is_err() {
+        return Vec::new();
+    }
+    ids.truncate(bytes as usize / 4);
+    ids.into_iter()
+        .filter(|&id| {
+            let Ok(process) =
+                (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, id) })
+            else {
+                return false;
+            };
+            let mut name = [0u16; 520];
+            let mut len = name.len() as u32;
+            let read = unsafe {
+                QueryFullProcessImageNameW(
+                    process,
+                    PROCESS_NAME_WIN32,
+                    windows::core::PWSTR(name.as_mut_ptr()),
+                    &mut len,
+                )
+            };
+            let _ = unsafe { windows::Win32::Foundation::CloseHandle(process) };
+            read.is_ok()
+                && String::from_utf16_lossy(&name[..len as usize])
+                    .rsplit('\\')
+                    .next()
+                    .is_some_and(|exe| {
+                        ["winword.exe", "excel.exe", "powerpnt.exe"]
+                            .iter()
+                            .any(|office| exe.eq_ignore_ascii_case(office))
+                    })
+        })
+        .collect()
+}
+
+/// Whether the process `id` has a window on screen.
+fn has_visible_window(id: u32) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowThreadProcessId, IsWindowVisible,
+    };
+    struct Search {
+        id: u32,
+        found: bool,
+    }
+    unsafe extern "system" fn each(hwnd: HWND, lparam: LPARAM) -> windows::core::BOOL {
+        let search = unsafe { &mut *(lparam.0 as *mut Search) };
+        let mut owner = 0u32;
+        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut owner)) };
+        if owner == search.id && unsafe { IsWindowVisible(hwnd) }.as_bool() {
+            search.found = true;
+            return false.into();
+        }
+        true.into()
+    }
+    let mut search = Search { id, found: false };
+    let _ = unsafe { EnumWindows(Some(each), LPARAM((&raw mut search) as isize)) };
+    search.found
+}
+
+/// Ends the Office apps that started since `before` and still have no window a few seconds
+/// later: the previewer's own, which a failed preview leaves running.
+fn end_new_office_processes(before: Vec<u32>) {
+    std::thread::spawn(move || {
+        use windows::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess};
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        for id in office_processes() {
+            if before.contains(&id) || has_visible_window(id) {
+                continue;
+            }
+            if let Ok(process) = unsafe { OpenProcess(PROCESS_TERMINATE, false, id) } {
+                let _ = unsafe { TerminateProcess(process, 1) };
+                let _ = unsafe { windows::Win32::Foundation::CloseHandle(process) };
+            }
+        }
+    });
 }
 
 fn start(path: &str, host: HWND, rect: RECT, clsid: &GUID) -> Option<IPreviewHandler> {
@@ -355,6 +563,7 @@ fn start(path: &str, host: HWND, rect: RECT, clsid: &GUID) -> Option<IPreviewHan
             false
         };
         if !initialized {
+            let _ = handler.Unload();
             return None;
         }
         if let Ok(site) = handler.cast::<IObjectWithSite>() {
@@ -371,6 +580,9 @@ fn start(path: &str, host: HWND, rect: RECT, clsid: &GUID) -> Option<IPreviewHan
         handler.SetWindow(host, &rect).ok()?;
         if handler.DoPreview().is_err() {
             let _ = handler.Unload();
+            if let Ok(site) = handler.cast::<IObjectWithSite>() {
+                let _ = site.SetSite(None::<&windows::core::IUnknown>);
+            }
             return None;
         }
         Some(handler)
