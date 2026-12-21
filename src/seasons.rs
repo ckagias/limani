@@ -34,7 +34,7 @@ use windows::Win32::Graphics::Direct3D11::{
 };
 use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmFlush, DwmGetWindowAttribute};
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
-use windows::Win32::System::SystemInformation::GetTickCount;
+use windows::Win32::System::SystemInformation::{GetLocalTime, GetTickCount};
 use windows::Win32::System::WinRT::Composition::{
     ICompositionDrawingSurfaceInterop, ICompositorDesktopInterop, ICompositorInterop,
 };
@@ -49,8 +49,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{HSTRING, Interface, h, w};
 use windows_numerics::{Vector2, Vector3};
 
-/// The effects, in the order of the `season` setting: 0 is off, 1 and up are these.
-pub const NAMES: [&str; 4] = ["snow", "leaves", "petals", "fireflies"];
+/// The choices of the `season` setting after off, which is 0: auto, which follows the
+/// calendar, and the four seasons.
+pub const NAMES: [&str; 5] = ["auto", "spring", "summer", "autumn", "winter"];
 
 /// The Dock is told to look at the snow: sent by the thread that waits for the screen's frames.
 pub const WM_SEASON: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 25;
@@ -99,14 +100,26 @@ const GLOW_CORE: [f32; 3] = [255.0, 250.0, 186.0];
 const GLOW_HALO: [f32; 3] = [198.0, 232.0, 72.0];
 
 impl Effect {
-    /// The effect the setting asks for, if any.
-    fn from_setting(setting: u8) -> Option<Effect> {
+    /// The effect the setting asks for in month `month` (1 to 12), if any.
+    fn from_setting(setting: u8, month: u16) -> Option<Effect> {
         match setting {
-            1 => Some(Effect::Snow),
-            2 => Some(Effect::Leaves),
-            3 => Some(Effect::Petals),
-            4 => Some(Effect::Fireflies),
+            1 => Some(Effect::of_month(month)),
+            2 => Some(Effect::Petals),
+            3 => Some(Effect::Fireflies),
+            4 => Some(Effect::Leaves),
+            5 => Some(Effect::Snow),
             _ => None,
+        }
+    }
+
+    /// What auto shows: petals from March, fireflies from June, leaves from September and
+    /// snow from December to the end of February.
+    fn of_month(month: u16) -> Effect {
+        match month {
+            3..=5 => Effect::Petals,
+            6..=8 => Effect::Fireflies,
+            9..=11 => Effect::Leaves,
+            _ => Effect::Snow,
         }
     }
 
@@ -579,6 +592,133 @@ fn picture(effect: Effect, radius: f32, variant: usize, scale: f32) -> (u32, Vec
     }
 }
 
+/// The sky behind each season's small picture, at the top and at the bottom.
+fn sky(effect: Effect) -> ([f32; 3], [f32; 3]) {
+    match effect {
+        Effect::Petals => ([150.0, 196.0, 240.0], [222.0, 214.0, 236.0]),
+        Effect::Fireflies => ([24.0, 30.0, 66.0], [52.0, 74.0, 78.0]),
+        Effect::Leaves => ([112.0, 92.0, 108.0], [214.0, 164.0, 116.0]),
+        Effect::Snow => ([42.0, 62.0, 112.0], [108.0, 140.0, 190.0]),
+    }
+}
+
+/// Where the few flakes of a small picture lie, as parts of its width and height.
+const PREVIEW_PLACES: [(f32, f32); 7] = [
+    (0.18, 0.24),
+    (0.52, 0.14),
+    (0.82, 0.32),
+    (0.34, 0.54),
+    (0.68, 0.60),
+    (0.14, 0.80),
+    (0.86, 0.84),
+];
+
+/// The small picture of choice `choice` of the setting for Settings, `width` by `height`
+/// pixels with rounded corners: blue, green, red and alpha, already multiplied. Off is a
+/// struck-through square, auto the four seasons side by side.
+pub fn preview(choice: u8, width: u32, height: u32, scale: f32) -> Vec<u8> {
+    const YEAR: [Effect; 4] = [
+        Effect::Petals,
+        Effect::Fireflies,
+        Effect::Leaves,
+        Effect::Snow,
+    ];
+    let mut bytes = vec![0u8; (width * height * 4) as usize];
+    let effect = match choice {
+        2..=5 => Some(YEAR[usize::from(choice) - 2]),
+        _ => None,
+    };
+    for y in 0..height {
+        let down = (y as f32 + 0.5) / height as f32;
+        for x in 0..width {
+            let across = (x as f32 + 0.5) / width as f32;
+            let shown = effect.or((choice == 1).then(|| YEAR[((across * 4.0) as usize).min(3)]));
+            let (colour, alpha) = match shown {
+                Some(effect) => {
+                    let (top, bottom) = sky(effect);
+                    let mix = |k: usize| top[k] + (bottom[k] - top[k]) * down;
+                    ([mix(0), mix(1), mix(2)], 1.0)
+                }
+                // Off: a faint square with a slash from the lower left to the upper right.
+                None => {
+                    let (w, h) = (width as f32, height as f32);
+                    let (px, py) = (x as f32 + 0.5 - w / 2.0, y as f32 + 0.5 - h / 2.0);
+                    let slash = px.abs() < h * 0.22
+                        && ((px + py).abs() / std::f32::consts::SQRT_2) < 0.9 * scale;
+                    ([128.0, 128.0, 132.0], if slash { 0.8 } else { 0.14 })
+                }
+            };
+            let at = ((y * width + x) * 4) as usize;
+            bytes[at] = (colour[2] * alpha) as u8;
+            bytes[at + 1] = (colour[1] * alpha) as u8;
+            bytes[at + 2] = (colour[0] * alpha) as u8;
+            bytes[at + 3] = (255.0 * alpha) as u8;
+        }
+    }
+    for (i, &(px, py)) in PREVIEW_PLACES.iter().enumerate() {
+        // Auto has one in each of its four strips.
+        let (effect, px, py) = match (effect, choice) {
+            (Some(effect), _) => (effect, px, py),
+            (None, 1) if i < 4 => (
+                YEAR[i],
+                (i as f32 + 0.5) / 4.0,
+                if i % 2 == 0 { 0.34 } else { 0.66 },
+            ),
+            _ => continue,
+        };
+        let radius = scale
+            * match effect {
+                Effect::Snow => 1.2 + (i % 3) as f32 * 0.6,
+                Effect::Leaves => 4.5 + (i % 3) as f32,
+                Effect::Petals => 3.5 + (i % 3) as f32 * 0.8,
+                Effect::Fireflies => 5.0 + (i % 3) as f32 * 1.5,
+            };
+        let (side, flake) = picture(effect, radius, i % effect.variants(), scale);
+        let left = (px * width as f32) as i32 - side as i32 / 2;
+        let top = (py * height as f32) as i32 - side as i32 / 2;
+        lay(&mut bytes, width, height, &flake, side, (left, top));
+    }
+    round(&mut bytes, width, height, 6.0 * scale);
+    bytes
+}
+
+/// Lays the square picture `top` of side `side` over `under` with its corner at `at`.
+fn lay(under: &mut [u8], width: u32, height: u32, top: &[u8], side: u32, at: (i32, i32)) {
+    for row in 0..side as i32 {
+        for column in 0..side as i32 {
+            let (x, y) = (at.0 + column, at.1 + row);
+            if x < 0 || y < 0 || x >= width as i32 || y >= height as i32 {
+                continue;
+            }
+            let from = ((row * side as i32 + column) * 4) as usize;
+            let to = ((y * width as i32 + x) * 4) as usize;
+            let keep = 255 - u32::from(top[from + 3]);
+            for k in 0..4 {
+                let mixed = u32::from(top[from + k]) + u32::from(under[to + k]) * keep / 255;
+                under[to + k] = mixed.min(255) as u8;
+            }
+        }
+    }
+}
+
+/// Rounds the corners of a picture off.
+fn round(bytes: &mut [u8], width: u32, height: u32, radius: f32) {
+    for y in 0..height {
+        for x in 0..width {
+            let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+            let dx = (radius - px).max(px - (width as f32 - radius)).max(0.0);
+            let dy = (radius - py).max(py - (height as f32 - radius)).max(0.0);
+            let cover = (radius + 0.5 - dx.hypot(dy)).clamp(0.0, 1.0);
+            if cover < 1.0 {
+                let at = ((y * width + x) * 4) as usize;
+                for part in &mut bytes[at..at + 4] {
+                    *part = (f32::from(*part) * cover) as u8;
+                }
+            }
+        }
+    }
+}
+
 /// A picture of a firefly `radius` across its glow: a small bright light in a soft halo.
 fn glow(radius: f32) -> (u32, Vec<u8>) {
     let side = (radius * 2.0).ceil() as u32 + 2;
@@ -840,7 +980,8 @@ impl Seasons {
         dock: Option<RECT>,
     ) -> Option<u32> {
         let now = Instant::now();
-        let kind = Effect::from_setting(effect);
+        let month = unsafe { GetLocalTime() }.wMonth;
+        let kind = Effect::from_setting(effect, month);
         let wanted = kind.is_some() && allowed && !locked() && !battery_saver();
         match (&mut self.show, kind) {
             (None, Some(kind)) => {
@@ -2159,12 +2300,42 @@ mod tests {
 
     #[test]
     fn the_seasons_come_from_the_setting() {
-        assert_eq!(Effect::from_setting(0), None);
-        assert_eq!(Effect::from_setting(1), Some(Effect::Snow));
-        assert_eq!(Effect::from_setting(2), Some(Effect::Leaves));
-        assert_eq!(Effect::from_setting(3), Some(Effect::Petals));
-        assert_eq!(Effect::from_setting(4), Some(Effect::Fireflies));
-        assert_eq!(NAMES.len(), 4);
+        assert_eq!(Effect::from_setting(0, 12), None);
+        assert_eq!(Effect::from_setting(2, 12), Some(Effect::Petals));
+        assert_eq!(Effect::from_setting(3, 12), Some(Effect::Fireflies));
+        assert_eq!(Effect::from_setting(4, 12), Some(Effect::Leaves));
+        assert_eq!(Effect::from_setting(5, 6), Some(Effect::Snow));
+        assert_eq!(NAMES.len(), 5);
+    }
+
+    #[test]
+    fn auto_follows_the_calendar() {
+        let auto = |month| Effect::from_setting(1, month).unwrap();
+        for month in [3, 4, 5] {
+            assert_eq!(auto(month), Effect::Petals);
+        }
+        for month in [6, 7, 8] {
+            assert_eq!(auto(month), Effect::Fireflies);
+        }
+        for month in [9, 10, 11] {
+            assert_eq!(auto(month), Effect::Leaves);
+        }
+        for month in [12, 1, 2] {
+            assert_eq!(auto(month), Effect::Snow);
+        }
+    }
+
+    #[test]
+    fn each_choice_has_its_own_rounded_picture() {
+        let all: Vec<Vec<u8>> = (0..=5).map(|c| preview(c, 56, 40, 1.0)).collect();
+        for (i, picture) in all.iter().enumerate() {
+            assert_eq!(picture.len(), 56 * 40 * 4);
+            assert_eq!(picture[3], 0, "the corner is cut off");
+            for pixel in picture.chunks_exact(4) {
+                assert!(pixel[0] <= pixel[3] && pixel[1] <= pixel[3] && pixel[2] <= pixel[3]);
+            }
+            assert!(all[i + 1..].iter().all(|other| other != picture));
+        }
     }
 
     #[test]

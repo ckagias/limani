@@ -163,7 +163,7 @@ The Dock shows the same pinned and running apps as the taskbar, and hides the ta
 - The Dock and menu bar slide out of the way over maximized apps, and over snapped windows that fill a screen between them, and come back at the screen's edge
 - Click the wallpaper to show the desktop, and again to bring your windows back, as on macOS. Off until you switch it on in Settings → Desktop & Dock
 - A Buddy, a small pixel character, can live on the Dock: it walks along it, blinks, naps, hops when you hover over it or click it, steps aside when the pointer comes into the Dock, and now and then strolls along the menu bar. Choose one of thirteen (knight, wizard, Santa, elf, gull, cat, turtle, shiba, bunny, penguin, ghost, frog or octopus) in Settings → Appearance. Off until you pick one
-- Snow can fall over your screen and settle on top of your windows and the Dock; sweep it off by moving the pointer quickly through it. By default it only starts after two minutes of leaving the PC alone, and stops at the first touch. Settings → Appearance → Seasons, where you can pick autumn leaves instead, which lie along the windows and the Dock the same way. Off until you pick one
+- Season effects: petals in spring, fireflies in summer, autumn leaves and winter snow. Petals, leaves and snow settle on top of your windows and the Dock, and a quick pass of the pointer sweeps them off; fireflies dart away from it. By default they only start after two minutes of leaving the PC alone, and stop at the first touch. Settings → Appearance → Seasons, where Auto follows the date or you pick a season. Off until you choose one
 
 ![Magnification and app names](docs/dock-magnification.webp)
 
