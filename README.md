@@ -29,7 +29,7 @@ Limani takes the place of the Windows taskbar. You get a Dock that magnifies, a 
 
 1. Download the **setup file** from the [latest release](https://github.com/ckagias/limani/releases/latest) and run it.
 2. Windows may warn you, because Limani isn't signed. Click **More info**, then **Run anyway**.
-3. Click **Install**. The taskbar hides, and the Dock and menu bar take its place.
+3. Click **Install**. The taskbar hides, and the Dock takes its place; the menu bar comes down when the pointer reaches the top of the screen.
 
 You need Windows 11 on an x64 PC. Limani opens when you sign in; **Limani Settings**, in the menu at the top left, can change that.
 
@@ -162,7 +162,7 @@ The Dock shows the same pinned and running apps as the taskbar, and hides the ta
 - On more than one screen, the Dock follows the pointer to the screen it's on. Settings → Desktop & Dock can put it on every screen instead, or keep it on the main, second or third one
 - The Dock and menu bar slide out of the way over maximized apps, and over snapped windows that fill a screen between them, and come back at the screen's edge
 - Click the wallpaper to show the desktop, and again to bring your windows back, as on macOS. Off until you switch it on in Settings → Desktop & Dock
-- A Buddy, a small pixel character, can live on the Dock: it walks along it, blinks, naps, hops when you hover over it or click it, steps aside when the pointer comes into the Dock, and now and then strolls along the menu bar. Choose one of thirteen (knight, wizard, Santa, elf, gull, cat, turtle, shiba, bunny, penguin, ghost, frog or octopus) in Settings → Appearance. Off until you pick one
+- A Buddy, a small pixel character, can live on the Dock: it walks along it, blinks, naps, hops when you hover over it or click it, steps aside when the pointer comes into the Dock, and now and then, while the menu bar is in sight, strolls along it. Choose one of thirteen (knight, wizard, Santa, elf, gull, cat, turtle, shiba, bunny, penguin, ghost, frog or octopus) in Settings → Appearance. Off until you pick one
 - Season effects: petals in spring, fireflies in summer, autumn leaves and winter snow. Petals, leaves and snow settle on top of your windows and the Dock, and a quick pass of the pointer sweeps them off; fireflies dart away from it. By default they only start after two minutes of leaving the PC alone, and stop at the first touch. Settings → Appearance → Seasons, where Auto follows the date or you pick a season. Off until you choose one
 
 ![Magnification and app names](docs/dock-magnification.webp)
@@ -184,6 +184,8 @@ The Dock shows the same pinned and running apps as the taskbar, and hides the ta
 <br>
 
 A bar along the top of the screen with the name of the app in front, the clock, status icons, the keyboard language, a magnifying glass for Spotlight and the apps' tray icons, which can be tucked behind an arrow. Focus, Bluetooth, Display, Screen Mirroring and a timer can join them. With more than one screen, each has its own bar, and Settings → Menu Bar can keep it to the main screen. The clock can show the weekday and seconds, in 12- or 24-hour time.
+
+To begin with the bar stays out of sight until the pointer reaches the top of the screen, on the desktop too. Settings → Menu Bar can keep it always visible, or hide it only over maximized apps.
 
 With Windows' Transparency effects and Limani's Glass on, the bar is see-through, as on macOS: your wallpaper shows under a soft shade, and the text turns black or white to suit it. Over apps it's solid. Settings → Menu Bar → Menu bar background gives it a blurred background instead. Apps' tray icons keep their own colour, so a white one is hard to see on a very light wallpaper.
 
