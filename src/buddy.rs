@@ -215,6 +215,8 @@ pub struct Buddy {
     /// How far it is from the stretch's left end, in screen pixels, and the walk it is on.
     x: f32,
     walk: Option<(f32, f32)>,
+    /// Where it was last drawn, which on a walk is between the two ends.
+    at: f32,
     facing_left: bool,
     blink_at: Instant,
     blink_until: Instant,
@@ -255,6 +257,7 @@ impl Buddy {
             act_since: now,
             x: f32::NAN,
             walk: None,
+            at: 0.0,
             facing_left: false,
             blink_at: now + Duration::from_millis(2500),
             blink_until: now,
@@ -296,8 +299,9 @@ impl Buddy {
             }
             Poke::Click => {
                 self.hover_ok_at = now + HOVER_AGAIN;
-                if let Some((_, to)) = self.walk.take() {
-                    self.x = to;
+                // Clicked on a walk, it stops and hops where it is.
+                if self.walk.take().is_some() {
+                    self.x = self.at;
                 }
                 self.begin(Act::Hop(2), now, None);
             }
@@ -466,6 +470,7 @@ impl Buddy {
             at = from + (to - from) * (since.as_secs_f32() / whole).min(1.0);
             self.facing_left = to < from;
         }
+        self.at = at;
         // The face, and how far its hops and steps lift it, in the art's pixels.
         let resting = matches!(self.act, Act::Rest(_));
         if resting && now >= self.blink_at {
