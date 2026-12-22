@@ -399,7 +399,10 @@ fn preview(path: &str, host: HWND, rect: RECT) -> Result<IPreviewHandler, bool> 
     };
     let started = start(path, host, rect, &clsid);
     if started.is_none() && office {
-        end_new_office_processes(before);
+        // Listed at once: an app started later, by a script say, is someone else's.
+        let mut new = office_processes();
+        new.retain(|id| !before.contains(id));
+        end_windowless(new);
     }
     started.ok_or(true)
 }
@@ -522,14 +525,15 @@ fn has_visible_window(id: u32) -> bool {
     search.found
 }
 
-/// Ends the Office apps that started since `before` and still have no window a few seconds
-/// later: the previewer's own, which a failed preview leaves running.
-fn end_new_office_processes(before: Vec<u32>) {
+/// Ends those of the Office apps `started` during a failed preview that still have no window
+/// a few seconds later: the previewer's own, which it leaves running.
+fn end_windowless(started: Vec<u32>) {
     std::thread::spawn(move || {
         use windows::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess};
         std::thread::sleep(std::time::Duration::from_secs(3));
         for id in office_processes() {
-            if before.contains(&id) || has_visible_window(id) {
+            // Still the same Office app: an id is given out again once its process ends.
+            if !started.contains(&id) || has_visible_window(id) {
                 continue;
             }
             if let Ok(process) = unsafe { OpenProcess(PROCESS_TERMINATE, false, id) } {
