@@ -61,6 +61,9 @@ const WIDTH: f32 = 272.0;
 const ICON: f32 = 44.0;
 const BUTTON_HEIGHT: f32 = 28.0;
 const TIMER: usize = 1;
+/// Keeps the Dock moving while the alert's loop runs in place of the main one.
+const FRAME_TIMER: usize = 2;
+const FRAME_MS: u32 = 15;
 
 /// Whether an alert is on the screen. Only one shows at a time.
 pub fn is_open() -> bool {
@@ -95,6 +98,7 @@ pub fn choose(alert: Alert) -> Answer {
     state.draw();
     STATE.with_borrow_mut(|s| *s = Some(state));
     crate::dialog::show(hwnd);
+    crate::win::start_timer(hwnd, FRAME_TIMER, FRAME_MS);
     if seconds.is_some() {
         crate::win::start_timer(hwnd, TIMER, 1000);
     }
@@ -335,6 +339,10 @@ unsafe extern "system" fn alert_proc(
                 }
                 s.draw();
             });
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == FRAME_TIMER => {
+            crate::step_frame();
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == TIMER => {

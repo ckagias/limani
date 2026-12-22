@@ -29,6 +29,8 @@ const BUTTON_HEIGHT: f32 = 28.0;
 const BUTTON_WIDTH: f32 = 110.0;
 const REFRESH_TIMER: usize = 1;
 const REFRESH_MS: u32 = 1000;
+const FRAME_TIMER: usize = 9;
+const FRAME_MS: u32 = 15;
 
 const TITLE: &str = "Force Quit Applications";
 const MESSAGE: &str =
@@ -81,6 +83,7 @@ pub fn show(gather: fn() -> Vec<Entry>) {
     STATE.with_borrow_mut(|s| *s = Some(state));
     crate::dialog::show(hwnd);
     crate::win::start_timer(hwnd, REFRESH_TIMER, REFRESH_MS);
+    crate::win::start_timer(hwnd, FRAME_TIMER, FRAME_MS);
     crate::dialog::run(|| {
         if let Some(index) = with(|s| s.quit.take()).flatten() {
             confirm_and_quit(index);
@@ -471,6 +474,11 @@ unsafe extern "system" fn force_quit_proc(
                 }
                 s.draw();
             });
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == FRAME_TIMER => {
+            // The Dock keeps moving: this window's loop runs in place of the main one.
+            crate::step_frame();
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == REFRESH_TIMER => {
