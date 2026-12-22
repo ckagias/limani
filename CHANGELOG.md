@@ -41,6 +41,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Shutting down or logging off with Limani running puts back Windows' taskbar on the other screens.
 - Double-clicking a Dock icon of an app that isn't running starts one copy of it, not two.
 - A timer that ends while another alert is waiting for an answer says so once that one is answered, instead of only making its sound.
 - Clicking the icon of an open stack or group closes it. It used to close and open again.
