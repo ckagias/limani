@@ -363,7 +363,6 @@ fn frame_of(hwnd: isize) -> Option<RECT> {
 struct Stage {
     /// First, so the window goes before what draws into it.
     _window: Window,
-    hwnd: HWND,
     compositor: Compositor,
     graphics: CompositionGraphicsDevice,
     context: ID3D11DeviceContext,
@@ -430,7 +429,6 @@ impl Stage {
             layers.InsertAtTop(&flakes_layer)?;
             let mut stage = Self {
                 _window: window,
-                hwnd,
                 compositor,
                 graphics,
                 context: context.ok_or_else(missing)?,
