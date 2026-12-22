@@ -36,6 +36,7 @@ Replacing the taskbar takes more access than most apps need. This is what Limani
 | Your wallpaper's file | The small pictures of the screen in Settings | Memory only, while Settings is open; a short-lived copy of Limani reads it |
 | A report of your settings | Copy under Settings › General, to paste when asking for help | The clipboard, only when you press it. The Limani and Windows versions, the screens and the settings; no name or folder of yours |
 | Pictures of windows you minimize | The genie effect, if you turn it on | Memory only, until Limani quits at the latest |
+| The sound the PC plays | The music visualizer in the menu bar, off until you switch it on, only while something plays and its bars show | Memory only, never kept or sent |
 | Your IP address on the cable | The Ethernet menu, while it is open | Stays in Limani |
 | Wi-Fi network names | The menu bar, Control Center and the Wi-Fi menu | Stays in Limani |
 | Paired Bluetooth devices' names | The Bluetooth menu, only while its menu bar item is switched on | Stays in Limani |
