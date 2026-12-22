@@ -361,6 +361,8 @@ fn frame_of(hwnd: isize) -> Option<RECT> {
 
 /// The window the snow is drawn on, with what the compositor needs to draw it.
 struct Stage {
+    /// First, so the window goes before what draws into it.
+    _window: Window,
     hwnd: HWND,
     compositor: Compositor,
     graphics: CompositionGraphicsDevice,
@@ -411,6 +413,7 @@ impl Stage {
                 w!("LimaniSeason"),
                 w!("Limani"),
             )?;
+            let window = Window(hwnd);
             let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
             let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
             let target = compositor
@@ -426,6 +429,7 @@ impl Stage {
             layers.InsertAtTop(&drifts_layer)?;
             layers.InsertAtTop(&flakes_layer)?;
             let mut stage = Self {
+                _window: window,
                 hwnd,
                 compositor,
                 graphics,
@@ -571,10 +575,13 @@ impl Stage {
     }
 }
 
-impl Drop for Stage {
+/// The effect's window, destroyed with this, also when the rest of a stage fails to be made.
+struct Window(HWND);
+
+impl Drop for Window {
     fn drop(&mut self) {
         unsafe {
-            let _ = DestroyWindow(self.hwnd);
+            let _ = DestroyWindow(self.0);
         }
     }
 }
