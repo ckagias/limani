@@ -4431,8 +4431,7 @@ fn modifier_click(lparam: LPARAM, ctrl: bool, alt: bool) -> bool {
                 .map(|w| w.hwnd)
                 .collect()
         } else {
-            d.front
-                .and_then(|i| d.apps.get(i))
+            d.front_app()
                 .map(|front| windows_of(front))
                 .unwrap_or_default()
         };
@@ -7251,12 +7250,15 @@ fn system_menu(hwnd: HWND) {
     let front = with_dock(|d| {
         let index = d.front?;
         let app = d.front_app()?;
-        // A group's picture isn't the picture of the one app in it.
-        let icon = d
-            .icons
-            .get(index)
-            .filter(|_| app.kind != apps::Kind::Group && d.apps[index].members.is_empty())
-            .and_then(|icon| icon.large.clone().or_else(|| icon.small.clone()));
+        // A group's picture isn't the picture of the one app in it, which gets its own.
+        let icon = if d.apps[index].members.is_empty() {
+            d.icons
+                .get(index)
+                .and_then(|icon| icon.large.clone().or_else(|| icon.small.clone()))
+        } else {
+            let size = (64.0 * d.scale) as u32;
+            member_icon(app, size, d.settings.has(Feature::CustomIcons))
+        };
         Some((app.name.clone(), icon, d.front_windows()))
     })
     .flatten();
