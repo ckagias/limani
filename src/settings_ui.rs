@@ -5821,9 +5821,9 @@ unsafe extern "system" fn settings_proc(
         }
         WM_TIMER if wparam.0 == CLOCK_TIMER => {
             WINDOW.with_borrow_mut(|w| {
+                // Also without seconds: the minute still turns.
                 if let Some(w) = w.as_mut()
                     && w.page == CLOCK
-                    && w.values.settings.features.has(Feature::ClockSeconds)
                 {
                     w.redraw();
                 }
