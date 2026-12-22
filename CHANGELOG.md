@@ -41,6 +41,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- With a stack or group open, one click on another Dock icon closes it and opens that icon.
 - A timer's sound comes on time even while another alert is open.
 - The Dock still slides in, animates and restores minimized windows while an alert or the Force Quit window is open. It used to stand still until that was closed.
 - Shutting down or logging off with Limani running puts back Windows' taskbar on the other screens.
