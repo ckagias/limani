@@ -18,7 +18,7 @@ use windows::Win32::System::SystemInformation::{
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN};
 use windows::Win32::UI::WindowsAndMessaging::{
     DefWindowProcW, GetForegroundWindow, IDC_ARROW, IDC_HAND, WA_INACTIVE, WM_ACTIVATE, WM_KEYDOWN,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_SETCURSOR,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_SETCURSOR, WM_TIMER,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
@@ -54,6 +54,9 @@ struct State {
     done: bool,
 }
 
+const FRAME_TIMER: usize = 1;
+const FRAME_MS: u32 = 15;
+
 thread_local! {
     static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
 }
@@ -74,6 +77,7 @@ pub fn show() {
     state.draw();
     STATE.with_borrow_mut(|s| *s = Some(state));
     crate::dialog::show(hwnd);
+    crate::win::start_timer(hwnd, FRAME_TIMER, FRAME_MS);
     crate::dialog::run(|| STATE.with_borrow(|s| s.as_ref().is_none_or(|s| s.done)));
     let more_info = STATE.with_borrow_mut(|s| s.take().is_some_and(|s| s.more_info));
     crate::dialog::close(hwnd);
@@ -513,6 +517,11 @@ unsafe extern "system" fn about_proc(
 ) -> LRESULT {
     let point = || crate::win::point(lparam);
     match message {
+        WM_TIMER if wparam.0 == FRAME_TIMER => {
+            // The Dock keeps moving: this window's loop runs in place of the main one.
+            crate::step_frame();
+            LRESULT(0)
+        }
         WM_KEYDOWN => {
             let key = wparam.0 as u16;
             with(|s| {

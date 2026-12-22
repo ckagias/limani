@@ -41,6 +41,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- The Dock keeps moving while About This PC is open.
 - With an app from a Dock group in front, Alt+click on another icon hides that app alone.
 - With a stack or group open, one click on another Dock icon closes it and opens that icon.
 - A timer's sound comes on time even while another alert is open.
