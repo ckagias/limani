@@ -41,6 +41,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- A timer that ends while another alert is waiting for an answer says so once that one is answered, instead of only making its sound.
 - Clicking the icon of an open stack or group closes it. It used to close and open again.
 - An alert that appears while a menu or panel is open, such as a timer ending, can be clicked: the clicks used to go to what was underneath.
 - With an app from a Dock group in front, Quit, Force Quit, Hide and Alt+` act on that app alone, and the menu bar shows its name. They used to take every app in the group.

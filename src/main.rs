@@ -6617,6 +6617,11 @@ fn timer_menu(hwnd: HWND) {
 fn count_down(hwnd: HWND) {
     let timer = TIMER.get();
     if timer.done(Instant::now()) {
+        // Only one alert shows at a time: with another waiting for an answer, this one stays
+        // due and is tried again at the next tick.
+        if alert::is_open() {
+            return;
+        }
         TIMER.set(timer::Timer::Idle);
         crate::win::stop_timer(hwnd, COUNTDOWN_TIMER);
         with_dock(|d| d.show_extras());
