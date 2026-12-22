@@ -252,6 +252,9 @@ const LEDGE_MIN: i32 = 140;
 const WINDOWS_EVERY: Duration = Duration::from_millis(1500);
 /// The most flakes and sparks alive at once.
 const MOST_FLAKES: usize = 1600;
+/// As many as a season starts with, however large the screen: the rest of `MOST_FLAKES` is left
+/// for what falls on the windows and flies off them.
+const MOST_AMBIENT: usize = 1000;
 /// The pointer must move this fast, in pixels a second, to sweep snow away.
 const SWEEP_SPEED: f32 = 140.0;
 /// How long the Dock's frame thread waits between looks while nothing is happening.
@@ -1072,6 +1075,7 @@ impl Seasons {
         };
         let (width, height) = show.size();
         let count = (width * height / (effect.area_per_flake() * scale * scale)) as usize;
+        let count = count.min(MOST_AMBIENT);
         for _ in 0..count {
             if effect == Effect::Fireflies {
                 show.start_firefly(None, None, None, now);
