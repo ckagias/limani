@@ -41,6 +41,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Clicking the icon of an open stack or group closes it. It used to close and open again.
 - An alert that appears while a menu or panel is open, such as a timer ending, can be clicked: the clicks used to go to what was underneath.
 - With an app from a Dock group in front, Quit, Force Quit, Hide and Alt+` act on that app alone, and the menu bar shows its name. They used to take every app in the group.
 - Switching the Dock from Automatic to Always Visible or Over Maximized Apps in Settings no longer holds the Dock up for about a third of a second, and the Windows taskbar no longer shows for half a second behind it while it settles. The Dock now takes its place in about 0.4 seconds, not 1.2.
