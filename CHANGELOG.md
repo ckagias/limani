@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.9.18] - 2026-12-22
+
 ### Added
 
 - Settings › Desktop & Dock: a picture of the screen at the top shows the Dock as it is set up, and changes as you move the Size and Magnification sliders, pick a side, or turn on indicators, badges, recent apps, the Start button, Apps, Downloads and the Recycle Bin.
@@ -451,7 +453,8 @@ The first release, a pre-release: every main feature is in, and some are new. Pl
 
 - A settings window with a switch for every feature, kept in `%APPDATA%\Limani\settings.ini`
 
-[Unreleased]: https://github.com/ckagias/limani/compare/v0.9.17...HEAD
+[Unreleased]: https://github.com/ckagias/limani/compare/v0.9.18...HEAD
+[0.9.18]: https://github.com/ckagias/limani/compare/v0.9.17...v0.9.18
 [0.9.17]: https://github.com/ckagias/limani/compare/v0.9.16...v0.9.17
 [0.9.16]: https://github.com/ckagias/limani/compare/v0.9.15...v0.9.16
 [0.9.15]: https://github.com/ckagias/limani/compare/v0.9.14...v0.9.15
