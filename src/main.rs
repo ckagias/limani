@@ -430,6 +430,8 @@ struct Dock {
     front: Option<usize>,
     /// The app in the front icon's group whose window is in front, when that icon is a group.
     front_member: Option<apps::App>,
+    /// The app a click last started, by key, and when.
+    last_launch: Option<(String, Instant)>,
     menubar: menubar::MenuBars,
     /// A tray icon's tooltip, under the menu bar.
     tooltip: label::Label,
@@ -2501,6 +2503,16 @@ impl Dock {
             .map(|window| window.hwnd)
             .collect();
         running::keep_here(&mut windows);
+        // The second click of a double-click doesn't start a second copy.
+        let double = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime() };
+        let double = std::time::Duration::from_millis(u64::from(double));
+        let starting = self
+            .last_launch
+            .as_ref()
+            .is_some_and(|(key, at)| *key == app.key() && at.elapsed() < double);
+        if !new_window && windows.is_empty() && starting {
+            return None;
+        }
         if new_window || windows.is_empty() {
             return Some(Click::Launch(app.clone()));
         }
@@ -3451,6 +3463,7 @@ fn main() -> windows::core::Result<()> {
                 active: Vec::new(),
                 front: None,
                 front_member: None,
+                last_launch: None,
                 menubar: menubar::MenuBars::new(menubar::MenuBar::new(menubar_window, scale)),
                 tooltip: label::Label::new(tooltip_window, scale),
                 status: status::Reader::new(),
@@ -4540,7 +4553,10 @@ impl Dock {
     /// app launches. Returns what's left to do once the dock is no longer borrowed.
     fn begin(&mut self, index: usize, action: Option<Click>) -> Option<Click> {
         match action {
-            Some(Click::Launch(_)) => self.bounce(index),
+            Some(Click::Launch(ref app)) => {
+                self.last_launch = Some((app.key(), Instant::now()));
+                self.bounce(index);
+            }
             Some(Click::Minimize(window)) => self.zoom_minimize(index, window),
             Some(Click::Activate(window)) if self.genie_restore(index, window) => return None,
             _ => {}
