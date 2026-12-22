@@ -5969,9 +5969,10 @@ fn export_settings(hwnd: HWND) {
 /// Asks for a settings file and, once the person has agreed, gives the settings in it.
 fn import_settings(hwnd: HWND) -> Option<Settings> {
     let path = std::path::PathBuf::from(crate::picker::open_settings(hwnd)?);
+    // A file too big to be a settings file isn't read at all: a video would freeze Limani.
     let small = std::fs::metadata(&path).is_ok_and(|m| m.len() <= MOST_SETTINGS_BYTES);
-    let found = match crate::files::read(&path) {
-        crate::files::Read::Text(text) if small => Settings::from_file(&text),
+    let found = match small.then(|| crate::files::read(&path)) {
+        Some(crate::files::Read::Text(text)) => Settings::from_file(&text),
         _ => None,
     };
     let Some(settings) = found else {
