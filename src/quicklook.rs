@@ -213,9 +213,19 @@ pub fn page_sizes(
     for index in 0..document.PageCount()?.min(MOST_PAGES) {
         let size = document.GetPage(index)?.Size()?;
         let (w, h) = (size.Width.max(1.0), size.Height.max(1.0));
-        sizes.push((width, (width as f32 * h / w).round().max(1.0) as u32));
+        let across = page_width(width, w, h);
+        sizes.push((across, (across as f32 * h / w).round().max(1.0) as u32));
     }
     Ok(sizes)
+}
+
+/// The tallest a page is drawn: a portrait page never shows as wide as a landscape one, and
+/// drawing it that wide would only take memory.
+const PAGE_TALLEST: f32 = 1600.0;
+
+/// How many pixels across a page `w` by `h` is drawn when asked for `width`.
+fn page_width(width: u32, w: f32, h: f32) -> u32 {
+    (PAGE_TALLEST * w / h).min(width as f32).round().max(1.0) as u32
 }
 
 /// Page `index` drawn by Windows' own PDF renderer, `width` pixels across.
@@ -229,8 +239,9 @@ pub fn render_page(
     // Windows' BMP encoder: a format simple enough to read here.
     const BMP: GUID = GUID::from_u128(0x69be8bb4_d66d_47c8_865a_ed1589433782);
     let page = document.GetPage(index)?;
+    let size = page.Size()?;
     let options = PdfPageRenderOptions::new()?;
-    options.SetDestinationWidth(width)?;
+    options.SetDestinationWidth(page_width(width, size.Width.max(1.0), size.Height.max(1.0)))?;
     options.SetBitmapEncoderId(BMP)?;
     let stream = InMemoryRandomAccessStream::new()?;
     page.RenderWithOptionsToStreamAsync(&stream, &options)?
@@ -861,8 +872,7 @@ fn show(item: &IShellItem) {
     // its icon at once.
     match name(item, SIGDN_FILESYSPATH) {
         Some(path) => {
-            let area = content_rect(hwnd);
-            let width = (area.right - area.left).clamp(600, 1600) as u32;
+            let width = widest_page(hwnd).clamp(600, 1600) as u32;
             // Whether a handler draws in the pane is only known later, and a slow one may start
             // after the next file is asked for: the pane is replaced whatever came of it.
             with(|l| l.pane_used = true);
@@ -948,6 +958,20 @@ fn want_of(shown: &Shown) -> Want {
         Shown::Text(_) => Want::Text,
         Shown::Info(..) => Want::Card,
         Shown::Nothing => Want::Document,
+    }
+}
+
+/// The widest a PDF's page may show: what the window can grow to when it is fitted to the
+/// file, or what it is now once the user has sized it or made it full screen.
+fn widest_page(hwnd: HWND) -> i32 {
+    let area = content_rect(hwnd);
+    let now = area.right - area.left;
+    match with(|l| (l.explorer, l.user_sized || l.full.is_some())) {
+        Some((explorer, false)) => {
+            let work = crate::shell::screen_of(explorer).work;
+            now.max(((work.right - work.left) as f32 * 0.92) as i32)
+        }
+        _ => now,
     }
 }
 
