@@ -18,7 +18,7 @@ const FLAG: &str = "--sky";
 /// No console window for the helper.
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// The most pixels across a picture may be, so a wrong ask can't claim gigabytes.
-const LARGEST: u32 = 1024;
+const LARGEST: u32 = 2560;
 /// How long a helper has to answer: a wallpaper on a share that doesn't come isn't waited for.
 const LIMIT: Duration = Duration::from_secs(3);
 
