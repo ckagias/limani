@@ -3653,16 +3653,23 @@ fn run_message_loop(hwnd: HWND) {
                 DispatchMessageW(&msg);
             }
         }
-        let restore = with_dock(|d| {
-            if d.animating {
-                d.tick();
-            }
-            d.genie.take_restore()
-        })
-        .flatten();
-        if let Some(window) = restore {
-            restore_from_genie(window);
+        step_frame();
+    }
+}
+
+/// Draws the Dock's next frame if something is moving, and restores a window the genie has
+/// finished pouring out. A window that runs its own message loop, as an alert does, calls this
+/// too, or the Dock would stand still until it's answered.
+fn step_frame() {
+    let restore = with_dock(|d| {
+        if d.animating {
+            d.tick();
         }
+        d.genie.take_restore()
+    })
+    .flatten();
+    if let Some(window) = restore {
+        restore_from_genie(window);
     }
 }
 
