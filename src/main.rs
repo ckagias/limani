@@ -432,6 +432,9 @@ struct Dock {
     front_member: Option<apps::App>,
     /// The app a click last started, by key, and when.
     last_launch: Option<(String, Instant)>,
+    /// The icon whose stack or group has just closed: the release of the click that closed it
+    /// on that icon doesn't open it again.
+    popup_closed: Option<usize>,
     menubar: menubar::MenuBars,
     /// A tray icon's tooltip, under the menu bar.
     tooltip: label::Label,
@@ -3464,6 +3467,7 @@ fn main() -> windows::core::Result<()> {
                 front: None,
                 front_member: None,
                 last_launch: None,
+                popup_closed: None,
                 menubar: menubar::MenuBars::new(menubar::MenuBar::new(menubar_window, scale)),
                 tooltip: label::Label::new(tooltip_window, scale),
                 status: status::Reader::new(),
@@ -4550,6 +4554,7 @@ fn open_icon(index: usize, new_window: bool) {
         } else {
             open_stack(hwnd, index);
         }
+        with_dock(|d| d.popup_closed = Some(index));
         return;
     }
     carry_out(action);
@@ -5494,7 +5499,11 @@ unsafe extern "system" fn window_proc(
                 unsafe { SetCapture(hwnd) };
                 return LRESULT(0);
             }
-            if with_dock(|d| d.press_icon(x, y)).unwrap_or(false) {
+            let pressed = with_dock(|d| {
+                d.popup_closed = None;
+                d.press_icon(x, y)
+            });
+            if pressed.unwrap_or(false) {
                 // Keep getting the pointer's moves even outside the dock, for dragging.
                 unsafe { SetCapture(hwnd) };
             }
@@ -5510,11 +5519,13 @@ unsafe extern "system" fn window_proc(
                 return LRESULT(0);
             }
             let (x, y) = win::point(lparam);
-            // A release with no press of its own is the end of a click that shut a stack or a
-            // menu: it opens nothing.
-            let (pressed, dropped) = with_dock(|d| {
+            // A release with no press of its own ends a click that shut a stack or a menu. On
+            // the icon of the stack that shut it opens nothing; on another it opens that one.
+            let (again, dropped) = with_dock(|d| {
                 let pressed = d.press.take().is_some();
-                (pressed, d.drag.is_some().then(|| d.drop_icon(x, y)))
+                let closed = d.popup_closed.take();
+                let again = !pressed && closed.is_some() && d.layout.hit(&d.frame, x, y) == closed;
+                (again, d.drag.is_some().then(|| d.drop_icon(x, y)))
             })
             .unwrap_or((false, None));
             unsafe {
@@ -5522,7 +5533,7 @@ unsafe extern "system" fn window_proc(
             }
             match dropped {
                 Some(action) => finish_drop(hwnd, action),
-                None if pressed => {
+                None if !again => {
                     let shift = wparam.0 & MK_SHIFT != 0;
                     let ctrl = wparam.0 & MK_CONTROL != 0;
                     let alt = hotkeys::alt_held();
