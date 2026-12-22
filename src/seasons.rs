@@ -992,6 +992,10 @@ impl Seasons {
             }
             (None, None) => {}
             (Some(show), kind) => {
+                // The Dock slid away, came back or moved: its snow is looked at now.
+                if show.dock != dock {
+                    show.next_look = now;
+                }
                 show.dock = dock;
                 // With the choice made, anything done at the PC ends it; so does anything that
                 // keeps it away.
