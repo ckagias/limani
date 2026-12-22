@@ -41,6 +41,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- With an app from a Dock group in front, Quit, Force Quit, Hide and Alt+` act on that app alone, and the menu bar shows its name. They used to take every app in the group.
 - Switching the Dock from Automatic to Always Visible or Over Maximized Apps in Settings no longer holds the Dock up for about a third of a second, and the Windows taskbar no longer shows for half a second behind it while it settles. The Dock now takes its place in about 0.4 seconds, not 1.2.
 - Word, Excel or PowerPoint no longer stays running after Quick Look previews one of their files. It used to stay until you closed it yourself when the preview was left for another file, failed, or Limani quit. A file downloaded from the internet, which Office refuses to preview, no longer starts the app at all and shows the card with its explanation.
 - Quick Look keeps less in memory: a big photo is kept at the size of the screen, not 4096 pixels (a 12000 by 9000 photo took 65 MB more than the Dock's usual, and now 12 MB), and the frames of a long GIF are kept smaller past 96 MB (300 frames of 640 by 480 took 355 MB).
