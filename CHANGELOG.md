@@ -41,6 +41,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- A timer's sound comes on time even while another alert is open.
 - The Dock still slides in, animates and restores minimized windows while an alert or the Force Quit window is open. It used to stand still until that was closed.
 - Shutting down or logging off with Limani running puts back Windows' taskbar on the other screens.
 - Double-clicking a Dock icon of an app that isn't running starts one copy of it, not two.

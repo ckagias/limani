@@ -6648,30 +6648,45 @@ fn timer_menu(hwnd: HWND) {
 fn count_down(hwnd: HWND) {
     let timer = TIMER.get();
     if timer.done(Instant::now()) {
+        // The sound comes on time, once.
+        if !TIMER_RUNG.replace(true) {
+            ring();
+        }
         // Only one alert shows at a time: with another waiting for an answer, this one stays
         // due and is tried again at the next tick.
         if alert::is_open() {
             return;
         }
         TIMER.set(timer::Timer::Idle);
+        TIMER_RUNG.set(false);
         crate::win::stop_timer(hwnd, COUNTDOWN_TIMER);
         with_dock(|d| d.show_extras());
         time_is_up();
         return;
     }
+    // A timer started or stopped meanwhile rings afresh.
+    TIMER_RUNG.set(false);
     if !matches!(timer, timer::Timer::Running { .. }) {
         crate::win::stop_timer(hwnd, COUNTDOWN_TIMER);
     }
     with_dock(|d| d.show_extras());
 }
 
-/// A sound, and an alert unless a game or video fills the screen: the alert would take the
-/// keyboard from it.
-fn time_is_up() {
+fn ring() {
     use windows::Win32::Media::Audio::{PlaySoundW, SND_ALIAS, SND_ASYNC};
     unsafe {
         let _ = PlaySoundW(w!("Notification.Reminder"), None, SND_ALIAS | SND_ASYNC);
     }
+}
+
+thread_local! {
+    /// The finished timer has made its sound and waits to show its alert.
+    static TIMER_RUNG: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Shows the timer's alert, unless a game or video fills the screen: the alert would take the
+/// keyboard from it.
+fn time_is_up() {
     let front = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
     if running::is_fullscreen(front) {
         return;
