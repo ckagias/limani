@@ -5487,17 +5487,19 @@ unsafe extern "system" fn window_proc(
                 return LRESULT(0);
             }
             let (x, y) = win::point(lparam);
-            let dropped = with_dock(|d| {
-                d.press = None;
-                d.drag.is_some().then(|| d.drop_icon(x, y))
+            // A release with no press of its own is the end of a click that shut a stack or a
+            // menu: it opens nothing.
+            let (pressed, dropped) = with_dock(|d| {
+                let pressed = d.press.take().is_some();
+                (pressed, d.drag.is_some().then(|| d.drop_icon(x, y)))
             })
-            .flatten();
+            .unwrap_or((false, None));
             unsafe {
                 let _ = ReleaseCapture();
             }
             match dropped {
                 Some(action) => finish_drop(hwnd, action),
-                None => {
+                None if pressed => {
                     let shift = wparam.0 & MK_SHIFT != 0;
                     let ctrl = wparam.0 & MK_CONTROL != 0;
                     let alt = hotkeys::alt_held();
@@ -5505,6 +5507,7 @@ unsafe extern "system" fn window_proc(
                         click_icon(lparam, shift);
                     }
                 }
+                None => {}
             }
             LRESULT(0)
         }
