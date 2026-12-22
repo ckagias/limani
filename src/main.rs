@@ -334,6 +334,8 @@ const BUDDY_MS: u32 = 80;
 /// Moves the Now Playing item's bars to the music, about twenty times a second.
 const EQ_TIMER: usize = 66;
 const EQ_MS: u32 = 50;
+/// How long the bars can be out of sight before the listening stops.
+const EQ_LINGER: std::time::Duration = std::time::Duration::from_secs(2);
 /// The pointer has waited at the edge as long as the settings ask: the hidden Dock comes.
 const REVEAL_TIMER: usize = 30;
 const ATTENTION_MS: u32 = 2600;
@@ -372,6 +374,10 @@ struct Dock {
     seasons: seasons::Seasons,
     /// Listening to the music for the Now Playing item's bars, while they show.
     equalizer: Option<visualizer::Tap>,
+    /// The bars are wanted, so their timer runs; `equalizer` listens only while they show.
+    equalizer_on: bool,
+    /// Since when they have been out of sight.
+    equalizer_unseen: Option<Instant>,
     /// How far each icon is lifted by a launch bounce in the frame last drawn.
     lifts: Vec<f32>,
     /// The pointer is over the previews.
@@ -1351,10 +1357,12 @@ impl Dock {
         let wanted = self.settings.has(Feature::MusicVisualizer)
             && self.settings.has(Feature::ShowMenuBar)
             && self.menubar.main().playing();
-        if wanted && self.equalizer.is_none() {
-            self.equalizer = Some(visualizer::Tap::start());
+        if wanted && !self.equalizer_on {
+            self.equalizer_on = true;
             self.start_timer(EQ_TIMER, EQ_MS);
-        } else if !wanted && self.equalizer.take().is_some() {
+        } else if !wanted && self.equalizer_on {
+            self.equalizer_on = false;
+            self.equalizer = None;
             self.stop_timer(EQ_TIMER);
             for bar in self.menubar.all_mut() {
                 bar.set_bars([0; 4]);
@@ -1364,10 +1372,20 @@ impl Dock {
 
     /// Takes the music's latest bars to the menu bars that are showing.
     fn equalizer_tick(&mut self) {
-        let Some(tap) = &self.equalizer else { return };
-        if self.fullscreen.is_some() {
+        if !self.equalizer_on {
             return;
         }
+        // With the bar hidden away or an app full screen, nothing is listened to. It waits a
+        // moment first, so a bar that only slips away and back doesn't restart it.
+        if self.fullscreen.is_some() || !self.menubar.all().any(|bar| bar.showing()) {
+            let since = *self.equalizer_unseen.get_or_insert_with(Instant::now);
+            if since.elapsed() >= EQ_LINGER {
+                self.equalizer = None;
+            }
+            return;
+        }
+        self.equalizer_unseen = None;
+        let tap = self.equalizer.get_or_insert_with(visualizer::Tap::start);
         let bars = visualizer::four(&tap.bars(), menubar::EQ_STEPS);
         for bar in self.menubar.all_mut() {
             if bar.showing() {
@@ -2402,11 +2420,11 @@ impl Dock {
             self.work_area_retries = 0;
         }
         self.settings = settings;
-        self.equalizer_sync();
         self.buddy_sync();
         self.seasons_sync();
         self.apply_reveal_speed();
         self.apply_features();
+        self.equalizer_sync();
         if folders_changed {
             self.refresh(false);
         }
@@ -3378,6 +3396,8 @@ fn main() -> windows::core::Result<()> {
                 buddy: buddy::Buddy::new(buddy_window, hwnd),
                 seasons: seasons::Seasons::new(hwnd),
                 equalizer: None,
+                equalizer_on: false,
+                equalizer_unseen: None,
                 lifts: Vec::new(),
                 tracking_preview: false,
                 scale,
