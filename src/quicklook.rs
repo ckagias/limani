@@ -175,8 +175,7 @@ pub fn load(path: String, key: String, width: u32, hwnd: HWND, refused: bool) {
 /// themselves are drawn as they come into view, by a helper that ends with the preview.
 pub struct Pdf {
     session: std::sync::Arc<crate::pdf_helper::Session>,
-    width: u32,
-    /// Each page's size in pixels, drawn `width` across.
+    /// Each page's size in pixels, as it is drawn.
     sizes: Vec<(u32, u32)>,
 }
 
@@ -189,11 +188,7 @@ impl Drop for Pdf {
 
 fn open_pdf(path: &str, width: u32) -> Option<Pdf> {
     let (session, sizes) = crate::pdf_helper::open(path, width)?;
-    Some(Pdf {
-        session,
-        width,
-        sizes,
-    })
+    Some(Pdf { session, sizes })
 }
 
 /// The PDF at `path`, opened. Only the helper that draws pages does this.
@@ -219,13 +214,17 @@ pub fn page_sizes(
     Ok(sizes)
 }
 
-/// The tallest a page is drawn: a portrait page never shows as wide as a landscape one, and
-/// drawing it that wide would only take memory.
-const PAGE_TALLEST: f32 = 1600.0;
+/// The most pixels a page is drawn with: only a very long page, a receipt or a saved web page,
+/// is drawn narrower than asked, so it doesn't take hundreds of megabytes.
+const PAGE_MOST_PIXELS: f32 = 6_000_000.0;
 
 /// How many pixels across a page `w` by `h` is drawn when asked for `width`.
 fn page_width(width: u32, w: f32, h: f32) -> u32 {
-    (PAGE_TALLEST * w / h).min(width as f32).round().max(1.0) as u32
+    (PAGE_MOST_PIXELS * w / h)
+        .sqrt()
+        .min(width as f32)
+        .round()
+        .max(1.0) as u32
 }
 
 /// Page `index` drawn by Windows' own PDF renderer, `width` pixels across.
@@ -446,13 +445,14 @@ fn pages_drawn(hwnd: HWND) {
             return;
         };
         for (of, index, page) in drawn {
-            let width = view.pdf.width;
+            // As wide as this page was said to be: a long one is narrower than the others.
+            let width = view.pdf.sizes.get(index).map(|size| size.0);
             if of != key {
                 continue;
             }
             if let Some(slot) = view.pages.get_mut(index) {
                 *slot = match page {
-                    Some(page) if page.width() == width => Page::Ready(page),
+                    Some(page) if Some(page.width()) == width => Page::Ready(page),
                     _ => Page::Failed,
                 };
             }
@@ -1725,5 +1725,19 @@ mod tests {
     fn a_page_is_drawn_at_the_scale_of_its_width() {
         assert_eq!(page_scale(800, 800.0 + 2.0 * PAGE_GAP), 1.0);
         assert_eq!(page_scale(400, 400.0 + 2.0 * PAGE_GAP), 1.0);
+    }
+}
+
+#[cfg(test)]
+mod page_width_tests {
+    use super::page_width;
+
+    #[test]
+    fn only_a_very_long_page_is_drawn_narrower_than_asked() {
+        // A4 upright and a slide are drawn as wide as asked.
+        assert_eq!(page_width(1600, 595.0, 842.0), 1600);
+        assert_eq!(page_width(1600, 960.0, 540.0), 1600);
+        // A page ten times as tall as it is wide is held to the most pixels.
+        assert_eq!(page_width(1600, 100.0, 1000.0), 775);
     }
 }
