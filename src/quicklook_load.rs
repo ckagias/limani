@@ -311,13 +311,17 @@ fn decoded(path: &str) -> windows::core::Result<Option<Vec<Frame>>> {
     }
 }
 
-/// The longest side a still picture is kept at: what the window can show of it (it opens at
-/// most 80% of the screen across), not the 4096 pixels a camera's photo has to give. A 12000
+/// The longest side a still picture is kept at: what the largest screen can show of it in
+/// full screen, not the 4096 pixels a camera's photo has to give. A 12000
 /// by 9000 photo kept whole cost 65 MB for as long as it was shown.
 fn still_longest() -> u32 {
-    let work = crate::shell::primary_screen().work;
-    let longest = (work.right - work.left).max(work.bottom - work.top) as f32;
-    ((longest * 0.9) as u32).clamp(1280, LARGEST)
+    let longest = crate::shell::screens()
+        .iter()
+        .map(|s| s.monitor)
+        .map(|m| (m.right - m.left).max(m.bottom - m.top))
+        .max()
+        .unwrap_or(0);
+    (longest as u32).clamp(1280, LARGEST)
 }
 
 fn size_of_source(source: &IWICBitmapSource) -> (u32, u32) {
