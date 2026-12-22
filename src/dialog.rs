@@ -176,6 +176,11 @@ impl Dialog {
 /// Shows a dialog's window in front of everything, with the keyboard. Call it with nothing
 /// borrowed: the window hears about it at once.
 pub fn show(hwnd: HWND) {
+    // A menu or panel open underneath holds the mouse, and would take the clicks meant for
+    // the dialog: it lets go, and closes.
+    unsafe {
+        let _ = ReleaseCapture();
+    }
     crate::win::raise(hwnd, SWP_SHOWWINDOW);
     crate::running::activate(hwnd);
     unsafe {
