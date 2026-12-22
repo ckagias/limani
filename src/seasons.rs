@@ -994,7 +994,8 @@ impl Seasons {
                 show.dock = dock;
                 // With the choice made, anything done at the PC ends it; so does anything that
                 // keeps it away.
-                let moved = (show.screen.left, show.screen.top) != (area.left, area.top);
+                // Another screen, or this one at another resolution or turned.
+                let moved = show.screen != area;
                 let busy = idle_only && idle() < IDLE_AFTER;
                 // Another season was picked.
                 let changed = kind != Some(show.effect);
