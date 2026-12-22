@@ -328,11 +328,9 @@ fn battery_saver() -> bool {
     unsafe { GetSystemPowerStatus(&mut status) }.is_ok() && status.SystemStatusFlag == 1
 }
 
-/// The PC is locked (or no window is in front at all): the lock screen is another desktop,
-/// and nothing there has the focus on this one.
-fn locked() -> bool {
-    unsafe { GetForegroundWindow() }.is_invalid()
-}
+/// How long no window has to be in front before the PC counts as locked: Windows has none
+/// for a moment while one app hands over to another.
+const LOCKED_AFTER: Duration = Duration::from_secs(1);
 
 /// A number from 0 up to 1.
 fn random(seed: &mut u32) -> f32 {
@@ -954,6 +952,8 @@ pub struct Seasons {
     show: Option<Show>,
     /// The pace of the Dock's timer for this, in milliseconds.
     timer_ms: u32,
+    /// Since when no window has been in front.
+    no_front_since: Option<Instant>,
 }
 
 impl Seasons {
@@ -962,6 +962,7 @@ impl Seasons {
         Self {
             show: None,
             timer_ms: WAITING_MS,
+            no_front_since: None,
         }
     }
 
@@ -982,7 +983,7 @@ impl Seasons {
         let now = Instant::now();
         let month = unsafe { GetLocalTime() }.wMonth;
         let kind = Effect::from_setting(effect, month);
-        let wanted = kind.is_some() && allowed && !locked() && !battery_saver();
+        let wanted = kind.is_some() && allowed && !self.locked(now) && !battery_saver();
         match (&mut self.show, kind) {
             (None, Some(kind)) => {
                 if wanted && (!idle_only || idle() >= IDLE_AFTER) {
@@ -1008,6 +1009,16 @@ impl Seasons {
         self.look(now);
         let ms = if self.show.is_some() { 250 } else { WAITING_MS };
         (std::mem::replace(&mut self.timer_ms, ms) != ms).then_some(ms)
+    }
+
+    /// The PC is locked (no window has been in front for a while): the lock screen is another
+    /// desktop, and nothing there has the focus on this one.
+    fn locked(&mut self, now: Instant) -> bool {
+        if !unsafe { GetForegroundWindow() }.is_invalid() {
+            self.no_front_since = None;
+            return false;
+        }
+        now.duration_since(*self.no_front_since.get_or_insert(now)) >= LOCKED_AFTER
     }
 
     fn begin(
