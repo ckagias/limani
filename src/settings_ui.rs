@@ -2882,6 +2882,8 @@ impl Window {
             if self.values == before {
                 return After::Nothing;
             }
+            // As with a switch, a choice can fold rows away under where the page is scrolled.
+            self.clamp_scroll();
             self.redraw();
             return After::Apply(self.values, true);
         }
