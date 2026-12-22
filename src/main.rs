@@ -428,6 +428,8 @@ struct Dock {
     active: Vec<Animated>,
     /// The app whose window is in front, if it's in the dock.
     front: Option<usize>,
+    /// The app in the front icon's group whose window is in front, when that icon is a group.
+    front_member: Option<apps::App>,
     menubar: menubar::MenuBars,
     /// A tray icon's tooltip, under the menu bar.
     tooltip: label::Label,
@@ -1823,15 +1825,20 @@ impl Dock {
     /// Marks the app whose window is in front. A newly built dock shows it straight away;
     /// otherwise the indicator moves smoothly from one app to the next.
     fn update_active(&mut self) {
-        let front = running::foreground_window()
-            .and_then(|hwnd| self.windows.iter().find(|window| window.hwnd == hwnd))
-            .and_then(|window| self.apps.iter().position(|app| app.owns(window)));
+        let window = running::foreground_window()
+            .and_then(|hwnd| self.windows.iter().find(|window| window.hwnd == hwnd));
+        let front = window.and_then(|window| self.apps.iter().position(|app| app.owns(window)));
+        self.front_member = front.zip(window).and_then(|(i, window)| {
+            let members = self.apps[i].members.iter();
+            members.into_iter().find(|m| m.owns(window)).cloned()
+        });
         self.front = front;
         if let Some(app) = front.and_then(|i| self.apps.get(i)) {
             self.attention.remove(&app.key());
         }
-        let name = front
-            .map_or("Desktop", |i| self.apps[i].name.as_str())
+        let name = self
+            .front_app()
+            .map_or("Desktop", |app| app.name.as_str())
             .to_owned();
         for bar in self.menubar.all_mut() {
             bar.set_app_name(&name);
@@ -2779,6 +2786,26 @@ impl Dock {
         entries
     }
 
+    /// The app in front. For a group it's the one of its apps in front, not the whole group:
+    /// Quit, Force Quit and Hide would otherwise take the others with it.
+    fn front_app(&self) -> Option<&apps::App> {
+        let app = self.apps.get(self.front?)?;
+        let member = self
+            .front_member
+            .as_ref()
+            .filter(|m| app.members.iter().any(|a| a.key() == m.key()));
+        Some(member.unwrap_or(app))
+    }
+
+    /// The windows of the app in front, front to back.
+    fn front_windows(&self) -> Vec<HWND> {
+        let Some(app) = self.front_app() else {
+            return Vec::new();
+        };
+        let windows = self.windows.iter().filter(|window| app.owns(window));
+        windows.map(|window| window.hwnd).collect()
+    }
+
     /// The windows of icon `index`, front to back.
     fn app_windows(&self, index: usize) -> Vec<HWND> {
         let Some(app) = self.apps.get(index) else {
@@ -3423,6 +3450,7 @@ fn main() -> windows::core::Result<()> {
                 running: Vec::new(),
                 active: Vec::new(),
                 front: None,
+                front_member: None,
                 menubar: menubar::MenuBars::new(menubar::MenuBar::new(menubar_window, scale)),
                 tooltip: label::Label::new(tooltip_window, scale),
                 status: status::Reader::new(),
@@ -7157,11 +7185,14 @@ fn system_menu(hwnd: HWND) {
     // The app in front as the menu opens is the one Force Quit names.
     let front = with_dock(|d| {
         let index = d.front?;
+        let app = d.front_app()?;
+        // A group's picture isn't the picture of the one app in it.
         let icon = d
             .icons
             .get(index)
+            .filter(|_| app.kind != apps::Kind::Group && d.apps[index].members.is_empty())
             .and_then(|icon| icon.large.clone().or_else(|| icon.small.clone()));
-        Some((d.apps[index].name.clone(), icon, d.app_windows(index)))
+        Some((app.name.clone(), icon, d.front_windows()))
     })
     .flatten();
     let items: [(usize, &str, Icon); 13] = [
@@ -7441,9 +7472,7 @@ fn hide_windows(windows: Vec<HWND>) {
 
 /// Hides the app in front (Cmd+H).
 fn hide_front_app() {
-    let windows = with_dock(|d| d.front.map(|i| d.app_windows(i)))
-        .flatten()
-        .unwrap_or_default();
+    let windows = with_dock(|d| d.front_windows()).unwrap_or_default();
     hide_windows(windows);
 }
 
@@ -7451,7 +7480,7 @@ fn hide_front_app() {
 /// app hides.
 fn hide_others() {
     let windows = with_dock(|d| {
-        let front = d.front.and_then(|i| d.apps.get(i)).cloned();
+        let front = d.front_app().cloned();
         running::taskbar_windows(false)
             .into_iter()
             .filter(|w| !running::is_own(w.hwnd))
@@ -7488,7 +7517,7 @@ fn open_force_quit() {
 /// window goes to the back and the one behind it comes forward. Minimized windows stay put.
 fn cycle_windows(backwards: bool) {
     let Some(windows) = with_dock(|d| {
-        let app = d.apps.get(d.front?)?.clone();
+        let app = d.front_app()?.clone();
         Some(
             running::taskbar_windows(false)
                 .into_iter()
@@ -7523,11 +7552,9 @@ fn cycle_windows(backwards: bool) {
 
 /// The front app's menu: hide or quit it.
 fn app_menu(hwnd: HWND) {
-    let Some((name, windows)) = with_dock(|d| {
-        let index = d.front?;
-        Some((d.apps[index].name.clone(), d.app_windows(index)))
-    })
-    .flatten() else {
+    let Some((name, windows)) =
+        with_dock(|d| Some((d.front_app()?.name.clone(), d.front_windows()))).flatten()
+    else {
         return;
     };
     let can_show_all = with_dock(|d| {
