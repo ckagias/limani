@@ -177,6 +177,10 @@ The Dock shows the same pinned and running apps as the taskbar, and hides the ta
 
 ![The Dock along the left edge](docs/dock-side.webp)
 
+![A Buddy, here the knight, on the Dock](docs/buddy.webp)
+
+![The four seasons: spring petals, summer fireflies, autumn leaves and winter snow](docs/seasons.webp)
+
 </details>
 
 <details>
@@ -283,6 +287,10 @@ Space is only taken in File Explorer's list of files, never while you rename a f
 
 ![Quick Look previewing a picture](docs/quick-look.webp)
 
+![A text file in Quick Look](docs/quick-look-text.webp)
+
+![A file with nothing to preview shows its icon, kind, size and date](docs/quick-look-card.webp)
+
 </details>
 
 <details>
@@ -346,6 +354,8 @@ The settings window looks like a macOS app, with traffic lights and a sidebar of
 ![Windows & Animations settings](docs/settings-windows.webp)
 
 ![Menu bar settings](docs/settings-menu-bar.webp)
+
+![Clock Options](docs/settings-clock.webp)
 
 ![Spotlight settings](docs/settings-spotlight.webp)
 
