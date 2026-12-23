@@ -484,7 +484,7 @@ pub struct Settings {
     /// The menu bar stays away until the pointer reaches the top of the screen, and takes no
     /// room from apps.
     pub hide_menu_bar: bool,
-    /// The Dock slides away while a maximized app is in front, as it does for a full-screen
+    /// The Dock slides away while a maximized app is on its screen, as it does for a full-screen
     /// app on macOS, and takes no room from apps so it fills the screen.
     pub hide_over_maximized: bool,
     /// The same for the menu bar.
@@ -1585,7 +1585,7 @@ impl Settings {
              # 0: it always shows, and windows fit below it.\n\
              hide_menu_bar = {}\n\
              \n\
-             # 1: while a maximized app is in front, the Dock slides away and it fills the\n\
+             # 1: while a maximized app is showing, the Dock slides away and it fills the\n\
              # screen; the Dock comes back when the pointer reaches its edge. 0: it doesn't.\n\
              hide_over_maximized = {}\n\
              \n\
