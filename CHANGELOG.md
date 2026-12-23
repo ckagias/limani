@@ -9,6 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 
 - Limani starts on a PC without Microsoft's Visual C++ Redistributable: the part of it that Limani needs is now built into the program.
+- With the menu bar or the Dock set to hide over maximized apps, opening a smaller window on top of a maximized one no longer brings them back.
 
 ## [0.9.18] - 2026-12-22
 

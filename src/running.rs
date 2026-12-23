@@ -31,7 +31,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetWindow, GetWindowLongW, GetWindowRect, GetWindowTextLengthW, GetWindowThreadProcessId,
     IsHungAppWindow, IsIconic, IsWindowVisible, IsZoomed, OBJID_WINDOW, PostMessageW, SW_MINIMIZE,
     SW_RESTORE, SetForegroundWindow, ShowWindowAsync, WINEVENT_OUTOFCONTEXT,
-    WINEVENT_SKIPOWNPROCESS, WM_CLOSE, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    WINEVENT_SKIPOWNPROCESS, WM_CLOSE, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TRANSPARENT,
 };
 use windows::core::{BOOL, GUID, PWSTR, w};
 
@@ -274,12 +275,13 @@ pub fn front_app_window_on(monitor: RECT) -> Option<HWND> {
 const SNAP_SLACK: i32 = 4;
 
 /// Whether the app windows showing on the screen `monitor` cover its work area `work` between
-/// them, as snapped windows do. A maximized one ends the search, so it and what's behind it
-/// don't count: whether it's in front is judged by `maximized_on`.
+/// them, as snapped windows do. A maximized one fills it by itself, also with smaller
+/// windows open over it, and ends the search.
 pub fn windows_fill(monitor: RECT, work: RECT) -> bool {
     struct Search {
         monitor: RECT,
         frames: Vec<RECT>,
+        maximized: bool,
     }
     unsafe extern "system" fn visit_fill(hwnd: HWND, search: LPARAM) -> BOOL {
         let search = unsafe { &mut *(search.0 as *mut Search) };
@@ -309,6 +311,13 @@ pub fn windows_fill(monitor: RECT, work: RECT) -> bool {
             return true.into();
         }
         if unsafe { IsZoomed(hwnd).as_bool() } {
+            // An overlay that clicks pass through, or that never takes the front, isn't
+            // an app, and mustn't keep the menu bar away for good.
+            let style = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32;
+            if style & (WS_EX_TRANSPARENT.0 | WS_EX_NOACTIVATE.0) != 0 {
+                return true.into();
+            }
+            search.maximized = true;
             return false.into();
         }
         search.frames.push(frame);
@@ -317,11 +326,12 @@ pub fn windows_fill(monitor: RECT, work: RECT) -> bool {
     let mut search = Search {
         monitor,
         frames: Vec::new(),
+        maximized: false,
     };
     unsafe {
         let _ = EnumWindows(Some(visit_fill), LPARAM((&raw mut search) as isize));
     }
-    covered(work, &search.frames)
+    search.maximized || covered(work, &search.frames)
 }
 
 /// Whether `frames`, each `SNAP_SLACK` wider all round, leave none of `area` bare.
