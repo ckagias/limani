@@ -11,9 +11,9 @@
 [![Written in Rust](https://img.shields.io/badge/Rust-CE422B?logo=rust&logoColor=white)](#building)
 [![MIT license](https://img.shields.io/badge/license-MIT-34c759)](LICENSE)
 
-### [Download for Windows 11](https://github.com/ckagias/limani/releases/latest) • [Website](https://ckagias.github.io/limani/)
+### [Download for Windows 11](https://github.com/ckagias/limani/releases/latest)
 
-[Install](#install) • [Tour](#tour) • [Features](#features) • [Shortcuts](#keyboard-shortcuts) • [Questions](#questions) • [Privacy](#privacy) • [Building](#building)
+[Website](https://ckagias.github.io/limani/) • [Install](#install) • [Tour](#tour) • [Features](#features) • [Shortcuts](#keyboard-shortcuts) • [Questions](#questions) • [Privacy](#privacy) • [Building](#building)
 
 <br>
 
@@ -21,7 +21,7 @@
 
 </div>
 
-Limani takes the place of the Windows taskbar. You get a Dock that magnifies, a menu bar, Spotlight search, Notification Center, Quick Look and more, in one 3.2 MB program that uses about 20 MB of memory when idle. It needs no administrator rights and only goes online when you check for updates.
+Limani takes the place of the Windows taskbar. You get a Dock that magnifies, a menu bar, Spotlight search, Notification Center, Quick Look and more, in one 3.4 MB program that uses about 20 MB of memory when idle. It needs no administrator rights and only goes online when you check for updates.
 
 *Limani (λιμάνι) is Greek for harbor. It's where you dock.*
 
