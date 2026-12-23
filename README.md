@@ -13,7 +13,7 @@
 
 ### [Download for Windows 11](https://github.com/ckagias/limani/releases/latest)
 
-[Website](https://ckagias.github.io/limani/) • [Install](#install) • [Tour](#tour) • [Features](#features) • [Shortcuts](#keyboard-shortcuts) • [Questions](#questions) • [Privacy](#privacy) • [Building](#building)
+[Website](https://ckagias.github.io/limani/) • [Install](#install) • [Tour](#tour) • [Features](#features) • [Shortcuts](#keyboard-shortcuts) • [Questions](#questions) • [Privacy](#privacy) • [Building](#building) • [Code signing policy](https://ckagias.github.io/limani/docs/code-signing-policy/)
 
 <br>
 
