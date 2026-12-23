@@ -25,7 +25,7 @@ export function stillCopy(el: HTMLElement) {
   for (const part of [copy, ...copy.querySelectorAll('*')])
     for (const name of part.getAttributeNames())
       // A radio copied with its name would take the check away from the real one
-      if (name === 'id' || name === 'name' || (name.startsWith('data-') && !name.startsWith('data-astro')))
+      if (name === 'id' || name === 'name' || (name.startsWith('data-') && name !== 'data-glass' && !name.startsWith('data-astro')))
         part.removeAttribute(name);
   const typed = el.querySelectorAll('textarea');
   copy.querySelectorAll('textarea').forEach((area, i) => (area.value = typed[i].value));
