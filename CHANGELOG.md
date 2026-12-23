@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.9.19] - 2026-12-23
+
 ### Fixed
 
 - Limani starts on a PC without Microsoft's Visual C++ Redistributable: the part of it that Limani needs is now built into the program.
@@ -458,7 +460,8 @@ The first release, a pre-release: every main feature is in, and some are new. Pl
 
 - A settings window with a switch for every feature, kept in `%APPDATA%\Limani\settings.ini`
 
-[Unreleased]: https://github.com/ckagias/limani/compare/v0.9.18...HEAD
+[Unreleased]: https://github.com/ckagias/limani/compare/v0.9.19...HEAD
+[0.9.19]: https://github.com/ckagias/limani/compare/v0.9.18...v0.9.19
 [0.9.18]: https://github.com/ckagias/limani/compare/v0.9.17...v0.9.18
 [0.9.17]: https://github.com/ckagias/limani/compare/v0.9.16...v0.9.17
 [0.9.16]: https://github.com/ckagias/limani/compare/v0.9.15...v0.9.16

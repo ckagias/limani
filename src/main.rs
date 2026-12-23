@@ -3711,7 +3711,7 @@ fn refresh(hwnd: HWND) {
 /// The screens with a maximized app window showing, or that windows fill between them,
 /// snapped side by side or one above the other. `front` is the window in front
 /// (None for the desktop) and decides for its own screen, since it may be a dialog of a
-/// maximized app; every other screen goes by its frontmost app window.
+/// maximized app; every other screen goes by its app windows.
 fn maximized_screens(front: Option<HWND>) -> Vec<RECT> {
     let front_screen = front.and_then(|hwnd| {
         let mut rect = RECT::default();
