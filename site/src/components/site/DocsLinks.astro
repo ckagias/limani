@@ -1,0 +1,20 @@
+---
+import { download, repo } from '../../lib/site';
+---
+
+<a href={download}>Download</a>
+<a href={repo}>GitHub</a>
+
+<style>
+  a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    color: var(--ink);
+    text-decoration: none;
+    text-underline-offset: 6px;
+  }
+  a:hover {
+    text-decoration: underline;
+  }
+</style>

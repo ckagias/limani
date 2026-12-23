@@ -1,0 +1,135 @@
+---
+// Spotlight with "co" typed (src/spotlight.rs: 680 wide, a field of 54, headings of 24, rows
+// of 34). The results and their order are what src/search.rs gives on a plain Windows 11.
+import Stage from './Stage.astro';
+import { icons, type IconName } from './icons';
+
+const groups: [string, [IconName, string, string?][]][] = [
+  ['Top Hit', [['cmd', 'Command Prompt', 'Application']]],
+  [
+    'Applications',
+    [
+      ['control', 'Control Panel', 'Application'],
+      ['services', 'Component Services', 'Application'],
+      ['management', 'Computer Management', 'Application'],
+    ],
+  ],
+  [
+    'System Settings',
+    [
+      ['settings', 'Colors'],
+      ['settings', 'Color filters'],
+      ['settings', 'Color settings'],
+      ['settings', 'Color filter settings'],
+    ],
+  ],
+  ['Web', [['edge', 'Search the web for “co”']]],
+];
+---
+
+<Stage class="spot-stage" at="66% 50%" label="Spotlight with “co” typed: Command Prompt as the top hit, then apps, Windows settings and a web search">
+  <div class="spot glass">
+    <div class="field">
+      <svg viewBox="0 0 46 54" aria-hidden="true"><circle cx="22" cy="25.5" r="7" /><path d="m27 30.5 5 5" /></svg>
+      <span>co</span><i></i>
+    </div>
+    <div class="hits">
+      {
+        groups.map(([heading, rows], g) => (
+          <>
+            <p class="head">{heading}</p>
+            {rows.map(([icon, name, note]) => (
+              <div class:list={['row', { chosen: g === 0 }]}>
+                <img src={icons[icon].src} width="256" height="256" alt="" loading="lazy" />
+                <span>{name}</span>
+                {note && <small>{note}</small>}
+              </div>
+            ))}
+          </>
+        ))
+      }
+    </div>
+  </div>
+</Stage>
+
+<style is:global>
+  .mock.spot-stage {
+    padding: clamp(10px, 3.6cqw, 28px);
+  }
+  .mock .spot {
+    position: relative;
+    max-width: 680px;
+    margin-inline: auto;
+    border-radius: 14px;
+  }
+  .mock .spot .field {
+    display: flex;
+    align-items: center;
+    height: 55px;
+    border-bottom: 1px solid rgb(255 255 255 / 0.12);
+    font-size: 22px;
+    line-height: 30px;
+  }
+  .mock .spot .field svg {
+    flex: none;
+    width: 46px;
+    height: 54px;
+    fill: none;
+    stroke: rgb(255 255 255 / 0.55);
+    stroke-width: 2;
+    stroke-linecap: round;
+  }
+  .mock .spot .field i {
+    width: 1.5px;
+    height: 24px;
+    margin-left: 1px;
+    background: #fff;
+  }
+  .mock .spot .hits {
+    padding: 6px 0 8px;
+  }
+  .mock .spot .head {
+    height: 24px;
+    padding: 6px 18px 0;
+    font-size: 11.5px;
+    font-weight: 600;
+    line-height: 16px;
+    color: rgb(255 255 255 / 0.5);
+  }
+  .mock .spot .row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    height: 34px;
+    margin: 0 8px;
+    padding: 0 12px 0 10px;
+    border-radius: 7px;
+    font-size: 14px;
+    line-height: 19px;
+    white-space: nowrap;
+  }
+  .mock .spot .row img {
+    flex: none;
+    width: 24px;
+    height: 24px;
+  }
+  .mock .spot .row span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .mock .spot .row small {
+    margin-left: auto;
+    font-size: 12px;
+    opacity: 0.55;
+  }
+  /* The pointer takes the selection with it, as in the app. */
+  .mock .spot .hits:not(:has(.row:hover)) .chosen,
+  .mock .spot .row:hover {
+    background: #0a62e6;
+  }
+  .mock .spot .hits:not(:has(.row:hover)) .chosen small,
+  .mock .spot .row:hover small {
+    opacity: 0.8;
+  }
+</style>

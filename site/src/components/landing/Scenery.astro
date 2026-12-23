@@ -1,0 +1,334 @@
+---
+// The harbour that frames the demo desktop: the town on one side, the lighthouse and windmill on the
+// other, water and two kaikia in front. Drawn by harbour.ts; the colours are in harbour.css. What
+// moves is a layer of its own moved by transform, and it only moves while the harbour is on screen.
+import { horizon, kaiki, moleSide, reflections, ripples, sails, tamarisk, townSide, townVine } from './harbour';
+
+const boats = [
+  { side: 'left', hull: 'white' as const },
+  { side: 'right', hull: 'blue' as const },
+];
+const gull = 'M1 9Q8 1 14 9Q20 1 27 9';
+---
+
+<div class="scenery harbour" aria-hidden="true" data-scenery>
+  <!-- between the two sides where they sit under the desktop: the islands across the water -->
+  <svg class="far" viewBox="300 40 600 66" preserveAspectRatio="xMidYMax slice" set:html={horizon(false)} />
+
+  <div class="side town">
+    <svg viewBox="0 0 360 720" set:html={townSide()} />
+    <svg class="layer vine" viewBox="0 0 360 720" set:html={townVine()} />
+  </div>
+
+  <div class="side mole">
+    <svg viewBox="0 0 360 720" set:html={moleSide()} />
+    <svg class="layer tree" viewBox="0 0 360 720" set:html={tamarisk()} />
+    <svg class="sails" viewBox="0 0 200 200" set:html={sails()} />
+    <i class="beam"></i>
+    <i class="lamp"></i>
+  </div>
+
+  {
+    [1, 2, 3].map((i) => (
+      <svg class={`gull g${i}`} viewBox="0 0 28 14">
+        <path d={gull} />
+      </svg>
+    ))
+  }
+
+  <div class="sea">
+    <svg class="mirror town-mirror" viewBox="0 0 360 100" preserveAspectRatio="none" set:html={reflections(23)} />
+    <svg class="mirror mole-mirror" viewBox="0 0 360 100" preserveAspectRatio="none" set:html={reflections(41)} />
+    {
+      [
+        { id: 'far', seed: 13, count: 46 },
+        { id: 'near', seed: 29, count: 30 },
+      ].map(({ id, seed, count }) => (
+        <svg class={`water ${id}`}>
+          <pattern id={`water-${id}`} width="600" height="120" patternUnits="userSpaceOnUse" set:html={ripples(seed, count)} />
+          <rect width="100%" height="120" fill={`url(#water-${id})`} />
+        </svg>
+      ))
+    }
+    {
+      boats.map(({ side, hull }) => (
+        <div class={`boat ${side}`}>
+          <svg viewBox="0 0 240 230" set:html={kaiki(hull)} />
+        </div>
+      ))
+    }
+  </div>
+</div>
+
+<script>
+  document.querySelectorAll<HTMLElement>('[data-scenery]').forEach((scenery) => {
+    new IntersectionObserver((entries) => {
+      scenery.toggleAttribute('data-live', entries.at(-1)!.isIntersecting);
+    }).observe(scenery);
+  });
+</script>
+
+<style>
+  .scenery {
+    position: absolute;
+    inset: auto 0 0;
+    height: calc(var(--art) * 2 + var(--sea) * 0.6);
+    pointer-events: none;
+    overflow: hidden;
+    contain: strict;
+  }
+  svg {
+    display: block;
+    overflow: visible;
+  }
+  .far {
+    display: none;
+    position: absolute;
+    bottom: var(--sea);
+    left: 0;
+    width: 100%;
+    height: 80px;
+    overflow: hidden;
+  }
+  @media (min-width: 600px) and (max-width: 1199px) {
+    .far {
+      display: block;
+    }
+  }
+  .side {
+    position: absolute;
+    bottom: calc(var(--sea) * 0.62);
+    width: var(--art);
+    aspect-ratio: 1 / 2;
+  }
+  .town {
+    left: 0;
+  }
+  .mole {
+    right: 0;
+  }
+  .side > svg:not(.sails) {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+  /* the hub of the sails is at 262, 198 on the 360 x 720 canvas */
+  .sails {
+    position: absolute;
+    left: 48.3%;
+    top: 15.25%;
+    width: 49%;
+    animation: turn 36s linear infinite paused;
+  }
+  .lamp,
+  .beam {
+    position: absolute;
+    left: 38.33%;
+    top: 50.28%;
+    translate: -50% -50%;
+    border-radius: 50%;
+    background: radial-gradient(closest-side, var(--lamp-glow), transparent);
+    opacity: var(--night);
+  }
+  .lamp {
+    width: 38%;
+    aspect-ratio: 1;
+    animation: pulse 6s ease-in-out infinite paused;
+  }
+  .beam {
+    width: 150%;
+    height: 3.4%;
+    animation: flash 6s ease-in-out infinite paused;
+  }
+  .vine {
+    transform-origin: 0% 90%;
+    animation: sway 7s ease-in-out infinite alternate paused;
+  }
+  .tree {
+    transform-origin: 100% 90%;
+    animation: sway 9s -3s ease-in-out infinite alternate-reverse paused;
+  }
+
+  .gull {
+    position: absolute;
+    width: 28px;
+    fill: none;
+    stroke: var(--gull);
+    stroke-width: 2;
+    stroke-linecap: round;
+    animation: glide 19s ease-in-out infinite alternate paused;
+  }
+  .gull path {
+    transform-origin: 14px 7px;
+    animation: flap 2.6s ease-in-out infinite paused;
+  }
+  .g1 {
+    left: calc(var(--art) * 0.34);
+    top: 5%;
+  }
+  .g2 {
+    left: calc(var(--art) * 0.56);
+    top: 12%;
+    width: 19px;
+    animation-delay: -7s;
+  }
+  .g3 {
+    right: calc(var(--art) * 0.42);
+    top: 2%;
+    width: 24px;
+    animation-delay: -12s;
+  }
+
+  .sea {
+    position: absolute;
+    inset: auto 0 0;
+    height: var(--sea);
+    overflow: hidden;
+    background: linear-gradient(var(--sea-top), var(--sea-mid) 45%, var(--sea-deep));
+    box-shadow: inset 0 1px 0 var(--sea-edge);
+  }
+  .mirror {
+    position: absolute;
+    top: 3px;
+    width: var(--art);
+    height: 70%;
+    opacity: 0.55;
+  }
+  .town-mirror {
+    left: 0;
+  }
+  .mole-mirror {
+    right: 0;
+  }
+  .water {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: calc(100% + 600px);
+    height: 120px;
+    animation: slide 46s linear infinite paused;
+  }
+  .water.near {
+    top: 26px;
+    animation-duration: 27s;
+  }
+  .boat {
+    position: absolute;
+    width: var(--boat);
+    bottom: calc(var(--sea) * 0.18);
+    transform-origin: 50% 86%;
+    animation: rock 6.5s ease-in-out infinite alternate paused;
+  }
+  .boat svg {
+    width: 100%;
+  }
+  .boat.left {
+    left: calc(var(--art) * 0.1);
+  }
+  .boat.right {
+    right: calc(var(--art) * 0.16);
+    bottom: calc(var(--sea) * 0.3);
+    width: calc(var(--boat) * 0.82);
+    animation-delay: -3s;
+  }
+  .boat.right svg {
+    scale: -1 1;
+  }
+  /* the sea holds the boats' feet; their masts stand up out of it */
+  .sea {
+    overflow: visible;
+    clip-path: inset(-400px 0 0 0);
+  }
+
+  .scenery[data-live] :is(.sails, .lamp, .beam, .vine, .tree, .gull, .gull path, .water, .boat) {
+    animation-play-state: running;
+  }
+  :global(:root[data-still]) .scenery[data-live] :is(.sails, .lamp, .beam, .vine, .tree, .gull, .gull path, .water, .boat) {
+    animation-play-state: paused;
+  }
+  @keyframes turn {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+  @keyframes pulse {
+    0%,
+    100% {
+      transform: scale(0.82);
+    }
+    50% {
+      transform: scale(1.12);
+    }
+  }
+  @keyframes flash {
+    0%,
+    30%,
+    70%,
+    100% {
+      transform: scaleX(0.25);
+      opacity: 0;
+    }
+    50% {
+      transform: scaleX(1);
+    }
+  }
+  @keyframes sway {
+    from {
+      transform: rotate(-0.9deg);
+    }
+    to {
+      transform: rotate(1.1deg);
+    }
+  }
+  @keyframes glide {
+    from {
+      transform: translate(-18px, 6px);
+    }
+    50% {
+      transform: translate(20px, -10px);
+    }
+    to {
+      transform: translate(52px, 2px);
+    }
+  }
+  @keyframes flap {
+    0%,
+    60%,
+    100% {
+      transform: scaleY(1);
+    }
+    72% {
+      transform: scaleY(0.25);
+    }
+    84% {
+      transform: scaleY(1.15);
+    }
+  }
+  @keyframes slide {
+    to {
+      transform: translateX(-600px);
+    }
+  }
+  @keyframes rock {
+    from {
+      transform: translateY(0) rotate(-1.3deg);
+    }
+    to {
+      transform: translateY(4px) rotate(1.4deg);
+    }
+  }
+  @media (max-width: 767px) {
+    .gull {
+      display: none;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .scenery * {
+      animation: none !important;
+    }
+    .beam {
+      display: none;
+    }
+  }
+</style>

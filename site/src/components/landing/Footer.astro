@@ -1,0 +1,289 @@
+---
+// The end of the page in two parts: the closing call, then the links and the small print.
+import { Image } from 'astro:assets';
+import icon from '@app/limani.png';
+import Arrow from '../site/Arrow.astro';
+import Brand from '../site/Brand.astro';
+import { horizon, kaiki, ripples } from './harbour';
+import './harbour.css';
+import { download, repo, url, version } from '../../lib/site';
+import { stars, starsLabel } from '../../lib/stars';
+
+const count = await stars();
+// a page that already is the download leaves the closing call out
+const { closing = true } = Astro.props;
+
+const columns = [
+  {
+    title: 'Product',
+    links: [
+      ['Features', url('features/')],
+      ['Menu bar', url() + '#menu-bar'],
+      ['Quick Look', url() + '#quick-look'],
+      ['Spotlight', url() + '#spotlight'],
+      ['Seasons', url() + '#seasons'],
+      ['Dock', url() + '#dock'],
+      ['Buddies', url() + '#buddies'],
+      ['Shortcuts', url('docs/shortcuts/')],
+    ],
+  },
+  {
+    title: 'Help',
+    links: [
+      ['Download', url('download/')],
+      ['Docs', url('docs/')],
+      ['Questions', url('docs/questions/')],
+      ['Report a problem', `${repo}/issues/new/choose`],
+    ],
+  },
+  {
+    title: 'Source',
+    links: [
+      ['About', url('about/')],
+      ['Changelog', url('changelog/')],
+      ['GitHub', repo],
+      ['Privacy', url('docs/privacy/')],
+    ],
+  },
+];
+---
+
+{closing && <section class="closing" aria-labelledby="closing-title">
+  <div class="wrap">
+    <div class="close">
+      <Image src={icon} alt="" width={72} height={72} densities={[1, 2, 3]} />
+      <h2 id="closing-title">Limani</h2>
+      <p class="line">A Mac-style desktop for Windows 11, written in Rust. Limani is Greek for harbor.</p>
+      <p class="facts">Version {version} · Windows 11, x64 · 3.2&nbsp;MB · Free, MIT license</p>
+      <div class="btn-row">
+        <a class="btn" href={download}>Get the latest release<Arrow /></a>
+        {
+          count !== null && (
+            <a class="btn btn--plain" href={repo}>
+              <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+                <path d="m8 1.6 1.93 3.92 4.33.63-3.13 3.05.74 4.31L8 11.47l-3.87 2.04.74-4.31-3.13-3.05 4.33-.63z" />
+              </svg>
+              {starsLabel(count)} on GitHub
+            </a>
+          )
+        }
+        <a class="link" href={`${repo}/releases`}>All releases</a>
+      </div>
+    </div>
+  </div>
+  <div class="quay harbour" aria-hidden="true">
+    <svg class="isles" viewBox="0 0 1200 106" preserveAspectRatio="xMidYMax slice" set:html={horizon(false)} />
+    <div class="water">
+      <svg><pattern id="end-water" width="600" height="120" patternUnits="userSpaceOnUse" set:html={ripples(29, 30)} /><rect width="100%" height="120" fill="url(#end-water)" /></svg>
+      <svg class="boat one" viewBox="0 0 240 230" set:html={kaiki('blue')} />
+      <svg class="boat two" viewBox="0 0 240 230" set:html={kaiki('white')} />
+    </div>
+  </div>
+</section>}
+
+<footer class:list={{ alone: !closing }}>
+  <div class="wrap">
+    <div class="grid">
+      <div class="brand"><Brand /></div>
+      {
+        columns.map(({ title, links }) => (
+          <div class:list={['column', title.toLowerCase()]}>
+            <h3>{title}</h3>
+            <ul>
+              {links.map(([label, href]) => (
+                <li>
+                  <a href={href}>{label}</a>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))
+      }
+    </div>
+    <div class="legal">
+      <span>© {new Date().getFullYear()} Limani, MIT license. Not affiliated with Apple or Microsoft.</span>
+      <span>Product names and logos are trademarks of their owners</span>
+    </div>
+  </div>
+</footer>
+
+<style>
+  .closing,
+  footer {
+    position: relative;
+    color: var(--ink);
+  }
+  /* a fine rule opens each part, between the same edges as the content */
+  .closing::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    inset-inline: max(var(--gut), 50% - var(--wrap) / 2);
+    height: 1px;
+    background: var(--line);
+  }
+  .closing {
+    padding-top: var(--s-7);
+  }
+  .closing > .wrap {
+    position: relative;
+    z-index: 1;
+  }
+  .quay {
+    margin-top: -34px;
+    pointer-events: none;
+  }
+  .isles {
+    display: block;
+    width: 100%;
+    height: 130px;
+    margin-bottom: -1px;
+  }
+  .water {
+    position: relative;
+    height: 130px;
+    background: linear-gradient(var(--sea-top), var(--sea-mid) 40%, var(--paper));
+  }
+  .water > svg:first-child {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+  .boat {
+    position: absolute;
+    bottom: 22px;
+    width: clamp(96px, 15vw, 230px);
+    overflow: visible;
+  }
+  .boat.one {
+    right: 8%;
+  }
+  .boat.two {
+    bottom: 34px;
+    left: 8%;
+    width: clamp(84px, 12vw, 190px);
+  }
+  .close {
+    display: grid;
+    justify-items: center;
+    text-align: center;
+  }
+  h2 {
+    margin-top: var(--s-3);
+    font-size: 2.5rem;
+    line-height: 1;
+  }
+  .line {
+    margin-top: var(--s-3);
+    color: var(--muted);
+    font-size: 1.0625rem;
+  }
+  .facts {
+    margin-top: var(--s-1);
+    color: var(--muted);
+    font-size: var(--t-small);
+  }
+  .btn-row {
+    align-items: center;
+    justify-content: center;
+    gap: var(--s-3);
+    margin-top: var(--s-5);
+  }
+  .btn svg {
+    fill: currentColor;
+  }
+  .btn-row .link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    margin-left: var(--s-3);
+  }
+
+  footer.alone {
+    border-top: 1px solid var(--line);
+  }
+  footer {
+    padding-block: var(--s-6) var(--s-5);
+  }
+  .grid {
+    row-gap: var(--s-5);
+  }
+  .brand {
+    grid-column: span 4;
+  }
+  .column {
+    grid-column: span 2;
+  }
+  .product {
+    grid-column: span 4;
+  }
+  h3 {
+    color: var(--muted);
+    font-size: var(--t-small);
+    letter-spacing: 0;
+  }
+  ul {
+    margin-top: var(--s-2);
+    padding: 0;
+    list-style: none;
+  }
+  .product ul {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: repeat(4, auto);
+    grid-auto-flow: column;
+    column-gap: var(--gap);
+  }
+  li a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 30px;
+    color: var(--ink);
+    font-size: var(--t-small);
+    text-decoration: none;
+    text-underline-offset: 4px;
+  }
+  li a:hover {
+    text-decoration: underline;
+  }
+  .legal {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: var(--s-2) var(--s-6);
+    margin-top: var(--s-5);
+    padding-top: var(--s-4);
+    border-top: 1px solid var(--line);
+    color: var(--muted);
+    font-size: 13px;
+  }
+  @media (max-width: 1023px) {
+    .brand {
+      grid-column: 1 / -1;
+    }
+    .product {
+      grid-column: span 6;
+    }
+    .column:not(.product) {
+      grid-column: span 3;
+    }
+  }
+  @media (max-width: 639px) {
+    .closing {
+      padding-top: var(--s-6);
+    }
+    .btn-row .link {
+      margin-left: 0;
+    }
+    .product {
+      grid-column: 1 / -1;
+    }
+    .column:not(.product) {
+      grid-column: span 6;
+    }
+    li a {
+      min-height: 44px;
+    }
+  }
+</style>

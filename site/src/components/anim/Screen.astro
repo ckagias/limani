@@ -1,0 +1,62 @@
+---
+// A piece of a Windows screen, drawn in the app's own pixels so it stays sharp at any width.
+interface Props {
+  width: number;
+  height: number;
+  label: string;
+  /** the drawing, as SVG */
+  svg: string;
+  /** the loop's keyframes */
+  css: string;
+}
+const { width, height, label, svg, css } = Astro.props;
+---
+
+<div class="an-frame" role="img" aria-label={label}>
+  <svg class="an-screen" viewBox={`0 0 ${width} ${height}`} xmlns="http://www.w3.org/2000/svg" aria-hidden="true" set:html={svg} />
+</div>
+<style is:inline set:html={css}></style>
+
+<style is:global>
+  .an-frame {
+    min-width: 0;
+    border-radius: var(--r-frame);
+    overflow: hidden;
+  }
+  .an-screen {
+    display: block;
+    width: 100%;
+    height: auto;
+    text-rendering: geometricPrecision;
+    user-select: none;
+  }
+  .an-screen image {
+    overflow: visible;
+  }
+  .an-screen text {
+    white-space: pre;
+  }
+  /* Segoe, as the app: it is there on every Windows 11 PC, which is where Limani runs */
+  .an-ui {
+    font-family: 'Segoe UI Variable Text', 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
+  }
+  .an-explorer {
+    font-family: 'Segoe UI', system-ui, sans-serif;
+  }
+  .an-mono {
+    font-family: Consolas, var(--mono);
+  }
+  .an-shade {
+    text-shadow:
+      -1px 1px 0 rgb(0 0 0 / 0.18),
+      0 1px 0 rgb(0 0 0 / 0.18),
+      1px 1px 0 rgb(0 0 0 / 0.18);
+  }
+  .an-lift {
+    filter: drop-shadow(0 1px 0 rgb(0 0 0 / 0.35));
+  }
+  .an-off {
+    opacity: 0;
+    visibility: hidden;
+  }
+</style>

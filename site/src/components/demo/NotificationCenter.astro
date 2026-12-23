@@ -1,0 +1,126 @@
+---
+// Notification Center: the four widgets of src/widgets.rs on their own 173-point grid, drawn as SVG
+// so they stay sharp at any size. widgets.ts draws the calendar and the clock. The figures are made up.
+const memory = 0.49;
+const disk = 1 - 412 / 953;
+---
+
+<div class="nc" id="demo-nc" role="dialog" aria-label="Notification Center" tabindex="-1" data-nc hidden>
+  <div class="card">
+    <svg viewBox="0 0 173 173" role="img" aria-label="CPU 6%. Memory 49%, 7.8 of 16 GB">
+      {[0.06, memory].map((share, i) => (
+        <g transform={`translate(40 ${47 + 79 * i})`}>
+          <circle class="track" r="23" stroke-width="6" />
+          <circle class="share" r="23" stroke-width="6" pathLength="1" stroke-dasharray={`${share} 1`} transform="rotate(-90)" />
+        </g>
+      ))}
+      <g class="faint bold" font-size="11"><text x="76" y="34">CPU</text><text x="76" y="113">Memory</text></g>
+      <g class="bold" font-size="24"><text x="76" y="59">6%</text><text x="76" y="138">49%</text></g>
+      <text class="faint" x="76" y="155" font-size="10">7.8 of 16 GB</text>
+    </svg>
+  </div>
+  <div class="card">
+    <svg viewBox="0 0 173 173" role="img" aria-label="412 GB free of 953 GB on C:">
+      <g transform="translate(49 50)">
+        <circle class="track" r="31" stroke-width="7" />
+        <circle class="share" r="31" stroke-width="7" pathLength="1" stroke-dasharray={`${disk} 1`} transform="rotate(-90)" />
+        <rect class="drive" x="-14" y="-8" width="28" height="16" rx="4" />
+        <circle class="light" cx="7" cy="2" r="2" />
+      </g>
+      <text class="bold" x="14" y="130" font-size="30">412 GB</text>
+      <text class="faint" x="14" y="154" font-size="11">free of 953 GB on C:</text>
+    </svg>
+  </div>
+  <div class="card"><svg viewBox="0 0 173 173" role="img" data-calendar></svg></div>
+  <div class="card face"><svg viewBox="0 0 173 173" role="img" data-face></svg></div>
+  <button type="button" class="edit" data-nc-done>Edit Widgets</button>
+</div>
+
+<style is:global>
+  .demo .nc {
+    position: absolute;
+    top: 38px;
+    right: 8px;
+    z-index: 700;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    width: min(356px, 100% - 16px);
+    outline: 0;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .demo .nc .card,
+  .demo .nc button.edit {
+    background: var(--glass);
+    box-shadow: inset 0 0 0 1px var(--line-strong), 0 2px 10px rgb(0 0 0 / 0.14);
+    backdrop-filter: blur(20px);
+  }
+  .demo .nc .card {
+    aspect-ratio: 1;
+    border-radius: 10.4%;
+  }
+  .demo .nc .face {
+    background: rgb(244 244 246 / 0.96);
+  }
+  .demo .nc svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+    fill: currentColor;
+  }
+  .demo .nc .bold {
+    font-weight: 700;
+  }
+  .demo .nc .faint {
+    fill-opacity: 0.66;
+  }
+  .demo .nc .track,
+  .demo .nc .share,
+  .demo .nc .drive {
+    fill: none;
+    stroke: currentColor;
+    stroke-linecap: round;
+  }
+  .demo .nc .track {
+    stroke-opacity: 0.14;
+  }
+  .demo .nc .share {
+    stroke: rgb(48 209 88);
+  }
+  .demo .nc .drive {
+    stroke-width: 2;
+    stroke-opacity: 0.9;
+  }
+  .demo .nc .month {
+    fill: var(--action);
+  }
+  .demo .nc .weekend {
+    fill-opacity: 0.5;
+  }
+  .demo .nc .today {
+    fill: var(--action);
+  }
+  .demo .nc .on-today {
+    fill: var(--on-action);
+  }
+  .demo .nc button.edit {
+    grid-column: 1 / -1;
+    justify-self: center;
+    height: 23px;
+    padding: 0 11px;
+    border: 0;
+    border-radius: 12px;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .demo .nc button.edit:hover {
+    background: var(--paper);
+  }
+  @media (max-width: 639px) {
+    .demo .nc {
+      width: min(300px, 100% - 16px);
+    }
+  }
+</style>

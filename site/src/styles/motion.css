@@ -1,0 +1,180 @@
+/* The landing page's motion: the hero's entrance on load, and what answers the pointer or the keyboard.
+   Nothing here moves with scrolling, and under reduced motion nothing moves or waits. */
+
+:root {
+  --m-in: 150ms;
+  --m-out: 120ms;
+  --m-press: 90ms;
+  --m-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  /* the underline sits this far under the middle of its link, however tall the link's box is */
+  --m-line-y: calc(50% + 0.72em);
+}
+
+/* ---- buttons: lift on hover, press on click ---- */
+:root .btn {
+  transition:
+    background-color var(--m-out) var(--m-ease),
+    color var(--m-out) var(--m-ease),
+    border-color var(--m-out) var(--m-ease),
+    transform var(--m-press) var(--m-ease);
+}
+:root .btn:hover {
+  transition-duration: var(--m-in), var(--m-in), var(--m-in), var(--m-press);
+}
+
+/* ---- the button's arrow (components/site/Arrow.astro): the head moves and a stem grows ---- */
+.m-arrow__stem {
+  opacity: 0;
+  transform: scaleX(0.2);
+  transform-origin: 1px 50%;
+  transform-box: fill-box;
+  transition:
+    opacity var(--m-out) var(--m-ease),
+    transform var(--m-out) var(--m-ease);
+}
+.m-arrow__head {
+  transition: transform var(--m-out) var(--m-ease);
+}
+
+/* ---- links: an underline that draws from the left and leaves to the right ---- */
+:root .link,
+:root:root body > header nav a,
+:root:root body > footer li a {
+  text-decoration: none;
+  background-image: linear-gradient(currentColor, currentColor), linear-gradient(var(--m-rest), var(--m-rest));
+  background-repeat: no-repeat;
+  background-size:
+    0% 1px,
+    var(--m-width) 1px;
+  background-position:
+    var(--m-leave) var(--m-line-y),
+    0 var(--m-line-y);
+  transition:
+    background-size var(--m-out) var(--m-ease),
+    color var(--m-out) var(--m-ease);
+  --m-rest: transparent;
+  --m-width: 100%;
+  --m-leave: 100%;
+}
+
+/* .link has a line at rest, and an arrow that the line stops short of */
+:root .link {
+  --m-rest: var(--line-strong);
+  --m-arrow-room: calc(1em + var(--s-2));
+  --m-width: calc(100% - var(--m-arrow-room));
+  --m-leave: calc(100% - var(--m-arrow-room));
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+:root .link::after {
+  content: '\2192' / '';
+  flex: none;
+  width: 1em;
+  transition: transform var(--m-out) var(--m-ease);
+}
+:root .link:has(> .m-arrow) {
+  --m-arrow-room: calc(12px + var(--s-2));
+}
+:root .link:has(> .m-arrow)::after {
+  content: none;
+}
+
+:root .link:focus-visible,
+:root:root body > header nav a:focus-visible,
+:root:root body > footer li a:focus-visible {
+  text-decoration: none;
+  background-size:
+    var(--m-width) 1px,
+    var(--m-width) 1px;
+  background-position:
+    0 var(--m-line-y),
+    0 var(--m-line-y);
+  transition-duration: var(--m-in);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :root .link:hover,
+  :root:root body > header nav a:hover,
+  :root:root body > footer li a:hover {
+    text-decoration: none;
+    background-size:
+      var(--m-width) 1px,
+      var(--m-width) 1px;
+    background-position:
+      0 var(--m-line-y),
+      0 var(--m-line-y);
+    transition-duration: var(--m-in);
+  }
+  :is(a, button):hover > .m-arrow .m-arrow__stem {
+    opacity: 1;
+    transform: none;
+    transition-duration: var(--m-in);
+  }
+}
+:is(a, button):focus-visible > .m-arrow .m-arrow__stem {
+  opacity: 1;
+  transform: none;
+  transition-duration: var(--m-in);
+}
+
+/* ---- everything that travels ---- */
+@media (prefers-reduced-motion: no-preference) {
+  :root .link:focus-visible::after {
+    transform: translateX(3px);
+    transition-duration: var(--m-in);
+  }
+  :is(a, button):focus-visible > .m-arrow .m-arrow__head {
+    transform: translateX(3px);
+    transition-duration: var(--m-in);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    :root .btn:hover {
+      transform: translateY(-1px);
+    }
+    :root .link:hover::after,
+    :is(a, button):hover > .m-arrow .m-arrow__head {
+      transform: translateX(3px);
+      transition-duration: var(--m-in);
+    }
+  }
+  :root .btn:active {
+    transform: translateY(1px) scale(0.985);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .m-arrow__stem {
+    opacity: 1;
+    transform: none;
+  }
+  /* a press still shows, as a change of tone */
+  :root .btn:active {
+    transform: none;
+    background: color-mix(in oklab, var(--action) 80%, var(--on-action));
+  }
+  :root .btn--plain:active {
+    background: color-mix(in oklab, var(--ink) 14%, transparent);
+  }
+}
+
+/* ---- the hero's entrance (scripts/motion.ts) ----
+   The head of the page sets html.m-enter before the first paint, so the words wait unseen. After
+   700ms it adds m-enter-done: if the script still hasn't arrived, they fade in as they are. */
+@media screen and (prefers-reduced-motion: no-preference) {
+  html.m-enter:not(.m-enter-done) .hero:not(.is-entering, .is-entered) :is(h1, .lead, .btn-row > *) {
+    opacity: 0;
+  }
+  html.m-enter.m-enter-done .hero:not(.is-entering, .is-entered) :is(h1, .lead, .btn-row > *) {
+    transition: opacity 400ms var(--m-ease);
+  }
+}
+/* one mask per word while the headline rises; a little wider than the word, so no letter is cut */
+.hero .m-w {
+  display: inline-block;
+  vertical-align: top;
+  clip-path: inset(-0.2em -0.1em -0.12em);
+}
+.hero .m-w__in {
+  display: inline-block;
+}

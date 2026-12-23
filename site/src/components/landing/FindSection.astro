@@ -1,0 +1,95 @@
+---
+import Section from './Section.astro';
+import Spotlight from '../mock/Spotlight.astro';
+import Apps from '../mock/Apps.astro';
+import Stage from '../anim/Stage.astro';
+import Screen from '../anim/Screen.astro';
+import { quickLook } from '../anim/quicklook';
+import { url } from '../../lib/site';
+import wall from '../../assets/harbour/wall-3.webp';
+
+const { svg, css, keys } = quickLook();
+const panels = [
+  { id: 'spotlight', name: 'Spotlight', key: 'Win+S', lead: 'Find apps, settings and files, do sums and search the web. Ctrl+4 lists copied text.', more: 'Read about Spotlight' },
+  { id: 'quick-look', name: 'Quick Look', key: 'Space', lead: 'Press Space on a file to see it, then use the arrow keys.', more: 'Read about Quick Look' },
+  { id: 'apps', name: 'Apps', key: 'Windows key', lead: 'Tap the Windows key for every installed app, then type to search.', more: 'Read about Apps' },
+];
+---
+
+<Section id="find">
+  <div class="find">
+    <h2>Find and open anything</h2>
+    <div class="panels">
+      {panels.map((t) => (
+        <article class={`panel ${t.id}`} id={t.id}>
+          <h3>{t.name} <kbd>{t.key}</kbd></h3>
+          <p class="lead">{t.lead}</p>
+          <p><a class="link" href={url(`docs/${t.id}/`)}>{t.more}</a></p>
+          <div class="media">
+            {t.id === 'spotlight' && <Spotlight />}
+            {t.id === 'apps' && <Apps />}
+            {t.id === 'quick-look' && (
+              <Stage class="look">
+                <div class="framed" style={`background-image: url(${wall.src})`}>
+                  <div class="window">
+                    <Screen width={1000} height={800} label="In File Explorer a picture is selected. Space opens a preview of it, the right arrow moves to a text file and then to a zip, listing what it holds, and Space closes the preview." svg={svg} css={css} />
+                    <div class="an-keys" aria-hidden="true">
+                      <kbd class={`space ${keys.space}`}>Space</kbd>
+                      <kbd class={`next ${keys.next}`}>&#8594;</kbd>
+                    </div>
+                  </div>
+                </div>
+              </Stage>
+            )}
+          </div>
+        </article>
+      ))}
+    </div>
+  </div>
+</Section>
+
+<style is:global>
+  #find .find { display: grid; justify-items: center; text-align: center; }
+  #find .panels { display: grid; grid-template-columns: minmax(0, 1fr); gap: 64px 24px; width: 100%; margin-top: 56px; }
+  #find .panel { display: grid; justify-items: center; align-content: start; gap: 10px; min-width: 0; }
+  #find .panel h3 { display: flex; align-items: center; gap: 10px; }
+  #find .panel h3 kbd { padding: 4px 8px; border: 1px solid var(--line-strong); border-radius: 6px; color: var(--muted); font: 500 12px / 1 var(--mono); }
+  #find .panel .lead { font-size: var(--t-body); }
+  #find .media { width: 100%; max-width: 640px; margin-top: 16px; }
+  #find .panel.quick-look .media { max-width: 900px; }
+
+  /* Spotlight and Apps are drawn at one share of the app's real size: --z of it, --h tall on the page */
+  #find .panels { --z: 0.7; --h: 420px; }
+  #find .media :is(.mock.spot-stage, .mock.apps-stage) { zoom: var(--z); height: calc(var(--h) / var(--z)); }
+  #find .media .mock.spot-stage { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; justify-items: center; padding: 0; }
+  #find .media .mock .spot { width: 680px; max-width: calc(100% - 40px); margin: 0; }
+  #find .media .mock .apps { inset: auto; top: 50%; left: 50%; translate: -50% -50%; width: min(700px, calc(100% - 40px)); height: 474px; }
+
+  /* Quick Look: File Explorer as a window on the same desktop */
+  #find .framed { display: grid; place-items: center; aspect-ratio: 3 / 2; overflow: hidden; border-radius: var(--r-frame); background-size: cover; }
+  #find .window { position: relative; width: 75%; aspect-ratio: 5 / 4; overflow: hidden; border-radius: 8px; box-shadow: 0 16px 40px rgb(0 0 0 / 0.45); }
+  #find .window > :first-child { width: 100%; height: 100%; border-radius: inherit; }
+  #find .window::after { content: ''; position: absolute; inset: 0; border: 1px solid rgb(255 255 255 / 0.18); border-radius: inherit; pointer-events: none; }
+  #find .an-keys { position: absolute; inset: auto 0 16px; height: 40px; pointer-events: none; }
+  #find .an-keys kbd { position: absolute; left: 50%; bottom: 0; translate: -50% 0; display: grid; place-items: center; min-width: 52px; height: 38px; padding: 0 16px; border-radius: 9px; background: #f4f4f6; color: #1b1b1d; font: 600 14px / 1 var(--font); }
+  #find .an-keys kbd.space { min-width: 160px; }
+
+  /* all three in one row */
+  @media (min-width: 1024px) {
+    #find .panels { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 40px; --z: 0.54; --h: 330px; }
+    #find .panel { grid-template-rows: auto 3.4em auto auto; }
+    #find .framed { aspect-ratio: auto; height: 330px; }
+    #find .window { width: 88%; }
+    #find .an-keys { bottom: 8px; }
+    #find .an-keys kbd { height: 30px; min-width: 40px; font-size: 12px; }
+    #find .an-keys kbd.space { min-width: 110px; }
+  }
+  @media (max-width: 767px) {
+    #find .panels { --z: 0.62; --h: 340px; }
+    #find .framed { aspect-ratio: 5 / 4; }
+    #find .window { width: 92%; }
+    #find .an-keys kbd { height: 30px; font-size: 12px; min-width: 40px; }
+    #find .an-keys kbd.space { min-width: 110px; }
+  }
+  @media (prefers-reduced-motion: reduce) { #find .an-keys { display: none; } }
+</style>

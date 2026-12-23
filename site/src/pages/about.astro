@@ -1,0 +1,172 @@
+---
+import Page from '../layouts/Page.astro';
+import Menu from '../components/mock/Menu.astro';
+import Arrow from '../components/site/Arrow.astro';
+import { Image } from 'astro:assets';
+import harbour from '../assets/harbour/wall-3.webp';
+import { repo, url } from '../lib/site';
+
+// Where the setup puts things (src/setup.rs Places::user)
+const places = [
+  ['The program', '%LOCALAPPDATA%\\Programs\\Limani'],
+  ['Your settings', '%APPDATA%\\Limani'],
+  ['Opening at sign-in', 'HKCU\\…\\CurrentVersion\\Run'],
+  ['Installed apps entry', 'HKCU\\…\\CurrentVersion\\Uninstall'],
+];
+// What a full-screen game or video gets (the README's shortcuts note)
+const keys = [
+  [['Win'], 'Goes to Windows'],
+  [['Win', 'S'], 'Goes to Windows'],
+  [['Alt', 'Tab'], 'Windows’ own switcher'],
+  [['Hot corners'], 'Do nothing'],
+  [['Ctrl', 'Alt', 'Esc'], 'Still opens Force Quit'],
+];
+const ways = [
+  ['Report a problem', 'A clear bug report is as useful as code.', `${repo}/issues/new/choose`],
+  ['Contribute', 'How changes are proposed and reviewed.', `${repo}/blob/main/CONTRIBUTING.md`],
+  ['Build it', 'One Rust program, built from source.', url('docs/building/')],
+  ['Security', 'Report a security problem privately.', `${repo}/blob/main/SECURITY.md`],
+];
+---
+
+<Page title="About" description="What Limani is and how to take part." wide>
+  <section class="hero top" aria-labelledby="about-title">
+    <div class="wrap page-head">
+      <p class="greek" lang="el" aria-hidden="true">λιμάνι</p>
+      <h1 id="about-title">Greek for harbor</h1>
+      <p class="lead">Limani is a Dock, a menu bar and Spotlight for Windows 11: the Mac’s way of working, on the PC you already have.</p>
+    </div>
+    <div class="wrap">
+      <Image class="photo" src={harbour} alt="Corfu Town’s harbor at blue hour, with lit houses along the water" widths={[800, 1280, 1920, 2560]} sizes="(min-width: 1440px) 1280px, 90vw" loading="eager" />
+    </div>
+  </section>
+
+  <section class="wrap" aria-labelledby="stick-title">
+    <div class="page-head">
+      <h2 id="stick-title">What it sticks to</h2>
+    </div>
+
+    <div class="promise">
+      <div class="words">
+        <h3>Nothing about you leaves the PC</h3>
+        <p>No accounts and no telemetry. It goes online only when you check for updates.</p>
+      </div>
+      <div class="card proof">
+        <p class="bar">All it asks of the internet</p>
+        <dl>
+          <div><dt>When you click Check for Updates</dt><dd class="mono">api.github.com/repos/ckagias/limani/releases/latest</dd></div>
+          <div><dt>Then, if you say yes</dt><dd class="mono">The new setup file, from the same GitHub release</dd></div>
+        </dl>
+      </div>
+    </div>
+
+    <div class="promise">
+      <div class="words">
+        <h3>It asks for no special rights</h3>
+        <p>No administrator, no drivers, no services. It runs as you.</p>
+      </div>
+      <div class="card proof">
+        <p class="bar">Where the setup puts things, all in your own account</p>
+        <dl class="pairs">
+          {places.map(([what, where]) => (
+            <div><dt>{what}</dt><dd class="mono">{where}</dd></div>
+          ))}
+        </dl>
+      </div>
+    </div>
+
+    <div class="promise">
+      <div class="words">
+        <h3>It puts Windows back</h3>
+        <p>Right-click the Dock to quit, and the taskbar comes straight back.</p>
+      </div>
+      <Menu quit />
+    </div>
+
+    <div class="promise">
+      <div class="words">
+        <h3>It stays out of your game</h3>
+        <p>It never takes a key or a corner from a full-screen game or video, bar the one that gets you out of a stuck one.</p>
+      </div>
+      <div class="card proof">
+        <p class="bar">With a full-screen game in front</p>
+        <dl class="pairs">
+          {keys.map(([caps, does]) => (
+            <div><dt>{(caps as string[]).map((c) => <kbd>{c}</kbd>)}</dt><dd>{does}</dd></div>
+          ))}
+        </dl>
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap" aria-labelledby="part-title">
+    <div class="page-head">
+      <h2 id="part-title">Take part</h2>
+      <p>Limani is open source, and you don’t have to write code to help.</p>
+    </div>
+    <ul class="ways">
+      {ways.map(([title, text, href]) => (
+        <li>
+          <a href={href}>
+            <h3>{title}</h3>
+            <p>{text}</p>
+            <Arrow />
+          </a>
+        </li>
+      ))}
+    </ul>
+  </section>
+
+  <section class="wrap" aria-label="License and credits">
+    <div class="small">
+      <p><a href={`${repo}/blob/main/LICENSE`}>MIT license</a>. macOS, Dock and Spotlight are Apple’s names; Limani isn’t affiliated with Apple or Microsoft.</p>
+      <p>Wallpaper photograph: <a href="https://commons.wikimedia.org/wiki/File:Corfu_-_Corfu_Town_-_Port_-_blue_hour_(50338805458).jpg">Corfu Town port at blue hour</a> by Sanshiro KUBOTA, <a href="https://creativecommons.org/licenses/by/2.0/">CC BY 2.0</a>, cropped and resized.</p>
+    </div>
+  </section>
+</Page>
+
+<style>
+  .page-head .greek { max-width: none; color: var(--ink); font: 400 clamp(4.5rem, 17vw, 14rem)/1.05 var(--display); letter-spacing: -.04em; }
+  .top .page-head { margin-bottom: 0; }
+  .top h1 { font-size: clamp(1.75rem, 3.4vw, 3rem); }
+
+  .photo { width: 100%; height: clamp(240px, 36vw, 480px); object-fit: cover; margin-top: var(--s-7); border-radius: var(--r-large); }
+
+  .promise { display: grid; grid-template-columns: 5fr 7fr; gap: var(--s-8, 64px); align-items: center; padding: var(--s-8, 64px) 0; border-top: 1px solid var(--line); }
+  .words { display: grid; gap: var(--s-4); }
+  .words h3 { font-size: clamp(1.75rem, 1.1rem + 1.8vw, 2.75rem); line-height: 1.1; text-wrap: balance; }
+  .words p { color: var(--muted); font-size: var(--t-lead); max-width: 36ch; }
+
+  .proof { overflow: hidden; }
+  :global(.premium) .proof { background: var(--surface); }
+  .proof .bar { max-width: none; padding: var(--s-3) var(--s-5); border-bottom: 1px solid var(--line); color: var(--muted); font-size: var(--t-small); }
+  .proof dl { margin: 0; }
+  .proof dl > div { display: grid; gap: var(--s-2); padding: var(--s-4) var(--s-5); }
+  .proof dl > div + div { border-top: 1px solid var(--line); }
+  .proof dt { color: var(--muted); font-size: var(--t-small); }
+  .proof dd { margin: 0; overflow-wrap: anywhere; }
+  .proof .pairs > div { grid-template-columns: 1fr auto; align-items: center; gap: var(--s-4); }
+  .proof .pairs dt { display: flex; gap: var(--s-2); }
+  .proof .pairs dd { min-width: 0; text-align: right; }
+  .proof kbd { min-width: 34px; padding: 3px 9px; border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: 6px; color: var(--ink); font: 500 13px var(--font); text-align: center; }
+
+  .ways { margin: 0; padding: 0; list-style: none; border-bottom: 1px solid var(--line); }
+  .ways li { border-top: 1px solid var(--line); }
+  :global(.premium) .ways a { display: grid; grid-template-columns: 5fr 7fr auto; gap: var(--s-8, 64px); align-items: center; padding: var(--s-6) 0; color: var(--ink); text-decoration: none; }
+  .ways h3 { font-size: clamp(1.375rem, 1rem + 1.2vw, 2rem); transition: translate .2s var(--ease); }
+  .ways p { color: var(--muted); font-size: var(--t-lead); }
+  .ways a:hover h3 { translate: 6px 0; }
+  .ways a:hover { color: var(--action); }
+
+  .small { display: grid; gap: var(--s-2); justify-items: center; padding-top: var(--s-6); border-top: 1px solid var(--line); color: var(--muted); font-size: var(--t-small); text-align: center; }
+
+  @media (max-width: 959px) {
+    .promise { grid-template-columns: 1fr; gap: var(--s-5); padding: var(--s-7) 0; }
+  }
+  @media (max-width: 639px) {
+    .proof .pairs > div { grid-template-columns: 1fr; gap: var(--s-2); }
+    .proof .pairs dd { text-align: left; }
+    :global(.premium) .ways a { grid-template-columns: 1fr auto; gap: var(--s-2) var(--s-4); }
+    .ways p { grid-column: 1; grid-row: 2; font-size: 1rem; }
+  }
+</style>

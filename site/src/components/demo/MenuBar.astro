@@ -1,0 +1,133 @@
+---
+// The bar along the top. The clock is filled in by demo.ts, so nothing wrong shows before it runs.
+---
+
+<div class="bar">
+  <button type="button" class="mark" data-open-menu aria-label="Limani menu" aria-haspopup="menu" aria-expanded="false" aria-controls="demo-menu">
+    <svg><use href="#dg-anchor"></use></svg>
+  </button>
+  <span class="app" data-front>Notepad</span>
+  <span class="space"></span>
+  <span class="tune" data-tune>
+    <span>Morning Tide</span>
+    <button type="button" data-play aria-label="Pause"><svg><use href="#dg-pause"></use></svg></button>
+  </span>
+  <svg class="status" data-focus-mark hidden><use href="#dg-moon"></use></svg>
+  <svg class="status" data-bluetooth-mark hidden><use href="#dg-bluetooth"></use></svg>
+  <svg class="status" data-wifi-mark><use href="#dg-wifi"></use></svg>
+  <button type="button" data-open-spotlight aria-label="Spotlight" aria-haspopup="dialog" aria-expanded="false">
+    <svg><use href="#dg-find"></use></svg>
+  </button>
+  <button type="button" data-open-panel aria-label="Control Center" aria-haspopup="dialog" aria-expanded="false" aria-controls="demo-panel">
+    <svg><use href="#dg-switches"></use></svg>
+  </button>
+  <button type="button" class="clock" data-open-nc aria-haspopup="dialog" aria-expanded="false" aria-controls="demo-nc">
+    <time data-clock><span></span> <span></span></time>
+    <span class="unseen">, Notification Center</span>
+  </button>
+</div>
+
+<style>
+  .bar {
+    position: absolute;
+    inset: 0 0 auto;
+    z-index: 600;
+    display: flex;
+    align-items: center;
+    gap: var(--s-1);
+    height: 30px;
+    padding: 0 var(--s-2);
+    /* Solid enough to read over any photograph */
+    background: color-mix(in srgb, var(--paper) 68%, transparent);
+    backdrop-filter: blur(18px);
+    white-space: nowrap;
+  }
+  svg {
+    display: block;
+    flex: none;
+    width: 16px;
+    height: 16px;
+  }
+  .mark {
+    width: 34px;
+  }
+  .app {
+    margin-left: 6px;
+    overflow: hidden;
+    padding-right: 2px;
+    font-weight: 600;
+    text-overflow: ellipsis;
+  }
+  .space {
+    flex: 1;
+  }
+  .status {
+    margin-inline: 6px;
+  }
+  .status:global(.off) {
+    opacity: 0.4;
+  }
+  button {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 32px;
+    height: 26px;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    cursor: pointer;
+  }
+  button:hover,
+  button[aria-expanded='true'] {
+    background: var(--well);
+  }
+  button:focus-visible {
+    outline-offset: -2px;
+  }
+  .tune {
+    display: flex;
+    align-items: center;
+  }
+  .tune svg {
+    width: 12px;
+    height: 12px;
+  }
+  .clock {
+    width: auto;
+    padding: 0 8px;
+  }
+  time {
+    font-variant-numeric: tabular-nums;
+  }
+  .unseen {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  @media (max-width: 639px) {
+    .bar {
+      padding-inline: var(--s-1);
+    }
+    .tune {
+      display: none;
+    }
+    button {
+      width: 36px;
+      height: 30px;
+    }
+    .clock {
+      width: auto;
+      padding-inline: 6px;
+    }
+  }
+  /* Too narrow for the date as well */
+  @container (max-width: 400px) {
+    time span:first-child {
+      display: none;
+    }
+  }
+</style>

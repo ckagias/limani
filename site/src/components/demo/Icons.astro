@@ -1,0 +1,110 @@
+---
+// The parts of the demo show these with <use>. The app icons (di-) are Windows' own, and Limani's,
+// taken at 256 px the way the app asks for them. The menu bar's glyphs (dg-) and
+// the anchor menu's (dm-) are drawn here.
+import explorer from './icons/explorer.webp';
+import notepad from './icons/notepad.webp';
+import photos from './icons/photos.webp';
+import mediaPlayer from './icons/media-player.webp';
+import terminal from './icons/terminal.webp';
+import limani from './icons/limani.webp';
+import downloads from './icons/downloads.webp';
+import recycleBin from './icons/recycle-bin.webp';
+import windowsSettings from './icons/windows-settings.webp';
+import documentPage from './icons/document.webp';
+
+// Named by the ids in apps.ts, and two more that only Spotlight's results use
+const appIcons = {
+  files: explorer,
+  notes: notepad,
+  photos,
+  music: mediaPlayer,
+  terminal,
+  settings: limani,
+  downloads,
+  bin: recycleBin,
+  winsettings: windowsSettings,
+  document: documentPage,
+};
+
+const teeth = [0, 1, 2, 3, 4, 5, 6, 7]
+  .map((i) => `<path fill="currentColor" stroke="none" d="M12.500 7.650h3.100v2.700h-3.100z" transform="rotate(${i * 45} 9 9)"/>`)
+  .join('');
+const menuIcons = {
+  computer: '<rect x="3" y="3.500" width="12" height="8.500" rx="1.800"/><path d="M6 14.500h6"/>',
+  gear: `${teeth}<circle cx="9" cy="9" r="3.600" stroke-width="2.600"/>`,
+  store: '<rect x="3.500" y="6.500" width="11" height="9" rx="2"/><path d="M12 6.500a3 3 0 0 0-6 0"/>',
+  anchor: '<svg x="2" y="2" width="14" height="14"><use href="#dg-anchor"/></svg>',
+  activity: '<path d="M2.500 9h3l2-5 3 10 2-5h3"/>',
+  clock: '<circle cx="9" cy="9" r="6.300" stroke-width="1.300"/><path stroke-width="1.300" d="M9 5.200V9l2.800 1.600"/>',
+  forcequit: '<g stroke-width="1.300"><circle cx="9" cy="9" r="6.300"/><path d="M6.400 6.400l5.200 5.200M11.600 6.400l-5.200 5.200"/></g>',
+  moon: '<svg x="2" y="3" width="13" height="13" viewBox="1.500 1.500 13 13"><use href="#dg-moon"/></svg>',
+  restart: '<path d="M8.550 4.320a5.200 5.200 0 1 0 4.710 2.200"/><path fill="currentColor" stroke="none" d="M11.770 4.390l4.630 1.390-4.910 3.440z"/>',
+  power: '<path stroke-width="1.500" d="M5.850 5a5.500 5.500 0 1 0 6.300 0M9 2.500v6"/>',
+  lock: '<rect fill="currentColor" stroke="none" x="4" y="8" width="10" height="7.500" rx="1.600"/><path d="M5.800 8V6a3.200 3.200 0 0 1 6.400 0v2"/>',
+  person: '<g stroke-width="1.200"><circle cx="9" cy="9" r="6.500"/><circle fill="currentColor" cx="9" cy="7.200" r="2.300"/><path d="M12.280 12.910a4 4 0 0 0-6.560 0"/></g>',
+};
+---
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  {Object.entries(appIcons).map(([id, picture]) => (
+    <symbol id={`di-${id}`} viewBox="0 0 48 48">
+      <image href={picture.src} width="48" height="48"></image>
+    </symbol>
+  ))}
+
+  <!-- As src/glyphs.rs draws it -->
+  <symbol id="dg-anchor" viewBox="0 0 16 16">
+    <g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+      <circle stroke-width="1.400" cx="8" cy="2.700" r="1.800"></circle>
+      <path stroke-width="2" d="M8 4.800v9.400"></path>
+      <path stroke-width="1.600" d="M5 7h6"></path>
+      <path stroke-width="1.800" d="M2.600 10c.3 2.700 2.700 4.300 5.400 4.300s5.100-1.600 5.400-4.300"></path>
+      <path fill="currentColor" stroke-width=".8" d="M2.600 8.200L.9 11h3.600zM13.400 8.200l1.7 2.800h-3.600z"></path>
+    </g>
+  </symbol>
+  <!-- The anchor menu's signs, as icon_picture in src/menu.rs draws them -->
+  {Object.entries(menuIcons).map(([id, shape]) => (
+    <symbol id={`dm-${id}`} viewBox="0 0 18 18">
+      <g fill="none" stroke="currentColor" stroke-width="1.400" stroke-linecap="round" stroke-linejoin="round" set:html={shape} />
+    </symbol>
+  ))}
+  <symbol id="dg-find" viewBox="0 0 16 16">
+    <path fill="none" stroke="currentColor" stroke-width="1.600" d="M10.200 10.200L14 14M11.500 7a4.500 4.500 0 1 1-9 0 4.500 4.500 0 0 1 9 0z"></path>
+  </symbol>
+  <!-- As src/glyphs.rs draws it: the top switch off, the bottom one on with its knob cut out -->
+  <symbol id="dg-switches" viewBox="0 0 16 16">
+    <rect fill="none" stroke="currentColor" stroke-width="1.300" x="1.150" y="1.450" width="13.700" height="5.300" rx="2.650"></rect>
+    <circle fill="currentColor" cx="3.800" cy="4.100" r="1.700"></circle>
+    <path fill="currentColor" fill-rule="evenodd" d="M3.800 8.600h8.400a3.300 3.300 0 0 1 0 6.600H3.800a3.300 3.300 0 0 1 0-6.600zM12.200 10a1.900 1.900 0 1 0 0 3.800 1.900 1.900 0 1 0 0-3.800z"></path>
+  </symbol>
+  <symbol id="dg-wifi" viewBox="0 0 16 16">
+    <path fill="none" stroke="currentColor" stroke-width="1.600" d="M1.200 6.200a9.600 9.600 0 0 1 13.600 0M3.700 8.900a6.100 6.100 0 0 1 8.600 0"></path>
+    <circle fill="currentColor" cx="8" cy="12" r="1.500"></circle>
+  </symbol>
+  <symbol id="dg-bluetooth" viewBox="0 0 16 16">
+    <path fill="none" stroke="currentColor" stroke-width="1.400" d="M4 4.800l8 6.300L8 14.200V1.800l4 3.100-8 6.300"></path>
+  </symbol>
+  <symbol id="dg-moon" viewBox="0 0 16 16"><path fill="currentColor" stroke="none" d="M6 1.800a6.300 6.300 0 1 0 8.200 8.200A6.600 6.600 0 0 1 6 1.800z"></path></symbol>
+  <symbol id="dg-half" viewBox="0 0 16 16">
+    <circle fill="none" stroke="currentColor" stroke-width="1.500" cx="8" cy="8" r="6"></circle><path fill="currentColor" d="M8 2a6 6 0 0 1 0 12z"></path>
+  </symbol>
+  <symbol id="dg-camera" viewBox="0 0 16 16">
+    <path fill="none" stroke="currentColor" stroke-width="1.400" d="M1.200 4.500V1.200h3.300M11.500 1.200h3.300v3.300M14.800 11.500v3.300h-3.300M4.500 14.800H1.200v-3.300M4 5.500h2l.8-1.200h2.400l.8 1.200h2v5.500H4z"></path><circle fill="currentColor" cx="8" cy="8.200" r="1.300"></circle>
+  </symbol>
+  <symbol id="dg-sun" viewBox="0 0 16 16">
+    <circle fill="currentColor" cx="8" cy="8" r="3"></circle>
+    <path stroke="currentColor" stroke-width="1.400" d="M8 1v2M8 13v2M1 8h2M13 8h2M3 3l1.500 1.500M11.500 11.500L13 13M13 3l-1.500 1.500M4.500 11.500L3 13"></path>
+  </symbol>
+  <symbol id="dg-speaker" viewBox="0 0 16 16">
+    <path fill="currentColor" d="M1.500 5.800h2.700L8 2.500v11L4.200 10.200H1.500z"></path>
+    <path fill="none" stroke="currentColor" stroke-width="1.400" d="M10.200 5.500a3.500 3.500 0 0 1 0 5M12.200 3.500a6.300 6.300 0 0 1 0 9"></path>
+  </symbol>
+  <symbol id="dg-muted" viewBox="0 0 16 16">
+    <path fill="currentColor" d="M1.500 5.800h2.700L8 2.500v11L4.200 10.200H1.500z"></path>
+    <path stroke="currentColor" stroke-width="1.400" d="M10.500 6l4 4M14.500 6l-4 4"></path>
+  </symbol>
+  <symbol id="dg-play" viewBox="0 0 16 16"><path fill="currentColor" d="M4 2.500l9 5.500-9 5.500z"></path></symbol>
+  <symbol id="dg-pause" viewBox="0 0 16 16"><path fill="currentColor" d="M3.500 2.500h3v11h-3zM9.500 2.500h3v11h-3z"></path></symbol>
+  <symbol id="dg-sum" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="1.600" d="M2 5h5M4.500 2.500v5M9.500 5H14M2.700 9.700l3.600 3.600M6.300 9.700l-3.600 3.600M9.500 10.300H14M9.500 13H14"></path></symbol>
+</svg>

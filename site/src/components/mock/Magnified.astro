@@ -1,0 +1,32 @@
+---
+import Stage from './Stage.astro';
+import Dock from './Dock.astro';
+---
+
+<Stage class="magnified" at="50% 62%" label="The Dock with the icons under the pointer magnified and the app’s name above">
+  <Dock items={['apps', 'explorer', 'edge', 'notepad', 'paint', 'calculator', 'terminal', 'settings', 'photos', 'downloads', 'bin']} divider={9} over={4} running={[2, 4]}>
+    <div class="name glass">Paint</div>
+  </Dock>
+</Stage>
+
+<style is:global>
+  .mock.magnified {
+    height: 216px;
+  }
+  @media (max-width: 767px) {
+    .mock.magnified {
+      height: 156px;
+    }
+  }
+  .mock .name {
+    position: relative;
+    padding: 3px 10px;
+    border-radius: 7px;
+    font-size: 13px;
+    white-space: nowrap;
+    box-shadow: 0 2px 8px rgb(0 0 0 / 0.2);
+  }
+  .mock .name::before {
+    box-shadow: none;
+  }
+</style>

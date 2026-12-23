@@ -1,0 +1,86 @@
+---
+// The tiles of the page's Dock, drawn for this site: a shaded rounded square and a white glyph.
+interface Props {
+  name: string;
+  /** set when the same tile is drawn a second time, so their gradients keep apart */
+  copy?: string;
+}
+const { name, copy = '' } = Astro.props;
+
+const tiles: Record<string, [string, string, string]> = {
+  dock: [
+    '#4fc3d9',
+    '#1b6f96',
+    `<rect x="7" y="27" width="34" height="13" rx="4.5" fill="#fff" fill-opacity=".34"/>
+     <rect x="10" y="29.5" width="8" height="8" rx="2.4" fill="#fff"/><rect x="20" y="29.5" width="8" height="8" rx="2.4" fill="#fff"/>
+     <rect x="30" y="29.5" width="8" height="8" rx="2.4" fill="#fff"/><rect x="17" y="9" width="14" height="14" rx="4.2" fill="#fff"/>`,
+  ],
+  spotlight: [
+    '#9a8cf0',
+    '#4b3fae',
+    `<circle cx="21" cy="21" r="10" fill="#fff" fill-opacity=".22" stroke="#fff" stroke-width="3.6"/>
+     <path d="M28.5 28.5 37 37" stroke="#fff" stroke-width="4.6" stroke-linecap="round"/>`,
+  ],
+  'menu-bar': [
+    '#6fa8f5',
+    '#2655ad',
+    `<rect x="8" y="11" width="32" height="26" rx="5" fill="#fff" fill-opacity=".3"/>
+     <path d="M8 18v-2a5 5 0 0 1 5-5h22a5 5 0 0 1 5 5v2z" fill="#fff"/>
+     <rect x="26" y="21" width="11" height="12" rx="2.6" fill="#fff"/>`,
+  ],
+  'quick-look': [
+    '#f6a45c',
+    '#c0521f',
+    `<path d="M7 24c5-8 10.500-11.500 17-11.500S36 16 41 24c-5 8-10.500 11.500-17 11.500S12 32 7 24z" fill="#fff"/>
+     <circle cx="24" cy="24" r="6.500" fill="#c0521f"/><circle cx="26.200" cy="21.800" r="2.100" fill="#fff"/>`,
+  ],
+  seasons: [
+    '#6fd39a',
+    '#247a55',
+    `<path d="M24 8v32M10.100 16 37.900 32M37.900 16 10.100 32" stroke="#fff" stroke-width="3" stroke-linecap="round" fill="none"/>
+     <path d="m19.500 9.500 4.500 4 4.500-4M19.500 38.500l4.500-4 4.500 4M9 21.500l5.700-2-1.2-5.900M39 26.500l-5.700 2 1.2 5.900M9 26.500l5.700 2-1.2 5.900M39 21.500l-5.700-2 1.2-5.900" stroke="#fff" stroke-width="2.400" stroke-linecap="round" stroke-linejoin="round" fill="none"/>`,
+  ],
+  buddies: [
+    '#f58bb0',
+    '#b03a72',
+    `<path d="M14 12h5v4h10v-4h5v8h4v12h-4v4h-3v5h-5v-5h-4v5h-5v-5h-3v-4h-4V20h4z" fill="#fff"/>
+     <path d="M17 22h4v5h-4zM27 22h4v5h-4z" fill="#8e2a59"/>`,
+  ],
+  features: [
+    '#9a8cf0',
+    '#4b3fae',
+    `<path d="M11 11h11v11H11zM26 11h11v11H26zM11 26h11v11H11zM26 26h11v11H26z" fill="#fff" stroke="#fff" stroke-width="2" stroke-linejoin="round"/>`,
+  ],
+  docs: [
+    '#f7cd5d',
+    '#bd7d14',
+    `<path d="M24 14c-4-3.500-9-4-15-3v24c6-1 11-.500 15 3z" fill="#fff"/><path d="M24 14c4-3.500 9-4 15-3v24c-6-1-11-.500-15 3z" fill="#fff" fill-opacity=".76"/>
+     <path d="M13 18q3.500-.500 7 1M13 24q3.500-.500 7 1M13 30q3.500-.500 7 1" stroke="#bd7d14" stroke-width="2" stroke-linecap="round" fill="none"/>`,
+  ],
+  source: [
+    '#4a4f5c',
+    '#171a21',
+    `<path d="M15 14v20M15 29c0-8 18-4 18-13" stroke="#fff" stroke-width="3.400" fill="none" stroke-linecap="round"/>
+     <circle cx="15" cy="13" r="4.800" fill="#fff"/><circle cx="15" cy="35" r="4.800" fill="#fff"/><circle cx="33" cy="15" r="4.800" fill="#fff"/>`,
+  ],
+  download: [
+    '#eeffc4',
+    '#b4dd5e',
+    `<path d="M24 9v20M15.500 21.500 24 30l8.500-8.500" stroke="#14210a" stroke-width="4.200" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+     <path d="M11 33v2.500a3.500 3.500 0 0 0 3.500 3.500h19a3.500 3.500 0 0 0 3.500-3.500V33" stroke="#14210a" stroke-width="4" fill="none" stroke-linecap="round"/>`,
+  ],
+};
+
+const [from, to, glyph] = tiles[name];
+const id = `tile-${name}${copy}`;
+---
+
+<svg viewBox="0 0 48 48" width="48" height="48" aria-hidden="true">
+  <linearGradient id={id} x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color={from}></stop>
+    <stop offset="1" stop-color={to}></stop>
+  </linearGradient>
+  <rect x="1" y="1" width="46" height="46" rx="11.500" fill={`url(#${id})`}></rect>
+  <rect x="1.500" y="1.500" width="45" height="45" rx="11" fill="none" stroke="#fff" stroke-opacity=".22"></rect>
+  <g set:html={glyph} />
+</svg>

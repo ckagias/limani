@@ -1,0 +1,172 @@
+---
+import Demo from '../demo/Demo.astro';
+import Arrow from '../site/Arrow.astro';
+import Scenery from './Scenery.astro';
+import { horizon } from './harbour';
+import { download, url } from '../../lib/site';
+import './harbour.css';
+---
+
+<section class="hero">
+  <svg class="horizon harbour" viewBox="0 0 1200 170" preserveAspectRatio="xMidYMin slice" aria-hidden="true" set:html={horizon()} />
+
+  <div class="wrap intro">
+    <h1><span class="line">A Dock, menu&nbsp;bar and Spotlight </span><span class="line">for Windows&nbsp;11</span></h1>
+    <p class="lead">
+      Limani takes the place of the taskbar. It’s one 3.2&nbsp;MB program, free and open source, that needs no
+      administrator rights.
+    </p>
+    <div class="btn-row">
+      <a class="btn" href={download}>Download for Windows 11<Arrow /></a>
+      <a class="btn btn--plain" href={url('docs/')}>Read the docs</a>
+    </div>
+  </div>
+
+  <div class="stage">
+    <Scenery />
+    <div class="desktop" id="demo"><Demo /></div>
+  </div>
+</section>
+
+<style>
+  .hero {
+    --desk: min(1120px, max(880px, 100vw - 440px));
+    /* the width of each side of the harbour, and the depth of the water */
+    --art: clamp(240px, (100vw - var(--desk)) / 2 + 80px, 430px);
+    --sea: clamp(130px, 11vw, 190px);
+    --boat: clamp(150px, 15vw, 270px);
+    position: relative;
+    isolation: isolate;
+    overflow: clip;
+    background: var(--paper);
+    padding-top: 184px;
+    text-align: center;
+  }
+  /* Islands across the water behind the top bar, fading into the page on every side */
+  .horizon {
+    position: absolute;
+    top: 0;
+    left: 50%;
+    z-index: -1;
+    width: clamp(900px, 100%, 1600px);
+    height: 165px;
+    translate: -50% 0;
+    mask-image: radial-gradient(50% 58% at 50% 42%, #000 45%, transparent 100%);
+  }
+  h1 {
+    margin-inline: auto;
+    font-size: clamp(2.5rem, 6.1vw, 5.5rem);
+    line-height: 0.98;
+    letter-spacing: -0.035em;
+  }
+  h1 .line {
+    display: block;
+    text-wrap: balance;
+  }
+  .lead {
+    max-width: 56ch;
+    margin: var(--s-6) auto 0;
+    color: var(--muted);
+  }
+  .btn-row {
+    justify-content: center;
+    margin-top: var(--s-6);
+  }
+  .stage {
+    position: relative;
+    margin-top: clamp(48px, 6vw, 88px);
+    padding-bottom: calc(var(--sea) * 0.72);
+  }
+  /* the water thins out into the page's ground, so the harbour ends without an edge */
+  .stage :global(.sea) {
+    background: linear-gradient(var(--sea-top), var(--sea-mid) 30%, var(--sea-deep) 55%, var(--paper) 96%);
+  }
+  .stage :global(.sea :is(.water, .mirror)) {
+    mask-image: linear-gradient(#000 35%, transparent 92%);
+  }
+  /* and each hill thins out towards the open water instead of stopping at its drawing's edge */
+  .stage :global(.town .hill-far) {
+    mask-image: linear-gradient(to right, #000 55%, transparent 99%);
+  }
+  .stage :global(.mole .hill-far) {
+    mask-image: linear-gradient(to left, #000 55%, transparent 99%);
+  }
+  .desktop {
+    position: relative;
+    z-index: 1;
+    width: var(--desk);
+    margin-inline: auto;
+    border-radius: var(--r-large);
+    background: var(--paper);
+    box-shadow:
+      0 40px 90px -20px rgb(0 0 0 / 0.55),
+      0 0 0 1px var(--line);
+  }
+  :global([data-theme='light']) .desktop {
+    box-shadow:
+      0 40px 80px -28px rgb(20 50 80 / 0.45),
+      0 0 0 1px var(--line);
+  }
+
+  /* wide screens: the headline on one measure with the demo under it */
+  @media (min-width: 1200px) {
+    .intro {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      width: var(--desk);
+      max-width: none;
+      margin-inline: auto;
+      padding-inline: 0;
+    }
+    h1 {
+      margin: 0;
+      font-size: clamp(2.5rem, 4.2vw, 3.875rem);
+      line-height: 1.02;
+    }
+    h1 .line {
+      display: inline;
+    }
+    .lead {
+      margin-top: 20px;
+    }
+    .btn-row {
+      flex-wrap: nowrap;
+      margin-top: 20px;
+    }
+    .btn {
+      padding-inline: 18px;
+    }
+    .stage {
+      margin-top: 36px;
+    }
+  }
+  @media (min-width: 1200px) and (max-width: 1359px) {
+    h1 {
+      font-size: 2.875rem;
+    }
+  }
+
+  @media (max-width: 639px) {
+    .horizon {
+      width: 640px;
+      opacity: 0.8;
+    }
+  }
+
+  /* Too narrow to flank the desktop: the harbour moves below it */
+  @media (max-width: 1199px) {
+    .hero {
+      --art: min(50vw, 270px);
+      --sea: clamp(104px, 18vw, 150px);
+      --boat: clamp(120px, 27vw, 220px);
+    }
+    .stage {
+      padding-bottom: calc(var(--art) * 1.4 + var(--sea) * 0.5);
+    }
+    .desktop {
+      width: auto;
+      max-width: 1120px;
+      margin-inline: var(--gut);
+    }
+  }</style>

@@ -1,0 +1,152 @@
+---
+// The menu under the anchor, with the items of system_menu in src/main.rs and the measures of
+// src/menu.rs. menu.ts runs it. "Log Out" carries no name, as the app writes it when it has none.
+type Item = { text: string; icon: string; keys?: string; act?: string } | null;
+const items: Item[] = [
+  { text: 'About This PC', icon: 'computer' },
+  null,
+  { text: 'System Settings…', icon: 'gear', keys: 'Win+I' },
+  { text: 'Microsoft Store', icon: 'store' },
+  { text: 'Limani Settings…', icon: 'anchor', act: 'settings' },
+  { text: 'Task Manager…', icon: 'activity', keys: 'Ctrl+Shift+Esc' },
+  null,
+  { text: 'Recent Items', icon: 'clock', act: 'recent' },
+  null,
+  { text: 'Force Quit…', icon: 'forcequit', keys: 'Ctrl+Alt+Esc', act: 'quit' },
+  null,
+  { text: 'Sleep', icon: 'moon' },
+  { text: 'Restart…', icon: 'restart' },
+  { text: 'Shut Down…', icon: 'power' },
+  null,
+  { text: 'Lock Screen', icon: 'lock', keys: 'Win+L' },
+  { text: 'Log Out…', icon: 'person' },
+];
+// What the small desktop has had open
+const apps = [['notes', 'Notepad'], ['photos', 'Photos'], ['music', 'Media Player']];
+const documents = [['files', 'Harbour map.pdf'], ['files', 'Ferry times.txt'], ['downloads', 'Tide table.pdf']];
+---
+
+<div class="menus" data-menu hidden>
+  <div class="sheet main" id="demo-menu" role="menu" aria-label="Limani menu" tabindex="-1" data-main>
+    {items.map((item) =>
+      item ? (
+        <button
+          type="button"
+          role="menuitem"
+          tabindex="-1"
+          data-act={item.act}
+          aria-haspopup={item.act === 'recent' ? 'menu' : undefined}
+          aria-expanded={item.act === 'recent' ? 'false' : undefined}
+        >
+          <svg aria-hidden="true"><use href={`#dm-${item.icon}`} /></svg>
+          <span>{item.text}</span>
+          {item.keys && <small aria-hidden="true">{item.keys}</small>}
+          {item.act === 'recent' && <svg class="more" viewBox="0 0 10 12" aria-hidden="true"><path d="M3 1.500L7 6l-4 4.500" /></svg>}
+        </button>
+      ) : (
+        <hr />
+      ),
+    )}
+  </div>
+  <div class="sheet sub" role="menu" aria-label="Recent Items" data-sub hidden>
+    <button type="button" role="menuitem" tabindex="-1" aria-disabled="true">Applications</button>
+    {apps.map(([id, name]) => <button type="button" role="menuitem" tabindex="-1" data-open={id} data-recent>{name}</button>)}
+    <hr />
+    <button type="button" role="menuitem" tabindex="-1" aria-disabled="true">Documents</button>
+    {documents.map(([id, name]) => <button type="button" role="menuitem" tabindex="-1" data-open={id} data-recent>{name}</button>)}
+    <hr />
+    <button type="button" role="menuitem" tabindex="-1" data-clear>Clear Menu</button>
+  </div>
+</div>
+
+<style>
+  .menus {
+    position: absolute;
+    inset: 0;
+    z-index: 700;
+    pointer-events: none;
+  }
+  .sheet {
+    position: absolute;
+    padding: 5px;
+    border-radius: 10px;
+    background: var(--glass);
+    box-shadow: inset 0 0 0 1px var(--line-strong), 0 4px 16px rgb(0 0 0 / 0.24);
+    backdrop-filter: blur(24px);
+    outline: 0;
+    pointer-events: auto;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .main {
+    top: 30px;
+    left: 8px;
+    width: 262px;
+  }
+  .sub {
+    min-width: 170px;
+  }
+  .sheet button {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    height: 22px;
+    padding: 0 9px 0 3px;
+    border: 0;
+    border-radius: 5px;
+    background: none;
+    text-align: left;
+    white-space: nowrap;
+    cursor: default;
+  }
+  .sheet.sub button {
+    padding-left: 24px;
+  }
+  .sheet button:focus,
+  .sheet button[aria-expanded='true'] {
+    outline: 0;
+    background: var(--action);
+    color: var(--on-action);
+  }
+  .sheet button[aria-disabled='true'] {
+    background: none;
+    color: color-mix(in srgb, var(--ink) 45%, transparent);
+  }
+  svg {
+    flex: none;
+    width: 18px;
+    height: 18px;
+    margin-right: 3px;
+    opacity: 0.92;
+  }
+  small {
+    margin-left: auto;
+    font-size: 13px;
+    opacity: 0.55;
+  }
+  button:focus small {
+    opacity: 0.85;
+  }
+  .more {
+    width: 10px;
+    height: 12px;
+    margin: 0 0 0 auto;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.6;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  hr {
+    height: 1px;
+    margin: 4px 5px;
+    border: 0;
+    background: color-mix(in srgb, var(--ink) 16%, transparent);
+  }
+  /* Rows a finger can hit */
+  @media (pointer: coarse) {
+    .sheet button {
+      height: 25px;
+    }
+  }
+</style>

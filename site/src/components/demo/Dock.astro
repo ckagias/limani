@@ -1,0 +1,118 @@
+---
+import { apps, DIVIDER } from './apps';
+---
+
+<div class="dock" role="toolbar" aria-label="Dock" data-dock>
+  {apps.map(({ id, name }, i) => (
+    <>
+      {i === DIVIDER && <i class="divider" />}
+      <button type="button" data-app={id} aria-label={name} tabindex={i ? -1 : 0} class:list={{ running: id === 'notes', front: id === 'notes' }}>
+        <span class="name" aria-hidden="true">{name}</span>
+        <svg class="icon" aria-hidden="true"><use href={`#di-${id}`}></use></svg>
+      </button>
+    </>
+  ))}
+  <div data-buddy-slot></div>
+</div>
+
+<style>
+  /* Sizes as the app has them: 40 px icons, everything else in proportion. dock.ts moves them. */
+  .dock {
+    --icon: min(var(--size, 40px), calc((100cqw - 16px) / 10.9));
+    --gap: calc(var(--icon) * 10 / 48);
+    position: absolute;
+    bottom: 8px;
+    left: 50%;
+    z-index: 500;
+    display: flex;
+    align-items: flex-end;
+    gap: var(--gap);
+    height: calc(var(--icon) + 2 * var(--gap));
+    padding: var(--gap);
+    border-radius: calc(var(--gap) * 1.6);
+    background: color-mix(in srgb, var(--paper) 50%, transparent);
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.28);
+    backdrop-filter: blur(14px);
+    translate: -50% 0;
+    touch-action: pan-y;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  /* The top edge of the Dock, for the Buddy's script to draw into */
+  [data-buddy-slot] {
+    position: absolute;
+    inset: 0 0 auto;
+    height: 0;
+    pointer-events: none;
+  }
+  button {
+    position: relative;
+    flex: none;
+    width: var(--icon);
+    height: var(--icon);
+    padding: 0;
+    border: 0;
+    border-radius: 8px;
+    background: none;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .icon {
+    display: block;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+  }
+  button:active .icon {
+    filter: brightness(0.75);
+  }
+  .divider {
+    position: relative;
+    align-self: stretch;
+    width: 0;
+  }
+  .divider::before {
+    content: '';
+    position: absolute;
+    inset: 0 auto 0 -0.5px;
+    width: 1px;
+    background: var(--line-strong);
+  }
+  button::after {
+    content: '';
+    position: absolute;
+    bottom: calc(var(--gap) / -2 - 1.5px);
+    left: 50%;
+    width: 3px;
+    height: 3px;
+    border-radius: 2px;
+    background: var(--ink);
+    opacity: 0;
+    translate: -50% 0;
+    transition: width 0.2s, opacity 0.2s;
+  }
+  button:global(.running)::after {
+    opacity: 0.6;
+  }
+  button:global(.front)::after {
+    width: 10px;
+    opacity: 1;
+  }
+  .name {
+    position: absolute;
+    bottom: calc(100% + 8px);
+    left: 50%;
+    padding: 4px 9px;
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--paper) 86%, transparent);
+    font-size: 12px;
+    white-space: nowrap;
+    opacity: 0;
+    pointer-events: none;
+    translate: -50% 0;
+  }
+  button:global(.over) .name,
+  button:focus-visible .name {
+    opacity: 1;
+  }
+</style>

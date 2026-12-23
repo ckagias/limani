@@ -1,0 +1,42 @@
+---
+import '../styles/fonts.css';
+import '../styles/tokens.css';
+import '../styles/landing.css';
+import '../styles/motion.css';
+import ThemeProvider from '../components/site/ThemeProvider.astro';
+import { getImage } from 'astro:assets';
+import desktop from '@pictures/desktop.webp';
+import { url } from '../lib/site';
+
+const { title, description } = Astro.props;
+const share = await getImage({ src: desktop, width: 1200, format: 'jpg' });
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={new URL(Astro.url.pathname, Astro.site)} />
+    <link rel="icon" type="image/png" href={url('favicon.png')} />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:image" content={new URL(share.src, Astro.site)} />
+    <meta name="twitter:card" content="summary_large_image" />
+    <ThemeProvider />
+    <!-- The hero's words wait unseen for their entrance; after 700ms they show whatever happens -->
+    <script is:inline>
+      document.documentElement.classList.add('m-enter');
+      setTimeout(() => document.documentElement.classList.add('m-enter-done'), 700);
+    </script>
+  </head>
+  <body>
+    <slot />
+    <script>
+      import '../scripts/motion';
+    </script>
+  </body>
+</html>

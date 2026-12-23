@@ -1,0 +1,98 @@
+/* Starlight's own names, pointed at the shared tokens. Its --sl-color-white is the strongest
+   text and --sl-color-black the page, in both themes. */
+:root,
+:root[data-theme='light'],
+:root[data-theme='dark'] {
+  --sl-font: var(--font);
+  --sl-font-mono: var(--mono);
+
+  --sl-color-white: var(--ink);
+  --sl-color-gray-1: var(--ink);
+  --sl-color-gray-2: color-mix(in srgb, var(--ink) 92%, var(--paper));
+  --sl-color-gray-3: var(--muted);
+  --sl-color-gray-4: color-mix(in srgb, var(--muted) 80%, var(--paper));
+  --sl-color-gray-5: color-mix(in srgb, var(--ink) 18%, var(--paper));
+  --sl-color-gray-6: color-mix(in srgb, var(--surface) 100%, var(--paper));
+  --sl-color-gray-7: color-mix(in srgb, var(--surface) 55%, var(--paper));
+  --sl-color-black: var(--paper);
+
+  --sl-color-accent-low: var(--surface);
+  --sl-color-accent: var(--action);
+  --sl-color-accent-high: var(--action);
+  --sl-color-text-accent: var(--ink);
+  --sl-color-text-invert: var(--on-action);
+  --sl-color-bg-accent: var(--action);
+  --sl-color-bg-nav: var(--paper);
+  --sl-color-bg-sidebar: var(--paper);
+  --sl-color-bg-inline-code: var(--sl-color-gray-6);
+  --sl-color-hairline-light: var(--line);
+  --sl-color-hairline: var(--line);
+  --sl-color-hairline-shade: var(--line);
+
+  --sl-nav-height: var(--nav);
+  --sl-content-width: 44rem;
+  --sl-text-h1: 2.75rem;
+  --sl-text-h2: 1.75rem;
+  --sl-text-h3: 1.3125rem;
+  --sl-line-height: 1.65;
+  --sl-shadow-sm: none;
+  --sl-shadow-md: none;
+}
+
+.sl-markdown-content :is(h2, h3, h4),
+.content-panel h1 {
+  font-weight: 500;
+  letter-spacing: -0.025em;
+}
+.content-panel h1 {
+  line-height: 1.06;
+}
+.sl-markdown-content img {
+  border-radius: var(--r-frame);
+}
+
+/* Sidebar: group names read as headings, the page you're on sits on the surface */
+.sidebar-content .large {
+  font-size: var(--sl-text-sm);
+  font-weight: 600;
+}
+.sidebar-content a {
+  border-radius: var(--r-control);
+}
+.sidebar-content a[aria-current='page'],
+.sidebar-content a[aria-current='page']:is(:hover, :focus) {
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.pagination-links a {
+  border-radius: var(--r-control);
+}
+.starlight-aside {
+  border-inline-start-width: 0;
+  border-radius: var(--r-control);
+  color: var(--ink);
+  background: var(--surface);
+}
+.starlight-aside--caution,
+.starlight-aside--danger {
+  --sl-color-white: #262d24;
+  background: var(--sage);
+  color: #262d24;
+}
+.starlight-aside__title {
+  color: inherit;
+}
+.sl-markdown-content a:not(:where(.not-content *)) {
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 3px;
+}
+.sl-markdown-content a:hover:not(:where(.not-content *)) {
+  text-decoration-color: currentColor;
+}
+
+/* The phone's menu button, square like the site's other buttons */
+.sl-menu-button.sl-menu-button {
+  border-radius: var(--r-control);
+}

@@ -1,0 +1,69 @@
+# Publishing a release puts the website in site/ on GitHub Pages, so the site never describes
+# a version nobody can download yet. Running this by hand publishes it again from main. Once a
+# day it builds the commit that is already live, so only the download and star counts change.
+name: Website
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+  schedule:
+    - cron: "17 5 * * *"
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      # Every publish leaves the commit it was built from in built-from.txt on the site
+      - name: Find the commit that is live
+        id: live
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          url=$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .html_url)
+          sha=$(curl -fsSL "${url%/}/built-from.txt")
+          [[ $sha =~ ^[0-9a-f]{40}$ ]]
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      # Empty on a release or a run by hand, which takes the commit that started it
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.live.outputs.sha }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+
+      # The check builds the site, with the pictures from docs/ and the version from Cargo.toml, then follows its links.
+      - name: Build and check
+        working-directory: site
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          npm ci
+          npm run check
+          # GitHub not answering leaves out the file links: the daily run then keeps the site as it is
+          [ "$GITHUB_EVENT_NAME" != schedule ] || grep -q /releases/download/ dist/download/index.html
+          git rev-parse HEAD > dist/built-from.txt
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: site/dist
+      - id: deploy
+        uses: actions/deploy-pages@v4

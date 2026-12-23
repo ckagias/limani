@@ -1,0 +1,177 @@
+---
+import { Image } from 'astro:assets';
+import Page from '../layouts/Page.astro';
+import log from '../../../CHANGELOG.md?raw';
+import seasons from '@pictures/seasons.webp';
+import buddy from '@pictures/buddy.webp';
+import spotlight from '@pictures/spotlight-settings.webp';
+import stats from '@pictures/system-stats.webp';
+import side from '@pictures/dock-side.webp';
+import { repo, version } from '../lib/site';
+
+type Release = { version: string; date: string; groups: { name: string; items: string[] }[] };
+const releases: Release[] = [];
+for (const line of log.split(/\r?\n/)) {
+  const head = line.match(/^## \[(\d[^\]]*)\] - (.+)$/);
+  if (head) releases.push({ version: head[1], date: head[2], groups: [] });
+  else if (releases.length && line.startsWith('### ')) releases.at(-1)!.groups.push({ name: line.slice(4), items: [] });
+  else if (line.startsWith('- ')) releases.at(-1)?.groups.at(-1)?.items.push(line.slice(2));
+}
+
+// A release's name and its pictures; a release without them shows its version and its list
+const titles: Record<string, string> = {
+  '0.9.18': 'Seasons and a Buddy',
+  '0.9.17': 'Settings, tidied',
+  '0.9.16': 'A better Spotlight',
+  '0.9.15': 'Stability',
+  '0.9.14': 'System stats and Bluetooth battery',
+  '0.9.13': 'The Dock on any edge and any screen',
+  '0.9.12': 'Virtual desktops',
+  '0.9.11': 'Small touches from macOS',
+  '0.9.10': 'A menu bar of your choosing',
+  '0.9.9': 'Sliders and fixes',
+  '0.9.8': 'Glass',
+  '0.9.7': 'Half the memory',
+  '0.9.6': 'Settings, redrawn',
+  '0.9.5': 'Updates from Settings',
+  '0.9.4': 'More in the Dock',
+  '0.9.3': 'Unpinning and recovery',
+  '0.9.2': 'An installer',
+  '0.9.1': 'Windows in the app switcher',
+  '0.9.0': 'First release',
+};
+const pictures: Record<string, { src: ImageMetadata; alt: string; wide?: boolean }[]> = {
+  '0.9.18': [
+    { src: seasons, alt: 'The four seasons over the desktop, each with a Buddy on the Dock', wide: true },
+    { src: buddy, alt: 'The knight Buddy standing on the Dock', wide: true },
+  ],
+  '0.9.16': [{ src: spotlight, alt: 'Spotlight’s settings' }],
+  '0.9.14': [{ src: stats, alt: 'The system stats panel of the menu bar' }],
+  '0.9.13': [{ src: side, alt: 'The Dock along the side of the screen' }],
+};
+
+const plain = (s: string) => s.replace(/`/g, '').replace(/\*\*/g, '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1');
+// the first sentence of an entry, with the place it is about ("Settings › Menu Bar:") set off
+const short = (s: string) => {
+  const first = plain(s).split(/(?<=\.)\s+(?=[A-Z])/)[0];
+  const at = first.match(/^([^:.]{3,48}):\s+(.+)$/);
+  return at ? { lead: at[1], text: at[2][0].toUpperCase() + at[2].slice(1) } : { lead: '', text: first };
+};
+const date = (d: string) => new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+const id = (v: string) => `v${v.replaceAll('.', '-')}`;
+const count = (r: Release) => r.groups.reduce((n, g) => n + g.items.length, 0);
+const SHOWN = 5;
+---
+
+<Page title="Changelog" description="What changed in each release of Limani." wide>
+  <section class="hero top wrap" aria-labelledby="log-title">
+    <div class="page-head">
+      <h1 id="log-title">Changelog</h1>
+      <p class="lead">Every release of Limani, newest first. The one out now is {version}.</p>
+      <div class="btn-row">
+        <a class="btn btn--plain" href={`${repo}/releases`}>Releases on GitHub</a>
+        <a class="btn btn--plain" href={`${repo}/blob/main/CHANGELOG.md`}>Full notes</a>
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap log">
+    <nav aria-label="Releases">
+      <ul>
+        {releases.map((r) => (
+          <li><a href={`#${id(r.version)}`}><b>{r.version}</b><span>{titles[r.version]}</span></a></li>
+        ))}
+      </ul>
+    </nav>
+    <div>
+      {releases.map((r) => (
+        <article id={id(r.version)} aria-labelledby={`${id(r.version)}-title`}>
+          <p class="meta"><span class="v">{r.version}</span><time datetime={r.date.trim()}>{date(r.date)}</time><span>{count(r)} {count(r) === 1 ? 'change' : 'changes'}</span></p>
+          <h2 id={`${id(r.version)}-title`}>{titles[r.version] ?? `Version ${r.version}`}</h2>
+          {pictures[r.version] && (
+            <div class="pictures">
+              {pictures[r.version].map((p) => (
+                <div class:list={['picture', { wide: p.wide }]}>
+                  <Image src={p.src} alt={p.alt} widths={[p.src.width]} />
+                </div>
+              ))}
+            </div>
+          )}
+          {r.groups.filter((g) => g.items.length).map((g) => (
+            <div class="group">
+              <h3 class={g.name.toLowerCase()}>{g.name}</h3>
+              <div>
+                <ul>
+                  {g.items.slice(0, SHOWN).map((item) => { const s = short(item); return <li>{s.lead && <b>{s.lead}. </b>}{s.text}</li>; })}
+                </ul>
+                {g.items.length > SHOWN && (
+                  <details>
+                    <summary>{g.items.length - SHOWN} more</summary>
+                    <ul>
+                      {g.items.slice(SHOWN).map((item) => { const s = short(item); return <li>{s.lead && <b>{s.lead}. </b>}{s.text}</li>; })}
+                    </ul>
+                  </details>
+                )}
+              </div>
+            </div>
+          ))}
+        </article>
+      ))}
+    </div>
+  </section>
+</Page>
+
+<script>
+  // the release on screen is marked in the list beside it
+  const links = new Map([...document.querySelectorAll<HTMLAnchorElement>('.log nav a')].map((a) => [a.hash.slice(1), a]));
+  const seen = new IntersectionObserver(
+    (entries) => {
+      for (const e of entries) {
+        if (!e.isIntersecting) continue;
+        for (const [id, a] of links) a.toggleAttribute('data-on', id === e.target.id);
+      }
+    },
+    { rootMargin: '-20% 0px -70%' },
+  );
+  for (const article of document.querySelectorAll('.log article')) seen.observe(article);
+</script>
+
+<style>
+  .premium > section + section { margin-top: var(--s-8); }
+  .top .page-head { margin-bottom: 0; }
+  .btn-row { justify-content: center; }
+  .log { display: grid; grid-template-columns: 3fr 9fr; gap: var(--s-7); align-items: start; }
+  nav { position: sticky; top: 112px; max-height: calc(100vh - 136px); overflow-y: auto; scrollbar-width: thin; }
+  nav ul { margin: 0; padding: 0; list-style: none; }
+  nav a { display: grid; grid-template-columns: 56px 1fr; gap: var(--s-3); align-items: baseline; padding: 7px 0 7px var(--s-3); border-left: 2px solid var(--line); color: var(--muted); font-size: var(--t-small); text-decoration: none; }
+  nav b { font: 500 13px var(--mono); }
+  nav a:hover { color: var(--ink); }
+  nav a[data-on] { border-left-color: var(--action); color: var(--ink); }
+
+  article { padding: var(--s-7) 0; border-top: 1px solid var(--line-strong); scroll-margin-top: 96px; }
+  article:first-child { padding-top: 0; border-top: 0; }
+  .meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4); max-width: none; color: var(--muted); font-size: var(--t-small); }
+  .v { padding: 2px 8px; border: 1px solid var(--line-strong); border-radius: 6px; color: var(--ink); font: 500 13px var(--mono); }
+  article h2 { margin-top: var(--s-3); }
+  .pictures { display: grid; gap: var(--gap); justify-items: center; margin-top: var(--s-6); }
+  .picture { display: grid; justify-content: center; overflow: hidden; border-radius: var(--r-frame); }
+  .picture.wide { width: 100%; }
+  .picture:not(.wide) :global(img) { max-height: 380px; width: auto; }
+  .picture :global(img) { transition: scale .4s var(--ease); }
+  .picture:hover :global(img) { scale: 1.02; }
+  .group { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: var(--s-5); margin-top: var(--s-6); }
+  .group h3 { justify-self: start; align-self: start; padding: 2px 8px; border-radius: 6px; background: var(--surface); font: 600 12px/1.6 var(--font); letter-spacing: 0; }
+  .group h3.added { background: var(--action); color: var(--on-action); }
+  .group ul { margin: 0; padding: 0; list-style: none; max-width: 70ch; }
+  .group li { padding: var(--s-2) 0; color: var(--muted); }
+  .group li b { color: var(--ink); font-weight: 600; }
+  summary { display: inline-block; margin-top: var(--s-2); color: var(--ink); font-weight: 500; font-size: var(--t-small); cursor: pointer; text-decoration: underline; text-underline-offset: 4px; }
+
+  @media (max-width: 899px) {
+    .log { grid-template-columns: 1fr; }
+    nav { display: none; }
+  }
+  @media (max-width: 559px) {
+    .group { grid-template-columns: 1fr; gap: var(--s-2); }
+  }
+</style>

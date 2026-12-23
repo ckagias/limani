@@ -1,0 +1,93 @@
+---
+// A piece of the desktop that one of Limani's panels is drawn on: the wallpaper, and the look
+// all the drawings share. Everything is in the app's own pixels at 100%, so it stays sharp.
+// The glass is the app's (src/glass.rs, src/lens.rs): tint, blur, sheen, lit edge and shadow.
+import wall from '../../assets/harbour/wall-3.webp';
+
+interface Props {
+  label: string;
+  /** Which part of the wallpaper shows, as a background-position. */
+  at?: string;
+  class?: string;
+}
+const { label, at = '50% 50%', class: extra } = Astro.props;
+---
+
+<div class:list={['mock', extra]} role="img" aria-label={label} style={`background-image: url(${wall.src}); background-position: ${at}`}>
+  <slot />
+</div>
+
+<style is:global>
+  .mock {
+    position: relative;
+    display: block;
+    width: 100%;
+    overflow: hidden;
+    border-radius: var(--r-frame);
+    background-color: #0b2740;
+    background-size: cover;
+    container-type: inline-size;
+    color: #fff;
+    font-family: 'Segoe UI Variable Text', 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
+    font-weight: 400;
+    font-style: normal;
+    letter-spacing: normal;
+    line-height: 17px;
+    text-align: left;
+    user-select: none;
+    -webkit-user-select: none;
+    cursor: default;
+  }
+  .mock :is(p, ul) {
+    margin: 0;
+    padding: 0;
+    max-width: none;
+    list-style: none;
+  }
+  .mock img {
+    display: block;
+    border-radius: 0;
+    pointer-events: none;
+  }
+  .mock .glass {
+    background-color: rgb(40 40 44 / 0.42);
+    -webkit-backdrop-filter: blur(20px) saturate(1.4);
+    backdrop-filter: blur(20px) saturate(1.4);
+    box-shadow: 0 12px 30px rgb(0 0 0 / 0.28);
+    isolation: isolate;
+  }
+  /* The sheen along the top, and the light held just inside the edge. */
+  .mock .glass::before,
+  .mock .glass::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+  }
+  .mock .glass::before {
+    z-index: -1;
+    background: linear-gradient(rgb(255 255 255 / 0.14), transparent min(22%, 32px));
+    box-shadow:
+      inset 1px 1px 5px rgb(255 255 255 / 0.14),
+      inset -1px -1px 5px rgb(255 255 255 / 0.1);
+  }
+  /* The fine edge, bright at the top left and bottom right. */
+  .mock .glass::after {
+    padding: 1px;
+    background: linear-gradient(
+      to bottom right,
+      rgb(255 255 255 / 0.66),
+      rgb(255 255 255 / 0.24) 35%,
+      rgb(255 255 255 / 0.1) 65%,
+      rgb(255 255 255 / 0.56)
+    );
+    -webkit-mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask:
+      linear-gradient(#000 0 0) content-box exclude,
+      linear-gradient(#000 0 0);
+  }
+</style>

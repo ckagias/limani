@@ -1,0 +1,63 @@
+---
+import Section from './Section.astro';
+import { repo, url } from '../../lib/site';
+---
+
+<Section id="trust" short>
+  <h2>What it changes, and how to undo it</h2>
+  <div class="items">
+    <div>
+      <h3>In Windows</h3>
+      <p>It hides the taskbar, takes the Windows key, Win+S and other shortcuts, and opens at sign-in. Settings can turn off the shortcuts and opening at sign-in.</p>
+      <p><a class="link" href={url('docs/first-run/')}>What changes on first run</a></p>
+    </div>
+    <div>
+      <h3>Undoing it</h3>
+      <p>Quit from the Dock’s right-click menu and the taskbar comes back. Uninstalling removes Limani but keeps your widget note.</p>
+      <p><a class="link" href={url('docs/update-uninstall/')}>How to uninstall</a></p>
+    </div>
+    <div>
+      <h3>What leaves your PC</h3>
+      <p>Nothing, until you click Check for Updates, which asks GitHub. Spotlight’s web searches open in your own browser.</p>
+      <p><a class="link" href={url('docs/privacy/')}>What it keeps</a></p>
+    </div>
+    <div>
+      <h3>Before you run it</h3>
+      <p>It isn’t signed, so Windows may warn you. GitHub builds each release from the public code and lists its SHA-256.</p>
+      <p><a class="link" href={`${repo}/blob/main/SECURITY.md`}>What Limani can see</a></p>
+    </div>
+  </div>
+</Section>
+
+<style>
+  h2 {
+    font-size: clamp(1.5rem, 1.25rem + 1vw, 2.125rem);
+    text-align: center;
+  }
+  .items {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 32px var(--gap);
+    margin-top: var(--s-6);
+  }
+  .items > div {
+    display: grid;
+    gap: var(--s-3);
+    align-content: start;
+    justify-items: center;
+    text-align: center;
+    padding-top: var(--s-4);
+    border-top: 1px solid var(--line-strong);
+  }
+  p {
+    font-size: 1rem;
+  }
+  h3 {
+    font-size: 1.0625rem;
+  }
+  @media (max-width: 639px) {
+    .items {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>

@@ -1,0 +1,83 @@
+---
+// Holds animated frames: they run only while in view, and the pause control in the top Dock stops them.
+// Without JavaScript they simply run, and a checkbox pauses them.
+interface Props {
+  class?: string;
+}
+const { class: name } = Astro.props;
+---
+
+<div class:list={['an-stage', name]} data-an-stage>
+  <slot />
+  <label class="an-toggle">
+    <input type="checkbox" aria-label="Pause animation" />
+    <span aria-hidden="true"></span>
+  </label>
+</div>
+
+<script>
+  import { isPaused, onPause } from '../landing/pause';
+
+  const seen = new IntersectionObserver(
+    (entries) => {
+      for (const e of entries) e.target.toggleAttribute('data-away', !e.isIntersecting);
+    },
+    { threshold: 0.3 }
+  );
+  document.querySelectorAll('[data-an-stage]').forEach((stage) => {
+    seen.observe(stage);
+    stage.querySelector('.an-toggle')!.remove();
+    const show = () => stage.toggleAttribute('data-paused', isPaused());
+    onPause(show);
+    show();
+  });
+</script>
+
+<style is:global>
+  .an-stage {
+    display: grid;
+    gap: var(--s-4);
+    min-width: 0;
+  }
+  .an-stage[data-away] :is(.an-screen, .an-keys) *,
+  .an-stage[data-paused] :is(.an-screen, .an-keys) *,
+  .an-stage:has(.an-toggle input:checked) :is(.an-screen, .an-keys) * {
+    animation-play-state: paused !important;
+  }
+  .an-toggle {
+    justify-self: end;
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0 var(--s-4);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--r-control);
+    background: var(--surface);
+    color: var(--ink);
+    font-size: var(--t-small);
+    cursor: pointer;
+  }
+  .an-toggle input {
+    position: absolute;
+    inset: 0;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+  .an-toggle span::before {
+    content: 'Pause';
+  }
+  .an-toggle input:checked + span::before {
+    content: 'Play';
+  }
+  .an-toggle:has(input:focus-visible) {
+    outline: 2px solid var(--action);
+    outline-offset: 3px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .an-toggle {
+      display: none;
+    }
+  }
+</style>

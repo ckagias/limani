@@ -1,0 +1,44 @@
+---
+import Page from '../layouts/Page.astro';
+import { url } from '../lib/site';
+const groups = [
+  ['The desktop', [
+    ['Dock', 'dock', 'Your taskbar’s apps, magnification, live previews, stacks and groups.'],
+    ['Menu bar', 'menu-bar', 'The active app’s name, status icons, Now Playing and a clock.'],
+    ['Control Center', 'control-center', 'Wi-Fi, Bluetooth, brightness, volume and Dark Mode.'],
+    ['Notification Center', 'notification-center', 'Widgets for the processor, memory, disk, calendar and notes.'],
+    ['Apps', 'apps', 'Every installed app, on the Windows key.'],
+  ]],
+  ['Finding things', [
+    ['Spotlight', 'spotlight', 'Apps, settings, files, sums and the web on Win+S.'],
+    ['Clipboard history', 'clipboard-history', 'Recently copied text, kept in memory only.'],
+    ['Quick Look', 'quick-look', 'Preview a file from File Explorer with Space.'],
+  ]],
+  ['Windows and the pointer', [
+    ['App switcher', 'app-switcher', 'Switch apps the way macOS does.'],
+    ['Screenshots', 'screenshots', 'A screenshot toolbar with a thumbnail after.'],
+    ['Hot corners', 'hot-corners', 'An action for each corner of the screen.'],
+    ['Shake to find the pointer', 'find-the-pointer', 'Shake the mouse and the pointer grows.'],
+  ]],
+  ['Looks', [
+    ['Glass', 'glass', 'See-through panels that bend what is behind them.'],
+    ['Buddy', 'buddy', 'One of thirteen pixel characters living on your Dock.'],
+    ['Seasons', 'seasons', 'Petals, fireflies, leaves or snow over your desktop.'],
+  ]],
+];
+---
+
+<Page title="Features" description="Everything Limani does.">
+  <h1>Everything Limani does</h1>
+  <p class="intro">One program, and most parts of it can be turned off in Settings.</p>
+  {groups.map(([name, rows]) => (
+    <section>
+      <h2>{name}</h2>
+      <table><tbody>
+        {rows.map(([label, slug, text]) => (
+          <tr><th style="width:34%"><a href={url(`docs/${slug}/`)}>{label}</a></th><td>{text}</td></tr>
+        ))}
+      </tbody></table>
+    </section>
+  ))}
+</Page>

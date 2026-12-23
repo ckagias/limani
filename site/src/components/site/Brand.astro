@@ -1,0 +1,23 @@
+---
+import { Image } from 'astro:assets';
+import icon from '@app/limani.png';
+import { url } from '../../lib/site';
+---
+
+<a class="brand" href={url()}>
+  <Image src={icon} alt="" width={28} height={28} densities={[1, 2, 3]} loading="eager" />
+  <span translate="no">Limani</span>
+</a>
+
+<style>
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 44px;
+    color: var(--ink);
+    font: 500 1.25rem / 1 var(--font);
+    letter-spacing: -0.02em;
+    text-decoration: none;
+  }
+</style>

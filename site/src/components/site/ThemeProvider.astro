@@ -1,0 +1,13 @@
+---
+// Runs before the page is drawn. Dark is the site's look, so it stays dark until somebody picks light.
+// It is also the one piece in both heads, so the text font is asked for early here: arriving late, it moves the page.
+import sans from '../../fonts/instrument-sans-400-700-latin.woff2?url';
+---
+
+<link rel="preload" href={sans} as="font" type="font/woff2" crossorigin />
+<script is:inline>
+  document.documentElement.dataset.theme = 'dark';
+  try {
+    if (localStorage.getItem('starlight-theme') === 'light') document.documentElement.dataset.theme = 'light';
+  } catch {}
+</script>

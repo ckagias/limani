@@ -1,0 +1,127 @@
+---
+// Rows are written by spotlight.ts, so their styles can't be scoped to this file.
+---
+
+<div class="demo-spot" role="dialog" aria-label="Spotlight" data-spotlight hidden>
+  <div class="field">
+    <svg aria-hidden="true"><use href="#dg-find"></use></svg>
+    <input
+      type="text"
+      role="combobox"
+      aria-label="Spotlight Search"
+      aria-expanded="false"
+      aria-controls="demo-hits"
+      aria-autocomplete="list"
+      placeholder="Spotlight Search"
+      autocomplete="off"
+      autocapitalize="off"
+      spellcheck="false"
+      enterkeyhint="go"
+    />
+  </div>
+  <p data-hint>Try “notepad”, “dock size” or “12*3”</p>
+  <div id="demo-hits" role="listbox" aria-label="Results" hidden></div>
+</div>
+
+<style is:global>
+  .demo-spot {
+    position: absolute;
+    top: 20%;
+    left: 50%;
+    z-index: 800;
+    display: flex;
+    flex-direction: column;
+    width: min(calc(100% - 24px), 680px);
+    max-height: calc(80% - 12px);
+    overflow: hidden;
+    border-radius: 14px;
+    background: var(--glass);
+    box-shadow: inset 0 0 0 1px var(--line-strong), var(--shade);
+    backdrop-filter: blur(24px);
+    translate: -50% 0;
+  }
+  .demo-spot .field {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 12px;
+    height: 54px;
+    padding: 0 16px;
+  }
+  .demo-spot .field svg {
+    flex: none;
+    width: 20px;
+    height: 20px;
+    opacity: 0.7;
+  }
+  .demo-spot input {
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    outline: 0;
+    background: none;
+    color: inherit;
+    font-family: inherit;
+    font-size: 20px;
+    line-height: 1;
+    caret-color: var(--action);
+  }
+  .demo-spot input::placeholder {
+    color: color-mix(in srgb, var(--ink) 60%, var(--paper));
+    opacity: 1;
+  }
+  .demo-spot p,
+  .demo-spot [role='listbox'] {
+    border-top: 1px solid var(--line);
+  }
+  .demo-spot p {
+    padding: 10px 18px 12px;
+    color: color-mix(in srgb, var(--ink) 72%, var(--paper));
+  }
+  .demo-spot [role='listbox'] {
+    overflow-y: auto;
+    padding: 4px 8px 8px;
+  }
+  .demo-spot h4 {
+    margin: 0;
+    padding: 7px 10px 3px;
+    color: color-mix(in srgb, var(--ink) 72%, var(--paper));
+    font-weight: 600;
+    font-size: 11px;
+    line-height: 14px;
+  }
+  .demo-spot [role='option'] {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    height: 34px;
+    padding: 0 10px;
+    border-radius: 7px;
+    cursor: pointer;
+  }
+  .demo-spot [role='option'] svg {
+    flex: none;
+    width: 24px;
+    height: 24px;
+  }
+  .demo-spot [role='option'] svg.glyph {
+    padding: 3px;
+  }
+  .demo-spot [role='option'] span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .demo-spot [role='option'] small {
+    flex: none;
+    margin-left: auto;
+    font-size: 12px;
+    opacity: 0.75;
+  }
+  .demo-spot [aria-selected='true'] {
+    background: var(--action);
+    color: var(--on-action);
+  }
+</style>

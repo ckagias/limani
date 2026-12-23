@@ -1,0 +1,43 @@
+---
+// One part of the page, on the page's one ground: no section has a colour of its own.
+// short: as tall as what's in it, for the small ones, which a fine rule sets apart.
+interface Props {
+  id: string;
+  short?: boolean;
+}
+const { id, short = false } = Astro.props;
+---
+
+<section id={id} class:list={{ short }}>
+  <div class="wrap"><slot /></div>
+</section>
+
+<style>
+  section {
+    position: relative;
+    padding-block: clamp(72px, 9vw, 128px);
+    color: var(--ink);
+  }
+  .short {
+    padding-block: clamp(56px, 6vw, 88px);
+  }
+  /* between the same edges as the content */
+  .short::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    inset-inline: max(var(--gut), 50% - var(--wrap) / 2);
+    height: 1px;
+    background: var(--line);
+  }
+  @media (min-width: 1024px) {
+    section:not(.short) {
+      min-height: calc(100svh - var(--nav));
+      display: grid;
+      align-items: center;
+    }
+    section:not(.short) > .wrap {
+      width: 100%;
+    }
+  }
+</style>

@@ -1,0 +1,188 @@
+---
+// The screenshots of the four seasons are hard to tell apart at any size the page has room for,
+// so each one is acted out here, in its own light.
+import Section from './Section.astro';
+import { url } from '../../lib/site';
+
+const scenes = [
+  { season: 'spring', name: 'Spring', text: 'Petals. They settle on your windows and the Dock.' },
+  { season: 'summer', name: 'Summer', text: 'Fireflies. They settle nowhere, and dart away from the pointer.' },
+  { season: 'autumn', name: 'Autumn', text: 'Leaves. A quick pass of the pointer sweeps them off.' },
+  { season: 'winter', name: 'Winter', text: 'Snow. It piles up on whatever is under it until you sweep it off.' },
+];
+---
+
+<Section id="seasons">
+  <div class="grid">
+    <h2>Seasons on your desktop</h2>
+    <div class="text">
+      <p class="lead">Off until you pick one. Petals, fireflies, leaves or snow drift over your desktop.</p>
+      <p><a class="link" href={url('docs/seasons/')}>Read about the seasons</a></p>
+    </div>
+    <ul class="scenes">
+      {
+        scenes.map(({ season, name, text }) => (
+          <li>
+            <div class="stage" data-season={season} aria-hidden="true">
+              <div class="sea" />
+              <div class="window" data-ledge />
+              <div class="bar" data-ledge>
+                <i /><i /><i /><i /><i /><i />
+              </div>
+              <canvas />
+            </div>
+            <h3>{name}</h3>
+            <p>{text}</p>
+          </li>
+        ))
+      }
+    </ul>
+  </div>
+</Section>
+
+<script>
+  import { seasons } from './seasons';
+  seasons(document.getElementById('seasons')!);
+</script>
+
+<style>
+  .grid {
+    row-gap: var(--s-7);
+    align-items: center;
+  }
+  h2 {
+    grid-column: 1 / -1;
+    text-align: center;
+  }
+  .text {
+    grid-column: 1 / -1;
+    justify-self: center;
+    display: grid;
+    justify-items: center;
+    align-content: start;
+    gap: var(--s-4);
+    max-width: 620px;
+    margin-top: -28px;
+    text-align: center;
+  }
+  .lead {
+    max-width: 56ch;
+    margin-inline: auto;
+  }
+  .scenes {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--s-6) var(--gap);
+    padding: 0;
+    list-style: none;
+  }
+  li {
+    text-align: center;
+  }
+  li p {
+    margin: var(--s-1) auto 0;
+    color: var(--muted);
+  }
+  h3 {
+    margin-top: var(--s-4);
+  }
+
+  /* the scenes look the same in both themes: each is its season's own sky */
+  .stage {
+    position: relative;
+    overflow: hidden;
+    aspect-ratio: 16 / 9;
+    border-radius: var(--r-frame);
+    touch-action: pan-y;
+    background: linear-gradient(var(--sky), var(--low));
+  }
+  [data-season='spring'] {
+    --sky: #2f5d68;
+    --low: #7fa595;
+    --water: #3c6a68;
+  }
+  [data-season='summer'] {
+    --sky: #070d26;
+    --low: #1d3a44;
+    --water: #0c1b26;
+  }
+  [data-season='autumn'] {
+    --sky: #f0e2c2;
+    --low: #dcb98a;
+    --water: #9c8a72;
+  }
+  [data-season='winter'] {
+    --sky: #16233f;
+    --low: #52688c;
+    --water: #25364f;
+  }
+  .sea {
+    position: absolute;
+    inset: 74% 0 0;
+    background: var(--water);
+  }
+  .window {
+    position: absolute;
+    left: 9%;
+    top: 34%;
+    width: 36%;
+    height: 34%;
+    border-radius: 8px;
+    background: linear-gradient(#cfd6da 0 18%, #f4f5f3 18%);
+    box-shadow: 0 10px 28px rgb(0 0 0 / 0.3);
+  }
+  .bar {
+    position: absolute;
+    left: 24%;
+    right: 24%;
+    bottom: 6%;
+    height: 15%;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 4%;
+    padding-inline: 3%;
+    border: 1px solid rgb(255 255 255 / 0.4);
+    border-radius: 10px;
+    background: rgb(20 24 30 / 0.45);
+  }
+  i {
+    height: 66%;
+    aspect-ratio: 1;
+    border-radius: 24%;
+    background: #6f9fd8;
+  }
+  i:nth-child(2) {
+    background: #e0b050;
+  }
+  i:nth-child(3) {
+    background: #7fbf8c;
+  }
+  i:nth-child(4) {
+    background: #cf7a6a;
+  }
+  i:nth-child(5) {
+    background: #9b8bd0;
+  }
+  i:nth-child(6) {
+    background: #d8dcd4;
+  }
+  canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+  @media (max-width: 767px) {
+    .text {
+      margin-top: -4px;
+    }
+    .grid {
+      row-gap: var(--s-5);
+    }
+    .scenes {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>

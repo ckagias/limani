@@ -1,0 +1,175 @@
+---
+import { Image } from 'astro:assets';
+import Page from '../layouts/Page.astro';
+import Arrow from '../components/site/Arrow.astro';
+import Magnified from '../components/mock/Magnified.astro';
+import Apps from '../components/mock/Apps.astro';
+import Spotlight from '../components/mock/Spotlight.astro';
+import icon from '@app/limani.png';
+import { releaseFiles, megabytes } from '../lib/release';
+import { download, repo, url, version } from '../lib/site';
+
+const files = await releaseFiles();
+const setup = `limani-${version}-setup.exe`;
+const zip = `limani-${version}.zip`;
+// straight to the file once this version is released; until then, the release page
+const get = (name: string) => (files?.[name] ? `${repo}/releases/download/v${version}/${name}` : download);
+const notes = files ? `${repo}/releases/tag/v${version}` : download;
+const size = (name: string) => (files?.[name] ? megabytes(files[name].size) : null);
+const hash = files?.[setup]?.sha256;
+const command = `Get-FileHash .\\${setup}`;
+const choices = [
+  { name: setup, title: 'Setup', tag: 'Recommended', label: 'Download the setup', main: true,
+    facts: ['Installs for your account only', 'Opens at sign-in', 'Updates from Settings'] },
+  { name: zip, title: 'Portable zip', tag: null, label: 'Download the zip', main: false,
+    facts: ['Unzip anywhere and run limani.exe', 'Nothing added to Installed apps', 'Update by downloading the next one'] },
+];
+const next = [
+  { Picture: Magnified, title: 'The Dock takes over', text: 'The taskbar hides and your pinned apps are in the Dock.' },
+  { Picture: Apps, title: 'Press the Windows key', text: 'Apps opens with everything installed on the PC.' },
+  { Picture: Spotlight, title: 'Press Win+S', text: 'Spotlight finds apps, files and settings, and does sums.' },
+];
+---
+
+<Page title="Download" description="Get Limani for Windows 11." wide closing={false}>
+  <section class="hero top wrap" aria-labelledby="dl-title">
+    <div class="page-head">
+      <Image src={icon} alt="" width={88} height={88} densities={[1, 2, 3]} loading="eager" />
+      <h1 id="dl-title">Download Limani</h1>
+      <p class="lead">Version {version} for Windows 11 on an x64 PC. Free, and it needs no administrator.</p>
+    </div>
+    <div class="choices">
+      {choices.map((c) => (
+        <div class:list={['card', 'choice', { main: c.main }]}>
+          <div class="title">
+            <h2>{c.title}</h2>
+            {c.tag && <span class="tag">{c.tag}</span>}
+          </div>
+          <p class="file mono">{c.name}{size(c.name) && <span>{size(c.name)}</span>}</p>
+          <ul>{c.facts.map((f) => <li>{f}</li>)}</ul>
+          <div class="btn-row"><a class:list={['btn', { 'btn--plain': !c.main }]} href={get(c.name)}>{c.label}{c.main && <Arrow />}</a></div>
+        </div>
+      ))}
+    </div>
+    <p class="small">
+      <a href={notes}>Release notes</a>
+      <a href={`${repo}/releases`}>Older versions</a>
+      <a href={url('docs/building/')}>Build from source</a>
+    </p>
+  </section>
+
+  <section class="wrap" aria-labelledby="warn-title">
+    <div class="page-head">
+      <h2 id="warn-title">If Windows stops the file</h2>
+      <p>Limani isn’t signed, so SmartScreen may show this. Click <b>More info</b>, then <b>Run anyway</b>.</p>
+    </div>
+    <div class="screens">
+      <div class="smart" role="img" aria-label="The first SmartScreen window, with the More info link">
+        <h3>Windows protected your PC</h3>
+        <p>Microsoft Defender SmartScreen prevented an unrecognized app from starting. Running this app might put your PC at risk.</p>
+        <p><u class="pick">More info</u></p>
+        <div class="keys"><span>Don’t run</span></div>
+      </div>
+      <div class="smart" role="img" aria-label="The second SmartScreen window, with the Run anyway button">
+        <h3>Windows protected your PC</h3>
+        <p>Microsoft Defender SmartScreen prevented an unrecognized app from starting. Running this app might put your PC at risk.</p>
+        <p class="who">App: {setup}<br />Publisher: Unknown publisher</p>
+        <div class="keys"><span class="pick">Run anyway</span><span>Don’t run</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap check" aria-labelledby="check-title">
+    <div class="words">
+      <h2 id="check-title">Check what you got</h2>
+      <p>Run this in PowerShell, in the folder you saved the file to. The line it prints should match the hash here and on the <a href={notes}>release page</a>.</p>
+    </div>
+    <div class="card term">
+      <p class="bar">PowerShell</p>
+      <div class="line"><code>{command}</code><button type="button" data-copy={command}>Copy</button></div>
+      {hash && (
+        <div class="line hash"><code>{hash.toUpperCase()}</code><button type="button" data-copy={hash.toUpperCase()}>Copy</button></div>
+      )}
+    </div>
+  </section>
+
+  <section class="wrap" aria-labelledby="next-title">
+    <div class="page-head">
+      <h2 id="next-title">Your first minute</h2>
+      <p>Quit from the Dock’s right-click menu and the taskbar comes back.</p>
+    </div>
+    <ul class="next">
+      {next.map(({ Picture, title, text }) => (
+        <li>
+          <div class="shot"><Picture /></div>
+          <h3>{title}</h3>
+          <p>{text}</p>
+        </li>
+      ))}
+    </ul>
+    <p class="small">
+      <a href={url('docs/first-run/')}>First run</a>
+      <a href={url('docs/update-uninstall/')}>Update and uninstall</a>
+    </p>
+  </section>
+</Page>
+
+<script>
+  for (const button of document.querySelectorAll<HTMLButtonElement>('[data-copy]'))
+    button.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(button.dataset.copy!);
+      } catch {
+        return;
+      }
+      button.textContent = 'Copied';
+      setTimeout(() => (button.textContent = 'Copy'), 1600);
+    });
+</script>
+
+<style>
+  .choices { display: grid; grid-template-columns: 1fr 1fr; gap: var(--gap); max-width: 920px; margin-inline: auto; }
+  .choice { display: grid; gap: var(--s-4); align-content: start; padding: var(--s-6); }
+  .choice.main { border-color: color-mix(in srgb, var(--action) 55%, transparent); }
+  .title { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); }
+  .choice h2 { font-size: 1.75rem; }
+  .tag { padding: 2px 8px; border-radius: 6px; background: var(--action); color: var(--on-action); font-size: 12px; font-weight: 600; }
+  .file { display: flex; justify-content: space-between; gap: var(--s-3); max-width: none; padding-bottom: var(--s-4); border-bottom: 1px solid var(--line); color: var(--muted); overflow-wrap: anywhere; }
+  .choice ul { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--s-2); }
+  .choice li { display: flex; gap: var(--s-3); }
+  .choice li::before { content: '✓' / ''; color: var(--muted); }
+  .choice .btn { flex: 1; }
+  .small { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--s-5); max-width: none; margin-top: var(--s-6); font-size: var(--t-small); }
+  .screens { display: grid; grid-template-columns: 1fr 1fr; gap: var(--gap); max-width: 1080px; margin-inline: auto; }
+  .smart { display: flex; flex-direction: column; gap: var(--s-3); padding: var(--s-6); border-radius: var(--r-frame); background: #0a5ea8; color: #fff; font: 14px/1.5 'Segoe UI', system-ui, sans-serif; user-select: none; }
+  .smart h3 { font: 300 1.75rem/1.2 'Segoe UI', system-ui, sans-serif; letter-spacing: 0; margin: 0; }
+  .smart .keys { display: flex; justify-content: flex-end; gap: var(--s-3); margin-top: auto; padding-top: var(--s-5); }
+  .smart .keys span { min-width: 104px; padding: 6px 14px; border: 2px solid rgb(255 255 255 / .7); text-align: center; }
+  .smart u { text-underline-offset: 3px; }
+  .pick { outline: 3px solid #dafa9c; outline-offset: 4px; border-radius: 2px; }
+
+  .check { display: grid; grid-template-columns: 5fr 7fr; gap: var(--s-7); align-items: center; }
+  .words { display: grid; gap: var(--s-4); }
+  .words p { color: var(--muted); font-size: var(--t-lead); }
+  .term { overflow: hidden; background: var(--surface); }
+  .term .bar { max-width: none; padding: var(--s-3) var(--s-5); border-bottom: 1px solid var(--line); color: var(--muted); font-size: var(--t-small); }
+  .line { display: flex; align-items: center; gap: var(--s-4); padding: var(--s-5); }
+  .line code { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .line + .line { border-top: 1px solid var(--line); color: var(--muted); }
+  .line button { flex: none; min-width: 76px; min-height: 36px; border: 1px solid var(--line-strong); border-radius: var(--r-control); background: none; color: var(--ink); font: 500 13px var(--font); cursor: pointer; }
+  .line button:hover { border-color: var(--ink); }
+
+  .next { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--gap); margin: 0; padding: 0; list-style: none; }
+  .next li { display: grid; gap: var(--s-3); align-content: start; }
+  .shot { display: grid; align-content: start; height: 260px; overflow: hidden; border-radius: var(--r-frame); }
+  .shot > :global(*) { height: 260px; min-width: 0; }
+  .next h3 { margin-top: var(--s-2); }
+  .next p { color: var(--muted); }
+
+  @media (max-width: 959px) {
+    .check, .next { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 719px) {
+    .choices, .screens { grid-template-columns: 1fr; }
+  }
+</style>

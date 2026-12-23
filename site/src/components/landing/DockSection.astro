@@ -1,0 +1,96 @@
+---
+import Section from './Section.astro';
+import Magnified from '../mock/Magnified.astro';
+import Preview from '../mock/Preview.astro';
+import Menu from '../mock/Menu.astro';
+import { url } from '../../lib/site';
+---
+
+<Section id="dock">
+  <div class="grid">
+    <h2>The Dock, with your taskbar’s apps</h2>
+    <div class="text">
+      <p class="lead">Your taskbar’s pinned and running apps, in a Dock whose icons grow under the pointer.</p>
+      <p><a class="link" href={url('docs/dock/')}>Read about the Dock</a></p>
+    </div>
+    <div class="wide"><Magnified /></div>
+    <div class="half"><Preview /></div>
+    <div class="half"><Menu /></div>
+    <ul>
+      <li><h3>Live previews</h3><p>Rest on a running app to see its windows, and peek at any one.</p></li>
+      <li><h3>Stacks</h3><p>Folders like Downloads open as a fan, a grid or a list.</p></li>
+      <li><h3>Groups</h3><p>Drop one app onto another and the two share a single icon.</p></li>
+      <li><h3>Where you want it</h3><p>Bottom, left or right edge, on one screen or on every screen.</p></li>
+    </ul>
+  </div>
+</Section>
+
+<style>
+  .grid {
+    row-gap: var(--s-7);
+  }
+  h2 {
+    grid-column: 1 / -1;
+    text-align: center;
+  }
+  .text {
+    grid-column: 1 / -1;
+    justify-self: center;
+    display: grid;
+    justify-items: center;
+    align-content: start;
+    gap: var(--s-4);
+    max-width: 620px;
+    margin-top: -28px;
+    text-align: center;
+  }
+  .lead {
+    max-width: 56ch;
+    margin-inline: auto;
+  }
+  .wide {
+    grid-column: 1 / -1;
+  }
+  .half {
+    grid-column: span 6;
+  }
+  ul {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: var(--gap);
+    padding: 0;
+    list-style: none;
+  }
+  li {
+    display: grid;
+    gap: var(--s-2);
+    align-content: start;
+    justify-items: center;
+    text-align: center;
+    padding-top: var(--s-4);
+    border-top: 1px solid var(--line-strong);
+  }
+  li p {
+    color: var(--muted);
+  }
+  @media (max-width: 1023px) {
+    ul {
+      grid-template-columns: 1fr 1fr;
+    }
+  }
+  @media (max-width: 767px) {
+    .text {
+      margin-top: -4px;
+    }
+    .grid {
+      row-gap: var(--s-5);
+    }
+    .half {
+      grid-column: 1 / -1;
+    }
+    ul {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>

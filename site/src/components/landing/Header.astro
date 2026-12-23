@@ -1,0 +1,483 @@
+---
+// The page's own Dock: tiles with names, floating at the top. They grow under the pointer, the dot
+// marks the part of the page on screen, and after a scroll the Dock draws in to icons only.
+// On phones the page's sections are behind one tile.
+import { Image } from 'astro:assets';
+import icon from '@app/limani.png';
+import ThemeToggle from '../site/ThemeToggle.astro';
+import DockIcon from './DockIcon.astro';
+import { download, repo, url } from '../../lib/site';
+import { stars, starsLabel } from '../../lib/stars';
+import { downloads } from '../../lib/downloads';
+
+const count = await stars();
+const taken = await downloads();
+
+// The sections are on the landing page: from any other page a tile has to go there first
+const home = Astro.url.pathname.replace(/\/$/, '') === url().replace(/\/$/, '');
+const to = (hash: string) => (home ? hash : url() + hash);
+
+const sections = [
+  { id: 'menu-bar', name: 'Menu bar' },
+  { id: 'find', name: 'Search', icon: 'spotlight' },
+  { id: 'seasons', name: 'Seasons' },
+  { id: 'dock', name: 'Dock' },
+  { id: 'buddies', name: 'Buddies' },
+];
+---
+
+<i class="dock-mark" aria-hidden="true" data-dock-mark></i>
+<header data-dockbar>
+  <a class="btn skip" href="#main">Skip to content</a>
+  <nav class="pagedock" aria-label="Main">
+    <ul>
+      <li>
+        <a class="tile" href={to('#main')} data-spy="top">
+          <span class="art"><Image src={icon} alt="" width={48} height={48} densities={[1.5, 2, 3]} loading="eager" /></span>
+          <span class="name" translate="no">Limani</span>
+        </a>
+      </li>
+      {
+        sections.map(({ id, name, icon }) => (
+          <li class="wide">
+            <a class="tile" href={to(`#${id}`)} data-spy={id}>
+              <span class="art"><DockIcon name={icon ?? id} /></span>
+              <span class="name">{name}</span>
+            </a>
+          </li>
+        ))
+      }
+      <li class="narrow">
+        <button class="tile" type="button" popovertarget="pagedock-more">
+          <span class="art"><DockIcon name="features" /></span>
+          <span class="name">Features</span>
+        </button>
+      </li>
+      <li class="rule" role="presentation"></li>
+      <li>
+        <a class="tile" href={url('docs/')}>
+          <span class="art"><DockIcon name="docs" /></span>
+          <span class="name">Docs</span>
+        </a>
+      </li>
+      <li>
+        <a class="tile" href={repo} aria-label={count === null ? undefined : `GitHub, ${starsLabel(count)}`}>
+          <span class="art">
+            <DockIcon name="source" />
+            {count !== null && <span class="stars" aria-hidden="true">★ {count.toLocaleString('en-US')}</span>}
+          </span>
+          <span class="name">GitHub</span>
+        </a>
+      </li>
+      <li class="theme motion" data-motion-item>
+        <div class="tile">
+          <span class="art">
+            <button type="button" data-motion aria-label="Pause animations">
+              <svg viewBox="0 0 16 16" aria-hidden="true" fill="currentColor"><path class="bars" d="M4 3h2.6v10H4zM9.4 3H12v10H9.4z" /><path class="play" d="M5 3l8 5-8 5z" /></svg>
+            </button>
+          </span>
+          <span class="name" aria-hidden="true" data-motion-name>Pause</span>
+        </div>
+      </li>
+      <li class="theme">
+        <div class="tile">
+          <span class="art"><ThemeToggle /></span>
+          <span class="name" aria-hidden="true">Theme</span>
+        </div>
+      </li>
+      <li>
+        <a class="tile" href={url('download/')} aria-label={taken === null ? undefined : `Download, downloaded ${taken.toLocaleString('en-US')} times`}>
+          <span class="art">
+            <DockIcon name="download" />
+            {taken !== null && <span class="stars taken" aria-hidden="true">{taken.toLocaleString('en-US', { notation: 'compact' })}</span>}
+          </span>
+          <span class="name">Download</span>
+        </a>
+      </li>
+    </ul>
+  </nav>
+  <div class="more" id="pagedock-more" popover>
+    <ul>
+      {
+        sections.map(({ id, name, icon }) => (
+          <li>
+            <a href={to(`#${id}`)}>
+              <DockIcon name={icon ?? id} copy="-more" />
+              <span>{name}</span>
+            </a>
+          </li>
+        ))
+      }
+    </ul>
+  </div>
+</header>
+
+<style>
+  .dock-mark {
+    position: absolute;
+    top: 48px;
+    left: 0;
+    width: 1px;
+    height: 1px;
+    pointer-events: none;
+  }
+  header {
+    position: fixed;
+    inset: 8px 0 auto;
+    z-index: 20;
+    display: flex;
+    justify-content: center;
+    pointer-events: none;
+  }
+  .pagedock {
+    --icon: 44px;
+    --slot: 62px;
+    pointer-events: auto;
+    padding: 8px 10px 5px;
+    border-radius: 22px;
+    background: color-mix(in srgb, var(--surface) 68%, transparent);
+    box-shadow:
+      inset 0 0 0 1px var(--line),
+      0 14px 36px -14px rgb(0 0 0 / 0.5);
+    backdrop-filter: blur(18px) saturate(1.4);
+    transition:
+      padding 0.2s var(--ease),
+      border-radius 0.2s var(--ease);
+  }
+  header[data-compact] .pagedock {
+    --icon: 36px;
+    --slot: 46px;
+    padding: 6px 8px;
+    border-radius: 18px;
+  }
+  ul {
+    display: flex;
+    align-items: flex-start;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  li {
+    --s: 1;
+    position: relative;
+    display: flex;
+    justify-content: center;
+    width: calc(var(--slot) + (var(--s) - 1) * var(--icon));
+    transition: width 0.18s var(--ease);
+  }
+  .narrow {
+    display: none;
+  }
+  .rule {
+    align-self: center;
+    width: 1px;
+    height: calc(var(--icon) - 8px);
+    margin-inline: 6px;
+    background: var(--line-strong);
+  }
+  /* motion.css draws an underline under a header's links; a tile answers by growing instead */
+  :global(:root:root body > header) .pagedock .tile,
+  .tile {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    border-radius: 10px;
+    background: none;
+    color: var(--ink);
+    font: 500 11px / 16px var(--font);
+    text-decoration: none;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+  /* the icon keeps its place in the row and grows downwards out of it, as in the Dock */
+  .art {
+    position: relative;
+    display: block;
+    width: var(--icon);
+    height: var(--icon);
+    scale: var(--s);
+    transform-origin: 50% 0;
+    transition: scale 0.18s var(--ease);
+  }
+  .art > :global(:is(svg, img)) {
+    display: block;
+    width: 100%;
+    height: 100%;
+    filter: drop-shadow(0 3px 5px rgb(0 0 0 / 0.28));
+  }
+  /* the star count, where the Dock puts an app's badge */
+  .stars {
+    position: absolute;
+    top: -4px;
+    left: 56%;
+    padding: 0 5px;
+    border-radius: 8px;
+    background: var(--action);
+    box-shadow: 0 0 0 1.5px var(--surface);
+    color: var(--on-action);
+    font: 700 10px / 15px var(--font);
+    white-space: nowrap;
+  }
+  /* the download count wears the same badge, turned over to stand out on the lime tile */
+  .taken {
+    background: var(--surface);
+    color: var(--ink);
+  }
+  .name {
+    margin-top: 3px;
+    white-space: nowrap;
+    translate: 0 calc((var(--s) - 1) * var(--icon));
+    transition: translate 0.18s var(--ease);
+  }
+  /* drawn in: the name shows as a label under the tile that is pointed at or focused */
+  header[data-compact] .name {
+    position: absolute;
+    top: calc(100% + 10px);
+    padding: 3px 10px;
+    border-radius: 7px;
+    background: var(--surface);
+    box-shadow: inset 0 0 0 1px var(--line);
+    opacity: 0;
+    pointer-events: none;
+  }
+  /* not :focus-within, which would leave a clicked tile's label standing */
+  header[data-compact] .tile:is(:focus-visible, :has(:focus-visible)) .name {
+    opacity: 1;
+  }
+  @media (hover: hover) {
+    header[data-compact] .tile:hover .name {
+      opacity: 1;
+    }
+  }
+  /* drawn in, a tile still answers a full 44px of height */
+  header[data-compact] .tile::before {
+    content: '';
+    position: absolute;
+    inset: -4px 0;
+  }
+  .skip {
+    pointer-events: auto;
+  }
+  /* the dot under the part of the page that is on screen */
+  .tile[aria-current]::after {
+    content: '';
+    position: absolute;
+    bottom: -4px;
+    left: 50%;
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: var(--ink);
+    translate: -50% calc((var(--s) - 1) * var(--icon));
+  }
+
+  /* the theme switch is the whole tile */
+  .theme .art :global(button) {
+    position: static;
+    width: 100%;
+    height: 100%;
+    border-radius: 23%;
+    background: linear-gradient(#59627a, #262b3a);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2);
+    color: #fff;
+  }
+  .theme .art :global(button svg) {
+    width: 60%;
+    height: 60%;
+  }
+  .theme .art :global(button)::after {
+    content: '';
+    position: absolute;
+    inset: -4px -6px -22px;
+  }
+
+  .motion .art :global(button) {
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    cursor: pointer;
+  }
+  .motion svg {
+    width: 56%;
+    height: 56%;
+  }
+  .motion .play,
+  .motion [data-paused] .bars {
+    display: none;
+  }
+  .motion [data-paused] .play {
+    display: block;
+  }
+
+  .more {
+    position: fixed;
+    inset: 96px auto auto 50%;
+    margin: 0;
+    width: min(330px, calc(100vw - 24px));
+    padding: 14px 10px;
+    border: 0;
+    border-radius: 22px;
+    background: var(--surface);
+    box-shadow:
+      inset 0 0 0 1px var(--line),
+      0 24px 60px -16px rgb(0 0 0 / 0.6);
+    color: var(--ink);
+    translate: -50% 0;
+    pointer-events: auto;
+  }
+  header[data-compact] .more {
+    top: 72px;
+  }
+  .more ul {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px 4px;
+  }
+  .more li {
+    width: auto;
+  }
+  :global(:root:root body > header) .more a {
+    display: grid;
+    justify-items: center;
+    gap: 6px;
+    width: 100%;
+    min-height: 76px;
+    background: none;
+    color: var(--ink);
+    font-size: 12px;
+    font-weight: 500;
+    text-decoration: none;
+  }
+  .more a :global(svg) {
+    width: 48px;
+    height: 48px;
+  }
+
+  @media (max-width: 767px) {
+    .pagedock {
+      --slot: 56px;
+      padding-inline: 6px;
+    }
+    .wide {
+      display: none;
+    }
+    .narrow {
+      display: flex;
+    }
+  }
+  @media (max-width: 460px) {
+    .pagedock {
+      --icon: 38px;
+      --slot: 48px;
+      padding-inline: 4px;
+    }
+    .tile {
+      font-size: 10px;
+      letter-spacing: -0.02em;
+    }
+    header[data-compact] .pagedock {
+      --icon: 36px;
+      --slot: 46px;
+    }
+    .rule {
+      margin-inline: 3px;
+    }
+  }
+  @media (max-width: 359px) {
+    .pagedock,
+    header[data-compact] .pagedock {
+      --icon: 32px;
+      --slot: 41px;
+    }
+  }
+</style>
+
+<script>
+  import { isPaused, onPause, setPaused, still } from './pause';
+  const motionItem = document.querySelector<HTMLElement>('[data-motion-item]')!;
+  const motion = motionItem.querySelector<HTMLButtonElement>('[data-motion]')!;
+  const showMotion = () => {
+    // nothing to stop on the other pages, or when Windows already stops it
+    motionItem.style.display = still.matches || !document.querySelector('[data-demo]') ? 'none' : '';
+    motion.toggleAttribute('data-paused', isPaused());
+    document.documentElement.toggleAttribute('data-still', isPaused()); // the harbour's drawing stops by this
+    motion.setAttribute('aria-label', `${isPaused() ? 'Play' : 'Pause'} animations`);
+    motionItem.querySelector('[data-motion-name]')!.textContent = isPaused() ? 'Play' : 'Pause';
+  };
+  motion.addEventListener('click', () => setPaused(!isPaused()));
+  onPause(showMotion);
+  showMotion();
+
+  const header = document.querySelector<HTMLElement>('[data-dockbar]')!;
+  const dock = header.querySelector<HTMLElement>('nav')!;
+  const items = [...dock.querySelectorAll<HTMLElement>('li:not(.rule)')];
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+
+  // magnification: measured from where the tiles rest, so growing doesn't move the target
+  let rest: number[] | null = null;
+  const settle = () => {
+    rest = null;
+    for (const item of items) item.style.removeProperty('--s');
+  };
+  const measure = () => {
+    const box = dock.getBoundingClientRect();
+    const middle = box.left + box.width / 2;
+    return items.map((item) => {
+      const b = item.getBoundingClientRect();
+      return b.width ? b.left + b.width / 2 - middle : Infinity;
+    });
+  };
+  const grow = (at: number) => {
+    rest ??= measure();
+    items.forEach((item, i) => {
+      const d = Math.abs(rest![i] - at) / 130;
+      item.style.setProperty('--s', d < 1 ? String(1 + 0.42 * Math.cos((d * Math.PI) / 2) ** 2) : '1');
+    });
+  };
+  dock.addEventListener('pointermove', (e) => {
+    if (e.pointerType !== 'mouse' || reduce.matches) return;
+    const box = dock.getBoundingClientRect();
+    grow(e.clientX - box.left - box.width / 2);
+  });
+  dock.addEventListener('pointerleave', settle);
+  dock.addEventListener('focusin', (e) => {
+    const target = e.target as HTMLElement;
+    if (reduce.matches || !target.matches(':focus-visible')) return;
+    settle();
+    rest = measure();
+    const item = items.findIndex((li) => li.contains(target));
+    if (item >= 0) grow(rest[item]);
+  });
+  dock.addEventListener('focusout', (e) => {
+    if (!dock.contains(e.relatedTarget as Node | null)) settle();
+  });
+
+  // drawn in once the page has moved
+  new IntersectionObserver(([entry]) => {
+    settle();
+    header.toggleAttribute('data-compact', !entry.isIntersecting);
+  }).observe(document.querySelector('[data-dock-mark]')!);
+
+  // the dot: whichever section crosses the middle of the screen
+  const spies = [...dock.querySelectorAll<HTMLElement>('[data-spy]')];
+  const mark = (id: string) =>
+    spies.forEach((a) => (a.dataset.spy === id ? a.setAttribute('aria-current', 'location') : a.removeAttribute('aria-current')));
+  const watch = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries)
+        if (entry.isIntersecting) mark(entry.target.matches('.hero') ? 'top' : entry.target.id);
+    },
+    { rootMargin: '-45% 0px -54% 0px' },
+  );
+  document.querySelectorAll('.hero, main section[id]').forEach((section) => watch.observe(section));
+
+  const more = header.querySelector<HTMLElement>('.more')!;
+  more.addEventListener('click', (e) => {
+    if ((e.target as Element).closest('a')) more.hidePopover();
+  });
+</script>

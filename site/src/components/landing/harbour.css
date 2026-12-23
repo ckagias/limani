@@ -1,0 +1,275 @@
+/* The harbour's colours. Dark: the harbour at night, windows and lighthouse lit. Light: a bright
+   morning. The classes are the ones harbour.ts draws with. */
+.harbour {
+  --night: 1;
+  --hill-far: #131c2b;
+  --terrace: #223047;
+  --scrub: #19283a;
+  --far-wall: #3d4a62;
+  --far-roof: #4a333a;
+  --white: #a3aec4;
+  --cream: #a39676;
+  --ochre: #94713f;
+  --terra: #8a4c40;
+  --rose: #8b5b69;
+  --blue: #49678f;
+  --trim: #c2cbdc;
+  --tile: #76392f;
+  --tile-line: #5a2a24;
+  --glass: #18233a;
+  --lit: #ffcb78;
+  --frame: #6e7a93;
+  --bar: rgb(12 18 30 / 0.55);
+  --shutter-blue: #2f5688;
+  --shutter-green: #2e5f55;
+  --shutter-brown: #5d3a2c;
+  --shutter-white: #b9c3d6;
+  --iron: #0e1522;
+  --iron-light: #5b6b85;
+  --dome: #2b5694;
+  --dome-shine: #5785c4;
+  --brass: #c9973f;
+  --stone-gap: #1b2436;
+  --stone-1: #3a465c;
+  --stone-2: #333e53;
+  --stone-3: #414d64;
+  --coping: #6b7892;
+  --clay: #8d5138;
+  --clay-band: #3f2119;
+  --thatch: #6e5a38;
+  --thatch-line: #4b3d27;
+  --wood: #5b3d2b;
+  --canvas: #b9bfca;
+  --canvas-line: #5f6778;
+  --band: #8e3f3c;
+  --lantern: #ffd58a;
+  --cap: #7a2f30;
+  --lamp: #ffd58a;
+  --lamp-glow: rgb(255 208 130 / 0.6);
+  --net: #24424a;
+  --net-line: #4b7a80;
+  --cork: #b4713f;
+  --cypress: #12291f;
+  --cypress-lit: #2b4c39;
+  --cypress-dark: #0b1b14;
+  --stem: #3b2a26;
+  --leaf: #1f3d2c;
+  --leaf-2: #2c5139;
+  --bract-1: #9e2f6b;
+  --bract-2: #bd3f80;
+  --bract-3: #7f2560;
+  --pollen: #f4e3a1;
+  --trunk: #35271f;
+  --plume: #274538;
+  --plume-lit: #426352;
+  --plume-pink: #7a4a60;
+  --boat-white: #aab4c8;
+  --boat-blue: #27518a;
+  --boat-red: #7c2f2c;
+  --boat-trim: #2f5688;
+  --sail: #b3a88f;
+  --rope: rgb(170 184 210 / 0.45);
+  --sea-top: #16283f;
+  --sea-mid: #0f1d30;
+  --sea-deep: #0a121f;
+  --sea-edge: rgb(150 180 225 / 0.22);
+  --ripple: rgb(150 185 235 / 0.26);
+  --ripple-lit: rgb(255 212 140 / 0.55);
+  --gull: #8d9ab3;
+  --isle-far: #18253b;
+  --isle-near: #223250;
+  --isle-wall: #7a88a6;
+  --moon-d: inline;
+  --sun-d: none;
+  --isle-sea: #16243b;
+  --star: #cdd9f2;
+}
+:root[data-theme='light'] .harbour {
+  --night: 0;
+  --hill-far: #d5dfd2;
+  --terrace: #b6c4ad;
+  --scrub: #a9bc9b;
+  --far-wall: #f6f3ea;
+  --far-roof: #cc8064;
+  --white: #f4f1e9;
+  --cream: #f4e0b0;
+  --ochre: #e5b262;
+  --terra: #d4775a;
+  --rose: #e6a39c;
+  --blue: #93b6d3;
+  --trim: #fffdf8;
+  --tile: #c05f41;
+  --tile-line: #a04b32;
+  --glass: #3f617f;
+  --lit: #3f617f;
+  --frame: #c9c2b2;
+  --bar: rgb(255 255 255 / 0.55);
+  --shutter-blue: #2a6cb0;
+  --shutter-green: #3c8272;
+  --shutter-brown: #8d5a3f;
+  --shutter-white: #ffffff;
+  --iron: #39455a;
+  --iron-light: #9aa8bd;
+  --dome: #2467ae;
+  --dome-shine: #62a0da;
+  --brass: #c08a2e;
+  --stone-gap: #a89e8b;
+  --stone-1: #d8cfbc;
+  --stone-2: #cbc1ac;
+  --stone-3: #e1d9c8;
+  --coping: #efe9da;
+  --clay: #bd6f48;
+  --clay-band: #7c3f27;
+  --thatch: #c3a366;
+  --thatch-line: #997b45;
+  --wood: #8a5a3a;
+  --canvas: #fffdf6;
+  --canvas-line: #a89c86;
+  --band: #c4534a;
+  --lantern: #cfe6ee;
+  --cap: #b8453c;
+  --net: #5f9596;
+  --net-line: #2f6669;
+  --cork: #d38d4e;
+  --cypress: #2f5b3f;
+  --cypress-lit: #5a8760;
+  --cypress-dark: #22442f;
+  --stem: #7a5443;
+  --leaf: #467a46;
+  --leaf-2: #6b9c52;
+  --bract-1: #d42f7d;
+  --bract-2: #ec5599;
+  --bract-3: #b21f70;
+  --pollen: #fff1ac;
+  --trunk: #7b5b45;
+  --plume: #6d9468;
+  --plume-lit: #98b788;
+  --plume-pink: #d495a8;
+  --boat-white: #fbf9f3;
+  --boat-blue: #2265ab;
+  --boat-red: #bb3f35;
+  --boat-trim: #2a6cb0;
+  --sail: #efe4c6;
+  --rope: rgb(60 74 96 / 0.45);
+  --sea-top: #7cc0d6;
+  --sea-mid: #55a1c2;
+  --sea-deep: #377fa8;
+  --sea-edge: rgb(255 255 255 / 0.8);
+  --ripple: rgb(255 255 255 / 0.55);
+  --ripple-lit: rgb(255 255 255 / 0.95);
+  --gull: #7f8fa3;
+  --isle-far: #cfe0ea;
+  --isle-near: #b4ccc4;
+  --isle-wall: #ffffff;
+  --moon-d: none;
+  --sun-d: inline;
+  --isle-sea: #cfe6ee;
+  --star: transparent;
+}
+
+.harbour :is(.hill-far, .far-wall, .far-roof, .white, .cream, .ochre, .terra, .rose, .blue, .trim, .tile, .glass) {
+  stroke: none;
+}
+.harbour .hill-far { fill: var(--hill-far); }
+.harbour .terrace { fill: none; stroke: var(--terrace); stroke-width: 2.5; stroke-linecap: round; }
+.harbour .scrub { fill: var(--scrub); }
+.harbour .far-wall { fill: var(--far-wall); }
+.harbour .far-roof { fill: var(--far-roof); }
+.harbour .white { fill: var(--white); }
+.harbour .cream { fill: var(--cream); }
+.harbour .ochre { fill: var(--ochre); }
+.harbour .terra { fill: var(--terra); }
+.harbour .rose { fill: var(--rose); }
+.harbour .blue { fill: var(--blue); }
+.harbour .trim { fill: var(--trim); }
+.harbour .shade { fill: rgb(6 10 24 / 0.24); }
+.harbour .tile { fill: var(--tile); }
+.harbour .tile-line { stroke: var(--tile-line); stroke-width: 1.6; }
+.harbour .tile-edge { fill: var(--tile-line); }
+.harbour .glass { fill: var(--glass); }
+.harbour .lit { fill: var(--lit); }
+.harbour .frame { fill: none; stroke: var(--frame); stroke-width: 2.5; }
+.harbour .frame-fill { fill: var(--frame); }
+.harbour .bar { fill: none; stroke: var(--bar); stroke-width: 1.2; }
+.harbour .shutter-blue, .harbour .door-blue { fill: var(--shutter-blue); }
+.harbour .shutter-green, .harbour .door-green { fill: var(--shutter-green); }
+.harbour .shutter-brown, .harbour .door-brown { fill: var(--shutter-brown); }
+.harbour .shutter-white { fill: var(--shutter-white); }
+.harbour .door-white { fill: var(--shutter-blue); }
+.harbour .iron { fill: none; stroke: var(--iron); stroke-width: 1.6; }
+.harbour .iron-fill { fill: var(--iron); }
+.harbour .iron-light { fill: none; stroke: var(--iron-light); stroke-width: 1.6; }
+.harbour .dome { fill: var(--dome); }
+.harbour .dome-shine { fill: var(--dome-shine); }
+.harbour .cross { fill: none; stroke: var(--trim); stroke-width: 2.5; }
+.harbour .hole { fill: var(--glass); }
+.harbour .brass { fill: var(--brass); }
+.harbour .stone-gap { fill: var(--stone-gap); }
+.harbour .stone-1 { fill: var(--stone-1); }
+.harbour .stone-2 { fill: var(--stone-2); }
+.harbour .stone-3 { fill: var(--stone-3); }
+.harbour .coping { fill: var(--coping); }
+.harbour .stone-line { fill: none; stroke: var(--stone-gap); stroke-width: 1.5; }
+.harbour .clay { fill: var(--clay); }
+.harbour .clay-handle { fill: none; stroke: var(--clay); stroke-width: 3; }
+.harbour .clay-band { fill: none; stroke: var(--clay-band); stroke-width: 1.5; }
+.harbour .clay-shade { fill: none; stroke: rgb(6 10 24 / 0.3); stroke-width: 4; }
+.harbour .thatch { fill: var(--thatch); }
+.harbour .thatch-line { stroke: var(--thatch-line); stroke-width: 1.5; }
+.harbour .spar { fill: none; stroke: var(--wood); stroke-width: 2.6; stroke-linecap: round; }
+.harbour .spar-fill { fill: var(--wood); }
+.harbour .canvas { fill: var(--canvas); }
+.harbour .canvas-rope { fill: none; stroke: var(--canvas-line); stroke-width: 0.9; }
+.harbour .band { fill: var(--band); }
+.harbour .lantern { fill: var(--lantern); }
+.harbour .cap { fill: var(--cap); }
+.harbour .net { fill: var(--net); }
+.harbour .net-line { fill: none; stroke: var(--net-line); stroke-width: 1.4; }
+.harbour .cork { fill: var(--cork); }
+.harbour .cypress { fill: var(--cypress); }
+.harbour .cypress-lit { fill: none; stroke: var(--cypress-lit); stroke-width: 2.4; stroke-linecap: round; }
+.harbour .cypress-dark { fill: none; stroke: var(--cypress-dark); stroke-width: 2.4; stroke-linecap: round; }
+.harbour .stem { fill: none; stroke: var(--stem); stroke-linecap: round; }
+.harbour .leaf { fill: var(--leaf); }
+.harbour .leaf-2 { fill: var(--leaf-2); }
+.harbour .bract-1 { fill: var(--bract-1); }
+.harbour .bract-2 { fill: var(--bract-2); }
+.harbour .bract-3 { fill: var(--bract-3); }
+.harbour .pollen { fill: var(--pollen); }
+.harbour .trunk { fill: none; stroke: var(--trunk); stroke-width: 9; stroke-linecap: round; }
+.harbour .plume { fill: none; stroke: var(--plume); stroke-width: 2.6; stroke-linecap: round; }
+.harbour .plume-lit { fill: none; stroke: var(--plume-lit); stroke-width: 2.2; stroke-linecap: round; }
+.harbour .plume-pink { fill: none; stroke: var(--plume-pink); stroke-width: 3; stroke-linecap: round; }
+.harbour .wood { fill: var(--wood); }
+.harbour .boom { fill: none; stroke: var(--wood); stroke-width: 4; stroke-linecap: round; }
+.harbour .boat-white { fill: var(--boat-white); }
+.harbour .boat-blue { fill: var(--boat-blue); }
+.harbour .boat-red { fill: var(--boat-red); }
+.harbour .boat-trim { fill: var(--boat-trim); }
+.harbour .sail { fill: var(--sail); }
+.harbour .flag { fill: var(--boat-red); }
+.harbour .rope { fill: none; stroke: var(--rope); stroke-width: 1.2; }
+.harbour .gunwale { fill: none; stroke: var(--wood); stroke-width: 4; stroke-linecap: round; }
+.harbour .strake { fill: none; stroke: var(--boat-red); stroke-width: 3.5; }
+.harbour .seam { fill: none; stroke: rgb(6 10 24 / 0.2); stroke-width: 1; }
+.harbour .fender { fill: none; stroke: var(--iron); stroke-width: 5; }
+.harbour .halo { fill: var(--lit); opacity: calc(var(--night) * 0.18); }
+.harbour .ref-1 { fill: none; stroke: var(--boat-white); stroke-width: 2.4; stroke-linecap: round; opacity: 0.45; }
+.harbour .ref-2 { fill: none; stroke: var(--terra); stroke-width: 2.4; stroke-linecap: round; opacity: 0.55; }
+.harbour .ref-3 { fill: none; stroke: var(--blue); stroke-width: 2.4; stroke-linecap: round; opacity: 0.6; }
+.harbour .ref-lamp { fill: none; stroke: var(--lit); stroke-width: 2.4; stroke-linecap: round; opacity: calc(var(--night) * 0.8); }
+.harbour .ripple { fill: none; stroke: var(--ripple); stroke-width: 1.5; stroke-linecap: round; }
+.harbour .ripple-lit { fill: none; stroke: var(--ripple-lit); stroke-width: 1.5; stroke-linecap: round; }
+.harbour .isle-far { fill: var(--isle-far); }
+.harbour .isle-near { fill: var(--isle-near); }
+.harbour .isle-wall { fill: var(--isle-wall); }
+.harbour .isle-lamp { fill: var(--lit); opacity: max(var(--night), 0.35); }
+.harbour .isle-sea { fill: var(--isle-sea); }
+.harbour .isle-edge { fill: none; stroke: var(--sea-edge); stroke-width: 1; }
+.harbour .isle-roof { fill: var(--band); }
+.harbour .isle-dome { fill: var(--dome); }
+.harbour .isle-spar { fill: none; stroke: var(--isle-wall); stroke-width: 1.2; }
+.harbour .moon-g { display: var(--moon-d); }
+.harbour .sun-g { display: var(--sun-d); }
+.harbour .star { fill: var(--star); }
+.harbour .g-lamp { stop-color: var(--lamp); }

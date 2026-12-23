@@ -1,0 +1,29 @@
+---
+import Brand from './Brand.astro';
+import { url } from '../../lib/site';
+---
+
+<div class="title">
+  <Brand />
+  <a href={url('docs/')}>Docs</a>
+</div>
+
+<style>
+  .title {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+  .title > a:last-child {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    color: var(--muted);
+    font-size: 1.25rem;
+    letter-spacing: -0.02em;
+    text-decoration: none;
+  }
+  .title > a:last-child:hover {
+    color: var(--ink);
+  }
+</style>

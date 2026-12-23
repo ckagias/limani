@@ -153,7 +153,7 @@ enum Act {
     Back,
 }
 
-/// A round of about half a minute on the Dock, as Muelle's companion does one: it waits, walks to
+/// A round of about half a minute on the Dock: it waits, walks to
 /// the left end and across to the right end, then home, blinks, smiles, hops and naps.
 fn round() -> VecDeque<Act> {
     let secs = Duration::from_secs_f32;

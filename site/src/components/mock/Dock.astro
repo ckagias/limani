@@ -1,0 +1,125 @@
+---
+// The Dock as the app lays it out (src/render.rs): icons of 56 px, a gap of 10 for every 48,
+// magnified 1.75 times under the pointer, the dot or bar under a running app. What's in the
+// slot stands above the hovered icon at its real size; the Dock shrinks on a narrow screen.
+import { icons, type IconName } from './icons';
+
+interface Props {
+  items: (IconName | 'apps')[];
+  /** Icons with a divider just before them. */
+  divider: number;
+  /** The icon under the pointer. */
+  over: number;
+  running?: number[];
+  front?: number;
+}
+const { items, divider, over, running = [], front } = Astro.props;
+
+const icon = 56;
+const gap = 12;
+const big = 98;
+const slot = icon + gap;
+const n = items.length;
+const restLeft = (i: number) => i * slot + (i >= divider ? gap : 0);
+const row = restLeft(n - 1) + icon;
+const u = restLeft(over) + icon / 2;
+const reach = 2.5 * slot;
+const sizes = items.map((_, i) => {
+  const d = Math.abs(u - (restLeft(i) + icon / 2));
+  const weight = d < reach ? (1 + Math.cos((Math.PI * d) / reach)) / 2 : 0;
+  return icon * (1 + (big / icon - 1) * weight);
+});
+const lefts: number[] = [];
+sizes.reduce((x, size, i) => {
+  const left = x + (i === divider ? gap : 0);
+  lefts.push(left);
+  return left + size + gap;
+}, 0);
+// The point under the pointer stays under it.
+const k = items.map((_, i) => i).reverse().find((i) => restLeft(i) <= u) ?? 0;
+const [from, to] = k === n - 1 ? [restLeft(k), row] : [restLeft(k), restLeft(k + 1)];
+const [start, stop] = k === n - 1 ? [lefts[k], lefts[k] + sizes[k]] : [lefts[k], lefts[k + 1]];
+const shift = u - (start + ((u - from) / (to - from)) * (stop - start));
+const x0 = lefts[0] + shift - gap;
+const x = lefts.map((l) => l + shift - x0);
+const width = x[n - 1] + sizes[n - 1] + gap;
+const height = big + 2 * gap;
+const bar = icon + 2 * gap;
+const centre = x[over] + sizes[over] / 2;
+const at = (v: number) => `calc(var(--u) * ${+v.toFixed(2)})`;
+const colours = ['#ff5f57', '#ff9f0a', '#ffd60a', '#30d158', '#64d2ff', '#0a84ff', '#5e5ce6', '#bf5af2', '#ff375f'];
+---
+
+<div class="mdock" style={`--u: min(1px, calc((100cqw - 16px) / ${width.toFixed(1)})); width: ${at(width)}; height: ${at(height)}`}>
+  <div class="bar glass" style={`height: ${at(bar)}; border-radius: ${at(gap * 1.6)}`}></div>
+  <i class="line" style={`left: ${at((x[divider - 1] + sizes[divider - 1] + x[divider]) / 2)}; bottom: ${at(gap * 0.6)}; height: ${at(bar - gap * 1.2)}`}></i>
+  {
+    items.map((name, i) => {
+      const place = `left: ${at(x[i])}; bottom: ${at(gap)}; width: ${at(sizes[i])}; height: ${at(sizes[i])}`;
+      return name === 'apps' ? (
+        <svg style={place} viewBox="0 0 100 100">
+          <linearGradient id="mock-apps" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#464854" />
+            <stop offset="1" stop-color="#1e1f26" />
+          </linearGradient>
+          <rect x="7" y="7" width="86" height="86" rx="19.35" fill="url(#mock-apps)" />
+          {colours.map((c, j) => (
+            <rect x={24.2 + (j % 3) * 19.21} y={24.2 + Math.floor(j / 3) * 19.21} width="13.19" height="13.19" rx="3.7" fill={c} />
+          ))}
+        </svg>
+      ) : (
+        <img style={place} src={icons[name].src} width="256" height="256" alt="" loading="lazy" decoding="async" />
+      );
+    })
+  }
+  {
+    running.map((i) => (
+      <i class:list={['dot', { front: i === front }]} style={`left: ${at(x[i] + sizes[i] / 2)}; bottom: ${at(gap * 0.4)}`} />
+    ))
+  }
+  <div class="above" style={`left: ${at(centre)}; bottom: calc(var(--u) * ${+(gap + sizes[over]).toFixed(2)} + 10px)`}>
+    <slot />
+  </div>
+</div>
+
+<style>
+  .mdock {
+    position: absolute;
+    bottom: 8px;
+    left: 50%;
+    translate: -50% 0;
+  }
+  .mdock :global(.bar) {
+    position: absolute;
+    inset: auto 0 0;
+    background-color: rgb(40 40 44 / 0.22);
+    -webkit-backdrop-filter: blur(7px) saturate(1.4);
+    backdrop-filter: blur(7px) saturate(1.4);
+  }
+  img,
+  svg,
+  i,
+  .above {
+    position: absolute;
+  }
+  .line {
+    width: 1px;
+    background: rgb(255 255 255 / 0.3);
+    translate: -50% 0;
+  }
+  .dot {
+    width: calc(var(--u) * 4.8);
+    height: calc(var(--u) * 4.8);
+    margin-bottom: calc(var(--u) * -2.4);
+    border-radius: 99px;
+    background: rgb(255 255 255 / 0.63);
+    translate: -50% 0;
+  }
+  .dot.front {
+    width: calc(var(--u) * 16.8);
+    background: #fff;
+  }
+  .above {
+    translate: -50% 0;
+  }
+</style>
