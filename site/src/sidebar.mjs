@@ -14,6 +14,6 @@ export const sidebar = [
   },
   { label: 'Looks', items: pages('glass', 'buddy', 'seasons') },
   { label: 'Reference', items: pages('shortcuts', 'settings', 'known-limitations') },
-  { label: 'Before you trust it', items: pages('questions', 'privacy', 'memory') },
+  { label: 'Before you trust it', items: pages('questions', 'privacy', 'code-signing-policy', 'memory') },
   { label: 'Project', items: pages('building') },
 ];
