@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- Limani starts on a PC without Microsoft's Visual C++ Redistributable: the part of it that Limani needs is now built into the program.
+
 ## [0.9.18] - 2026-12-22
 
 ### Added
