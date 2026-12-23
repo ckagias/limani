@@ -2,7 +2,7 @@
 // Rows are written by spotlight.ts, so their styles can't be scoped to this file.
 ---
 
-<div class="demo-spot" role="dialog" aria-label="Spotlight" data-spotlight hidden>
+<div class="demo-spot" data-glass="panel" role="dialog" aria-label="Spotlight" data-spotlight hidden>
   <div class="field">
     <svg aria-hidden="true"><use href="#dg-find"></use></svg>
     <input
@@ -35,9 +35,6 @@
     max-height: calc(80% - 12px);
     overflow: hidden;
     border-radius: 14px;
-    background: var(--glass);
-    box-shadow: inset 0 0 0 1px var(--line-strong), var(--shade);
-    backdrop-filter: blur(24px);
     translate: -50% 0;
   }
   .demo-spot .field {

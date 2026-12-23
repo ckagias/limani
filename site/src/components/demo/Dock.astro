@@ -2,7 +2,7 @@
 import { apps, DIVIDER } from './apps';
 ---
 
-<div class="dock" role="toolbar" aria-label="Dock" data-dock>
+<div class="dock" data-glass="dock" role="toolbar" aria-label="Dock" data-dock>
   {apps.map(({ id, name }, i) => (
     <>
       {i === DIVIDER && <i class="divider" />}
@@ -30,9 +30,6 @@ import { apps, DIVIDER } from './apps';
     height: calc(var(--icon) + 2 * var(--gap));
     padding: var(--gap);
     border-radius: calc(var(--gap) * 1.6);
-    background: color-mix(in srgb, var(--paper) 50%, transparent);
-    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.28);
-    backdrop-filter: blur(14px);
     translate: -50% 0;
     touch-action: pan-y;
     user-select: none;

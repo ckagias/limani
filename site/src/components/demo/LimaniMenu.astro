@@ -27,7 +27,7 @@ const documents = [['files', 'Harbour map.pdf'], ['files', 'Ferry times.txt'], [
 ---
 
 <div class="menus" data-menu hidden>
-  <div class="sheet main" id="demo-menu" role="menu" aria-label="Limani menu" tabindex="-1" data-main>
+  <div class="sheet main" data-glass="menu" id="demo-menu" role="menu" aria-label="Limani menu" tabindex="-1" data-main>
     {items.map((item) =>
       item ? (
         <button
@@ -48,7 +48,7 @@ const documents = [['files', 'Harbour map.pdf'], ['files', 'Ferry times.txt'], [
       ),
     )}
   </div>
-  <div class="sheet sub" role="menu" aria-label="Recent Items" data-sub hidden>
+  <div class="sheet sub" data-glass="menu" role="menu" aria-label="Recent Items" data-sub hidden>
     <button type="button" role="menuitem" tabindex="-1" aria-disabled="true">Applications</button>
     {apps.map(([id, name]) => <button type="button" role="menuitem" tabindex="-1" data-open={id} data-recent>{name}</button>)}
     <hr />
@@ -70,9 +70,6 @@ const documents = [['files', 'Harbour map.pdf'], ['files', 'Ferry times.txt'], [
     position: absolute;
     padding: 5px;
     border-radius: 10px;
-    background: var(--glass);
-    box-shadow: inset 0 0 0 1px var(--line-strong), 0 4px 16px rgb(0 0 0 / 0.24);
-    backdrop-filter: blur(24px);
     outline: 0;
     pointer-events: auto;
     user-select: none;

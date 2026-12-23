@@ -26,12 +26,15 @@ import Icons from './Icons.astro';
 
 <script>
   import { start } from './demo';
-  document.querySelectorAll<HTMLElement>('[data-demo]').forEach(start);
+  import { bendGlass } from './glass';
+  document.querySelectorAll<HTMLElement>('[data-demo]').forEach((demo) => {
+    start(demo);
+    bendGlass(demo);
+  });
 </script>
 
 <style>
   .demo {
-    --glass: color-mix(in srgb, var(--paper) 66%, transparent);
     --well: color-mix(in srgb, var(--ink) 12%, transparent);
     --shade: 0 12px 32px rgb(0 0 0 / 0.28);
     -webkit-tap-highlight-color: transparent;
@@ -51,9 +54,54 @@ import Icons from './Icons.astro';
     text-align: left;
     isolation: isolate;
   }
-  /* Over windows the app's panels turn nearly solid, so what's under them doesn't get in the way */
-  .demo:global(.covered) {
-    --glass: color-mix(in srgb, var(--paper) 95%, transparent);
+  /* The app's clear glass (src/glass.rs, src/lens.rs): a light tint, little blur, a sheen along
+     the top and an edge that catches the light at the top left and bottom right. */
+  .demo :global([data-glass]) {
+    --tint: 30%;
+    --blur: 5px;
+    background:
+      linear-gradient(rgb(255 255 255 / 0.13), transparent min(22%, 32px)),
+      color-mix(in srgb, var(--paper) calc(var(--tint) + var(--more, 0%)), transparent);
+    box-shadow:
+      inset 1px 1px 0.5px rgb(255 255 255 / 0.56),
+      inset -1px -1px 0.5px rgb(255 255 255 / 0.42),
+      inset 0 0 0 1px rgb(255 255 255 / 0.16),
+      inset 0 0 7px rgb(255 255 255 / 0.13),
+      0 8px 24px rgb(0 0 0 / 0.24);
+    -webkit-backdrop-filter: blur(var(--blur)) saturate(1.4);
+    backdrop-filter: blur(var(--blur)) saturate(1.4);
+  }
+  .demo :global([data-glass='dock']) {
+    --tint: 12%;
+    --blur: 1px;
+  }
+  .demo :global([data-glass='panel']),
+  .demo :global([data-glass='menu']) {
+    --tint: 46%;
+    --blur: 9px;
+  }
+  /* The menu bar has no edge of its own: it would run along the screen's */
+  .demo :global([data-glass='bar']) {
+    --tint: 24%;
+    --blur: 6px;
+    box-shadow: none;
+  }
+  .demo :global([data-glass]:not([data-glass='dock'])) {
+    text-shadow: 0 1px 2px color-mix(in srgb, var(--paper) 55%, transparent);
+  }
+  .demo :global(.round[aria-pressed='true'][data-glass]) {
+    background: var(--action);
+    text-shadow: none;
+  }
+  /* Dark words need a paler pane than white ones do */
+  :global([data-theme='light']) .demo :global([data-glass]) {
+    --more: 20%;
+  }
+  @media (prefers-reduced-transparency: reduce) {
+    .demo :global([data-glass]) {
+      --tint: 92%;
+      --more: 0%;
+    }
   }
   .demo :global([hidden]) {
     display: none !important;

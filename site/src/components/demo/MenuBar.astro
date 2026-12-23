@@ -2,7 +2,7 @@
 // The bar along the top. The clock is filled in by demo.ts, so nothing wrong shows before it runs.
 ---
 
-<div class="bar">
+<div class="bar" data-glass="bar">
   <button type="button" class="mark" data-open-menu aria-label="Limani menu" aria-haspopup="menu" aria-expanded="false" aria-controls="demo-menu">
     <svg><use href="#dg-anchor"></use></svg>
   </button>
@@ -37,9 +37,6 @@
     gap: var(--s-1);
     height: 30px;
     padding: 0 var(--s-2);
-    /* Solid enough to read over any photograph */
-    background: color-mix(in srgb, var(--paper) 68%, transparent);
-    backdrop-filter: blur(18px);
     white-space: nowrap;
   }
   svg {
