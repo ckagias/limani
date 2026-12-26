@@ -144,6 +144,8 @@ enum Control {
     Buddy,
     /// The season effect over the screen, picked from pictures.
     Season,
+    /// What the season effect shows over while the PC is in use, chosen from segments.
+    SeasonOver,
     /// The button that uninstalls Limani.
     Uninstall,
     /// The button that looks for a newer Limani.
@@ -197,6 +199,7 @@ impl Control {
                 | Control::BarExtra(_)
                 | Control::WinKey
                 | Control::DockScreen
+                | Control::SeasonOver
         )
     }
 
@@ -533,6 +536,8 @@ const PAGES: [Page; 9] = [
                     Row::new(Control::Season, "Season")
                         .keys("effect snow winter leaves autumn petals spring fireflies summer auto"),
                     switch(Feature::SeasonIdle, "Only when I'm away").keys("idle"),
+                    Row::new(Control::SeasonOver, "Show over")
+                        .keys("everything desktop small windows maximized"),
                 ],
             ),
             card(
@@ -961,7 +966,7 @@ const STACK_BELOW: f32 = 610.0;
 fn stacks(control: Control, card_width: f32, scale: f32) -> bool {
     matches!(
         control,
-        Control::Scene(_) | Control::BarBackground | Control::Buddy
+        Control::Scene(_) | Control::BarBackground | Control::Buddy | Control::SeasonOver
     ) && card_width < STACK_BELOW * scale
 }
 
@@ -1099,6 +1104,8 @@ fn segments(control: Control) -> Vec<&'static str> {
             .iter()
             .map(|screen| screen.label())
             .collect(),
+        // Off, then on, of `Feature::SeasonDesktop`.
+        Control::SeasonOver => vec!["Everything", "Desktop and small windows"],
         // An item with only one way to show has just its box.
         Control::BarExtra(extra) if extra.choices().len() < 3 => Vec::new(),
         Control::BarExtra(extra) => extra.choices()[1..]
@@ -1871,6 +1878,10 @@ impl Window {
             // Without glass the bar is solid either way.
             Control::BarBackground => bar && features.has(Feature::Glass),
             Control::Feature(Feature::SeasonIdle) => self.values.settings.season > 0,
+            // Left for when the PC is alone, there's nothing on screen to keep clear of.
+            Control::SeasonOver => {
+                self.values.settings.season > 0 && !features.has(Feature::SeasonIdle)
+            }
             Control::RevealDelay | Control::RevealSpeed => {
                 self.values.dock_hides || self.values.settings.hide_over_maximized
             }
@@ -2047,7 +2058,13 @@ impl Window {
                 } else if row.control.is_segmented() {
                     // Every segment as wide as the longest name, and all in view.
                     let (w, h) = self.segmented_size(row.control);
-                    target((w, h))
+                    if stacked {
+                        // In the middle of the card, under its name.
+                        let x = left + (right - left - w * s) / 2.0;
+                        Rect::from_xywh(x, y + (ROW - 4.0) * s, w * s, h * s).unwrap()
+                    } else {
+                        target((w, h))
+                    }
                 } else if let Some(value) = self.chosen(row.control) {
                     // Only as wide as what's drawn: the value, the chevrons and the wash.
                     let style = text::Style {
@@ -2113,6 +2130,9 @@ impl Window {
                     } else {
                         text.max(2.0 * above + h)
                     }
+                } else if stacked {
+                    // Segments under their name, with the same room below them.
+                    text + SEGMENT_HEIGHT + 8.0
                 } else {
                     text
                 } * s;
@@ -2121,6 +2141,7 @@ impl Window {
                     && !row.check
                     && !row.control.is_picker()
                     && !row.control.is_slider()
+                    && !stacked
                 {
                     let level = block_shift(lines.len(), s);
                     Rect::from_xywh(
@@ -2715,6 +2736,7 @@ impl Window {
             Control::LiquidGlass => settings.liquid_glass = LiquidGlass::ALL[i],
             Control::Buddy => settings.buddy = i as u8,
             Control::Season => settings.season = i as u8,
+            Control::SeasonOver => settings.features.set(Feature::SeasonDesktop, i == 1),
             Control::Scene(scene) => scene.set(settings, &mut self.values.dock_hides, i),
             Control::Accent => settings.accent = Accent::ALL[i],
             Control::Highlight => settings.highlight = HIGHLIGHTS[i],
@@ -4674,6 +4696,7 @@ impl Window {
             Control::DockScreen => DockOn::fixed_choices(crate::shell::screens().len())
                 .iter()
                 .position(|v| *v == s.dock_on),
+            Control::SeasonOver => Some(usize::from(s.has(Feature::SeasonDesktop))),
             Control::BarExtra(extra) => {
                 let shown = match s.extras[extra as usize] {
                     Shown::Never => kept(extra),
@@ -6423,10 +6446,14 @@ mod tests {
             ("Appearance", Control::SidebarSize),
             ("Shortcuts & Switcher", Control::WinKey),
             ("Desktop & Dock", Control::DockScreen),
+            ("Appearance", Control::SeasonOver),
         ] {
             w.page = page(name);
             // The Dock's screens are out of reach on a PC with only one.
             w.values.settings.dock_on = DockOn::Main;
+            // Show over waits for a season that shows while the PC is in use.
+            w.values.settings.season = 1;
+            w.values.settings.features.set(Feature::SeasonIdle, false);
             if !w.enabled(control) {
                 continue;
             }
@@ -6810,7 +6837,8 @@ mod tests {
         for info in &crate::settings::FEATURES {
             // The first two are one pop-up, Minimized window animation, and the previews'
             // two are another, Show window previews on hover.
-            // MenuBarStatus has none either: the checkboxes of `STATUS_ITEMS` stand for it.
+            // MenuBarStatus has none either: the checkboxes of `STATUS_ITEMS` stand for it,
+            // and SeasonDesktop is picked by name, in the segments of Show over.
             if matches!(
                 info.feature,
                 Feature::MinimizeAnimation
@@ -6819,6 +6847,7 @@ mod tests {
                     | Feature::PreviewSingle
                     | Feature::MenuBarStatus
                     | Feature::MenuBarBackground
+                    | Feature::SeasonDesktop
             ) {
                 continue;
             }

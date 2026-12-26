@@ -18,6 +18,6 @@ Petals, leaves and snow settle on top of your windows and the Dock, and a quick 
 
 It is off until you choose a season in **Settings → Appearance → Seasons**. **Auto** follows the date.
 
-By default an effect only starts after two minutes of leaving the PC alone, and stops at the first touch. Switch off **Only when I'm away** to keep it on while you work.
+By default an effect only starts after two minutes of leaving the PC alone, and stops at the first touch. Switch off **Only when I'm away** to keep it on while you work, over the desktop and smaller windows.
 
 It stays away while a full-screen app is in front, while the PC is locked and while battery saver is on.

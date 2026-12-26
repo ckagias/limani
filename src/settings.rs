@@ -97,6 +97,7 @@ pub enum Feature {
     StartButton,
     MusicVisualizer,
     SeasonIdle,
+    SeasonDesktop,
 }
 
 /// Each feature's key in the settings file, whether it starts on, and the file's comment.
@@ -125,7 +126,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 63] = [
+pub const FEATURES: [FeatureInfo; 64] = [
     on(
         Feature::ShowPreviews,
         "show_previews",
@@ -439,7 +440,12 @@ pub const FEATURES: [FeatureInfo; 63] = [
     on(
         Feature::SeasonIdle,
         "season_only_when_away",
-        "the season effect only shows while the PC has been left alone for a little while, and goes at the first touch; off, it shows all the time and the pointer can sweep snow off the windows",
+        "the season effect only shows while the PC has been left alone for a little while, and goes at the first touch; off, it also shows while you work and the pointer can sweep snow off the windows",
+    ),
+    on(
+        Feature::SeasonDesktop,
+        "season_desktop_only",
+        "with season_only_when_away off, the season effect goes while windows fill the Dock's screen, so it only shows over the desktop and smaller windows; off, it shows over everything but full-screen apps",
     ),
 ];
 

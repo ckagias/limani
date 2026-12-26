@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- Settings › Appearance › Seasons: Show over, Everything or Desktop and small windows. With the second, which it starts with, the effect goes while a window is maximized or windows fill the Dock's screen between them, and comes back after, so it falls over the desktop and smaller windows only. A full-screen app keeps it away with either. It counts while Only when I'm away is off, and is dim otherwise.
+
 ## [0.9.19] - 2026-12-23
 
 ### Fixed

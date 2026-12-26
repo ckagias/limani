@@ -14,7 +14,8 @@
 //! The snow lives in one see-through window that the pointer passes through and that
 //! screenshots leave out. Nothing is kept while the effect is off, and everything is let go
 //! once it has ended. It stays away while a full-screen app is in front, while the PC is
-//! locked, and while Windows' battery saver is on.
+//! locked, and while Windows' battery saver is on, and by choice while windows fill the Dock's
+//! screen (see `allowed`).
 
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::time::{Duration, Instant};
@@ -63,6 +64,15 @@ const FADE_IN: Duration = Duration::from_millis(1800);
 const FADE_OUT: Duration = Duration::from_millis(600);
 /// How often the Dock looks at how long the PC has been left alone, while nothing shows.
 pub const WAITING_MS: u32 = 1000;
+
+/// Whether the effect may show over what is on the screens. Never while a full-screen app is
+/// in front. With `desktop_only` it also goes while `filled`, windows filling the Dock's
+/// screen, so it falls over the desktop and smaller windows only; that choice doesn't count
+/// with `idle_only`, when nobody is there to be snowed on.
+pub fn allowed(fullscreen: bool, filled: bool, desktop_only: bool, idle_only: bool) -> bool {
+    !fullscreen && (idle_only || !desktop_only || !filled)
+}
+
 /// The flakes' colour: a white with a touch of blue.
 const COLOUR: [f32; 3] = [236.0, 244.0, 255.0];
 /// The flake pictures: radii from 1 to 3 pixels, in this many steps.
@@ -976,7 +986,7 @@ impl Seasons {
 
     /// Starts, looks after or ends the effect as things are now: `effect` is the setting (0
     /// is off), `idle_only` that it only shows while the PC is left alone, `area` the screen it
-    /// covers, `allowed` false while a full-screen app is in front, and `dock` the Dock's bar
+    /// covers, `allowed` false while what's on screen keeps it away, and `dock` the Dock's bar
     /// on that screen, if snow may settle on it. Returns the pace the Dock's timer should now
     /// keep, if it changed.
     pub fn update(
@@ -2331,6 +2341,25 @@ mod tests {
         assert_eq!(Effect::from_setting(4, 12), Some(Effect::Leaves));
         assert_eq!(Effect::from_setting(5, 6), Some(Effect::Snow));
         assert_eq!(NAMES.len(), 5);
+    }
+
+    #[test]
+    fn filled_screens_keep_it_away_only_by_choice_and_while_in_use() {
+        for desktop_only in [false, true] {
+            for idle_only in [false, true] {
+                // A full-screen app keeps it away whatever is chosen.
+                for filled in [false, true] {
+                    assert!(!allowed(true, filled, desktop_only, idle_only));
+                }
+                // Over the desktop and smaller windows it always shows.
+                assert!(allowed(false, false, desktop_only, idle_only));
+            }
+        }
+        assert!(!allowed(false, true, true, false));
+        assert!(allowed(false, true, false, false));
+        // Left for when the PC is alone, it shows as before.
+        assert!(allowed(false, true, true, true));
+        assert!(allowed(false, true, false, true));
     }
 
     #[test]

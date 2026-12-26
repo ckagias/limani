@@ -1333,6 +1333,17 @@ impl Dock {
         self.seasons_tick();
     }
 
+    /// Whether what's on the screens lets the season effect show. A screen that windows fill
+    /// is known whatever the settings for hiding the Dock and menu bar there say.
+    fn season_allowed(&self) -> bool {
+        seasons::allowed(
+            self.fullscreen.is_some(),
+            self.front_maximized.contains(&self.screen().monitor),
+            self.settings.has(Feature::SeasonDesktop),
+            self.settings.has(Feature::SeasonIdle),
+        )
+    }
+
     /// Starts, moves on or ends the season effect.
     fn seasons_tick(&mut self) {
         let area = self.screen().monitor;
@@ -1346,11 +1357,12 @@ impl Dock {
                 right: stand.right,
                 bottom: area.bottom - 1,
             });
+        let allowed = self.season_allowed();
         let pace = self.seasons.update(
             self.settings.season,
             self.settings.has(Feature::SeasonIdle),
             area,
-            self.fullscreen.is_none(),
+            allowed,
             self.scale,
             dock,
         );
@@ -1864,6 +1876,7 @@ impl Dock {
         } else {
             Some(foreground)
         };
+        let season_allowed = self.season_allowed();
         self.front_maximized = maximized_screens(front_window);
         self.sync_hiding();
         let rebuilt = self.active.len() != self.apps.len();
@@ -1882,6 +1895,10 @@ impl Dock {
             self.redraw();
         } else {
             self.start_animating();
+        }
+        // The season effect goes or comes back with a window at once, not at its timer's turn.
+        if self.settings.season > 0 && self.season_allowed() != season_allowed {
+            self.seasons_tick();
         }
     }
 
