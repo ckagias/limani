@@ -77,7 +77,7 @@ limani/
 │   ├── running.rs          # Windows that would show on the taskbar, and what happens to them
 │   ├── spotlight.rs        # Spotlight, with search.rs, calc.rs, search_sources.rs and clipboard.rs
 │   ├── apps_view.rs        # Apps, the launcher
-│   ├── control.rs          # Control Center
+│   ├── control.rs          # Control Center, with backlight.rs (a laptop screen's brightness)
 │   ├── notifications.rs    # Notification Center, with widgets.rs and figures.rs
 │   ├── desktop_click.rs    # Click wallpaper to show desktop
 │   ├── genie.rs, zoom.rs   # Minimize effects

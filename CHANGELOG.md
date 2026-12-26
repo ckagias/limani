@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.9.20] - 2026-12-26
+
 ### Added
 
 - Settings › Appearance › Seasons: Show over, Everything or Desktop and small windows. With the second, which it starts with, the effect goes while a window is maximized or windows fill the Dock's screen between them, and comes back after, so it falls over the desktop and smaller windows only. A full-screen app keeps it away with either. It counts while Only when I'm away is off, and is dim otherwise.
@@ -470,7 +472,8 @@ The first release, a pre-release: every main feature is in, and some are new. Pl
 
 - A settings window with a switch for every feature, kept in `%APPDATA%\Limani\settings.ini`
 
-[Unreleased]: https://github.com/ckagias/limani/compare/v0.9.19...HEAD
+[Unreleased]: https://github.com/ckagias/limani/compare/v0.9.20...HEAD
+[0.9.20]: https://github.com/ckagias/limani/compare/v0.9.19...v0.9.20
 [0.9.19]: https://github.com/ckagias/limani/compare/v0.9.18...v0.9.19
 [0.9.18]: https://github.com/ckagias/limani/compare/v0.9.17...v0.9.18
 [0.9.17]: https://github.com/ckagias/limani/compare/v0.9.16...v0.9.17
