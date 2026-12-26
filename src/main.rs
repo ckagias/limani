@@ -1364,10 +1364,13 @@ impl Dock {
     fn buddy_look_at_power(&mut self) {
         if self.settings.buddy == 0 {
             self.buddy_power = BuddyPower::default();
-        } else if let Some(power) = status::power()
-            && self.buddy_power.read(power)
-        {
-            self.buddy_react(buddy::Event::Charger);
+        } else if let Some(power) = status::power() {
+            if self.buddy_power.read(power) {
+                self.buddy_react(buddy::Event::Charger);
+            }
+        } else {
+            // With no battery to read, the Buddy mustn't stay worn out by the last one.
+            self.buddy_power.low = false;
         }
     }
 
