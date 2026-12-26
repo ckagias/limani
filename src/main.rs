@@ -4233,6 +4233,8 @@ fn check(hwnd: HWND) {
         crate::win::start_timer(hwnd, SETTLE_TIMER, SETTLE_MS);
     } else {
         fit_to_screen(hwnd);
+        // Which screens windows fill is kept by where the screens are, which may have changed.
+        with_dock(|d| d.update_active());
     }
 }
 
@@ -5705,6 +5707,7 @@ unsafe extern "system" fn window_proc(
             shell::hide_taskbar();
             with_dock(|d| d.work_area_retries = 0);
             fit_to_screen(hwnd);
+            with_dock(|d| d.update_active());
             LRESULT(0)
         }
         WM_WINDOW_MINIMIZED => {
