@@ -1916,6 +1916,29 @@ impl Dock {
             bar.set_app_name(&name);
         }
         self.update_language();
+        self.look_at_filled_screens();
+        let rebuilt = self.active.len() != self.apps.len();
+        if rebuilt {
+            self.active = (0..self.apps.len())
+                .map(|_| Animated::new(0.0, 0.15, 0.15))
+                .collect();
+        }
+        for (i, active) in self.active.iter_mut().enumerate() {
+            active.target = if Some(i) == front { 1.0 } else { 0.0 };
+            if rebuilt {
+                active.value = active.target;
+            }
+        }
+        if rebuilt {
+            self.redraw();
+        } else {
+            self.start_animating();
+        }
+    }
+
+    /// Looks at which screens windows fill, for what hides there. The front app and its name
+    /// stay as they are, so this can run while a menu of Limani's own is in front.
+    fn look_at_filled_screens(&mut self) {
         // A maximized app hides the menu bar and Dock, none does on the desktop. The
         // foreground window alone can't tell:
         // after the last app is minimized Windows may leave that window, its hidden taskbar
@@ -1934,23 +1957,6 @@ impl Dock {
         let season_allowed = self.season_allowed();
         self.front_maximized = maximized_screens(front_window);
         self.sync_hiding();
-        let rebuilt = self.active.len() != self.apps.len();
-        if rebuilt {
-            self.active = (0..self.apps.len())
-                .map(|_| Animated::new(0.0, 0.15, 0.15))
-                .collect();
-        }
-        for (i, active) in self.active.iter_mut().enumerate() {
-            active.target = if Some(i) == front { 1.0 } else { 0.0 };
-            if rebuilt {
-                active.value = active.target;
-            }
-        }
-        if rebuilt {
-            self.redraw();
-        } else {
-            self.start_animating();
-        }
         // The season effect goes or comes back with a window at once, not at its timer's turn.
         if self.settings.season > 0 && self.season_allowed() != season_allowed {
             self.seasons_tick();
@@ -4237,7 +4243,7 @@ fn check(hwnd: HWND) {
     } else {
         fit_to_screen(hwnd);
         // Which screens windows fill is kept by where the screens are, which may have changed.
-        with_dock(|d| d.update_active());
+        with_dock(|d| d.look_at_filled_screens());
     }
 }
 
@@ -5710,7 +5716,7 @@ unsafe extern "system" fn window_proc(
             shell::hide_taskbar();
             with_dock(|d| d.work_area_retries = 0);
             fit_to_screen(hwnd);
-            with_dock(|d| d.update_active());
+            with_dock(|d| d.look_at_filled_screens());
             LRESULT(0)
         }
         WM_WINDOW_MINIMIZED => {
