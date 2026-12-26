@@ -9,6 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 
 - Settings › Appearance › Seasons: Show over, Everything or Desktop and small windows. With the second, which it starts with, the effect goes while a window is maximized or windows fill the Dock's screen between them, and comes back after, so it falls over the desktop and smaller windows only. A full-screen app keeps it away with either. It counts while Only when I'm away is off, and is dim otherwise.
+- A battery menu, as on macOS: clicking the menu bar's battery shows the charge, whether the PC runs on its battery or the power adapter and whether it is charging, the time remaining when Windows has an estimate, the charge of connected Bluetooth devices that tell it, and Battery Settings. It opens in place of Control Center or Windows' Quick Settings.
 
 ## [0.9.19] - 2026-12-23
 

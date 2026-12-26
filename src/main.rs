@@ -6405,7 +6405,8 @@ fn menubar_click(hwnd: HWND, item: menubar::Item) {
         {
             ethernet_menu(hwnd);
         }
-        menubar::Item::Battery | menubar::Item::Network => {
+        menubar::Item::Battery => battery_menu(hwnd),
+        menubar::Item::Network => {
             if with_dock(|d| d.menubar.current().control_center()).unwrap_or(false) {
                 control_center(item);
             } else {
@@ -6579,6 +6580,40 @@ fn bluetooth_menu(hwnd: HWND, item: menubar::Item) {
         shell::open(w!("ms-settings:bluetooth"));
     }
     with_dock(|d| d.read_extras());
+}
+
+/// The charge, where the power comes from and what's left of it, and the charge of connected
+/// Bluetooth devices, as macOS's Battery menu.
+fn battery_menu(hwnd: HWND) {
+    let Some(power) = status::power() else {
+        return;
+    };
+    let mut menu = menu::Menu::new();
+    menu.title_with("Battery", Some(format!("{}%", power.battery.percent)));
+    for line in power.lines() {
+        menu.add(0, line).info();
+    }
+    // As last read for the menu bar's own items, while that's asked for.
+    let show = with_dock(|d| d.settings.has(Feature::MenuBarDeviceBattery)).unwrap_or(false);
+    let bluetooth = devices::seen().bluetooth;
+    let charged = bluetooth.charged();
+    if show && !charged.is_empty() {
+        menu.separator();
+        menu.heading("Devices");
+        for (device, percent) in charged {
+            let item = menu.add(0, menu_text(&device.name));
+            item.badge(menu::Icon::Device(device.kind))
+                .checked(true)
+                .info()
+                .detail(format!("{percent}%"));
+        }
+    }
+    menu.separator();
+    menu.add(MENU_EXTRA_SETTINGS, "Battery Settings…");
+    let opens = |choice| choice == MENU_EXTRA_SETTINGS;
+    if menubar_menu(hwnd, menubar::Item::Battery, menu, opens) == MENU_EXTRA_SETTINGS {
+        shell::open(w!("ms-settings:powersleep"));
+    }
 }
 
 /// Each screen's brightness, as macOS's Display menu.
@@ -6971,9 +7006,9 @@ fn menubar_menu(
 
 /// Whether clicking `item` opens Control Center, while that's on.
 fn opens_control_center(item: menubar::Item, cable: bool) -> bool {
-    use menubar::Item::{Battery, ControlCenter, Network};
+    use menubar::Item::{ControlCenter, Network};
     match item {
-        Battery | ControlCenter => true,
+        ControlCenter => true,
         Network => !cable,
         _ => false,
     }

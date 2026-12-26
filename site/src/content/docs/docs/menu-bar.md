@@ -46,7 +46,7 @@ The **keyboard language** (like EN) opens a menu of your keyboard languages. Cho
 
 ![The keyboard language menu](../../../../../docs/language-menu.webp)
 
-The **speaker** opens the Sound menu: a volume slider and the speakers and headphones sound can play on. While sound plays on headphones, headphones take the speaker's place. Windows can take headphones in a PC's own jack for speakers: tick **These Are Headphones**, and Limani remembers it for that output. The battery has its percentage inside it, and opens [Control Center](../control-center/).
+The **speaker** opens the Sound menu: a volume slider and the speakers and headphones sound can play on. While sound plays on headphones, headphones take the speaker's place. Windows can take headphones in a PC's own jack for speakers: tick **These Are Headphones**, and Limani remembers it for that output. The battery has its percentage inside it, and opens the battery menu.
 
 On a cable, the **network icon** opens the Ethernet menu: whether you're connected, the link's speed, your IPv4 address and Network Settings.
 

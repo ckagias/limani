@@ -129,6 +129,16 @@ impl Bluetooth {
             })
             .collect()
     }
+
+    /// The connected devices that tell their charge, each with it, in the order listed.
+    pub fn charged(&self) -> Vec<(&Device, u8)> {
+        let on = self.on == Some(true);
+        self.devices
+            .iter()
+            .filter(|d| on && d.connected)
+            .filter_map(|d| Some((d, d.battery?)))
+            .collect()
+    }
 }
 
 /// What to read: only what an item in the bar asks for.
@@ -549,6 +559,33 @@ mod tests {
         );
         bluetooth.on = Some(false);
         assert!(bluetooth.charges().is_empty());
+    }
+
+    #[test]
+    fn the_battery_menu_lists_each_connected_device_that_tells_its_charge() {
+        let device = |name: &str, connected, battery| Device {
+            name: name.to_owned(),
+            connected,
+            battery,
+            kind: Kind::Headphones,
+        };
+        let mut bluetooth = Bluetooth {
+            on: Some(true),
+            devices: vec![
+                device("Buds", true, Some(82)),
+                device("Cans", true, Some(40)),
+                device("Mute", true, None),
+                device("Away", false, Some(10)),
+            ],
+        };
+        let listed: Vec<_> = bluetooth
+            .charged()
+            .into_iter()
+            .map(|(d, percent)| (d.name.clone(), percent))
+            .collect();
+        assert_eq!(listed, [("Buds".to_owned(), 82), ("Cans".to_owned(), 40)]);
+        bluetooth.on = Some(false);
+        assert!(bluetooth.charged().is_empty());
     }
 
     #[test]

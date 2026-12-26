@@ -238,10 +238,93 @@ pub fn volume_of(volume: &IAudioEndpointVolume) -> Option<Volume> {
     }
 }
 
-fn battery() -> Option<Battery> {
+fn system_power() -> Option<SYSTEM_POWER_STATUS> {
     let mut power = SYSTEM_POWER_STATUS::default();
     unsafe { GetSystemPowerStatus(&mut power) }.ok()?;
+    Some(power)
+}
+
+fn battery() -> Option<Battery> {
+    let power = system_power()?;
     battery_of(power.BatteryFlag, power.BatteryLifePercent)
+}
+
+/// What the battery menu says, read as it opens.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Power {
+    pub battery: Battery,
+    /// Whether the power adapter is plugged in; None where Windows can't tell.
+    pub plugged_in: Option<bool>,
+    /// The seconds of charge left, where Windows has an estimate.
+    pub seconds_left: Option<u32>,
+}
+
+impl Power {
+    /// The battery menu's lines under the percentage. What Windows doesn't say is left out.
+    pub fn lines(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        if let Some(plugged_in) = self.plugged_in {
+            let source = if plugged_in {
+                "Power Adapter"
+            } else {
+                "Battery"
+            };
+            lines.push(format!("Power Source: {source}"));
+        }
+        let plugged_in = self.plugged_in == Some(true);
+        if self.battery.charging {
+            lines.push("Charging".to_owned());
+        } else if plugged_in {
+            let state = if self.battery.percent >= 100 {
+                "Fully Charged"
+            } else {
+                "Not Charging"
+            };
+            lines.push(state.to_owned());
+        }
+        // An estimate of the time left only means something while the battery runs down.
+        if !plugged_in
+            && !self.battery.charging
+            && let Some(seconds) = self.seconds_left
+        {
+            lines.push(time_left(seconds));
+        }
+        lines
+    }
+}
+
+/// The time left, saying its unit: hours and minutes from an hour up, minutes alone under it.
+fn time_left(seconds: u32) -> String {
+    match seconds / 60 {
+        1 => "1 minute remaining".to_owned(),
+        minutes @ ..60 => format!("{minutes} minutes remaining"),
+        minutes => format!("{}:{:02} hours remaining", minutes / 60, minutes % 60),
+    }
+}
+
+pub fn power() -> Option<Power> {
+    let power = system_power()?;
+    power_of(
+        power.ACLineStatus,
+        power.BatteryFlag,
+        power.BatteryLifePercent,
+        power.BatteryLifeTime,
+    )
+}
+
+/// The same from what Windows says of the adapter, the battery and the seconds it has left.
+fn power_of(line: u8, flag: u8, percent: u8, seconds: u32) -> Option<Power> {
+    Some(Power {
+        battery: battery_of(flag, percent)?,
+        // 0: unplugged; 1: plugged in; 255: unknown.
+        plugged_in: match line {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        },
+        // All ones: unknown. Under a minute would only read as 0:00.
+        seconds_left: (seconds != u32::MAX && seconds >= 60).then_some(seconds),
+    })
 }
 
 /// The battery as Windows describes it by its flags and percent.
@@ -279,5 +362,53 @@ mod tests {
         assert!(battery_of(128, 0).is_none());
         assert!(battery_of(255, 255).is_none());
         assert!(battery_of(0, 255).is_none());
+        assert!(power_of(1, 128, 255, u32::MAX).is_none());
+    }
+
+    #[test]
+    fn on_the_battery_the_menu_says_how_long_is_left() {
+        let power = power_of(0, 0, 62, 2 * 3600 + 5 * 60 + 59).unwrap();
+        assert_eq!(
+            power.lines(),
+            ["Power Source: Battery", "2:05 hours remaining"]
+        );
+        let power = power_of(0, 2, 9, 45 * 60).unwrap();
+        assert_eq!(
+            power.lines(),
+            ["Power Source: Battery", "45 minutes remaining"]
+        );
+    }
+
+    #[test]
+    fn a_time_windows_does_not_know_is_left_out() {
+        for seconds in [u32::MAX, 59, 0] {
+            let power = power_of(0, 0, 62, seconds).unwrap();
+            assert_eq!(power.seconds_left, None);
+            assert_eq!(power.lines(), ["Power Source: Battery"]);
+        }
+        assert_eq!(time_left(3600), "1:00 hours remaining");
+        assert_eq!(time_left(60), "1 minute remaining");
+    }
+
+    #[test]
+    fn on_the_adapter_the_menu_says_whether_it_charges() {
+        let lines = |flag, percent, seconds| power_of(1, flag, percent, seconds).unwrap().lines();
+        let source = "Power Source: Power Adapter";
+        assert_eq!(lines(8, 60, u32::MAX), [source, "Charging"]);
+        assert_eq!(lines(0, 100, u32::MAX), [source, "Fully Charged"]);
+        // Held back to spare the battery.
+        assert_eq!(lines(0, 80, u32::MAX), [source, "Not Charging"]);
+        // No time left is told while plugged in, whatever Windows says.
+        assert_eq!(lines(8, 60, 3600), [source, "Charging"]);
+        assert_eq!(lines(0, 80, 3600), [source, "Not Charging"]);
+    }
+
+    #[test]
+    fn an_unknown_power_source_is_not_named() {
+        assert!(power_of(255, 0, 50, u32::MAX).unwrap().lines().is_empty());
+        assert_eq!(
+            power_of(255, 8, 50, u32::MAX).unwrap().lines(),
+            ["Charging"]
+        );
     }
 }

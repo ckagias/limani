@@ -1593,7 +1593,7 @@ pub struct Parts {
     pub visualizer: bool,
     /// The processor, memory and network.
     pub stats: bool,
-    /// The Control Center item; with it, the status icons open Control Center too.
+    /// The Control Center item; with it, the network icon opens Control Center too.
     pub control_center: bool,
     /// The magnifying glass that opens Spotlight.
     pub spotlight: bool,
