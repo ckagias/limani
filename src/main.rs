@@ -370,6 +370,8 @@ struct Dock {
     /// The hovered app's name, above its icon.
     label: label::Label,
     buddy: buddy::Buddy,
+    /// The power as the Buddy last saw it.
+    buddy_power: BuddyPower,
     /// The season effect over the screen while the PC is left alone.
     seasons: seasons::Seasons,
     /// Listening to the music for the Now Playing item's bars, while they show.
@@ -523,6 +525,29 @@ struct Dock {
     last_work_area_set: Instant,
     /// The dock gave up on the work area and has looked again since.
     work_area_looked_again: bool,
+}
+
+/// What the Buddy's looks at the power have found.
+#[derive(Clone, Copy, Default)]
+struct BuddyPower {
+    /// Whether the power adapter was plugged in; None until Windows has said.
+    plugged_in: Option<bool>,
+    /// The battery is running low, with nothing filling it.
+    low: bool,
+}
+
+impl BuddyPower {
+    /// Takes in a new reading, and says whether the adapter has just been plugged in: not
+    /// the first time it's seen in, nor while it stays in.
+    fn read(&mut self, power: status::Power) -> bool {
+        let just_plugged = self.plugged_in == Some(false) && power.plugged_in == Some(true);
+        self.plugged_in = power.plugged_in.or(self.plugged_in);
+        // Low from where the menu bar's battery turns red.
+        self.low = power.plugged_in != Some(true)
+            && !power.battery.charging
+            && power.battery.percent <= 20;
+        just_plugged
+    }
 }
 
 /// An icon being dragged.
@@ -744,6 +769,8 @@ impl Dock {
             return;
         }
         self.attention.insert(app.key(), Instant::now());
+        // Only a new request gets this far, not the flashes that follow it.
+        self.buddy_react(buddy::Event::Attention);
         self.start_timer(ATTENTION_TIMER, ATTENTION_MS);
         self.start_animating();
     }
@@ -1314,12 +1341,32 @@ impl Dock {
 
     /// Starts or stops the Buddy's timer as the setting says.
     fn buddy_sync(&mut self) {
+        self.buddy_look_at_power();
         if self.settings.buddy > 0 {
             self.start_timer(BUDDY_TIMER, BUDDY_MS);
             self.buddy_tick();
         } else {
             self.stop_timer(BUDDY_TIMER);
             self.buddy.update(0, None, None, true, self.scale);
+        }
+    }
+
+    /// Passes on something that has happened, for the Buddy to react to.
+    fn buddy_react(&mut self, event: buddy::Event) {
+        if self.settings.buddy > 0 {
+            self.buddy.react(event);
+        }
+    }
+
+    /// Looks at the power for the Buddy, which marks the adapter going in and a battery
+    /// running low. Nothing is read while it's off.
+    fn buddy_look_at_power(&mut self) {
+        if self.settings.buddy == 0 {
+            self.buddy_power = BuddyPower::default();
+        } else if let Some(power) = status::power()
+            && self.buddy_power.read(power)
+        {
+            self.buddy_react(buddy::Event::Charger);
         }
     }
 
@@ -1428,6 +1475,10 @@ impl Dock {
         } else {
             None
         };
+        self.buddy.set_mood(buddy::Mood {
+            low_battery: self.buddy_power.low,
+            music: self.menubar.main().music_playing(),
+        });
         let pace = self.buddy.update(
             usize::from(self.settings.buddy),
             stand,
@@ -3453,6 +3504,7 @@ fn main() -> windows::core::Result<()> {
                 hovered_icon: None,
                 label: label::Label::new(label_window, scale),
                 buddy: buddy::Buddy::new(buddy_window, hwnd),
+                buddy_power: BuddyPower::default(),
                 seasons: seasons::Seasons::new(hwnd),
                 equalizer: None,
                 equalizer_on: false,
@@ -6367,6 +6419,7 @@ unsafe extern "system" fn menubar_proc(
                 }
                 d.check_recycle_bin();
                 d.update_language();
+                d.buddy_look_at_power();
             });
             tray::prune();
             LRESULT(0)
@@ -6713,6 +6766,8 @@ fn count_down(hwnd: HWND) {
         // The sound comes on time, once.
         if !TIMER_RUNG.replace(true) {
             ring();
+            // Before the alert, which may have to wait for another to be answered.
+            with_dock(|d| d.buddy_react(buddy::Event::TimerEnd));
         }
         // Only one alert shows at a time: with another waiting for an answer, this one stays
         // due and is tried again at the next tick.
@@ -7918,6 +7973,44 @@ mod tests {
         launch.land(started);
         assert!(launch.height(at(started, BOUNCE_SECONDS * 0.5)).is_some());
         assert!(launch.height(at(started, BOUNCE_SECONDS)).is_none());
+    }
+
+    fn power(plugged_in: Option<bool>, percent: u8, charging: bool) -> status::Power {
+        status::Power {
+            battery: status::Battery { percent, charging },
+            plugged_in,
+            seconds_left: None,
+        }
+    }
+
+    #[test]
+    fn the_buddy_hears_of_the_adapter_only_as_it_goes_in() {
+        let (unplugged, plugged) = (power(Some(false), 50, false), power(Some(true), 50, true));
+        let mut seen = BuddyPower::default();
+        assert!(!seen.read(plugged), "already in at the start");
+        assert!(!seen.read(plugged), "still in");
+        assert!(!seen.read(unplugged));
+        assert!(seen.read(plugged));
+        assert!(!seen.read(plugged));
+        // A reading Windows can't tell of is passed over.
+        assert!(!seen.read(unplugged));
+        assert!(!seen.read(power(None, 50, false)));
+        assert!(seen.read(plugged));
+    }
+
+    #[test]
+    fn the_buddy_finds_the_battery_low_at_a_fifth_with_nothing_filling_it() {
+        let low = |power| {
+            let mut seen = BuddyPower::default();
+            seen.read(power);
+            seen.low
+        };
+        assert!(low(power(Some(false), 20, false)));
+        assert!(low(power(Some(false), 3, false)));
+        assert!(!low(power(Some(false), 21, false)));
+        assert!(!low(power(Some(true), 10, false)));
+        assert!(!low(power(Some(false), 10, true)));
+        assert!(low(power(None, 10, false)));
     }
 
     #[test]

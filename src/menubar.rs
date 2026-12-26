@@ -542,7 +542,12 @@ impl MenuBar {
 
     /// Something is playing, and the Now Playing item shows it.
     pub fn playing(&self) -> bool {
-        self.parts.now_playing && self.now_playing.as_ref().is_some_and(|now| now.playing)
+        self.parts.now_playing && self.music_playing()
+    }
+
+    /// Something is playing, whether or not the bar has an item for it.
+    pub fn music_playing(&self) -> bool {
+        self.now_playing.as_ref().is_some_and(|now| now.playing)
     }
 
     /// The play or pause mark after the title, or with the visualizer the four bars while it plays.
@@ -714,9 +719,9 @@ impl MenuBar {
             .map(|(item, _, _)| *item)
     }
 
-    /// Where the Buddy can walk in the bar: the widest free stretch between its items, with its
-    /// feet near the bar's bottom edge. None unless the bar is fully shown with nothing
-    /// open and the stretch is wide enough.
+    /// Where the Buddy can walk in the bar: from the app's menus at the left to the first thing
+    /// to their right, with its feet near the bar's bottom edge. None unless the bar is fully
+    /// shown with nothing open and the stretch is wide enough.
     pub fn walkway(&self) -> Option<crate::buddy::Stand> {
         if self.off
             || self.hidden
@@ -727,18 +732,11 @@ impl MenuBar {
         {
             return None;
         }
-        let mut edges: Vec<(f32, f32)> = self.items.iter().map(|&(_, l, r)| (l, r)).collect();
-        edges.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let mut best: Option<(f32, f32)> = None;
-        let mut reach = edges[0].1;
-        for &(left, right) in &edges[1..] {
-            if left - reach > best.map_or(0.0, |(a, b)| b - a) {
-                best = Some((reach, left));
-            }
-            reach = reach.max(right);
-        }
-        let (from, to) = best?;
-        let margin = 8.0 * self.scale;
+        let width = (self.monitor.right - self.monitor.left) as f32;
+        let (from, to) = free_stretch(&self.items, width - 8.0 * self.scale);
+        // Items at the right have room of their own around what they draw, so a hair more
+        // is enough to keep the Buddy off them.
+        let margin = 2.0 * self.scale;
         if to - from < 120.0 * self.scale {
             return None;
         }
@@ -1259,6 +1257,20 @@ impl MenuBar {
         let (pixmap, used) = text::render(text, &style, (400.0 * self.scale) as u32)?;
         Some((pixmap, used as f32))
     }
+}
+
+/// The room between the left-hand items (the mark and the app's name) and whichever other
+/// item comes first after them, or `end` with none there.
+fn free_stretch(items: &[(Item, f32, f32)], end: f32) -> (f32, f32) {
+    let (mut from, mut to) = (0.0_f32, end);
+    for &(item, left, right) in items {
+        if matches!(item, Item::System | Item::App) {
+            from = from.max(right);
+        } else {
+            to = to.min(left);
+        }
+    }
+    (from, to)
 }
 
 /// The text size of the processor, memory and network readout.
@@ -2097,6 +2109,85 @@ mod hiding_tests {
             right: left + width,
             bottom: top + height,
         }
+    }
+
+    #[test]
+    fn the_buddys_stroll_runs_from_the_apps_menus_to_the_first_thing_right_of_them() {
+        let scale = 1.0;
+        let mut bar = MenuBar::new(HWND::default(), scale);
+        bar.monitor = area(100, 0, 1920, 1080);
+        bar.window_visible = true;
+        bar.app_name = "Notes".to_owned();
+        bar.clock = "Fri 4 Dec 23:45".to_owned();
+        let stroll = |bar: &mut MenuBar| {
+            bar.paint(&mut Pixmap::new(1920, HEIGHT as u32).unwrap());
+            let stand = bar.walkway().unwrap();
+            let (from, to) = (stand.left - 100, stand.right - 100);
+            let of = |wanted: Item| bar.items.iter().find(|&&(i, ..)| i == wanted).copied();
+            assert_eq!(from, (of(Item::App).unwrap().2 + 2.0).round() as i32);
+            // Nothing lies under the stretch, and it ends right at the first thing there.
+            for &(item, left, right) in &bar.items {
+                assert!(
+                    right <= from as f32 || left >= to as f32,
+                    "{item:?} is under the stretch"
+                );
+            }
+            let first = bar
+                .items
+                .iter()
+                .filter(|(item, ..)| !matches!(item, Item::System | Item::App))
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .copied()
+                .unwrap();
+            assert_eq!(to, (first.1 - 2.0).round() as i32);
+            first.0
+        };
+        assert_eq!(stroll(&mut bar), Item::Spotlight);
+        (bar.parts.control_center, bar.parts.spotlight) = (false, false);
+        assert_eq!(stroll(&mut bar), Item::Clock);
+        let size = bar.tray_icon_size();
+        bar.tray = vec![Pixmap::new(size, size).unwrap(); 2];
+        assert_eq!(stroll(&mut bar), Item::Tray(1), "the leftmost tray icon");
+        bar.parts.tray_arrow = true;
+        assert_eq!(stroll(&mut bar), Item::TrayArrow);
+        bar.now_playing = Some(crate::media::NowPlaying {
+            title: "A Song".to_owned(),
+            artist: String::new(),
+            app: String::new(),
+            playing: true,
+            art: None,
+        });
+        bar.tray.clear();
+        assert_eq!(stroll(&mut bar), Item::NowPlaying);
+    }
+
+    #[test]
+    fn with_nothing_at_the_right_the_stretch_runs_to_the_end() {
+        let items = [(Item::System, 8.0, 42.0), (Item::App, 42.0, 100.0)];
+        assert_eq!(free_stretch(&items, 1912.0), (100.0, 1912.0));
+        assert_eq!(free_stretch(&[], 1912.0), (0.0, 1912.0));
+        // A gap between two things at the right is not part of it.
+        let items = [
+            (Item::App, 42.0, 100.0),
+            (Item::NowPlaying, 300.0, 400.0),
+            (Item::Clock, 1800.0, 1912.0),
+        ];
+        assert_eq!(free_stretch(&items, 1912.0), (100.0, 300.0));
+    }
+
+    #[test]
+    fn music_is_known_without_an_item_for_it() {
+        let mut bar = MenuBar::new(HWND::default(), 1.0);
+        bar.parts.now_playing = false;
+        assert!(!bar.music_playing());
+        bar.set_now_playing(Some(crate::media::NowPlaying {
+            title: "A Song".to_owned(),
+            artist: String::new(),
+            app: String::new(),
+            playing: true,
+            art: None,
+        }));
+        assert!(bar.music_playing() && !bar.playing());
     }
 
     #[test]

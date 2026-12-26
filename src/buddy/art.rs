@@ -4475,9 +4475,339 @@ pub fn sheet() -> Option<Pixmap> {
     Some(sheet)
 }
 
+/// The small pictures that go over a Buddy's head.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Emote {
+    /// Clicked.
+    Heart,
+    /// The charger went in.
+    Bolt,
+    /// A timer ended.
+    Alarm,
+    /// An app wants attention: the same '!' in another colour.
+    Notice,
+    /// Low on battery.
+    Sweat,
+    /// Music.
+    Note,
+    /// A nap.
+    Zzz,
+    /// Dizzy.
+    Stars,
+}
+
+/// The heart's colours: the outline, the red, its shine and its shade.
+const HEART_COLOURS: [(u8, u32); 4] = [
+    (b'o', 0x4f263b),
+    (b'r', 0xf0506e),
+    (b'w', 0xffc2cc),
+    (b'd', 0xc2334f),
+];
+const HEART: [&str; 9] = [
+    ".oo...oo.",
+    "orro.orro",
+    "orwrorrro",
+    "orwrrrrdo",
+    "orrrrrrdo",
+    ".orrrrdo.",
+    "..orrdo..",
+    "...odo...",
+    "....o....",
+];
+/// As it pops up and as it goes, a size down.
+const SMALL_HEART: [&str; 7] = [
+    ".o...o.", "oro.oro", "orrorro", "orwrrdo", ".orrdo.", "..odo..", "...o...",
+];
+
+const BOLT_COLOURS: [(u8, u32); 4] = [
+    (b'o', 0x4f263b),
+    (b'y', 0xffd23f),
+    (b'w', 0xfff6c8),
+    (b'd', 0xd99a1e),
+];
+#[rustfmt::skip]
+const BOLT: [&str; 9] = [
+    "....oooo.",
+    "...oyyyo.",
+    "..owyyo..",
+    ".owyyooo.",
+    "owyyyyyyo",
+    ".oooyydo.",
+    "..oyydo..",
+    ".oydoo...",
+    ".ooo.....",
+];
+#[rustfmt::skip]
+const SMALL_BOLT: [&str; 7] = [
+    "...ooo.",
+    "..oyyo.",
+    ".owyoo.",
+    "owyyyyo",
+    ".ooydo.",
+    ".odoo..",
+    ".oo....",
+];
+
+/// The '!' of a timer that ended is red, that of an app amber.
+const ALARM_COLOURS: [(u8, u32); 4] = [
+    (b'o', 0x4f263b),
+    (b'r', 0xf0443a),
+    (b'w', 0xffc0b4),
+    (b'd', 0xb82a30),
+];
+const NOTICE_COLOURS: [(u8, u32); 4] = [
+    (b'o', 0x4f263b),
+    (b'r', 0xffa726),
+    (b'w', 0xffe3a8),
+    (b'd', 0xd87a12),
+];
+#[rustfmt::skip]
+const BANG: [&str; 9] = [
+    "..ooooo..",
+    "..owrdo..",
+    "..owrdo..",
+    "..orrdo..",
+    "...odo...",
+    "...ooo...",
+    "..owrdo..",
+    "..orddo..",
+    "..ooooo..",
+];
+#[rustfmt::skip]
+const SMALL_BANG: [&str; 7] = [
+    "..ooo..",
+    "..owo..",
+    "..oro..",
+    "..ooo..",
+    "..odo..",
+    "..ooo..",
+    ".......",
+];
+
+const SWEAT_COLOURS: [(u8, u32); 4] = [
+    (b'o', 0x2f4066),
+    (b'b', 0x78c8ff),
+    (b'w', 0xe4f6ff),
+    (b'd', 0x4a96dc),
+];
+#[rustfmt::skip]
+const DROP: [&str; 9] = [
+    "....o....",
+    "...obo...",
+    "...obo...",
+    "..obbbo..",
+    ".obwbbbo.",
+    ".obwbbdo.",
+    ".obbbbdo.",
+    "..obddo..",
+    "...ooo...",
+];
+#[rustfmt::skip]
+const SMALL_DROP: [&str; 7] = [
+    "...o...",
+    "..obo..",
+    ".obbbo.",
+    ".owbdo.",
+    ".obddo.",
+    "..ooo..",
+    ".......",
+];
+
+const NOTE_COLOURS: [(u8, u32); 3] = [(b'o', 0x312859), (b'n', 0x8f7be8), (b'w', 0xded6ff)];
+#[rustfmt::skip]
+const NOTES: [&str; 9] = [
+    "..ooooooo",
+    "..onnnnno",
+    "..onooono",
+    "..ono.ono",
+    ".oono.ono",
+    "onnnonnno",
+    "onwnonwno",
+    ".ooo.ooo.",
+    ".........",
+];
+#[rustfmt::skip]
+const SMALL_NOTE: [&str; 7] = [
+    "..oooo.",
+    "..onnno",
+    "..onoo.",
+    ".oono..",
+    "onnno..",
+    "onwno..",
+    ".ooo...",
+];
+
+/// A 'Z' and a smaller one below it; a single one comes first.
+const SNORE_COLOURS: [(u8, u32); 3] = [(b'o', 0x3c3e5a), (b'b', 0xbcd2ff), (b'w', 0xf2f6ff)];
+#[rustfmt::skip]
+const SNORE: [&str; 9] = [
+    "....oooo.",
+    "...obbbbo",
+    "....oobo.",
+    "....oboo.",
+    ".ooobbbbo",
+    "owwwoooo.",
+    ".owo.....",
+    "owwwo....",
+    ".ooo.....",
+];
+#[rustfmt::skip]
+const SMALL_SNORE: [&str; 7] = [
+    ".......",
+    ".oooo..",
+    "owwwwo.",
+    ".oowo..",
+    ".owoo..",
+    "owwwwo.",
+    ".oooo..",
+];
+
+/// Two stars going round, the one behind darker: four steps, then the first again.
+const STAR_COLOURS: [(u8, u32); 4] = [
+    (b'o', 0x4f263b),
+    (b'y', 0xffd23f),
+    (b'w', 0xfff6c8),
+    (b'd', 0xc98f2b),
+];
+#[rustfmt::skip]
+const STARS_1: [&str; 9] = [
+    ".........",
+    ".........",
+    "..o...o..",
+    ".oyo.oyo.",
+    "oywyoywyo",
+    ".oyo.oyo.",
+    "..o...o..",
+    ".........",
+    ".........",
+];
+#[rustfmt::skip]
+const STARS_2: [&str; 9] = [
+    ".....o...",
+    "....odo..",
+    "...odydo.",
+    "....odo..",
+    "...o.o...",
+    "..oyo....",
+    ".oywyo...",
+    "..oyo....",
+    "...o.....",
+];
+#[rustfmt::skip]
+const STARS_3: [&str; 9] = [
+    "....o....",
+    "...odo...",
+    "..odydo..",
+    "...odo...",
+    "....o....",
+    "...oyo...",
+    "..oywyo..",
+    "...oyo...",
+    "....o....",
+];
+#[rustfmt::skip]
+const STARS_4: [&str; 9] = [
+    "...o.....",
+    "..odo....",
+    ".odydo...",
+    "..odo....",
+    "...o.o...",
+    "....oyo..",
+    "...oywyo.",
+    "....oyo..",
+    ".....o...",
+];
+#[rustfmt::skip]
+const SMALL_STAR: [&str; 7] = [
+    ".......",
+    "...o...",
+    "..oyo..",
+    ".oywyo.",
+    "..oyo..",
+    "...o...",
+    ".......",
+];
+
+/// The grid and colours of `emote`, the small one if `small`; `step` picks among the pictures
+/// of one that changes as it shows.
+fn emote_grid(
+    emote: Emote,
+    small: bool,
+    step: u8,
+) -> (&'static [&'static str], &'static [(u8, u32)]) {
+    let pick = |big: &'static [&'static str], little: &'static [&'static str]| {
+        if small { little } else { big }
+    };
+    match emote {
+        Emote::Heart => (pick(&HEART, &SMALL_HEART), &HEART_COLOURS),
+        Emote::Bolt => (pick(&BOLT, &SMALL_BOLT), &BOLT_COLOURS),
+        Emote::Alarm => (pick(&BANG, &SMALL_BANG), &ALARM_COLOURS),
+        Emote::Notice => (pick(&BANG, &SMALL_BANG), &NOTICE_COLOURS),
+        Emote::Sweat => (pick(&DROP, &SMALL_DROP), &SWEAT_COLOURS),
+        Emote::Note => (pick(&NOTES, &SMALL_NOTE), &NOTE_COLOURS),
+        Emote::Zzz => (pick(&SNORE, &SMALL_SNORE), &SNORE_COLOURS),
+        Emote::Stars => {
+            let stars: &[&str] = match step % 4 {
+                0 => &STARS_1,
+                1 => &STARS_2,
+                2 => &STARS_3,
+                _ => &STARS_4,
+            };
+            (pick(stars, &SMALL_STAR), &STAR_COLOURS)
+        }
+    }
+}
+
+/// The picture of `emote`, one pixel a letter (see `emote_grid`).
+pub fn emote(emote: Emote, small: bool, step: u8) -> Option<Pixmap> {
+    let (grid, colours) = emote_grid(emote, small, step);
+    let mut picture = Pixmap::new(grid[0].len() as u32, grid.len() as u32)?;
+    let width = picture.width() as usize;
+    let data = picture.data_mut();
+    for (y, line) in grid.iter().enumerate() {
+        for (x, letter) in line.bytes().enumerate() {
+            let Some(&(_, rgb)) = colours.iter().find(|(l, _)| *l == letter) else {
+                continue;
+            };
+            let at = (y * width + x) * 4;
+            data[at] = (rgb >> 16) as u8;
+            data[at + 1] = (rgb >> 8) as u8;
+            data[at + 2] = rgb as u8;
+            data[at + 3] = 255;
+        }
+    }
+    Some(picture)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_picture_overhead_is_square_with_known_letters() {
+        use Emote::*;
+        for of in [Heart, Bolt, Alarm, Notice, Sweat, Note, Zzz, Stars] {
+            for (small, side) in [(false, 9), (true, 7)] {
+                for step in 0..4 {
+                    let (grid, colours) = emote_grid(of, small, step);
+                    assert_eq!(grid.len(), side, "{of:?}");
+                    for line in grid {
+                        assert_eq!(line.len(), side, "{of:?}: {line}");
+                        for letter in line.bytes() {
+                            assert!(
+                                letter == b'.' || colours.iter().any(|(l, _)| *l == letter),
+                                "{of:?}: {}",
+                                letter as char
+                            );
+                        }
+                    }
+                    let picture = emote(of, small, step).unwrap();
+                    let side = side as u32;
+                    assert_eq!((picture.width(), picture.height()), (side, side));
+                }
+            }
+        }
+    }
 
     #[test]
     fn each_character_has_nine_square_grids_with_known_letters() {
