@@ -20,7 +20,7 @@ use windows::Win32::Devices::Display::{
 };
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO,
+    EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW,
 };
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 use windows::Win32::System::Registry::{
@@ -1827,6 +1827,8 @@ struct Monitor {
     physical: PHYSICAL_MONITOR,
     screen: RECT,
     main: bool,
+    /// Windows' name for that screen, as `\\.\DISPLAY1`.
+    device: [u16; 32],
 }
 
 /// Every physical monitor attached, for `f` to use; they're let go afterwards.
@@ -1852,11 +1854,10 @@ fn with_monitors<R>(f: impl FnOnce(&[Monitor]) -> R) -> R {
     }
     let mut monitors = Vec::new();
     for handle in handles {
-        let mut info = MONITORINFO {
-            cbSize: size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
-        let _ = unsafe { GetMonitorInfoW(handle, &mut info) };
+        let mut info = MONITORINFOEXW::default();
+        info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+        // Its size says that there's room for the device's name too.
+        let _ = unsafe { GetMonitorInfoW(handle, (&raw mut info).cast::<MONITORINFO>()) };
         let mut count = 0;
         if unsafe { GetNumberOfPhysicalMonitorsFromHMONITOR(handle, &mut count) }.is_err()
             || count == 0
@@ -1867,9 +1868,10 @@ fn with_monitors<R>(f: impl FnOnce(&[Monitor]) -> R) -> R {
         if unsafe { GetPhysicalMonitorsFromHMONITOR(handle, &mut found) }.is_ok() {
             monitors.extend(found.into_iter().map(|physical| Monitor {
                 physical,
-                screen: info.rcMonitor,
+                screen: info.monitorInfo.rcMonitor,
                 // MONITORINFOF_PRIMARY
-                main: info.dwFlags & 1 != 0,
+                main: info.monitorInfo.dwFlags & 1 != 0,
+                device: info.szDevice,
             }));
         }
     }
@@ -1935,16 +1937,26 @@ fn display_names(screens: &[(RECT, bool)]) -> Vec<String> {
         .collect()
 }
 
-/// Every monitor whose brightness can be set, left to right. Monitors answer over their
-/// cable (DDC/CI), which takes a moment, and some don't answer at all.
+/// Every screen whose brightness can be set, left to right. Monitors answer over their
+/// cable (DDC/CI), which takes a moment, and some don't answer at all; a laptop's own screen
+/// is asked through Windows (see `backlight`).
 fn displays() -> Vec<Display> {
     let found: Vec<(usize, RECT, bool, f32)> = with_monitors(|monitors| {
+        // The screen whose built-in panel is listed, so it isn't listed twice.
+        let mut built_in = None;
         monitors
             .iter()
             .enumerate()
             .filter_map(|(index, monitor)| {
-                let (low, now, high) = brightness_of(monitor)?;
-                let level = now.saturating_sub(low) as f32 / (high - low) as f32;
+                let level = match brightness_of(monitor) {
+                    Some((low, now, high)) => now.saturating_sub(low) as f32 / (high - low) as f32,
+                    None if built_in != Some(monitor.device) => {
+                        let level = crate::backlight::level(&monitor.device)?;
+                        built_in = Some(monitor.device);
+                        level
+                    }
+                    None => return None,
+                };
                 Some((index, monitor.screen, monitor.main, level.clamp(0.0, 1.0)))
             })
             .collect()
@@ -2024,6 +2036,8 @@ pub fn set_brightness(index: usize, value: f32) {
                     if let Some((low, _, high)) = brightness_of(monitor) {
                         let level = low + ((high - low) as f32 * value).round() as u32;
                         unsafe { SetMonitorBrightness(monitor.physical.hPhysicalMonitor, level) };
+                    } else {
+                        crate::backlight::set(&monitor.device, value);
                     }
                 }
             });

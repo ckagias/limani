@@ -13,7 +13,7 @@ The switches icon left of the clock opens Control Center.
 - **Nearby Sharing**: who it takes files from (off, your own devices or everyone nearby).
 - **Now playing**, with its album art.
 - Buttons for **Task View**, **Screen Mirroring**, **Dark Mode** (which switches Windows between light and dark), **Screenshot** (the toolbar of Win+Shift+5) and **Do Not Disturb**. The moon turns Do Not Disturb on and off, and the rest of its button opens Windows' notification settings.
-- A brightness slider for each display that supports it (over DDC/CI), and the volume.
+- A brightness slider for each display that supports it, and the volume.
 
 ## Changing it
 

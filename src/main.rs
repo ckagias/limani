@@ -8,6 +8,7 @@ mod alert;
 mod apps;
 mod apps_view;
 mod arrangement;
+mod backlight;
 mod badges;
 mod buddy;
 mod calc;
