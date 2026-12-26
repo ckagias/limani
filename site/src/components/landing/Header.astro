@@ -10,7 +10,10 @@ import { download, repo, url } from '../../lib/site';
 import { stars, starsLabel } from '../../lib/stars';
 import { downloads } from '../../lib/downloads';
 
-const count = await stars();
+// The Dock keeps the star badge back until there are 10, the footer shows any count
+const SHOW_FROM = 10;
+const all = await stars();
+const count = all !== null && all >= SHOW_FROM ? all : null;
 const taken = await downloads();
 
 // The sections are on the landing page: from any other page a tile has to go there first

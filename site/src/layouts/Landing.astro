@@ -4,12 +4,11 @@ import '../styles/tokens.css';
 import '../styles/landing.css';
 import '../styles/motion.css';
 import ThemeProvider from '../components/site/ThemeProvider.astro';
-import { getImage } from 'astro:assets';
-import desktop from '@pictures/desktop.webp';
 import { url } from '../lib/site';
 
 const { title, description } = Astro.props;
-const share = await getImage({ src: desktop, width: 1200, format: 'jpg' });
+// The link preview is a picture of the front page's hero, taken by hand: retake it when the hero changes
+const share = url('share.jpg');
 ---
 
 <!doctype html>
@@ -25,7 +24,7 @@ const share = await getImage({ src: desktop, width: 1200, format: 'jpg' });
     <meta property="og:type" content="website" />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
-    <meta property="og:image" content={new URL(share.src, Astro.site)} />
+    <meta property="og:image" content={new URL(share, Astro.site)} />
     <meta name="twitter:card" content="summary_large_image" />
     <ThemeProvider />
     <!-- The hero's words wait unseen for their entrance; after 700ms they show whatever happens -->
