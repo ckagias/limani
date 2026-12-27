@@ -28,6 +28,13 @@ import './harbour.css';
   </div>
 </section>
 
+<script>
+  import { weather } from './weather';
+  const demo = document.querySelector<HTMLElement>('#demo [data-demo]')!;
+  // once the fonts are in, the windows are where they will stay
+  document.fonts.ready.then(() => weather(demo));
+</script>
+
 <style>
   .hero {
     --desk: min(1120px, max(880px, 100vw - 440px));
