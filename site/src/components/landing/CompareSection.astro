@@ -1,0 +1,71 @@
+---
+// The same desktop without Limani and with it, under one line that the visitor drags.
+import { getImage } from 'astro:assets';
+import Section from './Section.astro';
+import bloom from '../../assets/windows/bloom.jpg';
+
+const wall = await getImage({ src: bloom, width: 1920, format: 'webp' });
+---
+
+<Section id="compare">
+  <div class="grid">
+    <h2>Same PC, before and after</h2>
+    <div class="text">
+      <p class="lead">Drag the line. The window and the apps stay, the frame around them changes.</p>
+    </div>
+    <div class="slider" data-wall={wall.src}>
+      <div class="side after"></div>
+      <div class="side before"></div>
+      <div class="split" aria-hidden="true"><b>&#8249; &#8250;</b></div>
+      <span class="tag left">Windows 11</span><span class="tag right">With Limani</span>
+      <input type="range" min="0" max="100" value="50" aria-label="How much of the plain taskbar shows" />
+    </div>
+  </div>
+</Section>
+
+<script>
+  import { compare } from './compare';
+  compare(document.getElementById('compare')!);
+</script>
+
+<!-- global: the copies of the desktop are made by compare.ts -->
+<style is:global>
+  #compare > .wrap > .grid { row-gap: var(--s-7); align-items: center; }
+  #compare > .wrap > .grid > h2 { grid-column: 1 / -1; text-align: center; }
+  #compare > .wrap > .grid > .text { grid-column: 1 / -1; justify-self: center; display: grid; justify-items: center; align-content: start; max-width: 620px; margin-top: -28px; text-align: center; }
+  #compare > .wrap > .grid > .text > .lead { max-width: 56ch; margin-inline: auto; }
+
+  #compare .slider { --at: 50%; grid-column: 1 / -1; justify-self: center; position: relative; max-width: 100%; }
+  #compare .side.after { position: relative; }
+  #compare .side.before { position: absolute; inset: 0; clip-path: inset(0 calc(100% - var(--at)) 0 0); }
+  /* the whole picture is the handle; a finger can still scroll the page across it */
+  #compare .slider > input { position: absolute; inset: 0; z-index: 1000; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: ew-resize; touch-action: pan-y; }
+  #compare .slider > .split { position: absolute; top: 0; bottom: 0; left: var(--at); z-index: 950; width: 2px; margin-left: -1px; background: #fff; }
+  #compare .slider > .split b { position: absolute; top: 50%; left: 50%; translate: -50% -50%; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: #fff; color: #14171c; white-space: nowrap; box-shadow: 0 4px 16px rgb(0 0 0 / 0.4); }
+  #compare .slider:has(> input:focus-visible) > .split b { outline: 3px solid var(--action); }
+  #compare .slider > .tag { position: absolute; top: 40px; z-index: 940; padding: 5px 10px; border-radius: 6px; background: rgb(10 14 20 / 0.75); color: #fff; font: 500 12px / 1 var(--mono); }
+  #compare .slider > .tag.left { left: 14px; }
+  #compare .slider > .tag.right { right: 14px; }
+
+  #compare .taskbar { position: absolute; inset: auto 0 0; z-index: 500; display: flex; justify-content: center; align-items: center; height: 46px; background: rgb(30 33 40 / 0.96); color: #fff; font-size: 11px; }
+  #compare .taskbar .mid { display: flex; gap: 6px; }
+  #compare .taskbar .mid span { display: grid; place-items: center; width: 34px; height: 34px; }
+  #compare .taskbar .mid svg { width: 24px; height: 24px; }
+  #compare .taskbar .start { color: #4cc2ff; }
+  #compare .taskbar .mid .start svg { width: 19px; height: 19px; }
+  #compare .taskbar .end { position: absolute; right: 14px; text-align: right; line-height: 1.35; }
+  /* Windows' own buttons in place of the traffic lights */
+  #compare .winframe :is([data-close], [data-minimize], [data-zoom]) { visibility: hidden; }
+  #compare .winframe::after { content: '\2014 \00a0 \00a0 \25a2 \00a0 \00a0 \2715'; position: absolute; top: 9px; right: 14px; font-size: 12px; color: var(--ink); }
+
+  @media (max-width: 767px) {
+    #compare > .wrap > .grid { row-gap: var(--s-5); }
+    #compare > .wrap > .grid > .text { margin-top: -4px; }
+    /* no room for the clock beside the icons */
+    #compare .taskbar .end { display: none; }
+  }
+  /* a phone's window starts where the labels would be: they go under it */
+  @media (max-width: 639px) {
+    #compare .slider > .tag { top: auto; bottom: 90px; }
+  }
+</style>
