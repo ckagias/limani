@@ -56,7 +56,7 @@ Limani is one Windows program with no runtime besides Windows itself. Every pane
 
 ```
 limani/
-├── .github/                # Issue templates, and the workflow that builds releases
+├── .github/                # Issue templates, and the workflows that build releases and the website
 ├── src/
 │   ├── main.rs             # Entry point, the Dock window and the message loop that ties everything together
 │   ├── shell.rs            # Everything that touches the Windows shell: hiding the taskbar, screens, opening folders
@@ -83,8 +83,9 @@ limani/
 │   ├── genie.rs, zoom.rs   # Minimize effects
 │   └── …                   # One file per feature: quicklook.rs, screenshot.rs, switcher.rs, corners.rs, …
 ├── assets/                 # The app icon
-├── docs/                   # The README's pictures
+├── docs/                   # The README's pictures, which the website uses too
 ├── examples/make_icon.rs   # Draws assets/limani.ico
+├── site/                   # The website and its docs pages
 ├── build.rs                # Embeds the icon and version info (limani.rc)
 └── limani.rc
 ```

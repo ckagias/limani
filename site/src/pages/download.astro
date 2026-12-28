@@ -87,9 +87,9 @@ const next = [
     </div>
     <div class="card term">
       <p class="bar">PowerShell</p>
-      <div class="line"><code>{command}</code><button type="button" data-copy={command}>Copy</button></div>
+      <div class="line"><code>Get-FileHash <span>.\{setup}</span></code><button type="button" data-copy={command}>Copy</button></div>
       {hash && (
-        <div class="line hash"><code>{hash.toUpperCase()}</code><button type="button" data-copy={hash.toUpperCase()}>Copy</button></div>
+        <div class="line hash"><code>{hash.toUpperCase().match(/.{1,16}/g)!.map((part) => <span>{part}</span>)}</code><button type="button" data-copy={hash.toUpperCase()}>Copy</button></div>
       )}
     </div>
   </section>
@@ -159,13 +159,28 @@ const next = [
   .line + .line { border-top: 1px solid var(--line); color: var(--muted); }
   .line button { flex: none; min-width: 76px; min-height: 36px; border: 1px solid var(--line-strong); border-radius: var(--r-control); background: none; color: var(--ink); font: 500 13px var(--font); cursor: pointer; }
   .line button:hover { border-color: var(--ink); }
+  /* the file's name moves to the next line whole, and the hash splits into even rows */
+  .line code span { display: inline-block; }
+  .hash code { max-width: 32ch; }
+  .hash button { margin-left: auto; }
+  @media (max-width: 479px) {
+    .line { padding-inline: var(--s-4); }
+    .line code { font-size: 13px; }
+  }
 
   .next { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--gap); margin: 0; padding: 0; list-style: none; }
-  .next li { display: grid; gap: var(--s-3); align-content: start; }
+  .next li { display: grid; align-content: start; }
   .shot { display: grid; align-content: start; height: 260px; overflow: hidden; border-radius: var(--r-frame); }
   .shot > :global(*) { height: 260px; min-width: 0; }
-  .next h3 { margin-top: var(--s-2); }
-  .next p { color: var(--muted); }
+  /* short frames: each panel ends on a whole row instead of being cut through one */
+  .shot :global(.mock .apps) { inset: 14px 14px auto; padding-bottom: 10px; }
+  .shot :global(.mock .apps ul.used) { margin-bottom: 0; }
+  .shot :global(.mock .apps ul.used + ul) { display: none; }
+  .shot :global(.mock.spot-stage) { padding-block: 20px; }
+  .shot :global(.mock .spot .hits > :nth-child(n + 6)) { display: none; }
+  /* the same gaps as the captions in the front page's Dock section */
+  .next h3 { margin-top: var(--s-4); text-align: center; }
+  .next p { color: var(--muted); margin: var(--s-1) auto 0; text-align: center; text-wrap: balance; }
 
   @media (max-width: 959px) {
     .check, .next { grid-template-columns: 1fr; }
