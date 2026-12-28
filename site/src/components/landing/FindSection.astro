@@ -5,6 +5,7 @@ import Apps from '../mock/Apps.astro';
 import Stage from '../anim/Stage.astro';
 import Screen from '../anim/Screen.astro';
 import { quickLook } from '../anim/quicklook';
+import Genie from '../anim/Genie.astro';
 import { url } from '../../lib/site';
 import wall from '../../assets/harbour/wall-3.webp';
 
@@ -13,6 +14,7 @@ const panels = [
   { id: 'spotlight', name: 'Spotlight', key: 'Win+S', lead: 'Find apps, settings and files, and search the web.', more: 'Read about Spotlight' },
   { id: 'apps', name: 'Apps', key: 'Windows key', lead: 'Tap the Windows key to search every installed app.', more: 'Read about Apps' },
   { id: 'quick-look', name: 'Quick Look', key: 'Space', lead: 'Press Space on a file to see it, then use the arrow keys.', more: 'Read about Quick Look' },
+  { id: 'genie', name: 'Genie effect', key: 'Win+Down', lead: 'Minimized windows pour into their Dock icon, and back out.', doc: 'dock', more: 'Read about the genie effect' },
 ];
 ---
 
@@ -24,7 +26,7 @@ const panels = [
         <article class={`panel ${t.id}`} id={t.id}>
           <h3>{t.name} <kbd>{t.key}</kbd></h3>
           <p class="lead">{t.lead}</p>
-          <p><a class="link" href={url(`docs/${t.id}/`)}>{t.more}</a></p>
+          <p><a class="link" href={url(`docs/${t.doc ?? t.id}/`)}>{t.more}</a></p>
           <div class="media">
             {t.id === 'spotlight' && <Spotlight />}
             {t.id === 'apps' && <Apps />}
@@ -38,6 +40,13 @@ const panels = [
                       <kbd class={`next ${keys.next}`}>&#8594;</kbd>
                     </div>
                   </div>
+                </div>
+              </Stage>
+            )}
+            {t.id === 'genie' && (
+              <Stage class="look">
+                <div class="framed" style={`background-image: url(${wall.src})`}>
+                  <Genie />
                 </div>
               </Stage>
             )}
@@ -56,7 +65,7 @@ const panels = [
   #find .panel h3 kbd { padding: 4px 8px; border: 1px solid var(--line-strong); border-radius: 6px; color: var(--muted); font: 500 12px / 1 var(--mono); }
   #find .panel .lead { font-size: var(--t-body); }
   #find .media { width: 100%; max-width: 640px; margin-top: 16px; }
-  #find .panel.quick-look .media { max-width: 900px; }
+  #find .panel:is(.quick-look, .genie) .media { max-width: 900px; }
 
   /* Spotlight and Apps are drawn at one share of the app's real size: --z of it, --h tall on the page */
   #find .panels { --z: 0.7; --h: 420px; }
@@ -74,10 +83,9 @@ const panels = [
   #find .an-keys kbd { position: absolute; left: 50%; bottom: 0; translate: -50% 0; display: grid; place-items: center; min-width: 52px; height: 38px; padding: 0 16px; border-radius: 9px; background: #f4f4f6; color: #1b1b1d; font: 600 14px / 1 var(--font); }
   #find .an-keys kbd.space { min-width: 160px; }
 
-  /* Spotlight and Apps side by side, Quick Look across the row under them */
+  /* two to a row: Spotlight and Apps, then Quick Look and the genie */
   @media (min-width: 1024px) {
     #find .panels { grid-template-columns: repeat(2, minmax(0, 1fr)); --z: 0.8; --h: 440px; }
-    #find .panel.quick-look { grid-column: 1 / -1; }
   }
   @media (max-width: 767px) {
     #find .panels { --z: 0.62; --h: 340px; }

@@ -1,0 +1,57 @@
+---
+// The genie loop. Goes inside a Stage, which pauses it. The window at rest is SVG, so its text is
+// as sharp as the rest of the page; the Dock, the pointer and the pour are a canvas over it (genie.ts).
+import { icons } from '../mock/icons';
+import { src } from './svg';
+import { W, H, left, top, wide, tall, title, lines, lineAt, buttons } from './genie-window';
+
+const dock = [icons.explorer, icons.edge, icons.notepad, icons.photos, icons.bin].map((icon) => icon.src);
+const share = (part: number, whole: number) => `${+((part / whole) * 100).toFixed(4)}%`;
+const place = `left:${share(left, W)};top:${share(top, H)};width:${share(wide, W)};height:${share(tall, H)};border-radius:${share(9, wide)} / ${share(9, tall)}`;
+---
+
+<div class="an-genie-box" role="img" aria-label="A window is minimized and pours into its Dock icon. A click on the icon brings it back out.">
+  <svg class="an-genie-window" viewBox={`0 0 ${wide} ${tall}`} style={place} aria-hidden="true">
+    <rect width={wide} height={tall} rx="9" fill="#272727"></rect>
+    <path d={`M0 44V9q0-9 9-9h${wide - 18}q9 0 9 9v35z`} fill="#1c1c1c"></path>
+    <image href={icons.notepad.src} x="14" y="12" width="20" height="20"></image>
+    <g fill="#e8e8e8">
+      <text class="title" x="44" y="27">{title}</text>
+      {lines.map((line, i) => line && <text class="note" x={lineAt(i)[0]} y={lineAt(i)[1]}>{line}</text>)}
+    </g>
+    <path d={buttons} fill="none" stroke="#e8e8e8" stroke-width="1.5"></path>
+    <rect width={wide} height={tall} rx="9" fill="none" stroke="#fff" stroke-opacity=".22" stroke-width="2"></rect>
+  </svg>
+  <canvas class="an-genie" width={W} height={H} aria-hidden="true" data-icons={JSON.stringify(dock)} data-pointer={src('pointer-arrow.png')}></canvas>
+</div>
+
+<script>
+  import { playGenie } from './genie';
+  document.querySelectorAll<HTMLCanvasElement>('canvas.an-genie').forEach(playGenie);
+</script>
+
+<style>
+  .an-genie-box {
+    position: relative;
+    width: 100%;
+    user-select: none;
+  }
+  .an-genie-window {
+    position: absolute;
+    display: block;
+    box-shadow: 0 5px 18px rgb(0 0 0 / 0.45);
+  }
+  .title {
+    font: 600 14px 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+  }
+  .note {
+    font: 26px Consolas, var(--mono);
+    white-space: pre;
+  }
+  .an-genie {
+    position: relative;
+    display: block;
+    width: 100%;
+    aspect-ratio: 3 / 2;
+  }
+</style>
