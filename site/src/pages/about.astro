@@ -121,7 +121,6 @@ const ways = [
     <div class="small">
       <p><a href={`${repo}/blob/main/LICENSE`}>MIT license</a>. macOS, Dock and Spotlight are Apple’s names; Limani isn’t affiliated with Apple or Microsoft.</p>
       <p>Wallpaper photograph: <a href="https://commons.wikimedia.org/wiki/File:Corfu_-_Corfu_Town_-_Port_-_blue_hour_(50338805458).jpg">Corfu Town port at blue hour</a> by Sanshiro KUBOTA, <a href="https://creativecommons.org/licenses/by/2.0/">CC BY 2.0</a>, cropped and resized.</p>
-      <p>Season photographs: <a href="https://commons.wikimedia.org/wiki/File:Fall_Colors_at_Gore_Bay_Boat_Harbour_-_Autumn_on_Manitoulin_Island,_Ontario,_Canada_(29904812290).jpg">Gore Bay in autumn</a> by Tony Webster, <a href="https://creativecommons.org/licenses/by/2.0/">CC BY 2.0</a>, and <a href="https://commons.wikimedia.org/wiki/File:Tralare_i_hamnen_i_Reykjavik._Berget_Esja_i_bakgrunden._Vinter.jpg">Reykjavik harbor in winter</a> by Helgi Thorsteinsson, <a href="https://creativecommons.org/licenses/by/2.5/dk/deed.en">CC BY 2.5 DK</a>, cropped and resized.</p>
     </div>
   </section>
 </Page>
@@ -159,7 +158,8 @@ const ways = [
   .ways a:hover h3 { translate: 6px 0; }
   .ways a:hover { color: var(--action); }
 
-  .small { display: grid; gap: var(--s-2); justify-items: center; padding-top: var(--s-6); border-top: 1px solid var(--line); color: var(--muted); font-size: var(--t-small); text-align: center; }
+  /* no rule of its own: the list above already closes with one */
+  .small { display: grid; gap: var(--s-2); justify-items: center; color: var(--muted); font-size: var(--t-small); text-align: center; }
 
   @media (max-width: 959px) {
     .promise { grid-template-columns: 1fr; gap: var(--s-5); padding: var(--s-7) 0; }
