@@ -27,13 +27,20 @@ Limani takes the place of the Windows taskbar, in one lightweight program that u
 
 ## Tour
 
-<div align="center">
+<table>
+<tr>
+<td width="50%" valign="top" align="center">
 <img src="docs/dock-clip.webp" alt="A window pouring into its Dock icon and back out, with the icons magnified under the pointer" width="100%">
 <br><b>Dock</b><br>
 Icons magnify under the pointer, and minimized windows can pour into them.
-</div>
-
-<br>
+</td>
+<td width="50%" valign="top" align="center">
+<img src="docs/quick-look-clip.webp" alt="Quick Look opening a picture, a text file and a zip from File Explorer" width="100%">
+<br><b>Quick Look</b><br>
+Select a file in File Explorer and press Space to see it without opening it.
+</td>
+</tr>
+</table>
 
 <table>
 <tr>
@@ -50,18 +57,10 @@ Wi-Fi, Bluetooth, brightness, volume and what's playing.
 <td width="33%" valign="top" align="center">
 <img src="docs/notification-center-clip.webp" alt="Notification Center opening from the clock" width="100%">
 <br><b>Notification Center</b><br>
-Widgets behind the clock.
+A calendar, a clock, disk space, CPU and memory.
 </td>
 </tr>
 </table>
-
-<br>
-
-<div align="center">
-<img src="docs/quick-look-clip.webp" alt="Quick Look opening a picture, a text file and a zip from File Explorer" width="100%">
-<br><b>Quick Look</b><br>
-Select a file in File Explorer and press Space.
-</div>
 
 ## Features
 
