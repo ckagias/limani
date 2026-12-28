@@ -18,11 +18,11 @@ const columns = [
     title: 'Product',
     links: [
       ['Features', url('features/')],
+      ['Dock', url() + '#dock'],
       ['Menu bar', url() + '#menu-bar'],
       ['Quick Look', url() + '#quick-look'],
       ['Spotlight', url() + '#spotlight'],
       ['Seasons', url() + '#seasons'],
-      ['Dock', url() + '#dock'],
       ['Buddies', url() + '#buddies'],
       ['Shortcuts', url('docs/shortcuts/')],
     ],
@@ -60,11 +60,14 @@ const columns = [
         <a class="btn" href={download}>Get the latest release<Arrow /></a>
         {
           count !== null && (
-            <a class="btn btn--plain" href={repo}>
-              <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-                <path d="m8 1.6 1.93 3.92 4.33.63-3.13 3.05.74 4.31L8 11.47l-3.87 2.04.74-4.31-3.13-3.05 4.33-.63z" />
-              </svg>
-              {starsLabel(count)} on GitHub
+            <a class="btn btn--plain" href={repo} aria-label={`${starsLabel(count)} on GitHub`}>
+              <span class="count">
+                {count.toLocaleString('en-US')}
+                <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+                  <path d="m8 1.6 1.93 3.92 4.33.63-3.13 3.05.74 4.31L8 11.47l-3.87 2.04.74-4.31-3.13-3.05 4.33-.63z" />
+                </svg>
+              </span>
+              on GitHub
             </a>
           )
         }
@@ -193,6 +196,14 @@ const columns = [
   }
   .btn svg {
     fill: currentColor;
+  }
+  /* the number and its star read as one thing */
+  .count {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    /* closer to the words than the button keeps its parts, so it reads as one line */
+    margin-right: -3px;
   }
   .btn-row .link {
     display: inline-flex;

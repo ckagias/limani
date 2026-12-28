@@ -1,63 +1,98 @@
 ---
+// The worries a visitor has before running an unsigned program that takes over the taskbar,
+// each answered briefly. The answers follow the docs: change both together.
 import Section from './Section.astro';
 import { repo, url } from '../../lib/site';
 ---
 
-<Section id="trust" short>
-  <h2>What it changes, and how to undo it</h2>
-  <div class="items">
-    <div>
-      <h3>In Windows</h3>
-      <p>It hides the taskbar, takes the Windows key, Win+S and other shortcuts, and opens at sign-in. Settings can turn off the shortcuts and opening at sign-in. While a full-screen game is in front, it leaves every key to Windows, except Ctrl+Alt+Esc for Force Quit.</p>
+<Section id="trust">
+  <h2>Questions before you try it</h2>
+  <p class="more"><a class="link" href={url('docs/questions/')}>Read more questions</a></p>
+  <div class="list">
+    <details name="faq">
+      <summary><h3>Does it change Windows for good?</h3></summary>
+      <p>No. It hides the taskbar, takes the Windows key, Win+S and other shortcuts, and opens at sign-in. Settings can turn off the shortcuts and opening at sign-in. Uninstalling removes Limani and its settings, and only your widget note stays. If you had the Dock hide automatically, Windows’ own taskbar hiding stays on until you turn it off.</p>
       <p><a class="link" href={url('docs/first-run/')}>What changes on first run</a></p>
-    </div>
-    <div>
-      <h3>Undoing it</h3>
-      <p>Quit from the Dock’s right-click menu and the taskbar comes back. Uninstalling removes Limani but keeps your widget note.</p>
+    </details>
+    <details name="faq">
+      <summary><h3>How do I get my taskbar back?</h3></summary>
+      <p>Right-click an empty part of the Dock and choose Quit Limani. The taskbar comes straight back, and it does if Limani crashes too.</p>
       <p><a class="link" href={url('docs/update-uninstall/')}>How to uninstall</a></p>
-    </div>
-    <div>
-      <h3>What leaves your PC</h3>
+    </details>
+    <details name="faq">
+      <summary><h3>Does it send anything anywhere?</h3></summary>
       <p>Nothing, until you click Check for Updates, which asks GitHub. Spotlight’s web searches open in your own browser.</p>
       <p><a class="link" href={url('docs/privacy/')}>What it keeps</a></p>
-    </div>
-    <div>
-      <h3>Before you run it</h3>
-      <p>It isn’t signed, so Windows may warn you. GitHub builds each release from the public code and lists its SHA-256.</p>
+    </details>
+    <details name="faq">
+      <summary><h3>Why does Windows warn me about it?</h3></summary>
+      <p>Limani isn’t signed. If SmartScreen appears, click More info, then Run anyway. GitHub builds each release from the public code and lists its SHA-256.</p>
       <p><a class="link" href={`${repo}/blob/main/SECURITY.md`}>What Limani can see</a></p>
-    </div>
+    </details>
+    <details name="faq">
+      <summary><h3>Is it heavy on my PC?</h3></summary>
+      <p>It uses close to 0% of the processor while idle, and under 20 MB of memory.</p>
+      <p><a class="link" href={url('docs/memory/')}>How memory was measured</a></p>
+    </details>
   </div>
 </Section>
 
 <style>
   h2 {
-    font-size: clamp(1.5rem, 1.25rem + 1vw, 2.125rem);
     text-align: center;
   }
-  .items {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 32px var(--gap);
-    margin-top: var(--s-6);
+  .more {
+    display: flex;
+    justify-content: center;
+    max-width: none;
+    margin-top: var(--s-4);
   }
-  .items > div {
-    display: grid;
-    gap: var(--s-3);
-    align-content: start;
-    justify-items: center;
-    text-align: center;
-    padding-top: var(--s-4);
-    border-top: 1px solid var(--line-strong);
+  /* the list starts as far under the link as the pictures of the other sections do */
+  .list {
+    max-width: 860px;
+    margin: 26px auto 0;
   }
-  p {
-    font-size: 1rem;
+  details {
+    border-bottom: 1px solid var(--line);
+  }
+  details:first-child {
+    border-top: 1px solid var(--line);
+  }
+  summary {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: var(--s-4);
+    min-height: 68px;
+    cursor: pointer;
+    list-style: none;
+  }
+  summary::-webkit-details-marker {
+    display: none;
+  }
+  /* a plus that turns into a cross */
+  summary::after {
+    content: '+';
+    flex: none;
+    color: var(--muted);
+    font: 300 28px / 1 var(--font);
+    transition: rotate 0.2s;
+  }
+  details[open] summary::after {
+    rotate: 45deg;
+  }
+  summary:hover::after {
+    color: var(--ink);
   }
   h3 {
-    font-size: 1.0625rem;
+    font-size: 1.25rem;
   }
-  @media (max-width: 639px) {
-    .items {
-      grid-template-columns: 1fr;
-    }
+  details p {
+    max-width: 62ch;
+    color: var(--muted);
+  }
+  details p:last-child {
+    margin-top: var(--s-3);
+    padding-bottom: var(--s-4);
   }
 </style>

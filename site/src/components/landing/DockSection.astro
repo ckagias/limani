@@ -3,6 +3,9 @@ import Section from './Section.astro';
 import Magnified from '../mock/Magnified.astro';
 import Preview from '../mock/Preview.astro';
 import Menu from '../mock/Menu.astro';
+import Fan from '../mock/Fan.astro';
+import Genie from '../mock/Genie.astro';
+import Edges from '../mock/Edges.astro';
 import { url } from '../../lib/site';
 ---
 
@@ -13,21 +16,46 @@ import { url } from '../../lib/site';
       <p class="lead">Your taskbar’s pinned and running apps, in a Dock whose icons grow under the pointer.</p>
       <p><a class="link" href={url('docs/dock/')}>Read about the Dock</a></p>
     </div>
-    <div class="wide"><Magnified /></div>
-    <div class="half"><Preview /></div>
-    <div class="half"><Menu /></div>
-    <ul>
-      <li><h3>Live previews</h3><p>Rest on a running app to see its windows, and peek at any one.</p></li>
-      <li><h3>Stacks</h3><p>Folders like Downloads open as a fan, a grid or a list.</p></li>
-      <li><h3>Genie effect</h3><p>Turn it on and minimized windows pour into their Dock icon.</p></li>
-      <li><h3>Where you want it</h3><p>Bottom, left or right edge, on one screen or on every screen.</p></li>
-    </ul>
+    <div class="six">
+      <div>
+        <Magnified few />
+        <h3>Magnification</h3>
+        <p>Icons swell as the pointer runs along them.</p>
+      </div>
+      <div>
+        <Preview />
+        <h3>Live previews</h3>
+        <p>Rest on a running app to see its windows.</p>
+      </div>
+      <div>
+        <Menu />
+        <h3>Right-click menu</h3>
+        <p>Recent files, the app’s windows, Options, Hide and Quit.</p>
+      </div>
+      <div>
+        <Fan />
+        <h3>Stacks</h3>
+        <p>Folders like Downloads open as a fan, a grid or a list.</p>
+      </div>
+      <div>
+        <Genie />
+        <h3>Genie effect</h3>
+        <p>Minimized windows pour into their Dock icon.</p>
+      </div>
+      <div>
+        <Edges />
+        <h3>Position</h3>
+        <p>Bottom, left or right edge, on all screens.</p>
+      </div>
+    </div>
   </div>
 </Section>
 
 <style>
+  /* the pictures start as far under the link as Quick Look's does */
   .grid {
-    row-gap: var(--s-7);
+    --row: var(--s-7);
+    row-gap: var(--row);
   }
   h2 {
     grid-column: 1 / -1;
@@ -48,35 +76,40 @@ import { url } from '../../lib/site';
     max-width: 56ch;
     margin-inline: auto;
   }
-  .wide {
-    grid-column: 1 / -1;
-  }
-  .half {
-    grid-column: span 6;
-  }
-  ul {
+  .six {
     grid-column: 1 / -1;
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
-    gap: var(--gap);
-    padding: 0;
-    list-style: none;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--s-6) var(--gap);
+    margin-top: calc(26px - var(--row));
   }
-  li {
-    display: grid;
-    gap: var(--s-2);
-    align-content: start;
-    justify-items: center;
+  /* all six the same shape; the three drawn in the app's own pixels are shown at a share of them */
+  .six :global(.mock) {
+    --z: 0.65;
+  }
+  .six :global(.mock.magnified),
+  .six :global(.mock.with-dock) {
+    height: auto;
+    aspect-ratio: 4 / 3;
+    zoom: var(--z);
+  }
+  h3 {
+    margin-top: var(--s-4);
     text-align: center;
-    padding-top: var(--s-4);
-    border-top: 1px solid var(--line-strong);
   }
-  li p {
+  h3 + p {
+    margin: var(--s-1) auto 0;
     color: var(--muted);
+    text-align: center;
+  }
+  @media (min-width: 1024px) and (max-width: 1199px) {
+    .six :global(.mock) {
+      --z: 0.55;
+    }
   }
   @media (max-width: 1023px) {
-    ul {
-      grid-template-columns: 1fr 1fr;
+    .six {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
     }
   }
   @media (max-width: 767px) {
@@ -84,13 +117,15 @@ import { url } from '../../lib/site';
       margin-top: -4px;
     }
     .grid {
-      row-gap: var(--s-5);
+      --row: var(--s-5);
     }
-    .half {
-      grid-column: 1 / -1;
+    .six {
+      grid-template-columns: minmax(0, 1fr);
     }
-    ul {
-      grid-template-columns: 1fr;
+  }
+  @media (max-width: 419px) {
+    .six :global(.mock) {
+      --z: 0.55;
     }
   }
 </style>

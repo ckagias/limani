@@ -1,0 +1,71 @@
+---
+// A folder in the Dock opened as a fan (src/stack.rs): the files rise from the icon and lean
+// to the right, their names beside them, with "Open in File Explorer" on top.
+import Stage from './Stage.astro';
+import { icons } from './icons';
+import wall from '../../assets/harbour/wall-3.webp';
+
+const dock = [icons.explorer, icons.edge, icons.downloads, icons.terminal, icons.bin];
+// from the Dock upwards: the file, its name's width and where it sits
+const files = [
+  { kind: 'photo', name: 'Harbour.jpg', width: 78, x: 181, y: 186, turn: 0 },
+  { kind: 'text', name: 'Itinerary.txt', width: 78, x: 185, y: 146, turn: 3 },
+  { kind: 'zip', name: 'Summer photos.zip', width: 110, x: 193, y: 106, turn: 6 },
+  { kind: 'pdf', name: 'Tickets.pdf', width: 70, x: 205, y: 67, turn: 9 },
+  { kind: 'open', name: 'Open in File Explorer', width: 124, x: 221, y: 30, turn: 0 },
+];
+---
+
+<Stage at="30% 60%" label="The Downloads folder open as a fan above its Dock icon">
+  <svg class="small-desk" viewBox="0 0 360 270">
+    <rect x="54" y="214" width="252" height="50" rx="16" fill="#28282c" fill-opacity=".55" stroke="#fff" stroke-opacity=".3" />
+    {dock.map((icon, i) => <image href={icon.src} x={62 + i * 49} y="219" width="40" height="40" />)}
+    {files.map(({ kind, name, width, x, y, turn }) => (
+      <g>
+        <rect x={x - 26 - width} y={y - 9} width={width} height="18" rx="6" fill="#202024" fill-opacity=".78" />
+        <text x={x - 26 - width / 2} y={y + 4} font-size="11" fill="#fff" text-anchor="middle">{name}</text>
+        <g transform={`translate(${x} ${y}) rotate(${turn})`}>
+          {kind === 'photo' && (
+            <Fragment>
+              <rect x="-19" y="-14" width="38" height="28" rx="2" fill="#fff" />
+              <svg x="-17" y="-12" width="34" height="24" viewBox="0 0 34 24"><image href={wall.src} width="34" height="24" preserveAspectRatio="xMidYMid slice" /></svg>
+            </Fragment>
+          )}
+          {(kind === 'text' || kind === 'pdf') && (
+            <Fragment>
+              <path d="M-13-17h18l8 8v26h-26z" fill="#f4f5f7" />
+              <path d="M5-17v8h8z" fill="#c4c9d1" />
+              {kind === 'text' ? (
+                <path d="M-8-5H8M-8 0H8M-8 5H8M-8 10H3" stroke="#8a93a0" stroke-width="1.6" />
+              ) : (
+                <rect x="-13" y="2" width="26" height="9" fill="#d8433b" />
+              )}
+            </Fragment>
+          )}
+          {kind === 'zip' && (
+            <Fragment>
+              <path d="M-18-12q0-3 3-3h10l4 4h16q3 0 3 3v6h-36z" fill="#d79b23" />
+              <rect x="-18" y="-7" width="36" height="22" rx="3" fill="#ffd25e" />
+              <path d="M0-7v14" stroke="#8a6a1c" stroke-width="4" stroke-dasharray="2 1.5" />
+            </Fragment>
+          )}
+          {kind === 'open' && (
+            <Fragment>
+              <circle r="15" fill="#f4f5f7" fill-opacity=".92" />
+              <path d="M-6 6 6-6M-2-6h8v8" fill="none" stroke="#23262b" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
+            </Fragment>
+          )}
+        </g>
+      </g>
+    ))}
+  </svg>
+</Stage>
+
+<style is:global>
+  .mock .small-desk {
+    display: block;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 4 / 3;
+  }
+</style>

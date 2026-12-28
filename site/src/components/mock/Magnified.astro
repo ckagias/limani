@@ -1,10 +1,21 @@
 ---
 import Stage from './Stage.astro';
 import Dock from './Dock.astro';
+
+interface Props {
+  /** Fewer icons, for a narrow picture. */
+  few?: boolean;
+}
+const { few = false } = Astro.props;
 ---
 
 <Stage class="magnified" at="50% 62%" label="The Dock with the icons under the pointer magnified and the app’s name above">
-  <Dock items={['apps', 'explorer', 'edge', 'notepad', 'paint', 'calculator', 'terminal', 'settings', 'photos', 'downloads', 'bin']} divider={9} over={4} running={[2, 4]}>
+  <Dock
+    items={few ? ['explorer', 'edge', 'notepad', 'paint', 'calculator', 'terminal', 'bin'] : ['apps', 'explorer', 'edge', 'notepad', 'paint', 'calculator', 'terminal', 'settings', 'photos', 'downloads', 'bin']}
+    divider={few ? 6 : 9}
+    over={few ? 3 : 4}
+    running={few ? [1, 3] : [2, 4]}
+  >
     <div class="name glass">Paint</div>
   </Dock>
 </Stage>

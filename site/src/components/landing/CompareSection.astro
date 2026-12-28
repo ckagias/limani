@@ -30,12 +30,13 @@ const wall = await getImage({ src: bloom, width: 1920, format: 'webp' });
 
 <!-- global: the copies of the desktop are made by compare.ts -->
 <style is:global>
-  #compare > .wrap > .grid { row-gap: var(--s-7); align-items: center; }
+  #compare > .wrap > .grid { --row: var(--s-7); row-gap: var(--row); align-items: center; }
   #compare > .wrap > .grid > h2 { grid-column: 1 / -1; text-align: center; }
   #compare > .wrap > .grid > .text { grid-column: 1 / -1; justify-self: center; display: grid; justify-items: center; align-content: start; max-width: 620px; margin-top: -28px; text-align: center; }
   #compare > .wrap > .grid > .text > .lead { max-width: 56ch; margin-inline: auto; }
 
-  #compare .slider { --at: 50%; grid-column: 1 / -1; justify-self: center; position: relative; max-width: 100%; }
+  /* the picture starts as far under the words as Quick Look's does under its link */
+  #compare .slider { --at: 50%; margin-top: calc(26px - var(--row)); grid-column: 1 / -1; justify-self: center; position: relative; max-width: 100%; }
   #compare .side.after { position: relative; }
   #compare .side.before { position: absolute; inset: 0; clip-path: inset(0 calc(100% - var(--at)) 0 0); }
   /* the whole picture is the handle; a finger can still scroll the page across it */
@@ -59,7 +60,7 @@ const wall = await getImage({ src: bloom, width: 1920, format: 'webp' });
   #compare .winframe::after { content: '\2014 \00a0 \00a0 \25a2 \00a0 \00a0 \2715'; position: absolute; top: 9px; right: 14px; font-size: 12px; color: var(--ink); }
 
   @media (max-width: 767px) {
-    #compare > .wrap > .grid { row-gap: var(--s-5); }
+    #compare > .wrap > .grid { --row: var(--s-5); }
     #compare > .wrap > .grid > .text { margin-top: -4px; }
     /* no room for the clock beside the icons */
     #compare .taskbar .end { display: none; }

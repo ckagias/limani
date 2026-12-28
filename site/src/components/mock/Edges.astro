@@ -1,0 +1,28 @@
+---
+// Two screens, the Dock at the bottom of one and on the right edge of the other.
+import Stage from './Stage.astro';
+import { icons } from './icons';
+import wall from '../../assets/harbour/wall-3.webp';
+
+const dock = [icons.explorer, icons.edge, icons.photos, icons.terminal, icons.bin];
+---
+
+<Stage at="80% 40%" label="Two screens, one with the Dock at the bottom and one with it on the right edge">
+  <svg class="small-desk" viewBox="0 0 360 270">
+    <rect width="360" height="270" fill="#050a14" fill-opacity=".55" />
+    {[14, 186].map((x) => (
+      <g>
+        <path d={`M${x + 68} 188h24l4 22h-32z`} fill="#3a3d44" />
+        <rect x={x + 50} y="208" width="60" height="5" rx="2.5" fill="#4a4e56" />
+        <rect x={x} y="68" width="160" height="122" rx="7" fill="#17181b" stroke="#fff" stroke-opacity=".22" />
+        <svg x={x + 5} y="73" width="150" height="112" viewBox="0 0 150 112">
+          <image href={wall.src} width="150" height="112" preserveAspectRatio="xMidYMid slice" />
+        </svg>
+      </g>
+    ))}
+    <rect x="43" y="162" width="102" height="21" rx="7" fill="#28282c" fill-opacity=".72" stroke="#fff" stroke-opacity=".35" />
+    {dock.map((icon, i) => <image href={icon.src} x={47 + i * 19.5} y="165" width="15" height="15" />)}
+    <rect x="318" y="78" width="21" height="102" rx="7" fill="#28282c" fill-opacity=".72" stroke="#fff" stroke-opacity=".35" />
+    {dock.map((icon, i) => <image href={icon.src} x="321" y={82 + i * 19.5} width="15" height="15" />)}
+  </svg>
+</Stage>

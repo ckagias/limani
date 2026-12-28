@@ -1,0 +1,44 @@
+---
+// A window halfway into its Dock icon (src/genie.rs). Each row of the window's picture is
+// squeezed to the funnel's width at that height, which is what bends it.
+import Stage from './Stage.astro';
+import { icons } from './icons';
+import wall from '../../assets/harbour/wall-3.webp';
+
+const dock = [icons.explorer, icons.edge, icons.notepad, icons.photos, icons.bin];
+const [top, bottom, target] = [52, 224, 229];
+const ease = (t: number) => t * t * (3 - 2 * t);
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+const left = (y: number) => lerp(62, target - 13, ease((y - top) / (bottom - top)));
+const right = (y: number) => lerp(262, target + 13, ease((y - top) / (bottom - top)));
+const rows = 44;
+const step = (bottom - top) / rows;
+const slices = Array.from({ length: rows }, (_, i) => {
+  const y = top + i * step;
+  return { i, y, x: left(y + step / 2), width: right(y + step / 2) - left(y + step / 2) };
+});
+const steps = Array.from({ length: rows + 1 }, (_, i) => top + i * step);
+const outline =
+  'M' + steps.map((y) => `${left(y).toFixed(1)} ${y.toFixed(1)}`).join('L') +
+  'L' + [...steps].reverse().map((y) => `${right(y).toFixed(1)} ${y.toFixed(1)}`).join('L') + 'Z';
+---
+
+<Stage at="55% 40%" label="A minimized window pouring into its Dock icon">
+  <svg class="small-desk" viewBox="0 0 360 270">
+    <clipPath id="mock-genie"><path d={outline} /></clipPath>
+    <rect x="62" y="24" width="200" height="132" rx="7" fill="none" stroke="#fff" stroke-opacity=".35" stroke-dasharray="5 5" />
+    <rect x="54" y="214" width="252" height="50" rx="16" fill="#28282c" fill-opacity=".55" stroke="#fff" stroke-opacity=".3" />
+    {dock.map((icon, i) => <image href={icon.src} x={62 + i * 49} y="219" width="40" height="40" />)}
+    <g clip-path="url(#mock-genie)">
+      {slices.map(({ i, y, x, width }) => (
+        <svg x={x} y={y} width={width} height={step + 0.6} viewBox={`0 ${i * (90 / rows)} 160 ${90 / rows}`} preserveAspectRatio="none">
+          <image href={wall.src} width="160" height="90" preserveAspectRatio="none" />
+        </svg>
+      ))}
+      <rect x="0" y={top} width="360" height="15" fill="#26262a" />
+    </g>
+    <circle cx={left(top + 8) + 10} cy={top + 7.5} r="3" fill="#4cc2ff" />
+    <path d={`M${right(top + 8) - 40} ${top + 8}h6M${right(top + 8) - 27} ${top + 5}h6v6h-6zM${right(top + 8) - 14} ${top + 5}l6 6M${right(top + 8) - 8} ${top + 5}l-6 6`} fill="none" stroke="#fff" />
+    <path d={outline} fill="none" stroke="#fff" stroke-opacity=".3" />
+  </svg>
+</Stage>
