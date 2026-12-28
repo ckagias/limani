@@ -1,14 +1,26 @@
 ---
 // The screenshots of the four seasons are hard to tell apart at any size the page has room for,
 // so each one is acted out here, in its own light.
+import { getImage } from 'astro:assets';
 import Section from './Section.astro';
+import springPhoto from '../../assets/harbour/season-spring.webp';
+import summerPhoto from '../../assets/harbour/wall-3.webp';
+import autumnPhoto from '../../assets/harbour/season-autumn.webp';
+import winterPhoto from '../../assets/harbour/season-winter.webp';
 import { url } from '../../lib/site';
 
+// a harbour of its own for each season, credited in assets/harbour/SOURCES.md and on About
+const [spring, summer, autumn, winter] = await Promise.all(
+  [springPhoto, summerPhoto, autumnPhoto, winterPhoto].map((src) => getImage({ src, width: 480, format: 'webp' })),
+);
+// the hero demo's own icons, from its Icons.astro
+const pinned = ['files', 'notes', 'photos', 'music', 'terminal', 'bin'];
+
 const scenes = [
-  { season: 'spring', name: 'Spring', text: 'Petals. They settle on your windows and the Dock.' },
-  { season: 'summer', name: 'Summer', text: 'Fireflies. They settle nowhere, and dart away from the pointer.' },
-  { season: 'autumn', name: 'Autumn', text: 'Leaves. A quick pass of the pointer sweeps them off.' },
-  { season: 'winter', name: 'Winter', text: 'Snow. It piles up on whatever is under it until you sweep it off.' },
+  { season: 'spring', photo: spring, name: 'Spring', text: 'Petals. They settle on your windows and the Dock.' },
+  { season: 'summer', photo: summer, name: 'Summer', text: 'Fireflies. They settle nowhere, and dart away from the pointer.' },
+  { season: 'autumn', photo: autumn, name: 'Autumn', text: 'Leaves. A quick pass of the pointer sweeps them off.' },
+  { season: 'winter', photo: winter, name: 'Winter', text: 'Snow. It piles up on whatever is under it until you sweep it off.' },
 ];
 ---
 
@@ -21,13 +33,16 @@ const scenes = [
     </div>
     <ul class="scenes">
       {
-        scenes.map(({ season, name, text }) => (
+        scenes.map(({ season, name, text, photo }) => (
           <li>
             <div class="stage" data-season={season} aria-hidden="true">
               <div class="sea" />
-              <div class="window" data-ledge />
+              <div class="window" data-ledge>
+                <div class="title"><i /><i /><i /><span>Photos</span></div>
+                <img src={photo.src} alt="" loading="lazy" />
+              </div>
               <div class="bar" data-ledge>
-                <i /><i /><i /><i /><i /><i />
+                {pinned.map((id) => <svg><use href={`#di-${id}`} /></svg>)}
               </div>
               <canvas />
             </div>
@@ -128,9 +143,41 @@ const scenes = [
     top: 34%;
     width: 36%;
     height: 34%;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
     border-radius: 8px;
-    background: linear-gradient(#cfd6da 0 18%, #f4f5f3 18%);
+    background: #f4f5f3;
     box-shadow: 0 10px 28px rgb(0 0 0 / 0.3);
+  }
+  .title {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 5px 8px;
+    color: #2a2e33;
+    font: 600 10px / 1 var(--font);
+  }
+  i {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #ff5f57;
+  }
+  i:nth-child(2) {
+    background: #febc2e;
+  }
+  i:nth-child(3) {
+    background: #28c840;
+  }
+  .title span {
+    margin-left: 6px;
+  }
+  .window img {
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    object-fit: cover;
   }
   .bar {
     position: absolute;
@@ -147,26 +194,9 @@ const scenes = [
     border-radius: 10px;
     background: rgb(20 24 30 / 0.45);
   }
-  i {
+  .bar svg {
     height: 66%;
     aspect-ratio: 1;
-    border-radius: 24%;
-    background: #6f9fd8;
-  }
-  i:nth-child(2) {
-    background: #e0b050;
-  }
-  i:nth-child(3) {
-    background: #7fbf8c;
-  }
-  i:nth-child(4) {
-    background: #cf7a6a;
-  }
-  i:nth-child(5) {
-    background: #9b8bd0;
-  }
-  i:nth-child(6) {
-    background: #d8dcd4;
   }
   canvas {
     position: absolute;

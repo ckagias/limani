@@ -11,8 +11,8 @@ import wall from '../../assets/harbour/wall-3.webp';
 const { svg, css, keys } = quickLook();
 const panels = [
   { id: 'spotlight', name: 'Spotlight', key: 'Win+S', lead: 'Find apps, settings and files, and search the web.', more: 'Read about Spotlight' },
-  { id: 'quick-look', name: 'Quick Look', key: 'Space', lead: 'Press Space on a file to see it, then use the arrow keys.', more: 'Read about Quick Look' },
   { id: 'apps', name: 'Apps', key: 'Windows key', lead: 'Tap the Windows key to search every installed app.', more: 'Read about Apps' },
+  { id: 'quick-look', name: 'Quick Look', key: 'Space', lead: 'Press Space on a file to see it, then use the arrow keys.', more: 'Read about Quick Look' },
 ];
 ---
 
@@ -74,15 +74,10 @@ const panels = [
   #find .an-keys kbd { position: absolute; left: 50%; bottom: 0; translate: -50% 0; display: grid; place-items: center; min-width: 52px; height: 38px; padding: 0 16px; border-radius: 9px; background: #f4f4f6; color: #1b1b1d; font: 600 14px / 1 var(--font); }
   #find .an-keys kbd.space { min-width: 160px; }
 
-  /* all three in one row */
+  /* Spotlight and Apps side by side, Quick Look across the row under them */
   @media (min-width: 1024px) {
-    #find .panels { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 40px; --z: 0.54; --h: 330px; }
-    #find .panel { grid-template-rows: auto 3.4em auto auto; }
-    #find .framed { aspect-ratio: auto; height: 330px; }
-    #find .window { width: 88%; }
-    #find .an-keys { bottom: 8px; }
-    #find .an-keys kbd { height: 30px; min-width: 40px; font-size: 12px; }
-    #find .an-keys kbd.space { min-width: 110px; }
+    #find .panels { grid-template-columns: repeat(2, minmax(0, 1fr)); --z: 0.8; --h: 440px; }
+    #find .panel.quick-look { grid-column: 1 / -1; }
   }
   @media (max-width: 767px) {
     #find .panels { --z: 0.62; --h: 340px; }

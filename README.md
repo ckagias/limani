@@ -13,7 +13,7 @@
 
 ### [Download for Windows 11](https://github.com/ckagias/limani/releases/latest)
 
-[Website](https://ckagias.github.io/limani/) • [Install](#install) • [Tour](#tour) • [Features](#features) • [Shortcuts](#keyboard-shortcuts) • [Questions](#questions) • [Privacy](#privacy) • [Building](#building) • [Code signing policy](https://ckagias.github.io/limani/docs/code-signing-policy/)
+[Website](https://ckagias.github.io/limani/) • [Tour](#tour) • [Features](#features) • [Install](#install) • [Shortcuts](#keyboard-shortcuts) • [Questions](#questions) • [Privacy](#privacy) • [Building](#building) • [Code signing policy](https://ckagias.github.io/limani/docs/code-signing-policy/)
 
 <br>
 
@@ -21,47 +21,19 @@
 
 </div>
 
-Limani takes the place of the Windows taskbar. You get a Dock that magnifies, a menu bar, Spotlight search, Notification Center, Quick Look and more, in one 3.4 MB program that uses about 20 MB of memory when idle. It needs no administrator rights and only goes online when you check for updates.
+Limani takes the place of the Windows taskbar. You get a Dock that magnifies, a menu bar, Spotlight search, Notification Center, Quick Look and more, in one lightweight program that uses under 20 MB of memory when idle. It needs no administrator rights and only goes online when you check for updates.
 
 *Limani (λιμάνι) is Greek for harbor. It's where you dock.*
 
-## Install
-
-1. Download the **setup file** from the [latest release](https://github.com/ckagias/limani/releases/latest) and run it.
-2. Windows may warn you, because Limani isn't signed. Click **More info**, then **Run anyway**.
-3. Click **Install**. The taskbar hides, and the Dock takes its place; the menu bar comes down when the pointer reaches the top of the screen.
-
-You need Windows 11 on an x64 PC. Limani opens when you sign in; **Limani Settings**, in the menu at the top left, can change that.
-
-<details>
-<summary>Use it without installing</summary>
-<br>
-
-Download the zip from the [latest release](https://github.com/ckagias/limani/releases/latest) instead, unzip it anywhere and run `limani.exe`.
-
-</details>
-
-<details>
-<summary>Update</summary>
-<br>
-
-In Limani Settings, click **Check for Updates…** under General. If there's a newer version, **Update** downloads and installs it, and your settings stay. If you use the zip, it takes you to the download instead.
-
-</details>
-
-<details>
-<summary>Uninstall</summary>
-<br>
-
-Any of these works. Each asks first, then brings the taskbar back and deletes Limani and its settings. A note you've written for the Notes widget stays, in `%APPDATA%\Limani`:
-
-- In Windows Settings → Apps → Installed apps, uninstall **Limani** (if you used the setup file).
-- In Limani Settings, click **Uninstall…** under General.
-- Run the setup file again and click **Uninstall Limani**. This also removes a copy that was only unzipped, if it's running or opens at login.
-
-</details>
-
 ## Tour
+
+<div align="center">
+<img src="docs/menu-bar-status.webp" alt="The right side of the menu bar: Now Playing, tray icons, Control Center and the clock" width="640">
+<br><b>Menu bar</b><br>
+What's playing, your tray icons, Control Center and the clock.
+</div>
+
+<br>
 
 <div align="center">
 <img src="docs/dock-magnification.webp" alt="The Dock, with the icons under the pointer magnified and the app's name above">
@@ -112,6 +84,42 @@ A small pixel character can live on your Dock, and snow, leaves, petals or firef
 - **[More from the Mac](https://ckagias.github.io/limani/docs/settings/):** an Alt+Tab with one icon per app, hot corners and shake to find the pointer.
 - **Your way:** Liquid Glass, light or dark, accent colors, more than one screen, and a switch for every shortcut.
 
+## Install
+
+1. Download the **setup file** from the [latest release](https://github.com/ckagias/limani/releases/latest) and run it.
+2. Windows may warn you, because Limani isn't signed. Click **More info**, then **Run anyway**.
+3. Click **Install**. The taskbar hides, and the Dock takes its place; the menu bar comes down when the pointer reaches the top of the screen.
+
+You need Windows 11 on an x64 PC. Limani opens when you sign in; **Limani Settings**, in the menu at the top left, can change that.
+
+<details>
+<summary>Use it without installing</summary>
+<br>
+
+Download the zip from the [latest release](https://github.com/ckagias/limani/releases/latest) instead, unzip it anywhere and run `limani.exe`.
+
+</details>
+
+<details>
+<summary>Update</summary>
+<br>
+
+In Limani Settings, click **Check for Updates…** under General. If there's a newer version, **Update** downloads and installs it, and your settings stay. If you use the zip, it takes you to the download instead.
+
+</details>
+
+<details>
+<summary>Uninstall</summary>
+<br>
+
+Any of these works. Each asks first, then brings the taskbar back and deletes Limani and its settings. A note you've written for the Notes widget stays, in `%APPDATA%\Limani`:
+
+- In Windows Settings → Apps → Installed apps, uninstall **Limani** (if you used the setup file).
+- In Limani Settings, click **Uninstall…** under General.
+- Run the setup file again and click **Uninstall Limani**. This also removes a copy that was only unzipped, if it's running or opens at login.
+
+</details>
+
 ## Keyboard shortcuts
 
 | Shortcut | What it does | Windows' own use |
@@ -140,14 +148,27 @@ Right-click an empty part of the Dock and choose **Quit Limani**. The taskbar is
 While a full-screen game or video is in front, Limani leaves every key to Windows, except Ctrl+Alt+Esc for Force Quit. Hot corners do nothing either.
 
 **Is it heavy?**<br>
-No. It uses about 20 MB of memory and close to 0% of the processor while idle.
+No. It uses under 20 MB of memory and close to 0% of the processor while idle.
 
 **Something's broken. Where do I say so?**<br>
 [Open an issue](https://github.com/ckagias/limani/issues/new/choose). In the meantime you can probably turn that feature off in Settings.
 
 ## Privacy
 
-Limani runs entirely on your PC. It goes online only when you click **Check for Updates…** in Settings, to ask GitHub for the latest release and, if you agree, download it. Web searches from Spotlight open in your browser. What it keeps is in `%APPDATA%\Limani`: your settings, the Dock's order, what you've opened from Spotlight and Apps and how often (file and folder paths included, never what you typed; Settings › Spotlight can stop that and delete it), the list of files and folders Spotlight searches, so it has them the moment it opens, Recent Items, the Apps view's layout, the Notes widget's note, the outputs you've ticked as headphones, copies of the pictures you've chosen as icons, and your own "Show my taskbar on all displays" choice while Limani has it off, so it can be put back. The clipboard history stays in memory and is never written to disk.
+Limani runs entirely on your PC. It goes online only when you click **Check for Updates…** in Settings, to ask GitHub for the latest release and, if you agree, download it. Web searches from Spotlight open in your browser.
+
+What it keeps is in `%APPDATA%\Limani`:
+
+- Your settings and the Dock's order.
+- What you've opened from Spotlight and Apps and how often (file and folder paths included, never what you typed). Settings › Spotlight can stop that and delete it.
+- The list of files and folders Spotlight searches, so it has them the moment it opens.
+- Recent Items and the Apps view's layout.
+- The Notes widget's note.
+- The outputs you've ticked as headphones.
+- Copies of the pictures you've chosen as icons.
+- Your own "Show my taskbar on all displays" choice while Limani has it off, so it can be put back.
+
+The clipboard history stays in memory and is never written to disk.
 
 ## Known limitations
 

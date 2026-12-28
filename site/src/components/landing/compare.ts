@@ -23,7 +23,9 @@ export function compare(section: HTMLElement) {
   }
 
   function windowsTaskbar() {
-    const icons = [...demo!.querySelectorAll('[data-dock] [data-app] .icon')].map((art) => {
+    // Limani's own tiles would not be on a taskbar without it
+    const pinned = '[data-app]:not([data-app="settings"], [data-app="downloads"], [data-app="bin"])';
+    const icons = [...demo!.querySelectorAll(`[data-dock] ${pinned} .icon`)].map((art) => {
       const icon = art.cloneNode(true) as Element;
       icon.removeAttribute('style');
       return `<span>${icon.outerHTML}</span>`;

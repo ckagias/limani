@@ -64,6 +64,16 @@ C:\\Users\\you> `}<i></i></pre>
   </div>
 </Window>
 
+<script>
+  // a finger has no pointer to run or click with
+  const note = document.querySelector<HTMLTextAreaElement>('[data-demo] .note');
+  if (note && matchMedia('(pointer: coarse)').matches)
+    note.textContent = note.textContent!
+      .replace('Run the pointer along', 'Slide a finger along')
+      .replace('Click the magnifying', 'Tap the magnifying')
+      .replace('click the clock', 'tap the clock');
+</script>
+
 <style>
   .note {
     display: block;

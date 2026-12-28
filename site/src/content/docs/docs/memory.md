@@ -3,7 +3,7 @@ title: How memory was measured
 description: "What the memory figure counts, and how to check it."
 ---
 
-Limani uses about 20 MB of memory when idle.
+Limani uses under 20 MB of memory when idle.
 
 ## What counts
 

@@ -21,10 +21,10 @@ const home = Astro.url.pathname.replace(/\/$/, '') === url().replace(/\/$/, '');
 const to = (hash: string) => (home ? hash : url() + hash);
 
 const sections = [
+  { id: 'dock', name: 'Dock' },
   { id: 'menu-bar', name: 'Menu bar' },
   { id: 'find', name: 'Search', icon: 'spotlight' },
   { id: 'seasons', name: 'Seasons' },
-  { id: 'dock', name: 'Dock' },
   { id: 'buddies', name: 'Buddies' },
 ];
 ---
