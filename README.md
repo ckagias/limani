@@ -27,11 +27,25 @@ Limani takes the place of the Windows taskbar. You get a Dock that magnifies, a 
 
 ## Tour
 
-<div align="center">
-<img src="docs/menu-bar-status.webp" alt="The right side of the menu bar: Now Playing, tray icons, Control Center and the clock" width="640">
+<table>
+<tr>
+<td width="33%" valign="top" align="center">
+<img src="docs/menu-clip.webp" alt="The menu bar comes down and its menu opens" width="100%">
 <br><b>Menu bar</b><br>
 What's playing, your tray icons, Control Center and the clock.
-</div>
+</td>
+<td width="33%" valign="top" align="center">
+<img src="docs/control-center-clip.webp" alt="Control Center opening from the menu bar" width="100%">
+<br><b>Control Center</b><br>
+Wi-Fi, Bluetooth, brightness, volume and what's playing.
+</td>
+<td width="33%" valign="top" align="center">
+<img src="docs/notification-center-clip.webp" alt="Notification Center opening from the clock" width="100%">
+<br><b>Notification Center</b><br>
+Widgets behind the clock.
+</td>
+</tr>
+</table>
 
 <br>
 
@@ -52,19 +66,17 @@ Win+S finds apps, settings and files, does sums and searches the web.
 Rest the pointer on an icon to see its windows, live.
 </td>
 </tr>
-<tr>
-<td width="50%" valign="top" align="center">
-<img src="docs/quick-look.webp" alt="Quick Look previewing a picture" width="100%">
+</table>
+
+<br>
+
+<div align="center">
+<img src="docs/quick-look.webp" alt="Quick Look previewing a picture" width="480">
 <br><b>Quick Look</b><br>
 Select a file in File Explorer and press Space.
-</td>
-<td width="50%" valign="top" align="center">
-<img src="docs/control-center.webp" alt="Control Center" width="53%">
-<br><b>Control Center</b><br>
-Wi-Fi, Bluetooth, brightness, volume and what's playing.
-</td>
-</tr>
-</table>
+</div>
+
+<br>
 
 <div align="center">
 <img src="docs/buddy.webp" alt="A Buddy, here the knight, on the Dock" width="600">
