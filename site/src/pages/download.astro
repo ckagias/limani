@@ -188,4 +188,10 @@ const next = [
   @media (max-width: 719px) {
     .choices, .screens { grid-template-columns: 1fr; }
   }
+  /* the size stays whole beside the file's name */
+  .file span { white-space: nowrap; }
+  @media (max-width: 479px) {
+    .choice { padding: var(--s-5); }
+    .file { font-size: 13px; }
+  }
 </style>

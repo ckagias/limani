@@ -168,6 +168,7 @@ const SHOWN = 5;
   .group li { padding: var(--s-2) 0; color: var(--muted); }
   .group li b { color: var(--ink); font-weight: 600; }
   summary { display: inline-block; margin-top: var(--s-2); color: var(--ink); font-weight: 500; font-size: var(--t-small); cursor: pointer; text-decoration: underline; text-underline-offset: 4px; }
+  @media (pointer: coarse) { summary { padding-block: var(--s-2); } }
 
   @media (max-width: 899px) {
     .log { grid-template-columns: 1fr; }

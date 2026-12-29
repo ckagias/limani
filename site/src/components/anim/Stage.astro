@@ -20,9 +20,11 @@ const { class: name } = Astro.props;
 
   const seen = new IntersectionObserver(
     (entries) => {
-      for (const e of entries) e.target.toggleAttribute('data-away', !e.isIntersecting);
+      // 30% of the stage, or of the screen for a stage too tall ever to show that much of itself
+      for (const e of entries)
+        e.target.toggleAttribute('data-away', !(e.intersectionRatio >= 0.3 || e.intersectionRect.height >= innerHeight * 0.3));
     },
-    { threshold: 0.3 }
+    { threshold: [0, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3] }
   );
   document.querySelectorAll('[data-an-stage]').forEach((stage) => {
     seen.observe(stage);

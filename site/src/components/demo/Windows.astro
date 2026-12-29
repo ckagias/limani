@@ -89,6 +89,12 @@ C:\\Users\\you> `}<i></i></pre>
     font-family: inherit;
     line-height: 1.5;
   }
+  /* iOS zooms the whole page into a field with smaller text than this */
+  @supports (-webkit-touch-callout: none) {
+    .note {
+      font-size: 16px;
+    }
+  }
   .note:focus-visible {
     box-shadow: inset 0 0 0 2px var(--action);
   }

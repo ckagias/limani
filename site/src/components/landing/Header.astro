@@ -397,6 +397,17 @@ const sections = [
       --icon: 32px;
       --slot: 41px;
     }
+    /* no room for the names side by side: the icons stand alone, as after a scroll */
+    header:not([data-compact]) .pagedock {
+      padding-block: 8px;
+    }
+    header:not([data-compact]) .name {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
   }
 </style>
 
