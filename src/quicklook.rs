@@ -91,6 +91,7 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 const WM_NCMOUSELEAVE: u32 = 0x02A2;
 /// Sent while the user drags the window's edges, and not when Limani sizes it.
 const WM_SIZING: u32 = 0x0214;
+const WM_MOVING: u32 = 0x0216;
 /// Posted by the preview handler's thread once a handler draws the file.
 pub const WM_HANDLED: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 3;
 
@@ -508,6 +509,8 @@ struct Look {
     frame_tracking: bool,
     /// The user has sized the window: it stays that size from file to file.
     user_sized: bool,
+    /// The middle of where the user last moved the window, which it keeps from then on.
+    put: Option<(i32, i32)>,
     /// Where the window was before it went full screen, while it is.
     full: Option<RECT>,
 }
@@ -661,6 +664,7 @@ pub fn toggle() {
             tracking: false,
             frame_tracking: false,
             user_sized: false,
+            put: None,
             pane_used: false,
             full: None,
         })
@@ -981,17 +985,35 @@ fn widest_page(hwnd: HWND) -> i32 {
     }
 }
 
-/// Sizes the window to suit what it shows and centres it on File Explorer's screen, unless the
-/// user has sized it, or it is full screen.
+/// The top left of a window `w` by `h`: in the middle of `work`, or with `put`, centred there
+/// as far as it stays on the screen.
+fn origin(work: RECT, (w, h): (i32, i32), put: Option<(i32, i32)>) -> (i32, i32) {
+    match put {
+        None => (
+            work.left + (work.right - work.left - w) / 2,
+            work.top + (work.bottom - work.top - h) / 2,
+        ),
+        Some((x, y)) => (
+            (x - w / 2).min(work.right - w).max(work.left),
+            (y - h / 2).min(work.bottom - h).max(work.top),
+        ),
+    }
+}
+
+/// Sizes the window to suit what it shows and centres it on File Explorer's screen, or where
+/// the user moved it, unless the user has sized it, or it is full screen.
 fn fit_window(hwnd: HWND, want: Want) {
-    let Some((explorer, locked)) = with(|l| (l.explorer, l.user_sized || l.full.is_some())) else {
+    let Some((explorer, put, locked)) =
+        with(|l| (l.explorer, l.put, l.user_sized || l.full.is_some()))
+    else {
         return;
     };
     if locked || unsafe { IsZoomed(hwnd) }.as_bool() {
         return;
     }
     let s = scale_of(hwnd);
-    let work = crate::shell::screen_of(explorer).work;
+    // A window that was moved may be on another screen than File Explorer.
+    let work = crate::shell::screen_of(if put.is_some() { hwnd } else { explorer }).work;
     let (ww, wh) = (
         (work.right - work.left) as f32,
         (work.bottom - work.top) as f32,
@@ -1017,10 +1039,7 @@ fn fit_window(hwnd: HWND, want: Want) {
         w.clamp(MIN_SIZE.0 * s, widest.max(MIN_SIZE.0 * s)).round() as i32,
         h.clamp(MIN_SIZE.1 * s, tallest.max(MIN_SIZE.1 * s)).round() as i32,
     );
-    let (x, y) = (
-        work.left + ((ww as i32 - w) / 2),
-        work.top + ((wh as i32 - h) / 2),
-    );
+    let (x, y) = origin(work, (w, h), put);
     let mut now = RECT::default();
     unsafe {
         let _ = windows::Win32::UI::WindowsAndMessaging::GetWindowRect(hwnd, &mut now);
@@ -1570,6 +1589,12 @@ unsafe extern "system" fn quick_look_proc(
             toggle_full_screen(hwnd);
             LRESULT(0)
         }
+        // The user moving the window: from now on it stays around where they leave it.
+        WM_MOVING => {
+            let to = unsafe { *(lparam.0 as *const RECT) };
+            with(|l| l.put = Some(((to.left + to.right) / 2, (to.top + to.bottom) / 2)));
+            unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+        }
         // The user dragging an edge: from now on the window keeps their size.
         WM_SIZING => {
             with(|l| l.user_sized = true);
@@ -1652,6 +1677,20 @@ unsafe extern "system" fn pane_proc(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_moved_window_stays_around_where_it_was_put() {
+        let work = RECT {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1040,
+        };
+        assert_eq!(origin(work, (800, 600), None), (560, 220));
+        assert_eq!(origin(work, (800, 600), Some((500, 400))), (100, 100));
+        // A bigger file near an edge stays on the screen.
+        assert_eq!(origin(work, (800, 600), Some((1900, 20))), (1120, 0));
+    }
 
     #[test]
     fn the_desktops_list_of_files_is_one_too() {
