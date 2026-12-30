@@ -13,6 +13,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Clipboard history keeps long copies whole, where one over 10,000 characters was cut and pasted back cut. It holds 2 MB of text at most, and leaves out a copy bigger than that.
 - Search finds Greek names without their accents and with either sigma, in Spotlight, the Apps view and clipboard history.
 - Quick Look shows the names in an older zip in Windows' own code page, so Greek ones are no longer garbled on a Greek PC.
+- Alt+F4 puts Spotlight, Apps and the screenshot crosshair away, where Spotlight then didn't open again until Limani restarted.
 
 ## [0.9.20] - 2026-12-26
 

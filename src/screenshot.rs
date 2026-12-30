@@ -911,6 +911,11 @@ unsafe extern "system" fn capture_proc(
             redraw();
             LRESULT(0)
         }
+        // Alt+F4 cancels, as Esc does, rather than destroying a window still in use.
+        windows::Win32::UI::WindowsAndMessaging::WM_CLOSE => {
+            with_overlay(|o| o.result = Some(None));
+            LRESULT(0)
+        }
         // Spanning screens of different scales, the window keeps its size as it is.
         WM_DPICHANGED => LRESULT(0),
         _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },

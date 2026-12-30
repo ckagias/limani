@@ -2175,6 +2175,11 @@ unsafe extern "system" fn apps_proc(
             });
             LRESULT(0)
         }
+        // Alt+F4 puts Apps away, as Esc does.
+        windows::Win32::UI::WindowsAndMessaging::WM_CLOSE => {
+            close(None);
+            LRESULT(0)
+        }
         _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
     }
 }
