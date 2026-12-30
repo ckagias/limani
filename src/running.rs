@@ -29,10 +29,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     EVENT_SYSTEM_MINIMIZESTART, EnumChildWindows, EnumWindows, FindWindowExW, GA_ROOTOWNER,
     GW_OWNER, GWL_EXSTYLE, GetAncestor, GetClassNameW, GetForegroundWindow, GetShellWindow,
     GetWindow, GetWindowLongW, GetWindowRect, GetWindowTextLengthW, GetWindowThreadProcessId,
-    IsHungAppWindow, IsIconic, IsWindowVisible, IsZoomed, OBJID_WINDOW, PostMessageW, SW_MINIMIZE,
-    SW_RESTORE, SetForegroundWindow, ShowWindowAsync, WINEVENT_OUTOFCONTEXT,
-    WINEVENT_SKIPOWNPROCESS, WM_CLOSE, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_EX_TRANSPARENT,
+    IsHungAppWindow, IsIconic, IsWindowVisible, IsZoomed, OBJID_WINDOW, PostMessageW, SC_MINIMIZE,
+    SC_RESTORE, SHOW_WINDOW_CMD, SW_MINIMIZE, SW_RESTORE, SetForegroundWindow, ShowWindowAsync,
+    WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_CLOSE, WM_SYSCOMMAND, WS_EX_APPWINDOW,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
 };
 use windows::core::{BOOL, GUID, PWSTR, w};
 
@@ -764,8 +764,7 @@ pub fn file_name(path: &str) -> Option<String> {
 pub fn activate(hwnd: HWND) {
     unsafe {
         if IsIconic(hwnd).as_bool() {
-            // Without waiting for the app, which may have stopped responding.
-            let _ = ShowWindowAsync(hwnd, SW_RESTORE);
+            show_async(hwnd, SW_RESTORE, SC_RESTORE);
         }
         let _ = SetForegroundWindow(hwnd);
         if GetForegroundWindow() != hwnd {
@@ -917,9 +916,22 @@ pub fn restored_place(hwnd: HWND) -> Option<RECT> {
 }
 
 pub fn minimize(hwnd: HWND) {
+    show_async(hwnd, SW_MINIMIZE, SC_MINIMIZE);
+}
+
+/// Minimizes or restores `hwnd` without waiting for its app, which may have stopped
+/// responding. Windows refuses that for an app running as administrator, such as Task Manager,
+/// but passes on `command`, the request the window's own title bar buttons make.
+fn show_async(hwnd: HWND, show: SHOW_WINDOW_CMD, command: u32) {
     unsafe {
-        // Without waiting for the app, which may have stopped responding.
-        let _ = ShowWindowAsync(hwnd, SW_MINIMIZE);
+        if !ShowWindowAsync(hwnd, show).as_bool() {
+            let _ = PostMessageW(
+                Some(hwnd),
+                WM_SYSCOMMAND,
+                WPARAM(command as usize),
+                LPARAM(0),
+            );
+        }
     }
 }
 

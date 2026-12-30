@@ -25,6 +25,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The Display menu's brightness sliders have suns at their ends, where they had speakers.
 - The menu bar's clock is right as soon as the PC wakes or the time is changed, where it could be up to a minute late.
 - Restore Defaults also puts the usual icon back on the menu bar, where one you had picked stayed.
+- Task Manager, and other apps running as administrator, minimize and come back from the Dock, where a click did nothing.
 
 ## [0.9.20] - 2026-12-26
 
