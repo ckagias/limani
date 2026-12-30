@@ -166,12 +166,12 @@ fn read(hwnd: HWND) -> Option<String> {
     }
 }
 
-/// The copies containing `query`, any case, newest first.
+/// The copies containing `query`, any case or accents, newest first.
 pub fn find(history: &[String], query: &str) -> Vec<String> {
-    let query = query.trim().to_lowercase();
+    let query = crate::search::fold(query.trim());
     history
         .iter()
-        .filter(|text| query.is_empty() || text.to_lowercase().contains(&query))
+        .filter(|text| query.is_empty() || crate::search::fold(text).contains(&query))
         .cloned()
         .collect()
 }

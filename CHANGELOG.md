@@ -11,6 +11,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Spotlight's calculator reads a mark between thousands as that, so 1,000*3 is no longer 3, adds or takes a percentage of the number before it (50+24% is 62), and works out a power before its minus sign (-2^2 is -4).
 - Spotlight keeps the result picked with the arrows or the pointer when more results come in, so it no longer opens another one.
 - Clipboard history keeps long copies whole, where one over 10,000 characters was cut and pasted back cut. It holds 2 MB of text at most, and leaves out a copy bigger than that.
+- Search finds Greek names without their accents and with either sigma, in Spotlight, the Apps view and clipboard history.
 
 ## [0.9.20] - 2026-12-26
 
