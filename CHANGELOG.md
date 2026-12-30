@@ -23,6 +23,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Space opens Quick Look on a file on the desktop, where nothing happened.
 - A Quick Look window you've moved stays where you put it as you go from file to file, in place of jumping back to the centre.
 - The Display menu's brightness sliders have suns at their ends, where they had speakers.
+- The menu bar's clock is right as soon as the PC wakes or the time is changed, where it could be up to a minute late.
 
 ## [0.9.20] - 2026-12-26
 
