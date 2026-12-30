@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- Spotlight's calculator reads a mark between thousands as that, so 1,000*3 is no longer 3, adds or takes a percentage of the number before it (50+24% is 62), and works out a power before its minus sign (-2^2 is -4).
+
 ## [0.9.20] - 2026-12-26
 
 ### Added

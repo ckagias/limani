@@ -1,17 +1,32 @@
 //! Sums typed into Spotlight, worked out as they're typed: "12*3" or "(1+2)^3 / 4".
 
+use windows::Win32::Globalization::{GetLocaleInfoEx, LOCALE_STHOUSAND};
+use windows::core::PCWSTR;
+
 /// Works out `text` if it's a sum, as "12*3" or "(1+2)^3 / 4": the answer, formatted.
 pub fn calculate(text: &str) -> Option<String> {
+    calculate_grouped(text, thousands_mark())
+}
+
+/// The mark Windows puts between thousands, for the user's region.
+fn thousands_mark() -> char {
+    let mut mark = [0u16; 8];
+    unsafe { GetLocaleInfoEx(PCWSTR::null(), LOCALE_STHOUSAND, Some(&mut mark)) };
+    char::from_u32(mark[0].into()).unwrap_or(',')
+}
+
+/// `calculate`, where `thousands` is the mark between thousands.
+fn calculate_grouped(text: &str, thousands: char) -> Option<String> {
     let text: String = text
         .chars()
         .filter(|c| !c.is_whitespace())
         .map(|c| match c {
             '×' | 'x' | 'X' => '*',
             '÷' => '/',
-            ',' => '.',
             c => c,
         })
         .collect();
+    let text = plain_numbers(&text, thousands);
     // A plain number isn't a sum, and neither is anything with no number in it.
     if !text.chars().any(|c| c.is_ascii_digit()) || !text.chars().any(|c| "+-*/^%(".contains(c)) {
         return None;
@@ -26,6 +41,58 @@ pub fn calculate(text: &str) -> Option<String> {
         return None;
     }
     Some(format_number(value))
+}
+
+/// `text` with each number written as Rust reads it: no marks between thousands, and a dot
+/// before the decimals.
+fn plain_numbers(text: &str, thousands: char) -> String {
+    let part = |c: char| c.is_ascii_digit() || c == '.' || c == ',';
+    let mut plain = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find(part) {
+        plain.push_str(&rest[..start]);
+        rest = &rest[start..];
+        let end = rest.find(|c| !part(c)).unwrap_or(rest.len());
+        plain.push_str(&plain_number(&rest[..end], thousands));
+        rest = &rest[end..];
+    }
+    plain.push_str(rest);
+    plain
+}
+
+fn plain_number(number: &str, thousands: char) -> String {
+    let as_decimal = || number.replace(',', ".");
+    // With both marks, or one of them more than once, the thousands' mark is clear. A single
+    // one could be either, so it goes by the region's.
+    let dots = number.matches('.').count();
+    let commas = number.matches(',').count();
+    let mark = match (dots, commas) {
+        (0, 0) => return number.to_owned(),
+        (0, 1) | (1, 0) => thousands,
+        (_, 0) => '.',
+        (0, _) => ',',
+        _ if number.rfind('.') > number.rfind(',') => ',',
+        _ => '.',
+    };
+    let decimal = if mark == '.' { ',' } else { '.' };
+    let (whole, fraction) = match number.split_once(decimal) {
+        Some((whole, fraction)) => (whole, Some(fraction)),
+        None => (number, None),
+    };
+    let mut groups = whole.split(mark);
+    let first = groups.next().unwrap_or_default();
+    let grouped = (1..=3).contains(&first.len())
+        && !first.starts_with('0')
+        && whole.contains(mark)
+        && groups.all(|group| group.len() == 3);
+    if !grouped {
+        return as_decimal();
+    }
+    let whole = whole.replace(mark, "");
+    match fraction {
+        Some(fraction) => format!("{whole}.{fraction}"),
+        None => whole,
+    }
 }
 
 fn format_number(value: f64) -> String {
@@ -72,48 +139,51 @@ impl Sum {
     }
 
     fn expression(&mut self) -> Option<f64> {
-        let mut value = self.term()?;
+        let (mut value, _) = self.term()?;
         loop {
-            if self.eat('+') {
-                value += self.term()?;
+            let sign = if self.eat('+') {
+                1.0
             } else if self.eat('-') {
-                value -= self.term()?;
+                -1.0
             } else {
                 return Some(value);
-            }
+            };
+            let (term, percentage) = self.term()?;
+            // "50 + 24%" adds 24% of the 50, as on a phone's calculator.
+            value += sign * if percentage { value * term } else { term };
         }
     }
 
-    fn term(&mut self) -> Option<f64> {
-        let mut value = self.power()?;
+    /// A product or quotient, and whether it is nothing but a percentage, as "24%".
+    fn term(&mut self) -> Option<(f64, bool)> {
+        let mut value = self.unary()?;
+        let mut percentage = false;
         loop {
             if self.eat('*') {
-                value *= self.power()?;
+                value *= self.unary()?;
+                percentage = false;
             } else if self.eat('/') {
-                value /= self.power()?;
+                value /= self.unary()?;
+                percentage = false;
             } else if self.eat('%') {
                 // "50%" alone is a percentage; "7 % 3" a remainder.
                 match self.peek() {
                     Some(c) if c.is_ascii_digit() || c == '(' || c == '.' => {
-                        value %= self.power()?
+                        value %= self.unary()?;
+                        percentage = false;
                     }
-                    _ => value /= 100.0,
+                    _ => {
+                        value /= 100.0;
+                        percentage = true;
+                    }
                 }
             } else {
-                return Some(value);
+                return Some((value, percentage));
             }
         }
     }
 
-    fn power(&mut self) -> Option<f64> {
-        let base = self.unary()?;
-        if self.eat('^') {
-            // Right to left: 2^3^2 is 2^9.
-            return Some(base.powf(self.nested(Self::power)?));
-        }
-        Some(base)
-    }
-
+    /// A sign binds looser than a power: -2^2 is -4.
     fn unary(&mut self) -> Option<f64> {
         if self.eat('-') {
             return Some(-self.nested(Self::unary)?);
@@ -121,7 +191,16 @@ impl Sum {
         if self.eat('+') {
             return self.nested(Self::unary);
         }
-        self.atom()
+        self.power()
+    }
+
+    fn power(&mut self) -> Option<f64> {
+        let base = self.atom()?;
+        if self.eat('^') {
+            // Right to left: 2^3^2 is 2^9.
+            return Some(base.powf(self.nested(Self::unary)?));
+        }
+        Some(base)
     }
 
     fn atom(&mut self) -> Option<f64> {
@@ -158,6 +237,36 @@ mod tests {
         assert_eq!(calculate("((1+2)*(3+4))").as_deref(), Some("21"));
         assert_eq!(calculate("2^3^2").as_deref(), Some("512"));
         assert_eq!(calculate("-(-3)+1").as_deref(), Some("4"));
+    }
+
+    #[test]
+    fn marks_between_thousands_are_not_decimals() {
+        let sum = |text, mark| calculate_grouped(text, mark);
+        assert_eq!(sum("1,000*3", ',').as_deref(), Some("3000"));
+        assert_eq!(sum("1.000*3", '.').as_deref(), Some("3000"));
+        assert_eq!(sum("1,5*2", ',').as_deref(), Some("3"));
+        assert_eq!(sum("1,5*2", '.').as_deref(), Some("3"));
+        assert_eq!(sum("1.5*2", '.').as_deref(), Some("3"));
+        assert_eq!(sum("0,125*8", ',').as_deref(), Some("1"));
+        assert_eq!(sum("1,234.5*2", '.').as_deref(), Some("2469"));
+        assert_eq!(sum("1.234,5*2", ',').as_deref(), Some("2469"));
+        assert_eq!(sum("1,000,000+1", '.').as_deref(), Some("1000001"));
+        assert_eq!(sum("1,00,0+1", ','), None);
+    }
+
+    #[test]
+    fn a_percentage_added_or_taken_is_of_what_came_before() {
+        assert_eq!(calculate("50+24%").as_deref(), Some("62"));
+        assert_eq!(calculate("200 - 10%").as_deref(), Some("180"));
+        assert_eq!(calculate("50+24%*2").as_deref(), Some("50.48"));
+        assert_eq!(calculate("200*10%").as_deref(), Some("20"));
+    }
+
+    #[test]
+    fn a_power_is_taken_before_its_sign() {
+        assert_eq!(calculate("-2^2").as_deref(), Some("-4"));
+        assert_eq!(calculate("(-2)^2").as_deref(), Some("4"));
+        assert_eq!(calculate("2^-1").as_deref(), Some("0.5"));
     }
 
     #[test]
