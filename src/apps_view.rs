@@ -596,8 +596,8 @@ fn sort_by_name(apps: &mut [Listed]) {
 /// start of a word, one anywhere, and last what else Spotlight would find: initials, words in
 /// any order or a letter left out. None if it doesn't match.
 fn rank(name: &str, query: &str) -> Option<u8> {
-    let name = name.to_lowercase();
-    let query = query.trim().to_lowercase();
+    let name = crate::search::fold(name);
+    let query = crate::search::fold(query.trim());
     if query.is_empty() || name.starts_with(&query) {
         return Some(0);
     }

@@ -61,7 +61,7 @@ pub struct Entry {
     /// Other words that find it, for settings ("wallpaper" finds Background): phrases
     /// separated by `;`, or words by spaces.
     pub keywords: String,
-    /// `name` and `keywords` in lower case, made once so a keystroke doesn't make them again
+    /// `name` and `keywords` as `fold` makes them, made once so a keystroke doesn't make them again
     /// for every entry.
     lower: String,
     lower_keywords: String,
@@ -78,8 +78,8 @@ impl Entry {
         let name = name.into();
         let keywords = keywords.into();
         Entry {
-            lower: name.to_lowercase(),
-            lower_keywords: keywords.to_lowercase(),
+            lower: fold(&name),
+            lower_keywords: fold(&keywords),
             name,
             kind,
             target: target.into(),
@@ -89,7 +89,26 @@ impl Entry {
     }
 }
 
-/// How well `name` matches `query`, both lower case; 0 is no match.
+/// `text` as searches compare it: in lower case, Greek without its accents and with one sigma,
+/// as neither is always typed, and capitals carry no accents.
+pub fn fold(text: &str) -> String {
+    text.to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'ά' => 'α',
+            'έ' => 'ε',
+            'ή' => 'η',
+            'ί' | 'ϊ' | 'ΐ' => 'ι',
+            'ό' => 'ο',
+            'ύ' | 'ϋ' | 'ΰ' => 'υ',
+            'ώ' => 'ω',
+            'ς' => 'σ',
+            c => c,
+        })
+        .collect()
+}
+
+/// How well `name` matches `query`, both folded; 0 is no match.
 fn name_score(name: &str, query: &str) -> i32 {
     if query.is_empty() {
         return 0;
@@ -137,7 +156,7 @@ fn name_score(name: &str, query: &str) -> i32 {
     0
 }
 
-/// Whether `query` finds an app called `name`, both lower case.
+/// Whether `query` finds an app called `name`, both folded.
 pub fn finds(name: &str, query: &str) -> bool {
     name_score(name, query) > 0
 }
@@ -185,7 +204,7 @@ fn misses_letter(name: &str, query: &str) -> bool {
         })
 }
 
-/// How well `entry` matches `query` (lower case), counting how often it's been opened.
+/// How well `entry` matches `query` (folded), counting how often it's been opened.
 fn score(entry: &Entry, query: &str, uses: &HashMap<String, u32>) -> i32 {
     let name = entry.lower.as_str();
     let mut best = name_score(name, query);
@@ -304,7 +323,7 @@ pub fn find<'a>(
     if query.is_empty() {
         return Vec::new();
     }
-    let lower = query.to_lowercase();
+    let lower = fold(query);
     let mut lines = Vec::new();
     if sources.calculator
         && let Some(answer) = crate::calc::calculate(query)
@@ -1012,6 +1031,30 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn greek_is_found_without_accents_and_in_capitals() {
+        assert_eq!(fold("Έγγραφα"), "εγγραφα");
+        let names = ["Έγγραφα", "ΟΔΟΣ.pdf", "Λογαριασμός"];
+        let entries: Vec<Entry> = names
+            .iter()
+            .map(|name| Entry::new(*name, Kind::File, *name, "", ""))
+            .collect();
+        for (query, name) in [
+            ("εγγραφα", "Έγγραφα"),
+            ("ΕΓΓΡΑΦΑ", "Έγγραφα"),
+            ("οδός", "ΟΔΟΣ.pdf"),
+            ("λογαριασμοσ", "Λογαριασμός"),
+        ] {
+            let found = find(&entries, query, &HashMap::new(), Sources::ALL);
+            assert!(
+                found
+                    .iter()
+                    .any(|l| matches!(l, Line::Hit(Hit::Entry(e)) if e.name == name)),
+                "{query}"
+            );
+        }
     }
 
     #[test]
