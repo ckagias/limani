@@ -20,6 +20,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Changing the display scale in Windows resizes the Dock and the menu bar right away, where they kept their old size.
 - Dock icons all come out at their full size, where at some sizes, as 40 pixels at 100%, many apps' were drawn smaller than the rest.
 - Letting go over another icon after pressing Downloads, the Bin or a minimized window's tile in the Dock opens nothing, where it opened that other icon.
+- Space opens Quick Look on a file on the desktop, where nothing happened.
 
 ## [0.9.20] - 2026-12-26
 
