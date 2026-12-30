@@ -613,8 +613,14 @@ pub fn file_list_focused() -> bool {
     let Some(focus) = focus_of(front) else {
         return false;
     };
-    class_of(focus) == "DirectUIHWND"
-        && unsafe { GetParent(focus) }.is_ok_and(|parent| class_of(parent) == "SHELLDLL_DefView")
+    unsafe { GetParent(focus) }
+        .is_ok_and(|parent| is_file_list(&class_of(focus), &class_of(parent)))
+}
+
+/// Whether a window of `class` in one of `parent` is a list of files: File Explorer draws its
+/// own, and the desktop's is a plain list view.
+fn is_file_list(class: &str, parent: &str) -> bool {
+    matches!(class, "DirectUIHWND" | "SysListView32") && parent == "SHELLDLL_DefView"
 }
 
 /// Opens Quick Look on File Explorer's selection, or closes it.
@@ -1646,6 +1652,15 @@ unsafe extern "system" fn pane_proc(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_desktops_list_of_files_is_one_too() {
+        assert!(is_file_list("DirectUIHWND", "SHELLDLL_DefView"));
+        assert!(is_file_list("SysListView32", "SHELLDLL_DefView"));
+        // A name being typed, and a list that isn't of files.
+        assert!(!is_file_list("Edit", "SysListView32"));
+        assert!(!is_file_list("SysListView32", "#32770"));
+    }
 
     #[test]
     fn only_the_newest_results_are_kept_waiting() {
