@@ -7,7 +7,9 @@ use std::io::Read;
 
 use tiny_skia::{IntSize, Pixmap, PixmapPaint, Transform};
 use windows::Win32::Foundation::{FILETIME, GENERIC_READ};
-use windows::Win32::Globalization::{CP_ACP, MULTI_BYTE_TO_WIDE_CHAR_FLAGS, MultiByteToWideChar};
+use windows::Win32::Globalization::{
+    CP_ACP, CP_OEMCP, MULTI_BYTE_TO_WIDE_CHAR_FLAGS, MultiByteToWideChar,
+};
 use windows::Win32::Graphics::Imaging::{
     CLSID_WICImagingFactory, GUID_ContainerFormatGif, GUID_ContainerFormatIco,
     GUID_WICPixelFormat32bppPRGBA, IWICBitmapFrameDecode, IWICBitmapSource, IWICImagingFactory,
@@ -639,19 +641,23 @@ fn zip_entries(path: &str) -> Option<Vec<(String, u64)>> {
                 field += 4 + field_len;
             }
         }
-        // Names are UTF-8 when flagged so, or by the old DOS code page otherwise.
-        let name = if flags & 0x800 != 0 {
-            String::from_utf8_lossy(name).into_owned()
-        } else {
-            std::str::from_utf8(name)
-                .map(str::to_owned)
-                .ok()
-                .or_else(|| code_page(name, 437))?
-        };
+        let name = zip_name(name, flags, CP_OEMCP)?;
         entries.push((name.replace('\\', "/"), unpacked));
         at += 46 + name_len + extra_len + comment_len;
     }
     (!entries.is_empty()).then_some(entries)
+}
+
+/// An entry's name. It's UTF-8 when flagged so, or often without the flag; else it's in the
+/// DOS code page of the PC that made the zip, taken to be this one's, as Explorer takes it.
+fn zip_name(name: &[u8], flags: u64, page: u32) -> Option<String> {
+    if flags & 0x800 != 0 {
+        return Some(String::from_utf8_lossy(name).into_owned());
+    }
+    std::str::from_utf8(name)
+        .map(str::to_owned)
+        .ok()
+        .or_else(|| code_page(name, page))
 }
 
 /// A size as File Explorer writes it, such as "2.21 MB".
@@ -901,6 +907,17 @@ mod tests {
         assert_eq!(frame.sizes.len(), 4);
         assert_eq!(frame.at_least(300.0).width(), 512);
         assert_eq!(frame.at_least(2000.0).width(), 1024);
+    }
+
+    #[test]
+    fn a_zip_name_without_the_utf8_flag_is_in_the_dos_code_page() {
+        // "αβγ.txt" in code page 737, the Greek one.
+        let greek = [0x98, 0x99, 0x9A, b'.', b't', b'x', b't'];
+        assert_eq!(zip_name(&greek, 0, 737).as_deref(), Some("αβγ.txt"));
+        assert_eq!(
+            zip_name("é.txt".as_bytes(), 0, 737).as_deref(),
+            Some("é.txt")
+        );
     }
 
     #[test]
