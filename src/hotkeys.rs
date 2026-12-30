@@ -354,7 +354,10 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
     }
     if vk == VK_LWIN.0 as u32 || vk == VK_RWIN.0 as u32 {
         if down {
-            if !WIN_DOWN.get() {
+            // A release can go unseen, on the lock screen after Win+L: a key that isn't
+            // held yet is a new press, not a repeat. (A first press isn't counted as held
+            // until the hook has let it by.)
+            if !WIN_DOWN.get() || !(held(VK_LWIN) || held(VK_RWIN)) {
                 WIN_USED.set(false);
             }
             WIN_DOWN.set(true);
