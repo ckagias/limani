@@ -1823,7 +1823,10 @@ impl Window {
     /// What a row needs that this PC lacks, in words for its explanation. A row that waits
     /// on another switch has no such reason: it folds away instead.
     fn lacks(&self, control: Control) -> Option<&'static str> {
-        if control == Control::RestoreDefaults && self.values.settings == Settings::default() {
+        if control == Control::RestoreDefaults
+            && self.values.settings == Settings::default()
+            && !crate::custom_icons::has(crate::custom_icons::MENU_BAR_MARK)
+        {
             return Some("Every setting is already as it was.");
         }
         lacks(
@@ -1889,7 +1892,10 @@ impl Window {
             Control::Update => !crate::update::busy(),
             Control::DeleteHistory => crate::search::has_history(),
             Control::Restart => !RESTARTING.load(std::sync::atomic::Ordering::Relaxed),
-            Control::RestoreDefaults => self.values.settings != Settings::default(),
+            Control::RestoreDefaults => {
+                self.values.settings != Settings::default()
+                    || crate::custom_icons::has(crate::custom_icons::MENU_BAR_MARK)
+            }
             _ => true,
         }
     }
@@ -5664,6 +5670,15 @@ unsafe extern "system" fn settings_proc(
                                 w.redraw();
                             }
                         });
+                        // The menu bar's own icon comes back too.
+                        let key = crate::custom_icons::MENU_BAR_MARK;
+                        if crate::custom_icons::has(key) {
+                            crate::custom_icons::clear(key);
+                            let mark = WINDOW.with_borrow(|w| w.as_ref().map(|w| w.host.mark));
+                            if let Some(mark) = mark {
+                                mark();
+                            }
+                        }
                         let values = WINDOW.with_borrow(|w| w.as_ref().map(|w| w.values));
                         values.map(|v| (v, true))
                     } else {
