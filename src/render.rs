@@ -336,17 +336,19 @@ impl Layout {
         self.to_window(left, top, right, bottom)
     }
 
-    /// The icon at the window's pixel `(x, y)`.
+    /// The icon at the window's pixel `(x, y)`, or above it: between an icon and the screen's
+    /// edge is that icon too, so a pointer pushed against the edge can click it.
     pub fn hit(&self, frame: &Frame, x: i32, y: i32) -> Option<usize> {
         let (x, y) = self.to_row(x, y);
         let (x, y) = (x as f32, y as f32);
         let bottom = (self.thickness() - self.pad) as f32;
+        let edge = self.depth() as f32;
         frame
             .lefts
             .iter()
             .zip(frame.sizes.iter().zip(&frame.widths))
             .position(|(&left, (&size, &width))| {
-                x >= left && x < left + width && y >= bottom - size && y < bottom
+                x >= left && x < left + width && y >= bottom - size && y < edge
             })
     }
 }
@@ -1046,13 +1048,15 @@ mod tests {
                 let (left, top, right, under) =
                     l.to_window(f.lefts[i], bottom - f.sizes[i], f.lefts[i] + 48.0, bottom);
                 assert!((top - f.lefts[i]).abs() < 0.01 && (under - top - 48.0).abs() < 0.01);
-                // Every pixel of the icon's square is that icon, and none just outside it.
+                // Every pixel of the icon's square is that icon, as is all between it and the
+                // screen's edge, and none on its other side.
                 let (x0, x1) = (left.round() as i32, right.round() as i32);
                 let y = top.ceil() as i32 + 1;
+                let left_dock = side == DockSide::Left;
                 assert_eq!(l.hit(&f, x0, y), Some(i));
                 assert_eq!(l.hit(&f, x1 - 1, y), Some(i));
-                assert_eq!(l.hit(&f, x0 - 1, y), None);
-                assert_eq!(l.hit(&f, x1, y), None);
+                assert_eq!(l.hit(&f, x0 - 1, y), left_dock.then_some(i));
+                assert_eq!(l.hit(&f, x1, y), (!left_dock).then_some(i));
             }
             // The margin is on the screen's side.
             let (left, _, right, _) = l.bar_window(&f);
@@ -1062,6 +1066,22 @@ mod tests {
                 l.depth() as f32 - right
             };
             assert!((gap - l.margin as f32).abs() < 0.01);
+        }
+    }
+
+    #[test]
+    fn an_icon_reaches_to_the_screen_edge() {
+        for side in [DockSide::Bottom, DockSide::Left, DockSide::Right] {
+            let l = layout(4).on(side);
+            let f = l.rest();
+            let middle = (f.lefts[1] + f.widths[1] / 2.0) as i32;
+            let against = l.depth() as i32 - 1;
+            let (x, y) = match side {
+                DockSide::Bottom => (middle, against),
+                DockSide::Left => (0, middle),
+                DockSide::Right => (against, middle),
+            };
+            assert_eq!(l.hit(&f, x, y), Some(1), "{side:?}");
         }
     }
 
