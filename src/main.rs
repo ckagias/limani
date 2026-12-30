@@ -6739,7 +6739,7 @@ fn display_menu(hwnd: HWND) {
         if several {
             menu.heading(name);
         }
-        menu.slider(level, move |level| control::set_brightness(index, level));
+        menu.brightness_slider(level, move |level| control::set_brightness(index, level));
     }
     menu.separator();
     menu.add(MENU_EXTRA_SETTINGS, "Display Settings…");
