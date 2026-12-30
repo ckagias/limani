@@ -58,6 +58,8 @@ struct Slider {
     level: Cell<f32>,
     /// Told each new level as it's dragged.
     change: Box<dyn Fn(f32)>,
+    /// Suns at its ends, for a screen's brightness, in place of speakers.
+    brightness: bool,
 }
 
 pub struct Item {
@@ -196,7 +198,16 @@ impl Menu {
         self.entries.push(Entry::Slider(Slider {
             level: Cell::new(level.clamp(0.0, 1.0)),
             change: Box::new(change),
+            brightness: false,
         }));
+    }
+
+    /// A [`slider`](Self::slider) for a screen's brightness.
+    pub fn brightness_slider(&mut self, level: f32, change: impl Fn(f32) + 'static) {
+        self.slider(level, change);
+        if let Some(Entry::Slider(slider)) = self.entries.last_mut() {
+            slider.brightness = true;
+        }
     }
 
     fn slider_at(&self, row: usize) -> Option<&Slider> {
@@ -1169,9 +1180,16 @@ impl<'a> Level<'a> {
                 }
                 Entry::Slider(slider) => {
                     let ink = crate::theme::ink(220);
-                    let speaker = crate::glyphs::speaker;
-                    speaker(&mut canvas, m + 13.0 * s, mid, s, ink, 0, false);
-                    speaker(&mut canvas, m + width - 31.0 * s, mid, s, ink, 3, false);
+                    let (low, high) = (m + 13.0 * s, m + width - 31.0 * s);
+                    if slider.brightness {
+                        let sun = crate::control::draw_sun;
+                        sun(&mut canvas, low + 4.0 * s, mid, 0.75 * s, ink);
+                        sun(&mut canvas, high + 9.0 * s, mid, 1.05 * s, ink);
+                    } else {
+                        let speaker = crate::glyphs::speaker;
+                        speaker(&mut canvas, low, mid, s, ink, 0, false);
+                        speaker(&mut canvas, high, mid, s, ink, 3, false);
+                    }
                     let (left, right) = self.track();
                     let (left, w) = (m + left, right - left);
                     let h = 4.0 * s;
@@ -1791,6 +1809,13 @@ mod tests {
         menu.separator();
         menu.add(4, "Sound Settings…");
         save(&menu, "limani-sound-menu.png");
+
+        let mut menu = Menu::new();
+        menu.title("Display");
+        menu.brightness_slider(0.7, |_| {});
+        menu.separator();
+        menu.add(1, "Display Settings…");
+        save(&menu, "limani-display-menu.png");
     }
 
     /// Draws `menu` into the temp folder, for a look.

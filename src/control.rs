@@ -1556,7 +1556,7 @@ fn draw_screenshot(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, ink: Color) {
     stroke_with(canvas, lens, ink, 1.1 * s);
 }
 
-fn draw_sun(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, ink: Color) {
+pub(crate) fn draw_sun(canvas: &mut Pixmap, cx: f32, cy: f32, s: f32, ink: Color) {
     circle(canvas, cx, cy, 3.2 * s, ink);
     let mut rays = PathBuilder::new();
     for i in 0..8 {
