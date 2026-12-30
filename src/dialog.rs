@@ -4,7 +4,6 @@
 
 use tiny_skia::{Color, Pixmap};
 use windows::Win32::Foundation::{HWND, POINT};
-use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, SetFocus};
 use windows::Win32::UI::WindowsAndMessaging::{
     DestroyWindow, SWP_SHOWWINDOW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
@@ -40,7 +39,7 @@ impl Dialog {
         .ok()?;
         Some(Self {
             hwnd,
-            scale: unsafe { GetDpiForSystem() } as f32 / 96.0,
+            scale: crate::shell::primary_scale(),
             surface: None,
             position: POINT::default(),
             glass: std::cell::RefCell::new(crate::glass::Glass::new(crate::glass::PANEL)),

@@ -8,7 +8,6 @@ use std::cell::RefCell;
 use tiny_skia::{Color, Paint, Pixmap};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::System::SystemInformation::GetLocalTime;
-use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, VK_ESCAPE};
 use windows::Win32::UI::WindowsAndMessaging::{
     DefWindowProcW, DestroyWindow, SWP_SHOWWINDOW, SetForegroundWindow, WA_INACTIVE, WM_ACTIVATE,
@@ -304,7 +303,7 @@ pub fn show(anchor: POINT, options: Options) -> (bool, Widgets) {
         return (false, order);
     }
     register_class();
-    let scale = unsafe { GetDpiForSystem() } as f32 / 96.0;
+    let scale = crate::shell::primary_scale();
     let Ok(hwnd) = crate::win::popup(
         WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
         w!("LimaniNotifications"),

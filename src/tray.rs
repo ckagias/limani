@@ -168,6 +168,18 @@ pub fn start(hwnd: HWND, notify: HWND, message: u32, size: u32) {
     schedule_resend();
 }
 
+/// Draws the icons `size` pixels square from here on, asking the apps for them again.
+pub fn set_size(size: u32) {
+    let changed = TRAY.with_borrow_mut(|tray| {
+        tray.as_mut()
+            .is_some_and(|t| std::mem::replace(&mut t.size, size) != size)
+    });
+    if changed {
+        ask_everyone_for_icons();
+        schedule_resend();
+    }
+}
+
 /// Stops receiving tray icons: from here on, apps and Windows find Explorer's taskbar.
 pub fn stop() {
     if let Some(tray) = TRAY.take() {

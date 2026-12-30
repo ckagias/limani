@@ -17,6 +17,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The first tap of the Windows key after locking with Win+L opens what it is set to, not Windows' Start.
 - A click with the pointer against the screen edge works on the Dock's icon above it.
 - Music playing no longer pushes tray icons off the menu bar: Now Playing shortens its title to leave them room, or stays away.
+- Changing the display scale in Windows resizes the Dock and the menu bar right away, where they kept their old size.
 
 ## [0.9.20] - 2026-12-26
 

@@ -13,7 +13,6 @@ use std::cell::RefCell;
 
 use tiny_skia::{Color, Pixmap};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::WindowsAndMessaging::{
     DefWindowProcW, GetForegroundWindow, IsIconic, MA_NOACTIVATE, SW_HIDE, SWP_NOACTIVATE,
     SWP_SHOWWINDOW, ShowWindow, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_TIMER,
@@ -151,7 +150,7 @@ pub fn start(entries: Vec<Entry>, backwards: bool) {
     } else {
         1.min(entries.len() - 1)
     };
-    let scale = unsafe { GetDpiForSystem() } as f32 / 96.0;
+    let scale = crate::shell::primary_scale();
     let screen = crate::shell::screen_of(unsafe { GetForegroundWindow() }).monitor;
     let mut state = State {
         hwnd,

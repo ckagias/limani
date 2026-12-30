@@ -96,6 +96,10 @@ impl Preview {
         }
     }
 
+    pub fn set_scale(&mut self, scale: f32) {
+        self.scale = scale;
+    }
+
     pub fn visible(&self) -> bool {
         self.app.is_some()
     }

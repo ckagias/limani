@@ -26,7 +26,6 @@ use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 use windows::Win32::System::Registry::{
     HKEY_CURRENT_USER, REG_DWORD, RRF_RT_REG_DWORD, RegGetValueW, RegSetKeyValueW,
 };
-use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, VK_ESCAPE};
 use windows::Win32::UI::WindowsAndMessaging::{
     DefWindowProcW, DestroyWindow, HWND_BROADCAST, PostMessageW, SMTO_ABORTIFHUNG, SWP_SHOWWINDOW,
@@ -278,7 +277,7 @@ pub fn show(anchor: POINT, info: Info) -> (Left, Controls) {
         return (Left::Closed, controls);
     }
     register_class();
-    let scale = unsafe { GetDpiForSystem() } as f32 / 96.0;
+    let scale = crate::shell::primary_scale();
     let Ok(hwnd) = crate::win::popup(
         WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
         w!("LimaniControlCenter"),

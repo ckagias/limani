@@ -327,6 +327,12 @@ pub fn scale_at(monitor: &RECT) -> f32 {
     x as f32 / 96.0
 }
 
+/// The primary screen's display scale now. The system's own, which Windows keeps from when
+/// Limani started, doesn't follow a change in Settings.
+pub fn primary_scale() -> f32 {
+    scale_at(&primary_screen().monitor)
+}
+
 /// Every screen connected.
 pub fn screens() -> Vec<Screen> {
     unsafe extern "system" fn add(

@@ -8,7 +8,6 @@ use std::path::PathBuf;
 
 use tiny_skia::{Color, Paint, Pixmap, Stroke};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, VK_ESCAPE};
 use windows::Win32::UI::Shell::{IShellItem, SHCreateItemFromParsingName};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -161,7 +160,7 @@ pub fn grid_picture_size() -> u32 {
 }
 
 fn picture_size(view: View) -> u32 {
-    let scale = unsafe { GetDpiForSystem() } as f32 / 96.0;
+    let scale = crate::shell::primary_scale();
     (match view {
         View::Grid => GRID_ICON,
         _ => FAN_ICON,
@@ -196,7 +195,7 @@ fn open(
         return None;
     }
     register_class();
-    let scale = unsafe { GetDpiForSystem() } as f32 / 96.0;
+    let scale = crate::shell::primary_scale();
     let hwnd = crate::win::popup(
         WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
         w!("LimaniStack"),

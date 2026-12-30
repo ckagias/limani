@@ -4232,6 +4232,27 @@ fn check_soon(hwnd: HWND) {
     crate::win::start_timer(hwnd, CHECK_TIMER, CHECK_MS);
 }
 
+/// Takes on the primary screen's scale if it was changed in Windows' settings. Whether it was.
+fn rescale() -> bool {
+    let scale = shell::primary_scale();
+    with_dock(|d| {
+        if d.scale == scale {
+            return false;
+        }
+        d.scale = scale;
+        d.hide_preview();
+        d.preview.set_scale(scale);
+        d.label.set_scale(scale);
+        d.tooltip.set_scale(scale);
+        d.rebuild_layout();
+        d.reload_icons();
+        d.dirty = true;
+        d.start_animating();
+        true
+    })
+    .unwrap_or(false)
+}
+
 fn check(hwnd: HWND) {
     let switched = with_dock(|d| d.autohide != shell::taskbar_autohides()).unwrap_or(false);
     // Auto-hide coming on needs no wait: the taskbar is hidden already and only slides
@@ -4241,7 +4262,15 @@ fn check(hwnd: HWND) {
         // The taskbar stays hidden meanwhile: showing it for the wait flashed it behind the dock.
         crate::win::start_timer(hwnd, SETTLE_TIMER, SETTLE_MS);
     } else {
+        let rescaled = rescale();
         fit_to_screen(hwnd);
+        if rescaled {
+            // The bars have their new scale by now, and with it their pictures' size.
+            if let Some(size) = with_dock(|d| d.menubar.main().tray_icon_size()) {
+                tray::set_size(size);
+            }
+            load_menu_bar_mark();
+        }
         // Which screens windows fill is kept by where the screens are, which may have changed.
         with_dock(|d| d.look_at_filled_screens());
     }
@@ -5888,7 +5917,8 @@ unsafe extern "system" fn window_proc(
             }
             LRESULT(0)
         }
-        WM_DISPLAYCHANGE => {
+        // A change of scale alone comes as this; the Dock keeps to its own layout.
+        WM_DISPLAYCHANGE | windows::Win32::UI::WindowsAndMessaging::WM_DPICHANGED => {
             check_soon(hwnd);
             LRESULT(0)
         }
@@ -6821,8 +6851,7 @@ fn time_is_up() {
     if running::is_fullscreen(front) {
         return;
     }
-    let side =
-        (64.0 * unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() } as f32 / 96.0).round();
+    let side = (64.0 * crate::shell::primary_scale()).round();
     let icon = tiny_skia::Pixmap::new(side as u32, side as u32).map(|mut picture| {
         let half = side / 2.0;
         glyphs::timer(&mut picture, half, half, side / 16.0, theme::ink(235));
@@ -7602,7 +7631,7 @@ fn recent_items_menu() -> (menu::Menu, Vec<dock_list::Kept>, Vec<std::path::Path
     // menu doesn't scroll.
     let count = with_dock(|d| usize::from(d.settings.recent_count)).unwrap_or(10);
     let height = shell::primary_screen().work;
-    let scale = unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() } as f32 / 96.0;
+    let scale = crate::shell::primary_scale();
     let fits = (((height.bottom - height.top) as f32 / scale - 100.0) / 44.0) as usize;
     let count = count.min(fits.max(5));
     apps.truncate(count);

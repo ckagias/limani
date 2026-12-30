@@ -30,7 +30,6 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Threading::GetCurrentProcessId;
-use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     ReleaseCapture, SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_ESCAPE,
     VK_RETURN, VK_SPACE,
@@ -337,7 +336,7 @@ fn choose(frozen: &Frozen, toolbar: bool) -> Option<RECT> {
         origin: frozen.origin,
         buffer,
         frozen_dc: frozen.dib.dc(),
-        scale: unsafe { GetDpiForSystem() } as f32 / 96.0,
+        scale: crate::shell::primary_scale(),
         mode: Mode::Selection,
         toolbar,
         drag_from: None,
@@ -943,7 +942,7 @@ const THUMBNAIL_SIZE: f32 = 180.0;
 fn thumbnail_show(picture: Pixmap, path: PathBuf, taken: RECT) {
     thumbnail_hide();
     register_classes();
-    let scale = unsafe { GetDpiForSystem() } as f32 / 96.0;
+    let scale = crate::shell::primary_scale();
     let longest = picture.width().max(picture.height()).max(1) as f32;
     let fit = (THUMBNAIL_SIZE * scale / longest).min(1.0);
     let (iw, ih) = (

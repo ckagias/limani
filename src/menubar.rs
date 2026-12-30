@@ -155,10 +155,7 @@ impl MenuBars {
         for (i, bar) in self.bars.iter_mut().enumerate() {
             match screens.get(i) {
                 Some((monitor, scale)) => {
-                    // The primary screen's scale is the one everything else is drawn at.
-                    if i > 0 {
-                        bar.set_scale(*scale);
-                    }
+                    bar.set_scale(*scale);
                     bar.place(monitor);
                     bar.set_off(off);
                 }
@@ -1792,6 +1789,14 @@ mod hiding_tests {
         // On a wide bar there is room for both.
         assert_eq!(shown(&mut bar, 1600), 8);
         assert!(bar.items.iter().any(|i| i.0 == Item::NowPlaying));
+    }
+
+    #[test]
+    fn the_primary_bar_takes_on_a_new_scale() {
+        let mut bars = MenuBars::new(MenuBar::new(HWND::default(), 1.0));
+        let before = bars.main().height();
+        bars.lay(&[(RECT::default(), 2.0)]);
+        assert_eq!(bars.main().height(), 2 * before);
     }
 
     #[test]
