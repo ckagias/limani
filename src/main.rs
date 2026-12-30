@@ -119,9 +119,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos, ShowWindow,
     TranslateMessage, WM_APP, WM_CAPTURECHANGED, WM_DESTROY, WM_DISPLAYCHANGE, WM_ENDSESSION,
     WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
-    WM_QUIT, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE,
-    WM_SYSCOMMAND, WM_TIMER, WNDCLASSEXW, WS_CHILD, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WindowFromPoint,
+    WM_POWERBROADCAST, WM_QUIT, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR,
+    WM_SETTINGCHANGE, WM_SYSCOMMAND, WM_TIMECHANGE, WM_TIMER, WNDCLASSEXW, WS_CHILD, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT, WindowFromPoint,
 };
 use windows::core::{PCWSTR, w};
 
@@ -6401,6 +6402,12 @@ unsafe extern "system" fn menubar_proc(
             refresh_tray();
             LRESULT(0)
         }
+        // The time was changed, or the PC woke: the clock is read again now, not at the next
+        // minute.
+        WM_TIMECHANGE | WM_POWERBROADCAST => {
+            crate::win::start_timer(hwnd, CLOCK_TIMER, 100);
+            unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+        }
         WM_TIMER if wparam.0 == CLOCK_TIMER => {
             let next = with_dock(|d| {
                 for bar in d.menubar.all_mut() {
@@ -6476,6 +6483,8 @@ unsafe extern "system" fn menubar_proc(
                 let status = d.status.read();
                 for bar in d.menubar.all_mut() {
                     bar.set_status(status);
+                    // In case Windows didn't say the PC woke.
+                    bar.tick_clock();
                 }
                 d.check_recycle_bin();
                 d.update_language();
