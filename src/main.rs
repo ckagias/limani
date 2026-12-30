@@ -4503,6 +4503,15 @@ fn click_icon(lparam: LPARAM, new_window: bool) {
     }
 }
 
+/// Whether letting go over the icon `hit` clicks nothing: the press was on another icon, or
+/// there was none and this release ends the click that shut the stack or menu of `closed`.
+fn release_ignored(pressed: Option<usize>, closed: Option<usize>, hit: Option<usize>) -> bool {
+    match pressed {
+        Some(index) => hit != Some(index),
+        None => closed.is_some() && hit == closed,
+    }
+}
+
 /// A click on an app's icon with Ctrl or Alt held, as with Cmd and Option on macOS: Ctrl
 /// shows the app in File Explorer; Alt switches to it and minimizes the app that was in
 /// front (or the app itself, if it was), and Ctrl+Alt minimizes every other app. Returns
@@ -5638,11 +5647,11 @@ unsafe extern "system" fn window_proc(
             let (x, y) = win::point(lparam);
             // A release with no press of its own ends a click that shut a stack or a menu. On
             // the icon of the stack that shut it opens nothing; on another it opens that one.
-            let (again, dropped) = with_dock(|d| {
-                let pressed = d.press.take().is_some();
+            let (ignored, dropped) = with_dock(|d| {
+                let pressed = d.press.take().map(|(index, ..)| index);
                 let closed = d.popup_closed.take();
-                let again = !pressed && closed.is_some() && d.layout.hit(&d.frame, x, y) == closed;
-                (again, d.drag.is_some().then(|| d.drop_icon(x, y)))
+                let ignored = release_ignored(pressed, closed, d.layout.hit(&d.frame, x, y));
+                (ignored, d.drag.is_some().then(|| d.drop_icon(x, y)))
             })
             .unwrap_or((false, None));
             unsafe {
@@ -5650,7 +5659,7 @@ unsafe extern "system" fn window_proc(
             }
             match dropped {
                 Some(action) => finish_drop(hwnd, action),
-                None if !again => {
+                None if !ignored => {
                     let shift = wparam.0 & MK_SHIFT != 0;
                     let ctrl = wparam.0 & MK_CONTROL != 0;
                     let alt = hotkeys::alt_held();
@@ -7834,6 +7843,16 @@ unsafe extern "system" fn plain_proc(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn letting_go_over_another_icon_clicks_nothing() {
+        assert!(!release_ignored(Some(2), None, Some(2)));
+        assert!(release_ignored(Some(2), None, Some(3)));
+        assert!(release_ignored(Some(2), None, None));
+        // No press: the click shut icon 1's stack.
+        assert!(release_ignored(None, Some(1), Some(1)));
+        assert!(!release_ignored(None, Some(1), Some(4)));
+    }
     use std::time::Duration;
 
     #[test]
