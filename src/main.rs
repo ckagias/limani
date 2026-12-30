@@ -3293,11 +3293,19 @@ fn load_icon(app: &apps::App, layout: &render::Layout, custom: bool) -> render::
         }
     }
     let item = app.shell_item();
-    render::Icon {
-        small: item
+    // Windows answers some sizes with a smaller icon in the middle of the square (32 pixels
+    // for 40 at 100%), so both pictures are made from one asked for well above them.
+    let source = layout.big.max(layout.icon * 2);
+    let picture = item.as_ref().and_then(|item| icons::load(item, source));
+    let at = |size| {
+        picture
             .as_ref()
-            .and_then(|item| icons::load(item, layout.icon)),
-        large: item.as_ref().and_then(|item| icons::load(item, layout.big)),
+            .and_then(|picture| icons::resized(picture, size))
+            .or_else(|| item.as_ref().and_then(|item| icons::load(item, size)))
+    };
+    render::Icon {
+        small: at(layout.icon),
+        large: at(layout.big),
     }
 }
 
