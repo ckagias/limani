@@ -18,8 +18,9 @@ use windows::core::w;
 
 /// How many copies are kept.
 pub const MAX: usize = 50;
-/// Longer text is cut to this many characters.
-const LONGEST: usize = 10_000;
+/// The most text kept, in bytes, all copies together. Older copies make room, and a copy
+/// bigger than this isn't kept at all: cut short, it would paste as something else.
+const MOST_TEXT: usize = 2_000_000;
 const CF_UNICODETEXT: u32 = 13;
 
 thread_local! {
@@ -94,10 +95,22 @@ pub fn changed(hwnd: HWND) {
 }
 
 fn add(text: String) {
+    if text.len() > MOST_TEXT {
+        return;
+    }
     HISTORY.with_borrow_mut(|history| {
         history.retain(|t| *t != text);
         history.insert(0, text);
         history.truncate(MAX);
+        let mut size = 0;
+        let fit = history
+            .iter()
+            .take_while(|t| {
+                size += t.len();
+                size <= MOST_TEXT
+            })
+            .count();
+        history.truncate(fit);
     });
 }
 
@@ -149,7 +162,7 @@ fn read(hwnd: HWND) -> Option<String> {
         if text.trim().is_empty() {
             return None;
         }
-        Some(text.chars().take(LONGEST).collect())
+        Some(text)
     }
 }
 
@@ -178,6 +191,21 @@ mod tests {
             add(i.to_string());
         }
         assert_eq!(history().len(), MAX);
+        HISTORY.with_borrow_mut(Vec::clear);
+    }
+
+    #[test]
+    fn long_copies_are_kept_whole_and_the_oldest_make_room() {
+        HISTORY.with_borrow_mut(Vec::clear);
+        let long = "a".repeat(MOST_TEXT / 2);
+        add("old".into());
+        add(long.clone());
+        assert_eq!(history(), [long.clone(), "old".to_owned()]);
+        add("b".repeat(MOST_TEXT + 1));
+        assert_eq!(history().len(), 2);
+        add("c".repeat(MOST_TEXT / 2));
+        assert_eq!(history().len(), 2);
+        assert_eq!(history()[1], long);
         HISTORY.with_borrow_mut(Vec::clear);
     }
 
