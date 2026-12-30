@@ -1122,6 +1122,11 @@ unsafe extern "system" fn spotlight_proc(
             });
             LRESULT(0)
         }
+        // Alt+F4 puts it away. Destroyed, it couldn't open again.
+        windows::Win32::UI::WindowsAndMessaging::WM_CLOSE => {
+            hide();
+            LRESULT(0)
+        }
         WM_GATHERED => {
             with(|s| {
                 if s.visible {
