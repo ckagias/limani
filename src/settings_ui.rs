@@ -23,7 +23,6 @@ use windows::Win32::Graphics::Gdi::{
     InvalidateRect, PAINTSTRUCT, ScreenToClient, SetDIBitsToDevice,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT,
     TrackMouseEvent, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE,
@@ -1727,8 +1726,7 @@ pub fn open(host: Host) {
         return;
     }
     register_class();
-    let dpi = unsafe { GetDpiForSystem() };
-    let scale = dpi as f32 / 96.0;
+    let scale = crate::shell::primary_scale();
     let screen = crate::shell::primary_screen().work;
     let width = (WIDTH * scale).round() as i32;
     // Taller than the screen allows, the page scrolls.
@@ -5456,7 +5454,7 @@ unsafe extern "system" fn settings_proc(
             LRESULT(0)
         }
         WM_GETMINMAXINFO => {
-            let scale = unsafe { GetDpiForSystem() } as f32 / 96.0;
+            let scale = crate::shell::primary_scale();
             let info = lparam.0 as *mut MINMAXINFO;
             unsafe {
                 (*info).ptMinTrackSize = POINT {
@@ -5616,7 +5614,7 @@ unsafe extern "system" fn settings_proc(
                 }
                 Some((Control::DeleteHistory, _)) => {
                     // Shows its own window and loop, so nothing may be borrowed.
-                    let side = (64.0 * unsafe { GetDpiForSystem() } as f32 / 96.0).round();
+                    let side = (64.0 * crate::shell::primary_scale()).round();
                     let icon = Pixmap::new(side as u32, side as u32).map(|mut picture| {
                         let (half, k) = (side / 2.0, side / 16.0);
                         crate::glyphs::magnifier(
@@ -5954,7 +5952,7 @@ fn slider(settings: &mut Settings, control: Control) -> (&mut f32, (f32, f32), f
 
 /// Limani's own icon, the size alerts draw their picture at.
 fn limani_icon() -> Option<Pixmap> {
-    let side = (64.0 * unsafe { GetDpiForSystem() } as f32 / 96.0).round();
+    let side = (64.0 * crate::shell::primary_scale()).round();
     crate::icons::own(side as u32)
 }
 

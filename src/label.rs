@@ -48,6 +48,13 @@ impl Label {
         }
     }
 
+    pub fn set_scale(&mut self, scale: f32) {
+        self.hide();
+        self.scale = scale;
+        self.text.clear();
+        self.picture = None;
+    }
+
     /// Shows `text` centred above `center_x`, its bottom edge at `bottom`, kept on `screen`.
     pub fn show(&mut self, text: &str, center_x: i32, bottom: i32, screen: &RECT) {
         self.place(text, center_x, Edge::Bottom(bottom), screen);

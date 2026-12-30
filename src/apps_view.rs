@@ -23,7 +23,6 @@ use tiny_skia::{
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_TAB, VK_UP,
 };
@@ -467,7 +466,7 @@ fn listen(hwnd: HWND, on: bool) {
 
 /// The icon size Apps draws at on this screen.
 fn icon_size() -> u32 {
-    let scale = unsafe { GetDpiForSystem() } as f32 / 96.0;
+    let scale = crate::shell::primary_scale();
     (GRID_ICON * scale).round() as u32
 }
 
@@ -878,7 +877,7 @@ fn open() {
         }
     }
     register_class();
-    let scale = unsafe { GetDpiForSystem() } as f32 / 96.0;
+    let scale = crate::shell::primary_scale();
     let work = crate::shell::primary_screen().work;
     let (ww, wh) = (
         (work.right - work.left) as f32,

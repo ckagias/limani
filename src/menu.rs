@@ -7,7 +7,6 @@ use std::cell::Cell;
 
 use tiny_skia::{Color, LineCap, LineJoin, Paint, PathBuilder, Pixmap, Stroke, Transform};
 use windows::Win32::Foundation::{HWND, POINT, RECT};
-use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetCapture, ReleaseCapture, SetCapture, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT,
     VK_SPACE, VK_UP,
@@ -344,7 +343,7 @@ pub enum Edge {
 
 /// The side, in pixels, of the pictures [`Item::picture`] takes: 16 points at the display's scale.
 pub fn icon_size() -> u32 {
-    (16.0 * unsafe { GetDpiForSystem() } as f32 / 96.0).round() as u32
+    (16.0 * crate::shell::primary_scale()).round() as u32
 }
 
 /// Shows `menu` for `owner` until something is chosen or it's dismissed. Returns the chosen
@@ -354,7 +353,7 @@ pub fn show(owner: HWND, menu: &Menu, anchor: Anchor) -> usize {
         return 0;
     }
     register_class();
-    let scale = unsafe { GetDpiForSystem() } as f32 / 96.0;
+    let scale = crate::shell::primary_scale();
     let Some(first) = Level::open(menu, scale, None) else {
         return 0;
     };

@@ -15,7 +15,6 @@ use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
 };
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
-use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_RETURN, VK_SHIFT, VK_TAB, VK_UP,
 };
@@ -131,7 +130,7 @@ fn show(host: Host) {
         SPOT.set(Some(Spot {
             hwnd,
             host,
-            scale: unsafe { GetDpiForSystem() } as f32 / 96.0,
+            scale: crate::shell::primary_scale(),
             surface: None,
             field: Field::default(),
             lines: Vec::new(),
@@ -160,6 +159,12 @@ fn show(host: Host) {
         s.field.caret_on = true;
         // The last search stays, marked so typing replaces it, as on macOS.
         s.field.select_all();
+        // The screen's scale may have changed since it last showed.
+        let scale = crate::shell::primary_scale();
+        if s.scale != scale {
+            s.scale = scale;
+            s.icons = HashMap::new();
+        }
         s.place();
         s.look_behind();
         s.search();

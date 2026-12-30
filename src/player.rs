@@ -11,7 +11,6 @@ use std::cell::RefCell;
 use tiny_skia::{Color, Pixmap};
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, VK_ESCAPE};
 use windows::Win32::UI::Shell::{SHCreateItemFromParsingName, SIGDN_NORMALDISPLAY};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -96,7 +95,7 @@ pub fn show(anchor: POINT) {
     };
     let mut state = State {
         hwnd,
-        scale: unsafe { GetDpiForSystem() } as f32 / 96.0,
+        scale: crate::shell::primary_scale(),
         anchor,
         position: POINT::default(),
         surface: None,
