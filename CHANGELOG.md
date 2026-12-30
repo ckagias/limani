@@ -16,6 +16,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Alt+F4 puts Spotlight, Apps and the screenshot crosshair away, where Spotlight then didn't open again until Limani restarted.
 - The first tap of the Windows key after locking with Win+L opens what it is set to, not Windows' Start.
 - A click with the pointer against the screen edge works on the Dock's icon above it.
+- Music playing no longer pushes tray icons off the menu bar: Now Playing shortens its title to leave them room, or stays away.
 
 ## [0.9.20] - 2026-12-26
 

@@ -1019,9 +1019,15 @@ impl MenuBar {
 
         // What's playing, in a capsule: its picture, the title, cut short if it's long, and a
         // play or pause mark. An app that gives no picture has the mark before the title.
+        // It leaves the tray icons their room, with a shorter title or none of it: with the
+        // taskbar hidden they're nowhere else.
+        let kept = self.tray_room();
         if let Some(now) = self.now_playing.clone().filter(|_| self.parts.now_playing) {
-            let title = shorten(&now.title, 32);
-            if let Some((text, used)) = self.text(&title, false) {
+            for letters in [32, 20, 12] {
+                let title = shorten(&now.title, letters);
+                let Some((text, used)) = self.text(&title, false) else {
+                    break;
+                };
                 let (mark, side) = (9.0 * s, 18.0 * s);
                 // With the visualizer the room after the title is the bars' even when paused,
                 // so the capsule keeps its width as the music stops and starts.
@@ -1034,24 +1040,26 @@ impl MenuBar {
                     Some(_) => 2.0 * s + side + 7.0 * s + used + 9.0 * s + room + 10.0 * s,
                     None => 10.0 * s + room + 6.0 * s + used + 11.0 * s,
                 };
-                if right - wide - spacing > width / 2.0 {
-                    let left = self.capsule(canvas, Item::NowPlaying, &mut right, wide);
-                    match &now.art {
-                        Some(art) => {
-                            let (x, y) = (left + 2.0 * s, mid - side / 2.0);
-                            crate::render::rounded_picture(canvas, art, x, y, side, side / 2.0);
-                            let x = x + side + 7.0 * s;
-                            draw_text(canvas, &text, x, height);
-                            let at = x + used + 9.0 * s;
-                            self.paint_mark(canvas, at, mid, room, mark, now.playing);
-                        }
-                        None => {
-                            let x = left + 10.0 * s;
-                            self.paint_mark(canvas, x, mid, room, mark, now.playing);
-                            draw_text(canvas, &text, x + room + 6.0 * s, height);
-                        }
+                if right - wide - spacing - kept <= width / 2.0 {
+                    continue;
+                }
+                let left = self.capsule(canvas, Item::NowPlaying, &mut right, wide);
+                match &now.art {
+                    Some(art) => {
+                        let (x, y) = (left + 2.0 * s, mid - side / 2.0);
+                        crate::render::rounded_picture(canvas, art, x, y, side, side / 2.0);
+                        let x = x + side + 7.0 * s;
+                        draw_text(canvas, &text, x, height);
+                        let at = x + used + 9.0 * s;
+                        self.paint_mark(canvas, at, mid, room, mark, now.playing);
+                    }
+                    None => {
+                        let x = left + 10.0 * s;
+                        self.paint_mark(canvas, x, mid, room, mark, now.playing);
+                        draw_text(canvas, &text, x + room + 6.0 * s, height);
                     }
                 }
+                break;
             }
         }
 
@@ -1077,6 +1085,26 @@ impl MenuBar {
             crate::render::blit(canvas, picture, x, (height - size) / 2.0, 1.0);
         }
         self.tray = tray;
+    }
+
+    /// The room the tray icons and their arrow take as they stand.
+    fn tray_room(&self) -> f32 {
+        if !self.parts.tray || self.tray.is_empty() {
+            return 0.0;
+        }
+        let spacing = SPACING * self.scale;
+        let arrow = self.parts.tray_arrow;
+        let icons = if arrow && !self.tray_open {
+            0
+        } else {
+            self.tray.len()
+        };
+        let arrow = if arrow {
+            crate::glyphs::CHEVRON * self.scale + spacing
+        } else {
+            0.0
+        };
+        arrow + icons as f32 * (self.tray_icon_size() as f32 + spacing)
     }
 
     /// The charge: the battery, with the percentage inside it if that's asked for.
@@ -1732,6 +1760,38 @@ mod hiding_tests {
             }
         }
         picture
+    }
+
+    #[test]
+    fn music_leaves_the_tray_icons_their_room() {
+        let mut bar = MenuBar::new(HWND::default(), 1.0);
+        bar.parts.tray = true;
+        bar.parts.now_playing = true;
+        bar.tray = vec![Pixmap::new(16, 16).unwrap(); 8];
+        bar.tray_open = true;
+        let music = crate::media::NowPlaying {
+            title: "A long title that takes much of the bar".to_owned(),
+            artist: String::new(),
+            app: String::new(),
+            playing: true,
+            art: None,
+        };
+        let shown = |bar: &mut MenuBar, width| {
+            bar.items.clear();
+            bar.paint(&mut Pixmap::new(width, 24).unwrap());
+            let tray = bar.items.iter().filter(|i| matches!(i.0, Item::Tray(_)));
+            tray.count()
+        };
+        // However narrow the bar, music takes no icon's place.
+        for width in (700..1700).step_by(20) {
+            bar.now_playing = None;
+            let without = shown(&mut bar, width);
+            bar.now_playing = Some(music.clone());
+            assert_eq!(shown(&mut bar, width), without, "{width}");
+        }
+        // On a wide bar there is room for both.
+        assert_eq!(shown(&mut bar, 1600), 8);
+        assert!(bar.items.iter().any(|i| i.0 == Item::NowPlaying));
     }
 
     #[test]
