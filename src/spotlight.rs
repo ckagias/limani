@@ -83,6 +83,9 @@ struct Spot {
     lines: Vec<Line>,
     /// The line marked, always a hit.
     selected: Option<usize>,
+    /// Whether the marked line was picked with the arrows or the pointer, and so is kept
+    /// marked when more results come in.
+    chosen: bool,
     visible: bool,
     /// Tries left at taking the front.
     focus_tries: u32,
@@ -133,6 +136,7 @@ fn show(host: Host) {
             field: Field::default(),
             lines: Vec::new(),
             selected: None,
+            chosen: false,
             visible: false,
             focus_tries: 0,
             previous: None,
@@ -292,8 +296,23 @@ impl Spot {
         search::fit(&mut lines, self.room, |lines| self.height_of(lines));
         self.lines = lines;
         self.selected = self.lines.iter().position(|l| matches!(l, Line::Hit(_)));
+        self.chosen = false;
         self.texts.clear();
         self.draw();
+    }
+
+    /// Searches again as more results come in, keeping the line that was picked.
+    fn search_again(&mut self) {
+        let picked = self
+            .selected
+            .filter(|_| self.chosen)
+            .and_then(|i| self.lines.get(i).cloned());
+        self.search();
+        if let Some(i) = picked.and_then(|line| line_of(&self.lines, &line)) {
+            self.selected = Some(i);
+            self.chosen = true;
+            self.draw();
+        }
     }
 
     /// The height of a panel listing `lines`.
@@ -355,6 +374,7 @@ impl Spot {
             (Some(i), false) => (i + hits.len() - 1) % hits.len(),
         };
         self.selected = Some(hits[next]);
+        self.chosen = true;
         self.draw();
     }
 
@@ -806,6 +826,7 @@ fn result_menu(line: usize) {
             return None;
         };
         let entry = entry.clone();
+        s.chosen = true;
         if s.selected != Some(line) {
             s.selected = Some(line);
             s.draw();
@@ -1001,8 +1022,11 @@ unsafe extern "system" fn spotlight_proc(
                 let m = s.px(MARGIN);
                 let line = s.line_at(y as f32 - m);
                 let on_hit = line.filter(|&i| matches!(s.lines[i], Line::Hit(_)));
-                if let Some(i) = on_hit {
-                    if moved && s.selected != Some(i) {
+                if let Some(i) = on_hit
+                    && moved
+                {
+                    s.chosen = true;
+                    if s.selected != Some(i) {
                         s.selected = Some(i);
                         s.draw();
                     }
@@ -1101,13 +1125,18 @@ unsafe extern "system" fn spotlight_proc(
         WM_GATHERED => {
             with(|s| {
                 if s.visible {
-                    s.search();
+                    s.search_again();
                 }
             });
             LRESULT(0)
         }
         _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
     }
+}
+
+/// Where `line` is among `lines` now.
+fn line_of(lines: &[Line], line: &Line) -> Option<usize> {
+    lines.iter().position(|l| l == line)
 }
 
 fn register_class() {
@@ -1117,6 +1146,20 @@ fn register_class() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picked_result_is_found_again_as_results_come_in() {
+        let web = Line::Hit(Hit::Web("note".into()));
+        let before = [Line::Heading("Top Hit"), web.clone()];
+        let after = [
+            Line::Heading("Top Hit"),
+            Line::Hit(Hit::Sum("1".into())),
+            web.clone(),
+        ];
+        assert_eq!(line_of(&before, &web), Some(1));
+        assert_eq!(line_of(&after, &web), Some(2));
+        assert_eq!(line_of(&after[..2], &web), None);
+    }
 
     #[test]
     #[ignore = "writes spotlight-*.png"]
@@ -1141,6 +1184,7 @@ mod tests {
                 field: Field::with(query),
                 lines: Vec::new(),
                 selected: None,
+                chosen: false,
                 visible: true,
                 focus_tries: 0,
                 previous: None,
