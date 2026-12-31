@@ -88,6 +88,7 @@ mod timer;
 mod traffic;
 mod tray;
 mod update;
+mod whats_new;
 mod widgets;
 mod win;
 mod zoom;
@@ -3474,6 +3475,8 @@ fn main() -> windows::core::Result<()> {
             ..class(w!("LimaniMenuBar"), menubar_proc)
         });
         let menubar_window = create(w!("LimaniMenuBar"))?;
+        // Before the settings are read, which writes them on a new install.
+        whats_new::note_install();
         let settings = settings::Settings::load();
         theme::apply(settings.appearance, settings.accent, settings.highlight);
         glass::set_on(settings.has(Feature::Glass));

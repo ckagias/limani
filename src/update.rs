@@ -34,11 +34,11 @@ const MOST_BYTES: usize = 64 << 20;
 
 /// A version, in an order where 0.9.10 comes after 0.9.9.
 #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
-struct Version([u32; 3]);
+pub struct Version([u32; 3]);
 
 impl Version {
     /// The version in "0.9.5" or a release's "v0.9.5".
-    fn parse(text: &str) -> Option<Self> {
+    pub fn parse(text: &str) -> Option<Self> {
         let mut parts = text.strip_prefix('v').unwrap_or(text).split('.');
         let mut next = || parts.next()?.parse().ok();
         let version = Version([next()?, next()?, next()?]);
