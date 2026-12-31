@@ -4351,10 +4351,13 @@ fn change_settings(hwnd: HWND, change: impl FnOnce(&mut settings::Settings)) {
         return;
     };
     change(&mut settings);
-    settings.save();
+    let saved = settings.save();
     apply_theme(&settings);
     if with_dock(|d| d.apply_settings(settings, false)).unwrap_or(false) {
         fit_to_screen(hwnd);
+    }
+    if !saved {
+        say_unsaved();
     }
 }
 
@@ -4465,8 +4468,9 @@ fn apply_settings_values(values: &settings_ui::Values, done: bool) {
     // Auto-hide turned off by this change: Explorer is still moving its taskbar back, and any
     // call to it meanwhile (the fit asks it for the setting) waits for that to finish.
     let mut settling = false;
+    let mut saved = true;
     if done {
-        settings.save();
+        saved = settings.save();
         if values.dock_hides != shell::taskbar_autohides() {
             shell::set_taskbar_autohide(values.dock_hides);
             settling = !values.dock_hides;
@@ -4478,6 +4482,17 @@ fn apply_settings_values(values: &settings_ui::Values, done: bool) {
     } else if changed {
         fit_to_screen(hwnd);
     }
+    if !saved {
+        say_unsaved();
+    }
+}
+
+/// Says a change couldn't be written, so that it doesn't just go back without a word.
+fn say_unsaved() {
+    settings_ui::tell(
+        "Settings couldn't be saved",
+        "The change may be undone. Check that the disk isn't full and that Limani's settings file isn't read-only.",
+    );
 }
 
 /// A leave that arrives while the dock is busy further up the stack (loading an icon can let

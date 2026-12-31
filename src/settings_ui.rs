@@ -5973,7 +5973,7 @@ fn limani_icon() -> Option<Pixmap> {
 
 /// What came of a settings file: it said something that wasn't what was asked, so the person
 /// is told. Shows its own window and loop, so nothing may be borrowed.
-fn tell(title: &str, message: &'static str) {
+pub fn tell(title: &str, message: &'static str) {
     crate::alert::ask(crate::alert::Alert {
         title: title.to_owned(),
         message: Box::new(move |_| message.to_owned()),
