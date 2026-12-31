@@ -27,9 +27,10 @@ use crate::surface::Surface;
 use art::Emote;
 
 /// The characters on the sheet, top to bottom.
-pub const NAMES: [&str; 13] = [
+pub const NAMES: [&str; 20] = [
     "knight", "wizard", "santa", "elf", "gull", "cat", "turtle", "shiba", "bunny", "penguin",
-    "ghost", "frog", "octopus",
+    "ghost", "frog", "octopus", "dracula", "redhood", "otter", "axolotl", "robot", "dragon",
+    "statue",
 ];
 mod art;
 
@@ -67,7 +68,9 @@ const FIRST_TRIP: Duration = Duration::from_secs(20);
 /// The characters seen from the side: they face the way they walk.
 const SIDE_VIEW: [&str; 2] = ["gull", "turtle"];
 /// Seen from the front at rest, but from the side while walking: only their walking pictures turn.
-const SIDE_WALK: [&str; 4] = ["cat", "shiba", "bunny", "frog"];
+const SIDE_WALK: [&str; 7] = [
+    "cat", "shiba", "bunny", "frog", "otter", "axolotl", "dragon",
+];
 /// How long the heart of a click or the bolt of the charger shows, and how far a picture over
 /// its head rises at most, in the art's pixels.
 const HEART_FOR: Duration = Duration::from_millis(1400);
@@ -115,7 +118,7 @@ const SPEED: f32 = 90.0;
 /// How high a hop goes, in the art's own pixels.
 const HOP_HIGH: f32 = 4.0;
 /// The characters that hover: they never touch the Dock, and drift up and down as they stay.
-const FLOATERS: [&str; 1] = ["ghost"];
+const FLOATERS: [&str; 2] = ["ghost", "statue"];
 /// How long one drift up and down takes.
 const DRIFT_EVERY: Duration = Duration::from_millis(2600);
 /// Each of the four walking pictures lasts this long.

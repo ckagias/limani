@@ -9,6 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 
 - **Check for updates automatically**, under General in Limani Settings, off until you turn it on. Opening Settings then asks GitHub for the latest version, at most once a day, and says **Update Available** above the sidebar's pages when there is one. Nothing is downloaded or installed until you choose to.
+- Seven more Buddies: Dracula, Little Red Riding Hood, an otter, an axolotl, a robot, a baby dragon and a hooded statue.
 
 ## [0.9.21] - 2026-12-31
 
