@@ -424,7 +424,16 @@ fn delete_data(folder: &Path, keep: Keep) -> io::Result<()> {
 
 fn install_and_start(places: &Places, update: bool) -> Result<(), String> {
     let own = std::env::current_exe().map_err(|e| e.to_string())?;
-    let ran = quit_running()?;
+    let ran = match quit_running() {
+        Ok(ran) => ran,
+        Err(error) => {
+            // It may have ended just too late to be seen ending.
+            if update && running_limani().is_none() {
+                let _ = start(places);
+            }
+            return Err(error);
+        }
+    };
     let done = places.install(&own).and_then(|()| start(places));
     if done.is_err()
         && let Some(old) = to_bring_back(&ran, &places.exe(), update)
