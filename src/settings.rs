@@ -1661,7 +1661,7 @@ impl Settings {
             self.liquid_glass.key()
         ));
         text.push_str(&format!(
-            "\n# The Buddy on the Dock: off, knight, wizard, santa, elf, gull, cat, turtle, shiba, bunny,\n# penguin, ghost, frog or octopus.\nbuddy = {}\n",
+            "\n# The Buddy on the Dock: off, knight, wizard, santa, elf, gull, cat, turtle, shiba, bunny,\n# penguin, ghost, frog, octopus, dracula, redhood, otter, axolotl,\n# robot, dragon or statue.\nbuddy = {}\n",
             self.buddy
                 .checked_sub(1)
                 .and_then(|i| crate::buddy::NAMES.get(usize::from(i)))
