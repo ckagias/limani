@@ -109,19 +109,15 @@ pub fn run(mode: Mode, quiet: bool) -> bool {
     }
     match mode {
         Mode::Install => {
-            let done = install_and_start(&places);
+            let done = install_and_start(&places, false);
             if let Err(error) = &done {
                 tell(quiet, "Limani couldn't be installed.", error);
             }
             done.is_ok()
         }
         Mode::Update => {
-            let done = install_and_start(&places);
+            let done = install_and_start(&places, true);
             if let Err(error) = &done {
-                // Better the old Limani than none.
-                if running_limani().is_none() {
-                    let _ = start(&places);
-                }
                 tell(quiet, "Limani couldn't be updated.", error);
             }
             delete_download();
@@ -130,12 +126,21 @@ pub fn run(mode: Mode, quiet: bool) -> bool {
         Mode::Uninstall => {
             let done = uninstall_everything(&places);
             match &done {
-                Ok(()) => tell(
+                Ok(_) => tell(
                     quiet,
                     "Limani was uninstalled.",
                     "The Windows taskbar is back.",
                 ),
                 Err(error) => tell(quiet, "Limani couldn't be fully uninstalled.", error),
+            }
+            // Only now that the message is closed: deleting is tried for a minute, and the
+            // message may stay up for longer.
+            if let Ok(Some(own)) = &done
+                && let Err(error) = delete_once_closed(own, &places.dir)
+            {
+                let detail = format!("{}: {error}", own.display());
+                tell(quiet, "Limani couldn't be fully uninstalled.", &detail);
+                return false;
             }
             done.is_ok()
         }
@@ -384,11 +389,28 @@ fn delete_data(folder: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn install_and_start(places: &Places) -> Result<(), String> {
+fn install_and_start(places: &Places, update: bool) -> Result<(), String> {
     let own = std::env::current_exe().map_err(|e| e.to_string())?;
-    quit_running()?;
-    places.install(&own)?;
-    start(places)
+    let ran = quit_running()?;
+    let done = places.install(&own).and_then(|()| start(places));
+    if done.is_err()
+        && let Some(old) = to_bring_back(&ran, &places.exe(), update)
+    {
+        let mut command = Command::new(&old);
+        if let Some(folder) = old.parent() {
+            command.current_dir(folder);
+        }
+        let _ = command.spawn();
+    }
+    done
+}
+
+/// The Limani to start after an install failed, better the old one than none: the one that was
+/// running, and for an update the installed one even if none was.
+fn to_bring_back(ran: &[PathBuf], installed: &Path, update: bool) -> Option<PathBuf> {
+    ran.first()
+        .cloned()
+        .or_else(|| update.then(|| installed.to_path_buf()))
 }
 
 /// Starts the installed Limani.
@@ -422,7 +444,9 @@ pub fn runs_installed() -> bool {
     }
 }
 
-fn uninstall_everything(places: &Places) -> Result<(), String> {
+/// Uninstalls all but this very program, which is returned for `delete_once_closed` where
+/// it's one of Limani's copies.
+fn uninstall_everything(places: &Places) -> Result<Option<PathBuf>, String> {
     let own = std::env::current_exe().map_err(|e| e.to_string())?;
     // Every copy known of: the installed one, the one started at login and any running, which
     // is how a copy that was only unzipped somewhere is found.
@@ -438,10 +462,7 @@ fn uninstall_everything(places: &Places) -> Result<(), String> {
     shell::restore_other_taskbars();
     shell::give_back_autohide();
     let (own_too, done) = places.uninstall(&copies, &own);
-    if own_too && done.is_ok() {
-        delete_once_closed(&own, &places.dir).map_err(|e| format!("{}: {e}", own.display()))?;
-    }
-    done
+    done.map(|()| own_too.then_some(own))
 }
 
 /// The running Dock's window, if another copy of Limani runs.
@@ -565,6 +586,16 @@ fn known_folder(id: &GUID) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_install_brings_back_what_ran() {
+        let ran = PathBuf::from(r"C:\unzipped\limani.exe");
+        let installed = PathBuf::from(r"C:\programs\limani.exe");
+        let one = std::slice::from_ref(&ran);
+        assert_eq!(to_bring_back(one, &installed, false), Some(ran.clone()));
+        assert_eq!(to_bring_back(&[], &installed, false), None);
+        assert_eq!(to_bring_back(&[], &installed, true), Some(installed));
+    }
 
     #[test]
     fn uninstalling_keeps_a_note_that_says_something() {
