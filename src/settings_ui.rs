@@ -457,6 +457,7 @@ const fn footer(buttons: &'static [Control]) -> Card {
 /// The white sign on a page's sidebar tile.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Glyph {
+    Paw,
     Dock,
     Windows,
     MenuBar,
@@ -475,7 +476,7 @@ struct Page {
     cards: &'static [Card],
 }
 
-const PAGES: [Page; 9] = [
+const PAGES: [Page; 10] = [
     Page {
         name: "General",
         glyph: Glyph::Gear,
@@ -528,9 +529,6 @@ const PAGES: [Page; 9] = [
                         .keys("text highlight colour"),
                 ],
             ),
-            untitled(&[Row::new(Control::Buddy, "Buddy")
-                .note("A small friend that lives on the Dock.")
-                .keys("companion mascot pet character")]),
             described(
                 "Seasons",
                 "Auto follows the date: spring from March, summer from June, autumn from \
@@ -555,6 +553,14 @@ const PAGES: [Page; 9] = [
                 ],
             ),
         ],
+    },
+    Page {
+        name: "Buddy",
+        glyph: Glyph::Paw,
+        tile: ((76, 201, 214), (22, 140, 170)),
+        cards: &[untitled(&[Row::new(Control::Buddy, "Buddy")
+            .note("A small friend that lives on the Dock.")
+            .keys("companion mascot pet character")])],
     },
     Page {
         name: "Desktop & Dock",
@@ -838,11 +844,11 @@ const PAGES: [Page; 9] = [
 ];
 
 /// How many of the pages the sidebar lists: the first ones.
-const LISTED: usize = 8;
-const MENU_BAR: usize = 4;
-const SHORTCUTS: usize = 6;
-const CORNERS: usize = 7;
-const CLOCK: usize = 8;
+const LISTED: usize = 9;
+const MENU_BAR: usize = 5;
+const SHORTCUTS: usize = 7;
+const CORNERS: usize = 8;
+const CLOCK: usize = 9;
 
 /// The page the sidebar lights while `page` is shown.
 fn listed(page: usize) -> usize {
@@ -850,7 +856,7 @@ fn listed(page: usize) -> usize {
 }
 
 /// The pages that start a group in the sidebar, set apart by a gap, as System Settings' are.
-const GROUPS: [usize; 2] = [2, 6];
+const GROUPS: [usize; 2] = [3, 7];
 
 /// The window's size at 100% scaling.
 const WIDTH: f32 = 860.0;
@@ -5542,6 +5548,39 @@ fn draw_tile(canvas: &mut Pixmap, page: &Page, x: f32, y: f32, side: f32) {
     };
     let solid = crate::render::paint(Color::WHITE);
     match page.glyph {
+        Glyph::Paw => {
+            // Four toes over the pad.
+            let mut path = PathBuilder::new();
+            for (cx, cy, r) in [
+                (5.8, 11.2, 2.0),
+                (9.6, 7.0, 2.2),
+                (14.4, 7.0, 2.2),
+                (18.2, 11.2, 2.0),
+            ] {
+                let (cx, cy) = p(cx, cy);
+                path.push_circle(cx, cy, r * k);
+            }
+            let q = |x: f32, y: f32| p(x, y);
+            let (start, a, b, c) = (q(12.0, 11.4), q(15.6, 11.4), q(19.4, 19.6), q(15.2, 19.6));
+            path.move_to(start.0, start.1);
+            path.cubic_to(a.0, a.1, b.0, b.1, c.0, c.1);
+            let (d, e, f) = (q(13.8, 19.6), q(13.2, 18.6), q(12.0, 18.6));
+            path.cubic_to(d.0, d.1, e.0, e.1, f.0, f.1);
+            let (g, h, i) = (q(10.8, 18.6), q(10.2, 19.6), q(8.8, 19.6));
+            path.cubic_to(g.0, g.1, h.0, h.1, i.0, i.1);
+            let (j, l) = (q(4.6, 19.6), q(8.4, 11.4));
+            path.cubic_to(j.0, j.1, l.0, l.1, start.0, start.1);
+            path.close();
+            if let Some(path) = path.finish() {
+                canvas.fill_path(
+                    &path,
+                    &solid,
+                    FillRule::Winding,
+                    Transform::identity(),
+                    None,
+                );
+            }
+        }
         Glyph::Dock => {
             // Three icons on a shelf, the middle one magnified under the pointer.
             fill(canvas, 4.5, 11.5, 4.2, 4.2, 1.1, 0.75);
@@ -6797,7 +6836,6 @@ mod tests {
     #[test]
     fn a_click_on_a_picture_or_a_dot_picks_it() {
         let mut w = window();
-        w.page = page("Appearance");
         for scale in [1.0, 1.5] {
             w.scale = scale;
             w.width = WIDTH * scale;
@@ -6810,6 +6848,10 @@ mod tests {
                 (Control::Accent, Accent::ALL.len()),
                 (Control::Highlight, HIGHLIGHTS.len()),
             ] {
+                w.page = page(match control {
+                    Control::Buddy => "Buddy",
+                    _ => "Appearance",
+                });
                 // Glass pictures are dim where this PC has no Transparency effects.
                 if !w.enabled(control) {
                     continue;
@@ -7443,10 +7485,11 @@ mod tests {
         assert_eq!(w.entry_at(60.0, LIST_TOP + 1.0), Some(0));
         // The gap between two groups is nobody's.
         assert_eq!(w.entry_at(60.0, LIST_TOP + NAV_ROW + 1.0), Some(1));
-        assert_eq!(w.entry_at(60.0, LIST_TOP + 2.0 * NAV_ROW + 1.0), None);
+        assert_eq!(w.entry_at(60.0, LIST_TOP + 2.0 * NAV_ROW + 1.0), Some(2));
+        assert_eq!(w.entry_at(60.0, LIST_TOP + 3.0 * NAV_ROW + 1.0), None);
         assert_eq!(
-            w.entry_at(60.0, LIST_TOP + 2.0 * NAV_ROW + GROUP_GAP + 1.0),
-            Some(2)
+            w.entry_at(60.0, LIST_TOP + 3.0 * NAV_ROW + GROUP_GAP + 1.0),
+            Some(3)
         );
         // Every page is in view in the smallest window.
         assert!(w.nav_height() <= MIN_SIZE.1 - LIST_TOP - FOOT);
