@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.9.21] - 2026-12-31
+
+Fixes across the Dock, the menu bar, Spotlight and Quick Look. Uninstalling now asks what to keep, and Settings shows what's new after an update.
+
 ### Added
 
 - After an update, Limani Settings shows what's new the next time you open it, once.
@@ -510,7 +514,8 @@ The first release, a pre-release: every main feature is in, and some are new. Pl
 
 - A settings window with a switch for every feature, kept in `%APPDATA%\Limani\settings.ini`
 
-[Unreleased]: https://github.com/ckagias/limani/compare/v0.9.20...HEAD
+[Unreleased]: https://github.com/ckagias/limani/compare/v0.9.21...HEAD
+[0.9.21]: https://github.com/ckagias/limani/compare/v0.9.20...v0.9.21
 [0.9.20]: https://github.com/ckagias/limani/compare/v0.9.19...v0.9.20
 [0.9.19]: https://github.com/ckagias/limani/compare/v0.9.18...v0.9.19
 [0.9.18]: https://github.com/ckagias/limani/compare/v0.9.17...v0.9.18
