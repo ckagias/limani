@@ -1350,7 +1350,7 @@ impl Settings {
             crate::files::Read::Text(text) => Some(Self::parse(&text)),
             crate::files::Read::Missing => {
                 let settings = Self::default();
-                settings.save_to(path);
+                let _ = settings.save_to(path);
                 Some(settings)
             }
             crate::files::Read::Unreadable => None,
@@ -1718,21 +1718,18 @@ impl Settings {
         text
     }
 
-    pub fn save(self) {
-        if let Some(path) = path() {
-            self.save_unless_unreadable(&path);
-        }
+    /// Returns whether the settings were written.
+    pub fn save(self) -> bool {
+        path().is_some_and(|path| self.save_unless_unreadable(&path))
     }
 
     /// Saving over a file that couldn't be read would lose everything in it.
-    fn save_unless_unreadable(self, path: &Path) {
-        if !UNREADABLE.load(Ordering::Relaxed) {
-            self.save_to(path);
-        }
+    fn save_unless_unreadable(self, path: &Path) -> bool {
+        !UNREADABLE.load(Ordering::Relaxed) && self.save_to(path)
     }
 
-    fn save_to(self, path: &Path) {
-        let _ = crate::files::write(path, &self.to_text());
+    fn save_to(self, path: &Path) -> bool {
+        crate::files::write(path, &self.to_text()).is_ok()
     }
 }
 
@@ -1783,6 +1780,17 @@ impl Drop for SettingsWatch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_save_says_whether_it_was_written() {
+        let dir = std::env::temp_dir().join(format!("limani-unsaved-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("settings.ini");
+        assert!(Settings::default().save_to(&file));
+        // A file where the folder should be.
+        assert!(!Settings::default().save_to(&file.join("settings.ini")));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     fn folder(name: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("limani-{name}-{}", std::process::id()));
