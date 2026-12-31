@@ -11,6 +11,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Check for updates automatically**, under General in Limani Settings, off until you turn it on. Opening Settings then asks GitHub for the latest version, at most once a day, and says **Update Available** above the sidebar's pages when there is one. Nothing is downloaded or installed until you choose to.
 - Seven more Buddies: Dracula, Little Red Riding Hood, an otter, an axolotl, a robot, a baby dragon and a hooded statue.
 
+### Changed
+
+- The Buddy has its own page in Limani Settings, under Appearance in the sidebar, where its picker was on the Appearance page itself.
+
 ## [0.9.21] - 2026-12-31
 
 Fixes across the Dock, the menu bar, Spotlight and Quick Look. Uninstalling now asks what to keep, and Settings shows what's new after an update.
