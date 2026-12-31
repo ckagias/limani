@@ -160,6 +160,7 @@ In `%APPDATA%\Limani`:
 - Recent Items and the Apps view's layout.
 - The Notes widget's note.
 - The outputs you've ticked as headphones.
+- The last version whose news you've seen.
 - Copies of the pictures you've chosen as icons.
 - Your own "Show my taskbar on all displays" choice while Limani has it off, so it can be put back.
 

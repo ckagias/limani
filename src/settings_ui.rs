@@ -877,6 +877,18 @@ const FOUND_SIZE: f32 = 12.0;
 const FOUND_LINE: f32 = 15.0;
 const FOUND_INDENT: f32 = 36.0;
 /// Blinks the search field's caret while it's typed in.
+/// The what's-new card: its width, the space at its edges, what stands above the
+/// highlights (the icon and title), and their text.
+const NEWS_WIDTH: f32 = 400.0;
+const NEWS_PAD: f32 = 22.0;
+const NEWS_HEAD: f32 = 102.0;
+const NEWS_TEXT: f32 = 12.5;
+const NEWS_LINE: f32 = 17.0;
+const NEWS_GAP: f32 = 7.0;
+const NEWS_INDENT: f32 = 14.0;
+/// Between the highlights and the buttons.
+const NEWS_FOOT: f32 = 10.0;
+
 const CARET_TIMER: usize = 1;
 /// Moves the clock's preview on, each second, while the clock's page is shown.
 const CLOCK_TIMER: usize = 2;
@@ -1584,6 +1596,8 @@ struct Window {
     /// Whether Windows will say when the pointer leaves the inside, and the green light.
     tracking: bool,
     frame_tracking: bool,
+    /// The what's-new card is up, over the whole window.
+    news: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1596,6 +1610,23 @@ enum Hover {
     Arrow(bool),
     /// A button or a choice in the page.
     Control(Control),
+    /// A button of the what's-new card.
+    News(NewsButton),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum NewsButton {
+    ReleaseNotes,
+    Ok,
+}
+
+/// Where the what's-new card and what's on it are.
+struct News {
+    card: Rect,
+    /// Each highlight, broken into lines.
+    points: Vec<Vec<String>>,
+    more: Rect,
+    ok: Rect,
 }
 
 /// What a press on the window turned out to need, done once it's no longer borrowed.
@@ -1606,6 +1637,8 @@ enum After {
     Minimize,
     /// The green light: into full screen, or back.
     FullScreen,
+    /// The new version's page, in the browser.
+    ReleaseNotes,
 }
 
 thread_local! {
@@ -1810,6 +1843,7 @@ pub fn open(host: Host) {
             pressed: None,
             tracking: false,
             frame_tracking: false,
+            news: crate::whats_new::take(),
         })
     });
     retint(true);
@@ -2362,7 +2396,8 @@ impl Window {
     /// Whether `(x, y)` is on the search field.
     fn in_search(&self, x: f32, y: f32) -> bool {
         let s = self.scale;
-        x >= NAV_PAD * s
+        !self.news
+            && x >= NAV_PAD * s
             && x < (SIDEBAR - NAV_PAD) * s
             && y >= HEADER * s
             && y < (HEADER + SEARCH) * s
@@ -2761,6 +2796,9 @@ impl Window {
     /// Whether a press at `(x, y)` would do something there: a traffic light, a page in the
     /// sidebar, or a switch, slider, button or choice that's turned on.
     fn clickable_at(&self, x: f32, y: f32) -> bool {
+        if self.news {
+            return self.light_at(x, y).is_some() || self.news_button_at(x, y).is_some();
+        }
         if self.light_at(x, y).is_some() || self.entry_at(x, y).is_some() || self.on_clear(x, y) {
             return true;
         }
@@ -2794,6 +2832,12 @@ impl Window {
                 self.redraw();
             }
             return After::Nothing;
+        }
+        if self.news {
+            return match self.news_button_at(x, y) {
+                Some(button) => self.close_news(button),
+                None => After::Nothing,
+            };
         }
         if self.in_search(x, y) {
             if self.on_clear(x, y) {
@@ -2931,6 +2975,9 @@ impl Window {
     fn moved(&mut self, x: f32, y: f32) -> After {
         let hover = if self.light_at(x, y).is_some() || (self.pressed.is_some()) {
             Hover::Lights
+        } else if self.news {
+            self.news_button_at(x, y)
+                .map_or(Hover::Nothing, Hover::News)
         } else if let Some(i) = self.entry_at(x, y) {
             Hover::Entry(i)
         } else if let Some(back) = self.arrow_at(x, y) {
@@ -3074,6 +3121,9 @@ impl Window {
     /// Scrolls by `lines` wheel notches (positive is down), within the page, or within the
     /// sidebar's list when the pointer at `x` is over it.
     fn scroll_by(&mut self, lines: f32, x: f32) {
+        if self.news {
+            return;
+        }
         let before = (self.scroll, self.nav_scroll);
         let by = lines * 60.0 * self.scale;
         if (0.0..SIDEBAR * self.scale).contains(&x) {
@@ -3134,7 +3184,153 @@ impl Window {
         );
         self.draw_scroll_bar(&mut canvas);
         self.draw_sidebar(&mut canvas);
+        if self.news {
+            self.draw_news(&mut canvas);
+        }
         Some(canvas)
+    }
+
+    fn draw_lights(&self, canvas: &mut Pixmap) {
+        let s = self.scale;
+        traffic::draw(
+            canvas,
+            LIGHTS.0 * s,
+            LIGHTS.1 * s,
+            s,
+            traffic::Look {
+                active: self.active,
+                hovered: self.hover == Hover::Lights,
+                pressed: self.pressed,
+                zoom: true,
+                minimize: true,
+            },
+        );
+    }
+
+    /// The what's-new card, in the middle of the window.
+    fn news_layout(&self) -> Option<News> {
+        let s = self.scale;
+        let (w, pad) = (NEWS_WIDTH * s, NEWS_PAD * s);
+        let room = (w - 2.0 * pad - NEWS_INDENT * s).max(1.0) as u32;
+        let points: Vec<Vec<String>> = crate::whats_new::HIGHLIGHTS
+            .iter()
+            .map(|point| self.broken(point, NEWS_TEXT, room))
+            .collect();
+        let lines: usize = points.iter().map(Vec::len).sum();
+        let text = lines as f32 * NEWS_LINE + points.len() as f32 * NEWS_GAP;
+        let h = (NEWS_HEAD + text + NEWS_FOOT + BUTTON.1 + 2.0 * NEWS_PAD) * s;
+        let (x, y) = (
+            ((self.width - w) / 2.0).round(),
+            ((self.height - h) / 2.0).round().max(0.0),
+        );
+        let (button, between) = ((w - 2.0 * pad - 10.0 * s) / 2.0, 10.0 * s);
+        let top = y + h - pad - BUTTON.1 * s;
+        Some(News {
+            card: Rect::from_xywh(x, y, w, h)?,
+            points,
+            more: Rect::from_xywh(x + pad, top, button, BUTTON.1 * s)?,
+            ok: Rect::from_xywh(x + pad + button + between, top, button, BUTTON.1 * s)?,
+        })
+    }
+
+    fn news_button_at(&self, x: f32, y: f32) -> Option<NewsButton> {
+        let news = self.news_layout()?;
+        let within = |area: Rect| {
+            (area.left()..=area.right()).contains(&x) && (area.top()..=area.bottom()).contains(&y)
+        };
+        if within(news.more) {
+            Some(NewsButton::ReleaseNotes)
+        } else if within(news.ok) {
+            Some(NewsButton::Ok)
+        } else {
+            None
+        }
+    }
+
+    /// Puts the card away, and does what `button` of it is for.
+    fn close_news(&mut self, button: NewsButton) -> After {
+        self.news = false;
+        self.hover = Hover::Nothing;
+        self.redraw();
+        match button {
+            NewsButton::ReleaseNotes => After::ReleaseNotes,
+            NewsButton::Ok => After::Nothing,
+        }
+    }
+
+    /// A key pressed while the card is up: Return and Esc put it away, and no other reaches
+    /// the page under it.
+    fn news_key(&mut self, key: u16) {
+        if key == VK_RETURN.0 || key == VK_ESCAPE.0 {
+            self.close_news(NewsButton::Ok);
+        }
+    }
+
+    fn draw_news(&self, canvas: &mut Pixmap) {
+        let s = self.scale;
+        let Some(news) = self.news_layout() else {
+            return;
+        };
+        if let Some(all) = Rect::from_xywh(0.0, 0.0, self.width, self.height) {
+            let shade = Color::from_rgba8(0, 0, 0, 120);
+            canvas.fill_rect(
+                all,
+                &crate::render::paint(shade),
+                Transform::identity(),
+                None,
+            );
+        }
+        // The window's own buttons stay as they were: the card doesn't hold the window.
+        self.draw_lights(canvas);
+        let (x, y, w, h) = (
+            news.card.left(),
+            news.card.top(),
+            news.card.width(),
+            news.card.height(),
+        );
+        crate::render::fill_rounded(canvas, x, y, w, h, 12.0 * s, rgb(content()));
+        ring(canvas, x, y, w, h, 12.0 * s, 1.0, ink(0.14));
+
+        let (cx, pad) = (x + w / 2.0, NEWS_PAD * s);
+        let mut top = y + pad;
+        if let Some(icon) = crate::icons::own((56.0 * s).round() as u32) {
+            let at = cx - icon.width() as f32 / 2.0;
+            crate::render::blit(canvas, &icon, at, top, 1.0);
+        }
+        top += 76.0 * s;
+        let title = concat!("Limani was updated to ", env!("CARGO_PKG_VERSION"));
+        let style = text::Style {
+            size: 15.0 * s,
+            bold: true,
+        };
+        if let Some((glyphs, used)) = render(title, &style, w as u32) {
+            let at = top - glyphs.height() as f32 / 2.0 - lift(style.size);
+            crate::render::blit_text(canvas, &glyphs, cx - used as f32 / 2.0, at, 0.92);
+        }
+        top = y + pad + NEWS_HEAD * s;
+
+        let left = x + pad + NEWS_INDENT * s;
+        for point in &news.points {
+            let mid = top + NEWS_LINE / 2.0 * s;
+            crate::render::circle(canvas, x + pad + 3.0 * s, mid, 2.0 * s, ink(0.6));
+            for line in point {
+                let mid = top + NEWS_LINE / 2.0 * s;
+                let room = (w - 2.0 * pad - NEWS_INDENT * s) as u32;
+                write(canvas, line, NEWS_TEXT * s, false, left, mid, 0.85, room);
+                top += NEWS_LINE * s;
+            }
+            top += NEWS_GAP * s;
+        }
+
+        let hot = |button| self.hover == Hover::News(button);
+        let more = ink(if hot(NewsButton::ReleaseNotes) {
+            0.18
+        } else {
+            0.11
+        });
+        self.draw_button(canvas, news.more, "What's New", more, false, 1.0);
+        let ok = crate::theme::accent_switch(if hot(NewsButton::Ok) { 225 } else { 255 });
+        self.draw_button(canvas, news.ok, "OK", ok, true, 1.0);
     }
 
     /// Back and forward in one capsule, an arrow faded while it has nowhere to go.
@@ -3196,19 +3392,7 @@ impl Window {
                 canvas.fill_rect(strip, &crate::render::paint(rgb(sidebar_bg())), id, None);
             }
         }
-        traffic::draw(
-            canvas,
-            LIGHTS.0 * s,
-            LIGHTS.1 * s,
-            s,
-            traffic::Look {
-                active: self.active,
-                hovered: self.hover == Hover::Lights,
-                pressed: self.pressed,
-                zoom: true,
-                minimize: true,
-            },
-        );
+        self.draw_lights(canvas);
         self.draw_search(canvas);
         // Limani and its version at the foot of the sidebar.
         let foot = self.height - 18.0 * s;
@@ -5449,6 +5633,7 @@ unsafe extern "system" fn settings_proc(
             let _ = ShowWindow(hwnd, SW_MINIMIZE);
         },
         Some(After::FullScreen) => FULL.set(traffic::full_screen(hwnd, FULL.take())),
+        Some(After::ReleaseNotes) => crate::shell::open_path(crate::whats_new::page()),
         _ => {}
     };
     match message {
@@ -5819,7 +6004,11 @@ unsafe extern "system" fn settings_proc(
             let with = |act: &dyn Fn(&mut Window)| {
                 WINDOW.with_borrow_mut(|w| w.as_mut().map(act));
             };
-            if key == VK_ESCAPE.0 {
+            let news = WINDOW.with_borrow(|w| w.as_ref().is_some_and(|w| w.news));
+            // Ctrl+W and Ctrl+M are the window's, card or not.
+            if news && !(ctrl && (key == u16::from(b'W') || key == u16::from(b'M'))) {
+                with(&|w| w.news_key(key));
+            } else if key == VK_ESCAPE.0 {
                 let used = WINDOW.with_borrow_mut(|w| w.as_mut().is_some_and(Window::escape));
                 if !used && FULL.get().is_some() {
                     finish(Some(After::FullScreen));
@@ -6205,7 +6394,28 @@ mod tests {
             pressed: None,
             tracking: false,
             frame_tracking: false,
+            news: false,
         }
+    }
+
+    #[test]
+    fn the_news_card_fits_the_smallest_window_and_holds_it_until_closed() {
+        let mut w = window();
+        (w.width, w.height) = MIN_SIZE;
+        w.news = true;
+        let news = w.news_layout().unwrap();
+        assert!(news.card.top() >= 0.0 && news.card.bottom() <= w.height);
+        assert!(news.more.right() <= news.ok.left());
+        // Nothing under it answers, and no key but Return and Esc puts it away.
+        let page = (SIDEBAR + 40.0, HEADER + 40.0);
+        w.press(NAV_PAD + 20.0, LIST_TOP + NAV_ROW * 2.5);
+        w.press(page.0, page.1);
+        w.news_key(VK_DOWN.0);
+        assert!(w.news && w.page == 0 && !w.clickable_at(page.0, page.1));
+        let (x, y) = (news.ok.left() + 5.0, news.ok.top() + 5.0);
+        assert!(w.clickable_at(x, y));
+        w.press(x, y);
+        assert!(!w.news);
     }
 
     fn all_rows() -> impl Iterator<Item = &'static Row> {
