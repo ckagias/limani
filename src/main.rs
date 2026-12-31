@@ -108,7 +108,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Ole::{OleInitialize, RegisterDragDrop, RevokeDragDrop};
 use windows::Win32::System::Threading::{GetCurrentProcess, INFINITE, TerminateProcess};
 use windows::Win32::UI::HiDpi::{
-    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForSystem, SetProcessDpiAwarenessContext,
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::Shell::{ABN_FULLSCREENAPP, ABN_STATECHANGE};
@@ -3516,7 +3516,7 @@ fn main() -> windows::core::Result<()> {
         let preview_window = create(w!("LimaniPreview"))?;
         let hwnd = create(w!("LimaniDock"))?;
 
-        let scale = GetDpiForSystem() as f32 / 96.0;
+        let scale = shell::primary_scale();
         let preview = preview::Preview::new(preview_window, scale);
         // Kept pointing at this copy of Limani, in case it moved. A switch-off in Task
         // Manager's Startup apps counts as the user's choice, so the setting follows it.
