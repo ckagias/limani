@@ -10,9 +10,9 @@ use crate::update::Version;
 pub const VERSION: &str = "0.9.21";
 pub const HIGHLIGHTS: [&str; 4] = [
     "Spotlight's calculator gets more sums right, and search finds Greek names without accents.",
-    "Dock icons come out at their full size, and follow a change of display scale.",
+    "The Dock and menu bar follow a change of display scale, and music no longer hides tray icons.",
     "Quick Look opens desktop files with Space, and wraps long lines of text.",
-    "Music no longer pushes tray icons off the menu bar.",
+    "Uninstalling asks whether to keep your settings or remove everything.",
 ];
 
 /// The release's page, with everything that changed.
