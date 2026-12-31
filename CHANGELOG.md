@@ -15,6 +15,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Changed
 
 - The Buddy has its own page in Limani Settings, under Appearance in the sidebar, where its picker was on the Appearance page itself.
+- The knight Buddy is redrawn, in charred armor with a glowing visor and a burning sword.
 
 ## [0.9.21] - 2026-12-31
 
