@@ -21,7 +21,7 @@
 
 </div>
 
-Limani takes the place of the Windows taskbar, in one lightweight program that uses under 20 MB of memory when idle. It needs no administrator rights and only goes online when you check for updates.
+Limani takes the place of the Windows taskbar, in one lightweight program that uses under 20 MB of memory when idle. It needs no administrator rights and only goes online to check for updates.
 
 *Limani (λιμάνι) is Greek for harbor. It's where you dock.*
 
@@ -100,7 +100,7 @@ Download the zip from the [latest release](https://github.com/ckagias/limani/rel
 <summary>Update</summary>
 <br>
 
-In Limani Settings, click **Check for Updates…** under General. If there's a newer version, **Update** downloads and installs it, and your settings stay. If you use the zip, it takes you to the download instead.
+In Limani Settings, click **Check for Updates…** under General. If there's a newer version, **Update** downloads and installs it, and your settings stay. If you use the zip, it takes you to the download instead. To be told about a new version, turn on **Check for updates automatically** there.
 
 </details>
 
@@ -146,7 +146,7 @@ The shortcuts Limani takes each have a switch or a choice in Settings. While a f
 
 ## Privacy
 
-Limani runs entirely on your PC. It goes online only when you click **Check for Updates…** in Settings, to ask GitHub for the latest release and, if you agree, download it. Web searches from Spotlight open in your browser. The clipboard history stays in memory and is never written to disk.
+Limani runs entirely on your PC. It goes online only to ask GitHub for the latest release, when you click **Check for Updates…** in Settings or, with **Check for updates automatically** on, when you open Settings. It downloads an update only if you agree. Web searches from Spotlight open in your browser. The clipboard history stays in memory and is never written to disk.
 
 <details>
 <summary>What it keeps on your PC</summary>

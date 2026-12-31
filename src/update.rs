@@ -1,10 +1,11 @@
 //! Updates, from Limani Settings: the button asks GitHub for the latest release and, if it's
 //! newer and the user agrees, downloads its setup file, checks it's the file GitHub lists and
 //! has it install itself. This is all Limani ever does online, and only when the button is
-//! clicked.
+//! clicked, unless the user has it check by itself: then opening Settings asks too, at most
+//! once a day, and only to say that there is one.
 
 use std::ffi::c_void;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -23,6 +24,7 @@ use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 use windows::core::{HSTRING, PCWSTR, w};
 
 use crate::alert::{Alert, Answer};
+use crate::files::Read;
 
 const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
 const LATEST: &str = "https://api.github.com/repos/ckagias/limani/releases/latest";
@@ -31,6 +33,8 @@ const LATEST: &str = "https://api.github.com/repos/ckagias/limani/releases/lates
 pub const FOLDER: &str = "limani-update-";
 /// Nothing Limani downloads comes close to this.
 const MOST_BYTES: usize = 64 << 20;
+/// Seconds from one check Limani makes by itself to the next.
+const DAY: u64 = 24 * 60 * 60;
 
 /// A version, in an order where 0.9.10 comes after 0.9.9.
 #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
@@ -87,6 +91,11 @@ static UP_TO_DATE: AtomicBool = AtomicBool::new(false);
 static CHECKING: AtomicBool = AtomicBool::new(false);
 static DOWNLOADING: AtomicBool = AtomicBool::new(false);
 static OUTCOME: Mutex<Option<Outcome>> = Mutex::new(None);
+/// A check nobody asked for is under way. Apart from `CHECKING`, as the button doesn't show it
+/// and works meanwhile.
+static LOOKING: AtomicBool = AtomicBool::new(false);
+/// The latest version GitHub was last heard to have.
+static FOUND: Mutex<Option<Version>> = Mutex::new(None);
 
 /// Whether a check or a download is under way.
 pub fn busy() -> bool {
@@ -118,6 +127,85 @@ pub fn button() -> &'static str {
     }
 }
 
+/// Whether a newer Limani is known to be out.
+pub fn available() -> bool {
+    let found = *FOUND.lock().unwrap_or_else(|e| e.into_inner());
+    found.is_some_and(|version| version > Version::own())
+}
+
+/// Where the last check is noted: when it was, and the version it found. A file of its own, so
+/// that restoring or importing settings leaves it be.
+fn record() -> Option<PathBuf> {
+    crate::settings::path().map(|settings| settings.with_file_name("update.txt"))
+}
+
+fn now() -> u64 {
+    std::time::UNIX_EPOCH
+        .elapsed()
+        .unwrap_or_default()
+        .as_secs()
+}
+
+/// When the last check was and what it found, as noted in `text`.
+fn noted(text: &str) -> (u64, Option<Version>) {
+    let mut words = text.split_whitespace();
+    let at = words.next().and_then(|at| at.parse().ok()).unwrap_or(0);
+    (at, words.next().and_then(Version::parse))
+}
+
+fn note_check(record: &Path, at: u64, found: Option<Version>) -> std::io::Result<()> {
+    let found = found.map(|version| version.to_string()).unwrap_or_default();
+    crate::files::write(record, &format!("{at} {found}"))
+}
+
+/// Whether a day has passed since `at`, or the clock has been set back past it.
+fn due(at: u64, now: u64) -> bool {
+    now.checked_sub(at).is_none_or(|age| age >= DAY)
+}
+
+/// Keeps what a check heard, for the sidebar of Settings.
+fn remember(version: Version) {
+    *FOUND.lock().unwrap_or_else(|e| e.into_inner()) = Some(version);
+    if let Some(record) = record() {
+        let _ = note_check(&record, now(), Some(version));
+    }
+}
+
+/// The check the user has Limani make by itself: takes up what the last one found, and if that
+/// was a day ago asks GitHub again in the background, posting `message` to `notify` once it has
+/// heard. It says nothing of a failure, and downloads nothing.
+pub fn look(notify: HWND, message: u32) {
+    let Some(record) = record() else {
+        return;
+    };
+    let (at, found) = match crate::files::read(&record) {
+        Read::Text(text) => noted(&text),
+        Read::Missing => (0, None),
+        Read::Unreadable => return,
+    };
+    *FOUND.lock().unwrap_or_else(|e| e.into_inner()) = found;
+    let now = now();
+    // Noted before asking, so a try that fails waits a day too; with nowhere to note it, it
+    // would ask every time.
+    if !due(at, now) || note_check(&record, now, found).is_err() {
+        return;
+    }
+    if LOOKING.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let notify = notify.0 as usize;
+    std::thread::spawn(move || {
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        if let Ok(release) = latest() {
+            remember(release.version);
+        }
+        LOOKING.store(false, Ordering::Relaxed);
+        unsafe {
+            let _ = PostMessageW(Some(HWND(notify as *mut _)), message, WPARAM(0), LPARAM(0));
+        }
+    });
+}
+
 /// Looks for a newer release in the background, posting `message` to `notify` once it knows:
 /// `show_result` then says what it found.
 pub fn check(notify: HWND, message: u32) {
@@ -126,7 +214,11 @@ pub fn check(notify: HWND, message: u32) {
     }
     UP_TO_DATE.store(false, Ordering::Relaxed);
     in_background(&CHECKING, notify, message, || {
-        Some(match latest() {
+        let latest = latest();
+        if let Ok(release) = &latest {
+            remember(release.version);
+        }
+        Some(match latest {
             Ok(release) if release.version > Version::own() => Outcome::Newer(release),
             Ok(_) => Outcome::Latest,
             Err(error) => Outcome::Failed("Limani couldn't check for updates.", error),
@@ -438,6 +530,27 @@ mod tests {
         let slot = Mutex::new(None);
         assert_eq!(take_outcome(&slot, true), Taken::Nothing);
         assert_eq!(take_outcome(&slot, false), Taken::Nothing);
+    }
+
+    #[test]
+    fn a_noted_check_reads_back() {
+        let file = std::env::temp_dir().join(format!("limani-check-{}.txt", std::process::id()));
+        for found in [Version::parse("0.9.22"), None] {
+            note_check(&file, 1_800_000_000, found).unwrap();
+            let text = std::fs::read_to_string(&file).unwrap();
+            assert_eq!(noted(&text), (1_800_000_000, found));
+        }
+        std::fs::remove_file(file).unwrap();
+        // Nothing usable there is a check long ago, that found nothing.
+        assert_eq!(noted("nonsense"), (0, None));
+    }
+
+    #[test]
+    fn a_check_is_due_a_day_after_the_last() {
+        assert!(!due(1000, 1000 + DAY - 1));
+        assert!(due(1000, 1000 + DAY));
+        // A clock set back doesn't put the next one off.
+        assert!(due(1000, 999));
     }
 
     #[test]

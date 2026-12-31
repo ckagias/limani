@@ -98,6 +98,7 @@ pub enum Feature {
     MusicVisualizer,
     SeasonIdle,
     SeasonDesktop,
+    UpdateCheck,
 }
 
 /// Each feature's key in the settings file, whether it starts on, and the file's comment.
@@ -126,7 +127,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 64] = [
+pub const FEATURES: [FeatureInfo; 65] = [
     on(
         Feature::ShowPreviews,
         "show_previews",
@@ -446,6 +447,11 @@ pub const FEATURES: [FeatureInfo; 64] = [
         Feature::SeasonDesktop,
         "season_desktop_only",
         "with season_only_when_away off, the season effect goes while windows fill the Dock's screen, so it only shows over the desktop and smaller windows; off, it shows over everything but full-screen apps",
+    ),
+    off(
+        Feature::UpdateCheck,
+        "check_for_updates",
+        "when Settings opens, at most once a day, Limani asks GitHub whether a newer version is out and says so above the sidebar's pages; it downloads and installs nothing by itself",
     ),
 ];
 
