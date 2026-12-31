@@ -383,7 +383,9 @@ pub fn show(owner: HWND, menu: &Menu, anchor: Anchor) -> usize {
     }
     // Switching to another app takes the front away from the owner: the menu closes.
     let front = unsafe { GetForegroundWindow() };
+    SHOWING.set(true);
     let chosen = menus.run(watcher, front);
+    SHOWING.set(false);
     unsafe {
         crate::win::stop_timer(watcher, 1);
         if GetCapture() == watcher {
@@ -391,6 +393,22 @@ pub fn show(owner: HWND, menu: &Menu, anchor: Anchor) -> usize {
         }
     }
     chosen
+}
+
+thread_local! {
+    static SHOWING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Closes the menu that's open, if one is, which it does at its next look; says whether one
+/// was.
+pub fn put_away() -> bool {
+    let showing = SHOWING.get();
+    if showing {
+        unsafe {
+            let _ = ReleaseCapture();
+        }
+    }
+    showing
 }
 
 struct Menus<'a> {

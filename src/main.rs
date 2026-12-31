@@ -6858,6 +6858,11 @@ fn count_down(hwnd: HWND) {
         if alert::is_open() {
             return;
         }
+        // A menu or Control Center would be left on screen behind the alert: it goes first,
+        // and the alert comes at the next tick.
+        if menu::put_away() || control::put_away() {
+            return;
+        }
         TIMER.set(timer::Timer::Idle);
         TIMER_RUNG.set(false);
         crate::win::stop_timer(hwnd, COUNTDOWN_TIMER);

@@ -376,6 +376,11 @@ pub fn show(anchor: POINT, info: Info) -> (Left, Controls) {
     (Left::Opened, controls)
 }
 
+/// Closes Control Center if it's open; says whether it was.
+pub fn put_away() -> bool {
+    with(|s| s.done = true).is_some()
+}
+
 fn rect(left: f32, top: f32, width: f32, height: f32) -> RECT {
     RECT {
         left: left.round() as i32,
