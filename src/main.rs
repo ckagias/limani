@@ -3477,6 +3477,8 @@ fn main() -> windows::core::Result<()> {
         let menubar_window = create(w!("LimaniMenuBar"))?;
         // Before the settings are read, which writes them on a new install.
         whats_new::note_install();
+        // Before the Dock is made, which takes its hiding from the setting.
+        shell::resume_autohide();
         let settings = settings::Settings::load();
         theme::apply(settings.appearance, settings.accent, settings.highlight);
         glass::set_on(settings.has(Feature::Glass));
@@ -4334,6 +4336,10 @@ fn shut_down(hwnd: HWND) {
     // First, so that what follows reaches Explorer's taskbar and not the dock's stand-in.
     tray::stop();
     shell::restore_taskbar();
+    // A restart keeps the Dock's auto-hide: giving it back would only move the taskbar twice.
+    if !RESTART_ASKED.load(std::sync::atomic::Ordering::Relaxed) {
+        shell::give_back_autohide();
+    }
     shell::give_screen_back(with_dock(|d| d.took_sides).unwrap_or(false));
 }
 
@@ -5967,6 +5973,7 @@ unsafe extern "system" fn window_proc(
         WM_ENDSESSION => {
             if wparam.0 != 0 {
                 shell::restore_other_taskbars();
+                shell::give_back_autohide();
             }
             LRESULT(0)
         }

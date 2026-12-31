@@ -37,6 +37,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Choosing a menu bar icon that can't be used now says so, where nothing happened.
 - Alt+Tab goes back to the app you used last, where a window kept always on top put the wrong one there.
 - With Show windows from other desktops off, an app on another desktop is no longer counted as closed and listed with the recent apps.
+- Quitting or uninstalling Limani puts Windows' taskbar auto-hide back as you had it, where a Dock set to hide left the taskbar hiding itself.
 
 ## [0.9.20] - 2026-12-26
 

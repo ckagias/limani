@@ -251,9 +251,22 @@ pub fn taskbar_autohides() -> bool {
     state as u32 & ABS_AUTOHIDE != 0
 }
 
-/// Turns the user's "Automatically hide the taskbar" setting on or off. The shell then
-/// announces the change, and the dock follows it as it would a change made in Settings.
+/// Turns "Automatically hide the taskbar" on or off for the Dock, noting first how the user
+/// had it, to be given back when Limani stops.
 pub fn set_taskbar_autohide(on: bool) {
+    if let Some(file) = autohide_file()
+        && !file.exists()
+    {
+        let own = taskbar_autohides();
+        if own != on {
+            write_noted(&file, Noted { own, dock: None });
+        }
+    }
+    apply_autohide(on);
+}
+
+/// The shell announces the change, and the dock follows it as it would one made in Settings.
+fn apply_autohide(on: bool) {
     let mut data = appbar_data(HWND::default(), 0);
     let state = unsafe { SHAppBarMessage(ABM_GETSTATE, &mut data) } as u32;
     let state = if on {
@@ -268,6 +281,107 @@ pub fn set_taskbar_autohide(on: bool) {
     if on && let Some(tray) = TRAY.get() {
         unsafe {
             let _ = ShowWindow(tray, SW_HIDE);
+        }
+    }
+}
+
+/// What's noted of "Automatically hide the taskbar" once Limani has changed it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Noted {
+    /// As the user had it.
+    own: bool,
+    /// What the Dock had when it gave `own` back, to take again when it next starts.
+    dock: Option<bool>,
+}
+
+impl Noted {
+    fn parse(text: &str) -> Option<Self> {
+        let mut words = text.split_whitespace().map(|word| match word {
+            "0" => Some(false),
+            "1" => Some(true),
+            _ => None,
+        });
+        Some(Self {
+            own: words.next()??,
+            dock: words.next().flatten(),
+        })
+    }
+
+    fn to_text(self) -> String {
+        let dock = self
+            .dock
+            .map_or(String::new(), |d| format!(" {}", u8::from(d)));
+        format!("{}{dock}", u8::from(self.own))
+    }
+
+    /// The note to keep and the setting to make as Limani stops, `now` being the setting.
+    fn stopping(self, now: bool) -> (Option<Self>, Option<bool>) {
+        // Given back already: what the setting is now is the user's doing.
+        if self.dock.is_some() {
+            (Some(self), None)
+        } else if now == self.own {
+            (None, None)
+        } else {
+            let kept = Self {
+                dock: Some(now),
+                ..self
+            };
+            (Some(kept), Some(self.own))
+        }
+    }
+}
+
+fn autohide_file() -> Option<std::path::PathBuf> {
+    Some(crate::settings::path()?.with_file_name("taskbar-auto-hide.txt"))
+}
+
+fn read_noted(file: &std::path::Path) -> Option<Noted> {
+    Noted::parse(&std::fs::read_to_string(file).ok()?)
+}
+
+fn write_noted(file: &std::path::Path, noted: Noted) {
+    let _ = std::fs::write(file, noted.to_text());
+}
+
+/// Puts the user's own auto-hide setting back, as Limani quits, is uninstalled or has
+/// crashed. Safe from any thread.
+pub fn give_back_autohide() {
+    let Some(file) = autohide_file() else {
+        return;
+    };
+    let Some(noted) = read_noted(&file) else {
+        return;
+    };
+    let (keep, set) = noted.stopping(taskbar_autohides());
+    match keep {
+        Some(keep) => write_noted(&file, keep),
+        None => {
+            let _ = std::fs::remove_file(&file);
+        }
+    }
+    if let Some(on) = set {
+        apply_autohide(on);
+    }
+}
+
+/// Takes the Dock's auto-hide setting again, as Limani starts.
+pub fn resume_autohide() {
+    let Some(file) = autohide_file() else {
+        return;
+    };
+    let Some(noted) = read_noted(&file) else {
+        return;
+    };
+    if let Some(on) = noted.dock {
+        write_noted(
+            &file,
+            Noted {
+                dock: None,
+                ..noted
+            },
+        );
+        if on != taskbar_autohides() {
+            apply_autohide(on);
         }
     }
 }
@@ -895,5 +1009,38 @@ mod login_tests {
         assert!(approved.switched_off());
         write_login_entry(HKEY_CURRENT_USER, &run.0, false);
         assert_eq!(run.command(), None);
+    }
+}
+
+#[cfg(test)]
+mod autohide_tests {
+    use super::Noted;
+
+    #[test]
+    fn the_users_auto_hide_is_given_back_once() {
+        let noted = Noted {
+            own: false,
+            dock: None,
+        };
+        // The Dock hides: the setting goes off, and the Dock's is kept for next time.
+        let (kept, set) = noted.stopping(true);
+        let kept = kept.unwrap();
+        assert_eq!((kept.dock, set), (Some(true), Some(false)));
+        // Uninstalling after quitting changes nothing, whatever the user has done since.
+        assert_eq!(kept.stopping(true), (Some(kept), None));
+        // Nothing to give back: the note goes, so the next one is taken afresh.
+        assert_eq!(noted.stopping(false), (None, None));
+    }
+
+    #[test]
+    fn the_note_reads_back() {
+        for own in [false, true] {
+            for dock in [None, Some(false), Some(true)] {
+                let noted = Noted { own, dock };
+                assert_eq!(Noted::parse(&noted.to_text()), Some(noted));
+            }
+        }
+        assert_eq!(Noted::parse(""), None);
+        assert_eq!(Noted::parse("yes"), None);
     }
 }

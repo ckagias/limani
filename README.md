@@ -163,6 +163,7 @@ In `%APPDATA%\Limani`:
 - The last version whose news you've seen.
 - Copies of the pictures you've chosen as icons.
 - Your own "Show my taskbar on all displays" choice while Limani has it off, so it can be put back.
+- Your own taskbar auto-hide choice once Limani has changed it, so it can be put back.
 
 </details>
 

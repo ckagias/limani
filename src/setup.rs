@@ -436,6 +436,7 @@ fn uninstall_everything(places: &Places) -> Result<(), String> {
     // taskbar setting is deleted.
     shell::show_taskbar_now();
     shell::restore_other_taskbars();
+    shell::give_back_autohide();
     let (own_too, done) = places.uninstall(&copies, &own);
     if own_too && done.is_ok() {
         delete_once_closed(&own, &places.dir).map_err(|e| format!("{}: {e}", own.display()))?;
@@ -478,6 +479,7 @@ fn quit_running() -> Result<Vec<PathBuf>, String> {
                 // It hangs: end it, and give back what it couldn't.
                 let _ = TerminateProcess(process, 1);
                 gone = ended(3000);
+                shell::give_back_autohide();
                 shell::give_screen_back(false);
             }
             let _ = CloseHandle(process);
