@@ -2845,7 +2845,9 @@ impl Dock {
         let mut keys: Vec<String> = Vec::new();
         let mut entries: Vec<switcher::Entry> = Vec::new();
         let all_desktops = self.settings.has(Feature::OtherDesktops);
-        for window in running::taskbar_windows(all_desktops) {
+        let mut windows = running::taskbar_windows(all_desktops);
+        running::by_last_use(&mut windows);
+        for window in windows {
             // Limani's own windows stay out, but for Settings, a window like any app's.
             if running::is_own(window.hwnd) && running::class_name(window.hwnd) != "LimaniSettings"
             {

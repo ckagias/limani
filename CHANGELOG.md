@@ -31,6 +31,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Limani says when a change to the settings couldn't be saved, where the setting just flipped back.
 - A timer ending with a menu or Control Center open closes it before the alert, where it stayed stuck behind.
 - Choosing a menu bar icon that can't be used now says so, where nothing happened.
+- Alt+Tab goes back to the app you used last, where a window kept always on top put the wrong one there.
 
 ## [0.9.20] - 2026-12-26
 

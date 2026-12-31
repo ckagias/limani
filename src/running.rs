@@ -32,7 +32,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     IsHungAppWindow, IsIconic, IsWindowVisible, IsZoomed, OBJID_WINDOW, PostMessageW, SC_MINIMIZE,
     SC_RESTORE, SHOW_WINDOW_CMD, SW_MINIMIZE, SW_RESTORE, SetForegroundWindow, ShowWindowAsync,
     WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_CLOSE, WM_SYSCOMMAND, WS_EX_APPWINDOW,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
 };
 use windows::core::{BOOL, GUID, PWSTR, w};
 
@@ -143,6 +143,7 @@ unsafe extern "system" fn on_window_event(
     let front = unsafe { GetForegroundWindow() };
     if event == EVENT_SYSTEM_FOREGROUND {
         LAST_FRONT.set(window.0 as isize);
+        note_front(window);
     }
     match event {
         EVENT_OBJECT_LOCATIONCHANGE | EVENT_SYSTEM_FOREGROUND => note_place(window),
@@ -480,6 +481,45 @@ pub fn window(hwnd: HWND) -> Window {
         aumid,
         exe_name,
         exe,
+    }
+}
+
+thread_local! {
+    /// The windows that have had the front, latest first.
+    static FRONTS: std::cell::RefCell<Vec<isize>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn note_front(window: HWND) {
+    if window.is_invalid() {
+        return;
+    }
+    // A dialog counts for the window it belongs to, which is what has the button.
+    let window = unsafe { GetAncestor(window, GA_ROOTOWNER) }.0 as isize;
+    FRONTS.with_borrow_mut(|fronts| {
+        fronts.retain(|&w| w != window);
+        fronts.insert(0, window);
+        fronts.truncate(64);
+    });
+}
+
+/// Sorts `windows`, front to back, by when they were last in use. A window kept on top is
+/// ahead of the others without having been used, so z-order alone won't do.
+pub fn by_last_use(windows: &mut [Window]) {
+    note_front(unsafe { GetForegroundWindow() });
+    FRONTS.with_borrow(|fronts| {
+        windows.sort_by_key(|w| {
+            let style = unsafe { GetWindowLongW(w.hwnd, GWL_EXSTYLE) } as u32;
+            use_rank(fronts, w.hwnd.0 as isize, style & WS_EX_TOPMOST.0 != 0)
+        });
+    });
+}
+
+/// Where `window` goes: by its place in `fronts`; one not in it comes after those that are,
+/// and after the other such ones if it's `on_top`.
+fn use_rank(fronts: &[isize], window: isize, on_top: bool) -> (usize, bool) {
+    match fronts.iter().position(|&w| w == window) {
+        Some(at) => (at, false),
+        None => (fronts.len(), on_top),
     }
 }
 
@@ -1068,6 +1108,15 @@ pub fn is_in_front(hwnd: HWND) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn switching_goes_by_use_not_by_what_is_on_top() {
+        // Z-order: 1 is kept on top, 2 is in front, 3 was used before it, 4 not at all.
+        let fronts = [2, 3, 1];
+        let mut windows = [(1, true), (5, true), (2, false), (3, false), (4, false)];
+        windows.sort_by_key(|&(w, on_top)| use_rank(&fronts, w, on_top));
+        assert_eq!(windows.map(|w| w.0), [2, 3, 1, 4, 5]);
+    }
 
     const SCREEN: RECT = RECT {
         left: 0,
