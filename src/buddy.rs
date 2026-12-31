@@ -23,6 +23,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     ShowWindow, WDA_EXCLUDEFROMCAPTURE, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
 };
 
+use crate::settings::Accent;
 use crate::surface::Surface;
 use art::Emote;
 
@@ -33,6 +34,93 @@ pub const NAMES: [&str; 20] = [
     "statue",
 ];
 mod art;
+mod looks;
+
+/// Something a Buddy can wear, in the order of `looks::WORN`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wear {
+    Crown,
+    Cap,
+    Sunglasses,
+    Headphones,
+    Scarf,
+    Bow,
+}
+
+impl Wear {
+    pub const ALL: [Wear; 6] = [
+        Wear::Crown,
+        Wear::Cap,
+        Wear::Sunglasses,
+        Wear::Headphones,
+        Wear::Scarf,
+        Wear::Bow,
+    ];
+
+    /// Its name in the settings file.
+    pub fn key(self) -> &'static str {
+        match self {
+            Wear::Crown => "crown",
+            Wear::Cap => "cap",
+            Wear::Sunglasses => "sunglasses",
+            Wear::Headphones => "headphones",
+            Wear::Scarf => "scarf",
+            Wear::Bow => "bow",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Wear::Crown => "Crown",
+            Wear::Cap => "Cap",
+            Wear::Sunglasses => "Sunglasses",
+            Wear::Headphones => "Headphones",
+            Wear::Scarf => "Scarf",
+            Wear::Bow => "Bow",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Wear> {
+        Wear::ALL.into_iter().find(|w| w.key() == key)
+    }
+
+    /// Whether character `index` can wear it: one with a hat of its own has no room for another.
+    pub fn fits(self, index: usize) -> bool {
+        looks::WORN
+            .get(index)
+            .is_some_and(|worn| worn[self as usize].is_some())
+    }
+}
+
+/// How the Buddy has been made one's own.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct Look {
+    /// The colour of its outfit or fur; none is its own.
+    pub colour: Option<Accent>,
+    pub wear: Option<Wear>,
+}
+
+/// The colours it can be given, its own first.
+pub const COLOURS: [Option<Accent>; 9] = [
+    None,
+    Some(Accent::Blue),
+    Some(Accent::Purple),
+    Some(Accent::Pink),
+    Some(Accent::Red),
+    Some(Accent::Orange),
+    Some(Accent::Yellow),
+    Some(Accent::Green),
+    Some(Accent::Graphite),
+];
+
+/// Character `index`'s nine pictures side by side, in `look`.
+fn strip(index: usize, look: Look) -> Option<Pixmap> {
+    art::strip(
+        index,
+        look.colour.and_then(Accent::colour),
+        look.wear.map(|wear| wear as usize),
+    )
+}
 
 /// What its window tells the Dock, in the message's `wparam`.
 pub const WM_BUDDY: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 24;
@@ -53,7 +141,7 @@ const SMILE: u32 = 2;
 const HAPPY: u32 = 3;
 const SLEEPY: u32 = 4;
 /// The first of the four walking pictures.
-const WALK: u32 = 5;
+pub const WALK: u32 = 5;
 const STEPS: u128 = 4;
 
 const BLINK_FOR: Duration = Duration::from_millis(160);
@@ -415,7 +503,11 @@ impl Walkway {
 
 pub struct Buddy {
     hwnd: HWND,
+    /// The pictures of the character in `of`, side by side.
     sheet: Option<Pixmap>,
+    /// Which character it is, and the look picked for it.
+    of: (usize, Look),
+    look: Look,
     picture: Option<(Pixmap, Surface)>,
     /// Which character, face, size, way round, crop and picture overhead the picture is of.
     drawn: Option<(usize, u32, u32, bool, u32, Option<Frame>)>,
@@ -473,6 +565,8 @@ impl Buddy {
         Self {
             hwnd,
             sheet: None,
+            of: (0, Look::default()),
+            look: Look::default(),
             picture: None,
             drawn: None,
             emote: None,
@@ -503,6 +597,11 @@ impl Buddy {
             born: now,
             floats: false,
         }
+    }
+
+    /// The colour and accessory to show it with, told before each `update`.
+    pub fn set_look(&mut self, look: Look) {
+        self.look = look;
     }
 
     /// A number from `low` up to `high`.
@@ -728,6 +827,14 @@ impl Buddy {
             }
         };
         self.floats = FLOATERS.contains(&NAMES[index]);
+        if self.of != (index, self.look) {
+            self.of = (index, self.look);
+            self.drawn = None;
+            // Drawn again at once, so that what happens while it is away isn't dropped.
+            if self.sheet.take().is_some() {
+                self.load();
+            }
+        }
         let now = Instant::now();
         // With the Dock out of sight and a visit due, it goes to the menu bar on its own. It
         // comes back to the Dock at once if the bar can't have it any more.
@@ -749,9 +856,9 @@ impl Buddy {
         };
         self.load();
         let sheet = self.sheet.as_ref()?;
-        let (width, height) = (sheet.width() / FACES, sheet.height() / NAMES.len() as u32);
+        let (width, height) = (sheet.width() / FACES, sheet.height());
         // Where its feet are in its frame, so it fits the room it has.
-        let top_row = self.top_row(index, width, height);
+        let top_row = self.top_row(width, height);
         let figure = height - top_row;
         let dock_px = (2.0 * scale).round().max(1.0) as u32;
         // In the Dock every art pixel is a whole number of screen pixels. In the bar the figure is
@@ -912,7 +1019,7 @@ impl Buddy {
         };
         if self.drawn != Some((index, face, px, flip, crop, frame)) {
             let over = frame.map(|frame| (frame, top_row));
-            self.picture = self.draw(index, face, px, flip, crop, over);
+            self.picture = self.draw(face, px, flip, crop, over);
             self.drawn = Some((index, face, px, flip, crop, frame));
             self.stale = true;
         }
@@ -992,15 +1099,15 @@ impl Buddy {
         self.away_since = Some(now - COMES_BACK_AFTER);
     }
 
-    /// The first row of character `index` that has a picture in it, over all its faces.
-    fn top_row(&self, index: usize, width: u32, height: u32) -> u32 {
+    /// The first row that has a picture in it, over all its faces.
+    fn top_row(&self, width: u32, height: u32) -> u32 {
         let Some(sheet) = self.sheet.as_ref() else {
             return 0;
         };
         let data = sheet.data();
         let stride = sheet.width() as usize * 4;
         for y in 0..height {
-            let row = (index as u32 * height + y) as usize * stride;
+            let row = y as usize * stride;
             let any = (0..width * FACES)
                 .any(|x| data.get(row + x as usize * 4 + 3).is_some_and(|a| *a > 0));
             if any {
@@ -1049,7 +1156,7 @@ impl Buddy {
 
     fn load(&mut self) {
         if self.sheet.is_none() {
-            self.sheet = art::sheet();
+            self.sheet = strip(self.of.0, self.of.1);
         }
     }
 
@@ -1059,7 +1166,6 @@ impl Buddy {
     /// for it, and its bottom stays where it is.
     fn draw(
         &mut self,
-        index: usize,
         face: u32,
         size: u32,
         flip: bool,
@@ -1070,10 +1176,10 @@ impl Buddy {
         self.load();
         let sheet = self.sheet.as_ref()?;
         let width = sheet.width() / FACES;
-        let height = sheet.height() / NAMES.len() as u32;
+        let height = sheet.height();
         let frame = sheet.clone_rect(IntRect::from_xywh(
             (face * width) as i32,
-            (index as u32 * height + crop) as i32,
+            crop as i32,
             width,
             height - crop,
         )?)?;
@@ -1136,23 +1242,33 @@ fn arc(since: Duration, each: Duration) -> f32 {
     (t.fract() * std::f32::consts::PI).sin()
 }
 
-/// Character `index`'s neutral face, each of its pixels `px` screen pixels wide, for the
-/// picture in Settings.
-pub fn portrait(index: usize, px: u32) -> Option<Pixmap> {
-    let sheet = art::sheet()?;
-    let width = sheet.width() / FACES;
-    let height = sheet.height() / NAMES.len() as u32;
-    let frame = sheet.clone_rect(IntRect::from_xywh(
+/// Character `index`'s picture number `face` in `look`, each of its pixels `px` screen pixels
+/// wide, for Settings.
+pub fn picture(index: usize, face: u32, look: Look, px: u32) -> Option<Pixmap> {
+    let strip = strip(index, look)?;
+    let side = strip.height();
+    let frame = strip.clone_rect(IntRect::from_xywh((face * side) as i32, 0, side, side)?)?;
+    enlarged(&frame, px)
+}
+
+/// An accessory on its own, for where the Buddy picked can't wear it.
+pub fn accessory(wear: Wear, px: u32) -> Option<Pixmap> {
+    let cat = NAMES.iter().position(|&name| name == "cat")?;
+    enlarged(&art::accessory(cat, wear as usize)?, px)
+}
+
+/// The colour character `index`'s main part has to begin with.
+pub fn own_colour(index: usize) -> Option<(u8, u8, u8)> {
+    art::own_colour(index)
+}
+
+/// `picture` with each of its pixels `px` wide.
+fn enlarged(picture: &Pixmap, px: u32) -> Option<Pixmap> {
+    let mut large = Pixmap::new(picture.width() * px, picture.height() * px)?;
+    large.draw_pixmap(
         0,
-        (index as u32 * height) as i32,
-        width,
-        height,
-    )?)?;
-    let mut pixmap = Pixmap::new(width * px, height * px)?;
-    pixmap.draw_pixmap(
         0,
-        0,
-        frame.as_ref(),
+        picture.as_ref(),
         &PixmapPaint {
             quality: FilterQuality::Nearest,
             ..PixmapPaint::default()
@@ -1160,7 +1276,7 @@ pub fn portrait(index: usize, px: u32) -> Option<Pixmap> {
         Transform::from_scale(px as f32, px as f32),
         None,
     );
-    Some(pixmap)
+    Some(large)
 }
 
 /// The Buddy's window: it takes the pointer where the picture isn't see-through, and tells
@@ -1469,6 +1585,35 @@ mod tests {
         assert_eq!(buddy.now_and_then(later), Some(Act::Tired));
         buddy.set_mood(Mood::default());
         assert_eq!(buddy.now_and_then(later + Duration::from_secs(60)), None);
+    }
+
+    #[test]
+    fn a_hat_of_its_own_leaves_room_for_sunglasses_and_a_scarf() {
+        for (index, name) in NAMES.iter().enumerate() {
+            let hatted = ["knight", "wizard", "santa", "elf", "redhood", "statue"].contains(name);
+            for wear in Wear::ALL {
+                let fits = !hatted || matches!(wear, Wear::Sunglasses | Wear::Scarf);
+                assert_eq!(wear.fits(index), fits, "{name} {}", wear.key());
+                assert_eq!(Wear::from_key(wear.key()), Some(wear));
+                assert!(accessory(wear, 1).is_some());
+            }
+        }
+    }
+
+    #[test]
+    fn a_new_look_redraws_the_one_that_is_showing() {
+        let mut buddy = on_the_dock();
+        let plain = buddy.sheet.clone().unwrap();
+        buddy.set_look(Look {
+            colour: Some(Accent::Blue),
+            wear: Some(Wear::Scarf),
+        });
+        buddy.update(1, None, None, true, 1.0);
+        assert!(
+            buddy
+                .sheet
+                .is_some_and(|sheet| sheet.data() != plain.data())
+        );
     }
 
     #[test]

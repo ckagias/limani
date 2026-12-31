@@ -1,9 +1,12 @@
 //! The Buddy's pictures, drawn pixel by pixel: for each character a short palette and nine 32 by 32
 //! grids, one letter a pixel and a dot where it is see-through. Five faces (neutral, blink, smile,
-//! happy, sleepy) come first, then the four steps of a walk. `sheet` lays them out as one picture,
-//! a row for each character in the order of `ALL`, which is that of `super::NAMES`.
+//! happy, sleepy) come first, then the four steps of a walk. `strip` lays one character's out
+//! side by side, in the colour and with the accessory picked for it (see `super::looks`). `ALL`
+//! is in the order of `super::NAMES`.
 
 use tiny_skia::Pixmap;
+
+use super::looks;
 
 pub struct Art {
     /// Only the tests read it, to check the order of `ALL` against `super::NAMES`.
@@ -14,7 +17,7 @@ pub struct Art {
     pub frames: [[&'static str; 32]; 9],
 }
 
-/// The pictures across and down the sheet's cells.
+/// A picture's side, and how many a character has.
 pub const SIDE: u32 = 32;
 pub const ACROSS: u32 = 9;
 
@@ -6712,28 +6715,111 @@ pub const ALL: [&Art; 20] = [
     &OCTOPUS, &DRACULA, &REDHOOD, &OTTER, &AXOLOTL, &ROBOT, &DRAGON, &STATUE,
 ];
 
-/// Every picture as one sheet: nine across, a row for each character.
-pub fn sheet() -> Option<Pixmap> {
-    let mut sheet = Pixmap::new(SIDE * ACROSS, SIDE * ALL.len() as u32)?;
-    let width = sheet.width() as usize;
-    let data = sheet.data_mut();
-    for (row, art) in ALL.iter().enumerate() {
-        for (frame, grid) in art.frames.iter().enumerate() {
-            for (y, line) in grid.iter().enumerate() {
-                for (x, letter) in line.bytes().enumerate() {
-                    let Some(&(_, rgb)) = art.colours.iter().find(|(l, _)| *l == letter) else {
-                        continue;
-                    };
-                    let at = ((row * 32 + y) * width + frame * 32 + x) * 4;
-                    data[at] = (rgb >> 16) as u8;
-                    data[at + 1] = (rgb >> 8) as u8;
-                    data[at + 2] = rgb as u8;
-                    data[at + 3] = 255;
-                }
-            }
+/// Character `index`'s pictures side by side: with its main part in `colour`, if one is picked,
+/// and accessory number `wear` on, if there is room for it.
+pub fn strip(index: usize, colour: Option<(u8, u8, u8)>, wear: Option<usize>) -> Option<Pixmap> {
+    let art = ALL.get(index)?;
+    let mut colours = art.colours.to_vec();
+    if let Some(colour) = colour {
+        recolour(&mut colours, art, looks::MAIN[index], colour);
+    }
+    let mut strip = Pixmap::new(SIDE * ACROSS, SIDE)?;
+    for (frame, grid) in art.frames.iter().enumerate() {
+        paint(&mut strip, frame as u32 * SIDE, 0, grid, &colours);
+    }
+    if let Some(places) = wear.and_then(|wear| looks::WORN[index][wear]) {
+        for (frame, (piece, x, y)) in places.into_iter().enumerate() {
+            paint(
+                &mut strip,
+                frame as u32 * SIDE + u32::from(x),
+                u32::from(y),
+                looks::PIECES[usize::from(piece)],
+                looks::COLOURS,
+            );
         }
     }
-    Some(sheet)
+    Some(strip)
+}
+
+/// Accessory number `wear` on its own, as character `index` wears it at rest.
+pub fn accessory(index: usize, wear: usize) -> Option<Pixmap> {
+    let (piece, ..) = looks::WORN.get(index)?[wear]?[0];
+    let grid = looks::PIECES[usize::from(piece)];
+    let mut picture = Pixmap::new(grid.first()?.len() as u32, grid.len() as u32)?;
+    paint(&mut picture, 0, 0, grid, looks::COLOURS);
+    Some(picture)
+}
+
+/// The colour most of character `index`'s main part has.
+pub fn own_colour(index: usize) -> Option<(u8, u8, u8)> {
+    let art = ALL.get(index)?;
+    let main = looks::MAIN[index].as_bytes();
+    let pixels = |letter: u8| {
+        art.frames[0]
+            .iter()
+            .flat_map(|line| line.bytes())
+            .filter(|&l| l == letter)
+            .count()
+    };
+    let &(_, rgb) = art
+        .colours
+        .iter()
+        .filter(|(letter, _)| main.contains(letter))
+        .max_by_key(|(letter, _)| pixels(*letter))?;
+    Some(((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8))
+}
+
+/// Puts `grid` onto `onto` with its top left at (`left`, `top`), in `colours`; any other letter
+/// is see-through.
+fn paint(onto: &mut Pixmap, left: u32, top: u32, grid: &[&str], colours: &[(u8, u32)]) {
+    let width = onto.width() as usize;
+    let data = onto.data_mut();
+    for (y, line) in grid.iter().enumerate() {
+        for (x, letter) in line.bytes().enumerate() {
+            let Some(&(_, rgb)) = colours.iter().find(|(l, _)| *l == letter) else {
+                continue;
+            };
+            let at = ((top as usize + y) * width + left as usize + x) * 4;
+            let pixel = [(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, 255];
+            data[at..at + 4].copy_from_slice(&pixel);
+        }
+    }
+}
+
+/// How light a colour is, 0 to 255, as the eye has it.
+fn light(rgb: u32) -> i32 {
+    let part = |shift: u32| (rgb >> shift & 255) as i32;
+    (299 * part(16) + 587 * part(8) + 114 * part(0)) / 1000
+}
+
+/// Gives the letters of `main` the colour `to`, each as much lighter or darker than it as the
+/// letter was than the middle of them all, so the shading stays.
+fn recolour(colours: &mut [(u8, u32)], art: &Art, main: &str, to: (u8, u8, u8)) {
+    let main = main.as_bytes();
+    let (mut total, mut count) = (0, 0);
+    for letter in art.frames[0].iter().flat_map(|line| line.bytes()) {
+        if main.contains(&letter)
+            && let Some(&(_, rgb)) = colours.iter().find(|(l, _)| *l == letter)
+        {
+            total += light(rgb);
+            count += 1;
+        }
+    }
+    let middle = total / count.max(1);
+    for (letter, rgb) in colours.iter_mut() {
+        if !main.contains(letter) {
+            continue;
+        }
+        let away = light(*rgb) - middle;
+        let towards = if away > 0 {
+            (255, 255, 255)
+        } else {
+            (30, 16, 40)
+        };
+        let much = (away.abs() * 5 / 2).min(215);
+        let mix = |to: u8, end: i32| ((i32::from(to) * (255 - much) + end * much) / 255) as u32;
+        *rgb = mix(to.0, towards.0) << 16 | mix(to.1, towards.1) << 8 | mix(to.2, towards.2);
+    }
 }
 
 /// The small pictures that go over a Buddy's head.
@@ -7023,20 +7109,7 @@ fn emote_grid(
 pub fn emote(emote: Emote, small: bool, step: u8) -> Option<Pixmap> {
     let (grid, colours) = emote_grid(emote, small, step);
     let mut picture = Pixmap::new(grid[0].len() as u32, grid.len() as u32)?;
-    let width = picture.width() as usize;
-    let data = picture.data_mut();
-    for (y, line) in grid.iter().enumerate() {
-        for (x, letter) in line.bytes().enumerate() {
-            let Some(&(_, rgb)) = colours.iter().find(|(l, _)| *l == letter) else {
-                continue;
-            };
-            let at = (y * width + x) * 4;
-            data[at] = (rgb >> 16) as u8;
-            data[at + 1] = (rgb >> 8) as u8;
-            data[at + 2] = rgb as u8;
-            data[at + 3] = 255;
-        }
-    }
+    paint(&mut picture, 0, 0, grid, colours);
     Some(picture)
 }
 
@@ -7090,11 +7163,53 @@ mod tests {
     }
 
     #[test]
-    fn the_sheet_has_a_row_for_each_name_in_order() {
-        let sheet = sheet().unwrap();
-        assert_eq!(sheet.width(), SIDE * ACROSS);
-        assert_eq!(sheet.height(), SIDE * super::super::NAMES.len() as u32);
+    fn the_characters_are_in_the_order_of_their_names() {
         let names: Vec<_> = ALL.iter().map(|a| a.name).collect();
         assert_eq!(names, super::super::NAMES);
+        let strip = strip(0, None, None).unwrap();
+        assert_eq!((strip.width(), strip.height()), (SIDE * ACROSS, SIDE));
+    }
+
+    #[test]
+    fn each_accessory_stays_inside_its_picture_in_known_letters() {
+        for grid in looks::PIECES {
+            for letter in grid.iter().flat_map(|line| line.bytes()) {
+                assert!(letter == b'.' || looks::COLOURS.iter().any(|(l, _)| *l == letter));
+            }
+        }
+        for (worn, art) in looks::WORN.iter().zip(ALL) {
+            for (piece, x, y) in worn.iter().flatten().flatten() {
+                let grid = looks::PIECES[usize::from(*piece)];
+                assert!(
+                    usize::from(*x) + grid[0].len() <= SIDE as usize,
+                    "{}",
+                    art.name
+                );
+                assert!(
+                    usize::from(*y) + grid.len() <= SIDE as usize,
+                    "{}",
+                    art.name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_colour_changes_the_main_part_and_nothing_else() {
+        for (index, art) in ALL.iter().enumerate() {
+            let main = looks::MAIN[index].as_bytes();
+            for letter in main {
+                assert!(art.colours.iter().any(|(l, _)| l == letter), "{}", art.name);
+            }
+            let mut colours = art.colours.to_vec();
+            recolour(&mut colours, art, looks::MAIN[index], (10, 122, 255));
+            for (before, after) in art.colours.iter().zip(&colours) {
+                if !main.contains(&before.0) {
+                    assert_eq!(before, after, "{}", art.name);
+                }
+            }
+            assert_ne!(art.colours, colours, "{}", art.name);
+            assert!(own_colour(index).is_some(), "{}", art.name);
+        }
     }
 }

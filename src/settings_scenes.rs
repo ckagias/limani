@@ -210,6 +210,44 @@ pub fn bar_background(s: f32, blurred: bool, dark: bool) -> Option<Pixmap> {
     Some(canvas)
 }
 
+/// The Buddy preview's size in points.
+pub const BUDDY_PREVIEW: (f32, f32) = (420.0, 150.0);
+
+/// The Buddy as it is set up, standing on a Dock and walking along it; just the Dock while
+/// it is off.
+pub fn buddy_preview(s: f32, settings: &Settings, dark: bool) -> Option<Pixmap> {
+    let (w, h) = BUDDY_PREVIEW;
+    let mut canvas = Pixmap::new((w * s).round() as u32, (h * s).round() as u32)?;
+    wallpaper(&mut canvas, s, dark)?;
+    let bar = if dark { grey(20, 195) } else { grey(255, 210) };
+    let feet = h - 28.0;
+    fill_rounded(
+        &mut canvas,
+        40.0 * s,
+        feet * s,
+        (w - 80.0) * s,
+        22.0 * s,
+        9.0 * s,
+        bar,
+    );
+    let Some(index) = usize::from(settings.buddy).checked_sub(1) else {
+        return Some(canvas);
+    };
+    let px = (3.0 * s).round().max(1.0) as u32;
+    for (face, middle) in [(0, 0.34), (crate::buddy::WALK, 0.66)] {
+        let picture = crate::buddy::picture(index, face, settings.buddy_look(), px)?;
+        canvas.draw_pixmap(
+            (w * s * middle - picture.width() as f32 / 2.0).round() as i32,
+            (feet * s).round() as i32 - picture.height() as i32,
+            picture.as_ref(),
+            &PixmapPaint::default(),
+            Transform::identity(),
+            None,
+        );
+    }
+    Some(canvas)
+}
+
 /// The Dock preview's size in points: a screen with a Dock standing as the settings say.
 pub const DOCK_PREVIEW: (f32, f32) = (420.0, 150.0);
 /// How deep, in points, the Dock's own picture is: its bar and the icons that grow out of it.

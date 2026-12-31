@@ -1485,6 +1485,7 @@ impl Dock {
             low_battery: self.buddy_power.low,
             music: self.menubar.main().music_playing(),
         });
+        self.buddy.set_look(self.settings.buddy_look());
         let pace = self.buddy.update(
             usize::from(self.settings.buddy),
             stand,
