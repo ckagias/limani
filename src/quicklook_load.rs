@@ -47,7 +47,7 @@ const MOST_FRAME_BYTES: usize = 384 << 20;
 /// How much of a text file is read, its most lines, and the longest line kept.
 const MOST_TEXT_BYTES: u64 = 2 << 20;
 const MOST_LINES: usize = 50_000;
-const LONGEST_LINE: usize = 1_000;
+const LONGEST_LINE: usize = 10_000;
 
 /// What Quick Look shows of a file.
 pub enum Loaded {
