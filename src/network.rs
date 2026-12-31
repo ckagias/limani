@@ -188,8 +188,8 @@ fn saved(names: Vec<String>, joined: Option<(String, u32)>) -> Vec<Station> {
             let signal = joined.as_ref().filter(|j| j.0 == name).map(|j| j.1);
             Station {
                 connected: signal.is_some(),
-                // Nothing tells how strong the others are.
-                signal: signal.unwrap_or(100),
+                // Nothing tells how strong the others are, or whether they're in range.
+                signal: signal.unwrap_or(0),
                 profile: Some(name.clone()),
                 secured: false,
                 name,
@@ -373,6 +373,8 @@ mod tests {
         assert_eq!((&listed[0].name, listed[0].signal), (&last, 40));
         assert!(listed[0].connected && listed[1..].iter().all(|s| !s.connected));
         assert_eq!(listed[1].name, "Net 0");
+        // Not the full strength of one close by: nothing is known of it.
+        assert_eq!(listed[1].signal, 0);
     }
 
     #[test]

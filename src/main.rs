@@ -7200,7 +7200,12 @@ fn wifi_menu(hwnd: HWND) {
                     menu.separator();
                     menu.heading("Known Networks");
                     for s in saved {
-                        let bars = menubar::wifi_bars(s.signal);
+                        // Only the one in use has a strength Windows tells: the rest show none.
+                        let bars = if s.connected {
+                            menubar::wifi_bars(s.signal)
+                        } else {
+                            0
+                        };
                         row(&mut menu, &s.name, bars, s.secured, s.connected, s.profile);
                     }
                 }

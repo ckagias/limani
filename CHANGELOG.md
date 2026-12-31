@@ -26,6 +26,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The menu bar's clock is right as soon as the PC wakes or the time is changed, where it could be up to a minute late.
 - Restore Defaults also puts the usual icon back on the menu bar, where one you had picked stayed.
 - Task Manager, and other apps running as administrator, minimize and come back from the Dock, where a click did nothing.
+- With Location off, the Wi-Fi menu no longer shows every saved network at full strength: only the one in use shows its signal.
 
 ## [0.9.20] - 2026-12-26
 
