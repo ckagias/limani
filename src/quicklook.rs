@@ -1094,7 +1094,11 @@ fn line_height(s: f32) -> f32 {
 fn content_height(shown: &Shown, width: f32, s: f32) -> f32 {
     match shown {
         Shown::Pages(view) => page_places(&view.pdf.sizes, width).1,
-        Shown::Text(lines) => lines.len() as f32 * line_height(s) + 2.0 * TEXT_PAD * s,
+        Shown::Text(lines) => {
+            let columns = columns(width, s);
+            let rows: usize = lines.iter().map(|line| wrap(line, columns).count()).sum();
+            rows as f32 * line_height(s) + 2.0 * TEXT_PAD * s
+        }
         _ => 0.0,
     }
 }
@@ -1158,25 +1162,81 @@ fn draw_picture(canvas: &mut Pixmap, frame: &Frame) {
 
 /// Draws the lines of a text file down the canvas, scrolled by `scroll`.
 fn draw_text(canvas: &mut Pixmap, lines: &[String], scroll: f32, s: f32) {
-    let style = crate::text::Style {
-        size: TEXT_SIZE * s,
-        bold: false,
-    };
+    let style = text_style(s);
     let (pad, step) = (TEXT_PAD * s, line_height(s));
     let room = (canvas.width() as f32 - 2.0 * pad).max(1.0) as u32;
-    let first = ((scroll - pad) / step).floor().max(0.0) as usize;
-    let mut y = pad + first as f32 * step - scroll;
-    for line in lines.iter().skip(first) {
+    let columns = columns(canvas.width() as f32, s);
+    let mut y = pad - scroll;
+    for row in lines.iter().flat_map(|line| wrap(line, columns)) {
         if y > canvas.height() as f32 {
             break;
         }
-        if !line.is_empty()
-            && let Some((glyphs, _)) = crate::text::render_mono(line, &style, room)
+        if y + step > 0.0
+            && !row.is_empty()
+            && let Some((glyphs, _)) = crate::text::render_mono(row, &style, room)
         {
             crate::render::blit_text(canvas, &glyphs, pad, y, 0.9);
         }
         y += step;
     }
+}
+
+fn text_style(s: f32) -> crate::text::Style {
+    crate::text::Style {
+        size: TEXT_SIZE * s,
+        bold: false,
+    }
+}
+
+/// How many letters of the text's font fit across a window `width` pixels wide.
+fn columns(width: f32, s: f32) -> usize {
+    let hundred = "0".repeat(100);
+    let letter = crate::text::render_mono(&hundred, &text_style(s), 10_000)
+        .map_or(TEXT_SIZE * s * 0.55, |(_, used)| used as f32 / 100.0);
+    let room = width - 2.0 * TEXT_PAD * s - 2.0;
+    (room / letter.max(1.0)).max(1.0) as usize
+}
+
+/// `line` in rows of at most `columns` letters, broken after a space where there is one. A
+/// wide letter, as in Chinese, takes two.
+fn wrap(line: &str, columns: usize) -> impl Iterator<Item = &str> {
+    let mut rest = Some(line);
+    std::iter::from_fn(move || {
+        let line = rest?;
+        let (mut width, mut after_space) = (0, None);
+        for (at, c) in line.char_indices() {
+            width += if is_wide(c) { 2 } else { 1 };
+            if width > columns && at > 0 {
+                // A space that doesn't fit is the break itself.
+                let (end, next) = match after_space {
+                    _ if c == ' ' => (at, at + 1),
+                    Some(space) => (space, space),
+                    None => (at, at),
+                };
+                rest = (next < line.len()).then(|| &line[next..]);
+                return Some(&line[..end]);
+            }
+            // Not after the indentation alone, which would leave a row of nothing.
+            if c == ' ' && !line[..at].trim().is_empty() {
+                after_space = Some(at + 1);
+            }
+        }
+        rest = None;
+        Some(line)
+    })
+}
+
+/// Whether `c` is drawn twice as wide as a Latin letter.
+fn is_wide(c: char) -> bool {
+    matches!(u32::from(c),
+        0x1100..=0x115F
+        | 0x2E80..=0xA4CF
+        | 0xAC00..=0xD7A3
+        | 0xF900..=0xFAFF
+        | 0xFF00..=0xFF60
+        | 0xFFE0..=0xFFE6
+        | 0x1F300..=0x1FAFF
+        | 0x20000..=0x3FFFD)
 }
 
 /// Draws what macOS shows of a file it can't preview: its icon, with its name, kind, size and
@@ -1295,6 +1355,15 @@ fn paint(hwnd: HWND) {
         if !see_through {
             content.fill(Color::from_rgba8(r, g, b, 255));
         }
+        // A wider or narrower window wraps its text anew, which may then end above where it
+        // was scrolled to.
+        with(|l| {
+            if matches!(l.shown, Shown::Text(_)) {
+                let (width, height) = (content.width() as f32, content.height() as f32);
+                let most = (content_height(&l.shown, width, s) - height).max(0.0);
+                l.scroll = l.scroll.min(most);
+            }
+        });
         let bar = with(|l| {
             match &l.shown {
                 Shown::Nothing => {}
@@ -1677,6 +1746,25 @@ unsafe extern "system" fn pane_proc(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_lines_wrap_rather_than_end() {
+        let rows = |line, columns| wrap(line, columns).collect::<Vec<_>>();
+        assert_eq!(rows("", 10), [""]);
+        assert_eq!(rows("short", 10), ["short"]);
+        assert_eq!(rows("one two three", 8), ["one two ", "three"]);
+        assert_eq!(rows("one two", 3), ["one", "two"]);
+        assert_eq!(rows("abcdefgh", 3), ["abc", "def", "gh"]);
+        // Indented: the indentation isn't a row of its own.
+        assert_eq!(rows("    abcdef", 6), ["    ab", "cdef"]);
+        // Chinese letters are twice as wide.
+        assert_eq!(
+            rows("\u{4e2d}\u{6587}\u{4e2d}", 4),
+            ["\u{4e2d}\u{6587}", "\u{4e2d}"]
+        );
+        // A window narrower than a letter still gets through the line.
+        assert_eq!(rows("\u{4e2d}\u{6587}", 1), ["\u{4e2d}", "\u{6587}"]);
+    }
 
     #[test]
     fn a_moved_window_stays_around_where_it_was_put() {
