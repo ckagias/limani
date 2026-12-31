@@ -489,7 +489,7 @@ thread_local! {
     static FRONTS: std::cell::RefCell<Vec<isize>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-fn note_front(window: HWND) {
+pub fn note_front(window: HWND) {
     if window.is_invalid() {
         return;
     }
