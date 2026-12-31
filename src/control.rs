@@ -2349,7 +2349,10 @@ mod tests {
             bluetooth: Some(true),
         });
         state.click(Target::WifiSwitch);
-        assert_eq!(state.after, Some(After::Open(w!("ms-settings:network"))));
+        let Some(After::Open(page)) = state.after else {
+            panic!("{:?}", state.after);
+        };
+        assert_eq!(unsafe { page.to_string() }.unwrap(), "ms-settings:network");
     }
 
     #[test]
