@@ -6118,6 +6118,8 @@ unsafe extern "system" fn settings_proc(
                 // The wallpaper may have changed, or the window moved to another screen.
                 if active {
                     retint(true);
+                    // For Alt+Tab's order: the Dock isn't told of Limani's own windows.
+                    crate::running::note_front(hwnd);
                 }
                 WINDOW.with(|w| {
                     if let Ok(mut w) = w.try_borrow_mut()
