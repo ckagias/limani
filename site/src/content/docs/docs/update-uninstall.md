@@ -5,7 +5,7 @@ description: "Move to a newer version, or remove Limani."
 
 ## Update
 
-In **Limani Settings**, under **General**, click **Check for Updates…**. If there's a newer version, **Update** downloads and installs it, and your settings stay. If you use the zip, it takes you to the download instead.
+In **Limani Settings**, under **General**, click **Check for Updates…**. If there's a newer version, **Update** downloads and installs it, and your settings stay. If you use the zip, it takes you to the download instead. The next time you open Settings after an update, it shows what's new, once.
 
 ## Uninstall
 
@@ -15,10 +15,8 @@ Any of these works:
 - In **Limani Settings**, under **General**, click **Uninstall…**.
 - Run the setup file again and click **Uninstall Limani**. This also removes a copy that was only unzipped, if it's running or opens at login.
 
-Each asks first, then brings the taskbar back and deletes Limani and its settings.
+Each asks whether to keep your settings and notes for next time or remove everything, then brings the taskbar back.
 
 :::note
-A note you've written for the Notes widget stays, in `%APPDATA%\Limani`.
-
-If you had the Dock hide automatically, Windows' own "Automatically hide the taskbar" stays on, because Limani uses that setting. Turn it off in Windows **Settings → Personalization → Taskbar**, under **Taskbar behaviors**.
+A silent uninstall (`--quiet`) can't ask: it deletes the settings and keeps a note you've written for the Notes widget, in `%APPDATA%\Limani`.
 :::

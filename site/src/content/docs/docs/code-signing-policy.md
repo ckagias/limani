@@ -25,7 +25,7 @@ Limani goes online only when you click **Check for Updates…**, to ask GitHub f
 - It hides the taskbar while it runs, and brings it back when you quit.
 - It takes the Windows key, Win+S and other [shortcuts](../shortcuts/). Settings can turn each one off.
 - It opens when you sign in. Settings can turn that off.
-- If you have the Dock hide automatically, it turns on Windows' own taskbar auto-hide, which stays on after uninstalling.
+- If you have the Dock hide automatically, it turns on Windows' own taskbar auto-hide, and puts your own choice back when you quit or uninstall.
 - While it runs, it turns off Windows' **Show my taskbar on all displays**, and puts your choice back.
 - It reserves room on the screen for the Dock and menu bar, so windows fit around them.
 - While the genie effect is on, it turns off Windows' own minimize animation.
@@ -37,4 +37,4 @@ It needs no administrator rights and installs no drivers or services.
 
 ## Uninstall
 
-Use **Installed apps** in Windows, **Uninstall…** in Limani Settings, or the setup file. Each brings the taskbar back and removes Limani and its settings. [Update and uninstall](../update-uninstall/) has the details.
+Use **Installed apps** in Windows, **Uninstall…** in Limani Settings, or the setup file. Each brings the taskbar back and removes Limani, and asks whether to keep your settings or remove everything. [Update and uninstall](../update-uninstall/) has the details.

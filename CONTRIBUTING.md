@@ -65,7 +65,7 @@ limani/
 │   ├── theme.rs            # Light or dark, the accent and highlight colours, and the wallpaper tint
 │   ├── launch.rs           # Opens apps and files through Explorer, so they are not Limani's child processes
 │   ├── setup.rs            # Installing and uninstalling
-│   ├── update.rs           # The update button
+│   ├── update.rs           # The update button, with whats_new.rs (what's new, after an update)
 │   ├── guard.rs            # Brings the taskbar back if Limani crashes
 │   ├── render.rs           # The Dock's drawing
 │   ├── text.rs             # Text, through Windows' font engine
