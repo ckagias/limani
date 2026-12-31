@@ -143,6 +143,12 @@ enum Control {
     LiquidGlass,
     /// The Buddy on the Dock, picked from pictures: off, or one of its characters.
     Buddy,
+    /// How the Buddy picked looks: only a picture.
+    BuddyPreview,
+    /// The colour of its outfit or fur, chosen from dots.
+    BuddyColour,
+    /// What it wears, chosen from pictures.
+    BuddyWear,
     /// The season effect over the screen, picked from pictures.
     Season,
     /// What the season effect shows over while the PC is in use, chosen from segments.
@@ -221,6 +227,9 @@ impl Control {
             Control::Appearance
                 | Control::LiquidGlass
                 | Control::Buddy
+                | Control::BuddyPreview
+                | Control::BuddyColour
+                | Control::BuddyWear
                 | Control::Season
                 | Control::Accent
                 | Control::Highlight
@@ -237,7 +246,7 @@ impl Control {
     fn is_wide(self) -> bool {
         matches!(
             self,
-            Control::Corners | Control::DockPreview | Control::Season
+            Control::Corners | Control::DockPreview | Control::BuddyPreview | Control::Season
         )
     }
 
@@ -558,9 +567,21 @@ const PAGES: [Page; 10] = [
         name: "Buddy",
         glyph: Glyph::Paw,
         tile: ((76, 201, 214), (22, 140, 170)),
-        cards: &[untitled(&[Row::new(Control::Buddy, "Buddy")
-            .note("A small friend that lives on the Dock.")
-            .keys("companion mascot pet character")])],
+        cards: &[
+            untitled(&[Row::new(Control::BuddyPreview, "Buddy preview")]),
+            untitled(&[Row::new(Control::Buddy, "Buddy")
+                .note("A small friend that lives on the Dock.")
+                .keys("companion mascot pet character")]),
+            card(
+                "Make It Yours",
+                &[
+                    Row::new(Control::BuddyColour, "Color")
+                        .keys("colour recolor customize outfit fur"),
+                    Row::new(Control::BuddyWear, "Accessory")
+                        .keys("accessories hat crown cap sunglasses headphones scarf bow customize"),
+                ],
+            ),
+        ],
     },
     Page {
         name: "Desktop & Dock",
@@ -987,7 +1008,11 @@ const STACK_BELOW: f32 = 610.0;
 fn stacks(control: Control, card_width: f32, scale: f32) -> bool {
     matches!(
         control,
-        Control::Scene(_) | Control::BarBackground | Control::Buddy | Control::SeasonOver
+        Control::Scene(_)
+            | Control::BarBackground
+            | Control::Buddy
+            | Control::BuddyWear
+            | Control::SeasonOver
     ) && card_width < STACK_BELOW * scale
 }
 
@@ -1024,6 +1049,8 @@ const BUDDY_SAMPLE: f32 = 36.0;
 const BUDDY_PER_ROW: usize = 7;
 const BUDDY_ROWS: usize = BUDDY_CHOICES.div_ceil(BUDDY_PER_ROW);
 const BUDDY_STRIDE: f32 = BUDDY_SAMPLE + 6.0 + PICK_NAME + 6.0;
+/// The accessory picker: none and each one, in cells as wide as the Buddies'.
+const WEAR_CHOICES: usize = crate::buddy::Wear::ALL.len() + 1;
 /// The accent picker: each dot's cell and the dot's radius.
 const DOT_CELL: f32 = 28.0;
 const DOT: f32 = 8.0;
@@ -1050,6 +1077,17 @@ fn picker(control: Control) -> (f32, f32, f32) {
             BUDDY_CELL * BUDDY_PER_ROW as f32,
             BUDDY_ROWS as f32 * BUDDY_STRIDE,
         ),
+        Control::BuddyPreview => (
+            12.0,
+            settings_scenes::BUDDY_PREVIEW.0,
+            settings_scenes::BUDDY_PREVIEW.1,
+        ),
+        Control::BuddyColour => (
+            8.0,
+            DOT_CELL * crate::buddy::COLOURS.len() as f32,
+            2.0 * DOT + 4.0 + PICK_NAME,
+        ),
+        Control::BuddyWear => (12.0, BUDDY_CELL * WEAR_CHOICES as f32, BUDDY_STRIDE),
         Control::Season => (
             12.0,
             SEASON_CELL * SEASON_NAMES.len() as f32,
@@ -1156,6 +1194,8 @@ fn option_at(control: Control, target: Rect, x: f32, y: f32) -> Option<usize> {
         Control::Appearance => Appearance::ALL.len(),
         Control::LiquidGlass => LiquidGlass::ALL.len(),
         Control::Buddy => BUDDY_CHOICES,
+        Control::BuddyColour => crate::buddy::COLOURS.len(),
+        Control::BuddyWear => WEAR_CHOICES,
         Control::Season => SEASON_NAMES.len(),
         Control::Scene(_) => Scene::COUNT,
         Control::Accent => Accent::ALL.len(),
@@ -1945,6 +1985,7 @@ impl Window {
             // Without glass the bar is solid either way.
             Control::BarBackground => bar && features.has(Feature::Glass),
             Control::Feature(Feature::SeasonIdle) => self.values.settings.season > 0,
+            Control::BuddyColour | Control::BuddyWear => self.values.settings.buddy > 0,
             // Left for when the PC is alone, there's nothing on screen to keep clear of.
             Control::SeasonOver => {
                 self.values.settings.season > 0 && !features.has(Feature::SeasonIdle)
@@ -2180,6 +2221,10 @@ impl Window {
                 let room = (edge - left - indent * s - 16.0 * s).max(1.0) as u32;
                 let said = match row.control {
                     Control::Update => crate::update::note(),
+                    // Says why some of the accessories are greyed out.
+                    Control::BuddyWear if !(1..WEAR_CHOICES).all(|i| self.wearable(i)) => {
+                        Some("Its own hat leaves room for sunglasses and a scarf.")
+                    }
                     _ => None,
                 };
                 let lines = lacks
@@ -2810,6 +2855,23 @@ impl Window {
         }
     }
 
+    /// Which of a picker's choices is at `(x, y)`, leaving out one that can't be had: an
+    /// accessory the Buddy picked has no room for.
+    fn open_option(&self, control: Control, target: Rect, x: f32, y: f32) -> Option<usize> {
+        option_at(control, target, x, y)
+            .filter(|&i| control != Control::BuddyWear || self.wearable(i))
+    }
+
+    /// Whether choice `i` of the accessory picker suits the Buddy picked; none always does.
+    fn wearable(&self, i: usize) -> bool {
+        let Some(wear) = i.checked_sub(1).map(|i| crate::buddy::Wear::ALL[i]) else {
+            return true;
+        };
+        usize::from(self.values.settings.buddy)
+            .checked_sub(1)
+            .is_none_or(|index| wear.fits(index))
+    }
+
     /// Takes a picker's choice `i`.
     fn pick(&mut self, control: Control, i: usize) {
         let settings = &mut self.values.settings;
@@ -2817,6 +2879,10 @@ impl Window {
             Control::Appearance => settings.appearance = Appearance::ALL[i],
             Control::LiquidGlass => settings.liquid_glass = LiquidGlass::ALL[i],
             Control::Buddy => settings.buddy = i as u8,
+            Control::BuddyColour => settings.buddy_colour = crate::buddy::COLOURS[i],
+            Control::BuddyWear => {
+                settings.buddy_wear = i.checked_sub(1).map(|i| crate::buddy::Wear::ALL[i]);
+            }
             Control::Season => settings.season = i as u8,
             Control::SeasonOver => settings.features.set(Feature::SeasonDesktop, i == 1),
             Control::Scene(scene) => scene.set(settings, &mut self.values.dock_hides, i),
@@ -2857,7 +2923,7 @@ impl Window {
             // Around a picker's choices there's nothing to click.
             self.enabled(p.control)
                 && (!(p.control.is_picker() || p.control.is_segmented())
-                    || option_at(p.control, p.target, x, y).is_some())
+                    || self.open_option(p.control, p.target, x, y).is_some())
         })
     }
 
@@ -2987,7 +3053,7 @@ impl Window {
             return After::Nothing;
         }
         if hit.control.is_picker() || hit.control.is_segmented() {
-            let Some(i) = option_at(hit.control, hit.target, x, y) else {
+            let Some(i) = self.open_option(hit.control, hit.target, x, y) else {
                 return After::Nothing;
             };
             let before = self.values;
@@ -3801,6 +3867,23 @@ impl Window {
                 Control::Appearance => self.draw_looks(canvas, target),
                 Control::LiquidGlass => self.draw_glass_looks(canvas, target, dim),
                 Control::Buddy => self.draw_buddies(canvas, target),
+                Control::BuddyPreview => self.draw_buddy_preview(canvas, target),
+                Control::BuddyColour => {
+                    let own = usize::from(self.values.settings.buddy)
+                        .checked_sub(1)
+                        .and_then(crate::buddy::own_colour)
+                        .map_or(ink(0.3), rgb);
+                    self.draw_dots(
+                        canvas,
+                        target,
+                        p.row.right() - INDENT * s,
+                        &crate::buddy::COLOURS,
+                        self.values.settings.buddy_colour,
+                        Some(own),
+                        dim,
+                    );
+                }
+                Control::BuddyWear => self.draw_wear(canvas, target, dim),
                 Control::Season => self.draw_season_choices(canvas, target),
                 Control::Scene(scene) => self.draw_scenes(canvas, target, scene, dim),
                 Control::Accent => {
@@ -3811,6 +3894,8 @@ impl Window {
                         p.row.right() - INDENT * s,
                         &all,
                         Some(self.values.settings.accent),
+                        None,
+                        1.0,
                     );
                 }
                 Control::Highlight => self.draw_dots(
@@ -3819,6 +3904,8 @@ impl Window {
                     p.row.right() - INDENT * s,
                     &HIGHLIGHTS,
                     self.values.settings.highlight,
+                    None,
+                    1.0,
                 ),
                 Control::Corners => self.draw_corners(canvas, target, dim),
                 Control::DockPreview => self.draw_dock_preview(canvas, target, dim),
@@ -4466,6 +4553,85 @@ impl Window {
         );
     }
 
+    /// The Buddy as it is set up, on a strip of the screen.
+    fn draw_buddy_preview(&self, canvas: &mut Pixmap, area: Rect) {
+        let s = self.scale;
+        let settings = &self.values.settings;
+        let Some(picture) = settings_scenes::buddy_preview(s, settings, crate::theme::dark())
+        else {
+            return;
+        };
+        let (x, y) = (area.left().round(), area.top().round());
+        crate::render::blit(canvas, &picture, x, y, 1.0);
+        let (w, h) = (picture.width() as f32, picture.height() as f32);
+        ring(canvas, x, y, w, h, 6.0 * s, 1.0, ink(0.12));
+    }
+
+    /// None, and the Buddy wearing each accessory, over its name. One it has no room for shows
+    /// the accessory alone, greyed out.
+    fn draw_wear(&self, canvas: &mut Pixmap, area: Rect, dim: f32) {
+        let s = self.scale;
+        let cell = area.width() / WEAR_CHOICES as f32;
+        let side = (BUDDY_SAMPLE * s).round();
+        let px = (s.round() as u32).max(1);
+        let settings = &self.values.settings;
+        // While it's off the cat stands in, greyed out.
+        let index = usize::from(settings.buddy)
+            .checked_sub(1)
+            .or_else(|| crate::buddy::NAMES.iter().position(|&n| n == "cat"))
+            .unwrap_or(0);
+        // One it can't wear counts as none.
+        let worn = settings.buddy_wear.filter(|wear| wear.fits(index));
+        for i in 0..WEAR_CHOICES {
+            let wear = i.checked_sub(1).map(|i| crate::buddy::Wear::ALL[i]);
+            let cx = area.left() + cell * (i as f32 + 0.5);
+            let (x, y) = ((cx - side / 2.0).round(), area.top().round());
+            let fits = self.wearable(i);
+            let fade = if fits { dim } else { dim * 0.6 };
+            let picture = match wear {
+                Some(wear) if !fits => crate::buddy::accessory(wear, px * 2),
+                _ => {
+                    let look = crate::buddy::Look {
+                        wear,
+                        ..settings.buddy_look()
+                    };
+                    crate::buddy::picture(index, 0, look, px)
+                }
+            };
+            if let Some(picture) = picture {
+                let left = (cx - picture.width() as f32 / 2.0).round();
+                let top = (y + (side - picture.height() as f32) / 2.0).round();
+                crate::render::blit(canvas, &picture, left, top, fade);
+            }
+            let chosen = wear == worn;
+            if chosen {
+                let out = 3.0 * s;
+                let mut colour = crate::theme::accent_switch(255);
+                colour.apply_opacity(dim);
+                ring(
+                    canvas,
+                    x - out,
+                    y - out,
+                    side + 2.0 * out,
+                    side + 2.0 * out,
+                    10.0 * s,
+                    2.5 * s,
+                    colour,
+                );
+            }
+            write_centred(
+                canvas,
+                wear.map_or("None", crate::buddy::Wear::label),
+                10.5 * s,
+                chosen,
+                cx,
+                area.top() + (BUDDY_SAMPLE + 6.0 + PICK_NAME / 2.0) * s,
+                area.right() + INDENT * s,
+                if chosen { 0.92 } else { 0.55 } * fade,
+            );
+        }
+    }
+
     /// Off, and each character's face, over its name, the chosen one ringed in the accent.
     fn draw_buddies(&self, canvas: &mut Pixmap, area: Rect) {
         let s = self.scale;
@@ -4498,7 +4664,8 @@ impl Window {
                 "Off"
             } else {
                 let px = (s.round() as u32).max(1);
-                if let Some(picture) = crate::buddy::portrait(i - 1, px) {
+                let look = crate::buddy::Look::default();
+                if let Some(picture) = crate::buddy::picture(i - 1, 0, look, px) {
                     let left = (cx - picture.width() as f32 / 2.0).round();
                     crate::render::blit(canvas, &picture, left, y, 1.0);
                 }
@@ -4539,7 +4706,8 @@ impl Window {
     /// A dot for each accent, the chosen one ringed and named under it. The name stays left
     /// of `limit`.
     /// A row of dots, one for each of `choices`, the one that is `chosen` ringed and named. A
-    /// choice of none is the accent's own, drawn as a grey dot with the accent's colour inside.
+    /// choice of none is the accent's own, drawn as a grey dot with the accent's colour inside;
+    /// or, given `own`, that colour inside, named Original.
     fn draw_dots(
         &self,
         canvas: &mut Pixmap,
@@ -4547,6 +4715,8 @@ impl Window {
         limit: f32,
         choices: &[Option<Accent>],
         chosen: Option<Accent>,
+        own: Option<Color>,
+        dim: f32,
     ) {
         let s = self.scale;
         let cell = area.width() / choices.len() as f32;
@@ -4555,28 +4725,47 @@ impl Window {
         for (i, &choice) in choices.iter().enumerate() {
             let cx = area.left() + cell * (i as f32 + 0.5);
             match choice {
-                Some(accent) => dot(canvas, cx, cy, r, accent, 1.0),
+                Some(accent) => dot(canvas, cx, cy, r, accent, dim),
                 None => {
-                    crate::render::circle(canvas, cx, cy, r, ink(0.16));
-                    dot(canvas, cx, cy, r * 0.5, self.values.settings.accent, 1.0);
+                    crate::render::circle(canvas, cx, cy, r, ink(0.16 * dim));
+                    match own {
+                        Some(mut own) => {
+                            own.apply_opacity(dim);
+                            crate::render::circle(canvas, cx, cy, r * 0.5, own);
+                        }
+                        None => dot(canvas, cx, cy, r * 0.5, self.values.settings.accent, dim),
+                    }
                 }
             }
-            ring(canvas, cx - r, cy - r, 2.0 * r, 2.0 * r, r, 1.0, ink(0.12));
+            ring(
+                canvas,
+                cx - r,
+                cy - r,
+                2.0 * r,
+                2.0 * r,
+                r,
+                1.0,
+                ink(0.12 * dim),
+            );
             if choice != chosen {
                 continue;
             }
             let r = (DOT + 3.0) * s;
-            let colour = choice.and_then(Accent::colour).map_or(ink(0.55), rgb);
+            let mut colour = choice.and_then(Accent::colour).map_or(ink(0.55), rgb);
+            colour.apply_opacity(dim);
             ring(canvas, cx - r, cy - r, 2.0 * r, 2.0 * r, r, 2.0 * s, colour);
             write_centred(
                 canvas,
-                highlight_label(choice),
+                match (choice, own) {
+                    (None, Some(_)) => "Original",
+                    _ => highlight_label(choice),
+                },
                 11.0 * s,
                 false,
                 cx,
                 area.bottom() - PICK_NAME / 2.0 * s + 2.0 * s,
                 limit,
-                0.7,
+                0.7 * dim,
             );
         }
     }
@@ -6901,6 +7090,45 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_buddys_colour_and_accessory_are_picked_on_its_page() {
+        let mut w = window();
+        w.page = page("Buddy");
+        (w.width, w.height) = (WIDTH, 1000.0);
+        let middle = |w: &Window, control: Control, i: usize, count: usize| {
+            let row = w.layout().rows.into_iter().find(|p| p.control == control);
+            let target = row.unwrap().target;
+            (
+                target.left() + target.width() / count as f32 * (i as f32 + 0.5),
+                HEADER + target.top() + DOT,
+            )
+        };
+        // With the Buddy off, neither answers.
+        let (x, y) = middle(&w, Control::BuddyColour, 1, crate::buddy::COLOURS.len());
+        assert!(!w.clickable_at(x, y));
+        let place = |name| crate::buddy::NAMES.iter().position(|&n| n == name).unwrap();
+        w.values.settings.buddy = place("cat") as u8 + 1;
+        for i in (0..crate::buddy::COLOURS.len()).rev() {
+            let (x, y) = middle(&w, Control::BuddyColour, i, crate::buddy::COLOURS.len());
+            w.press(x, y);
+            assert_eq!(w.values.settings.buddy_colour, crate::buddy::COLOURS[i]);
+        }
+        for i in (0..WEAR_CHOICES).rev() {
+            let (x, y) = middle(&w, Control::BuddyWear, i, WEAR_CHOICES);
+            w.press(x, y);
+            let wear = i.checked_sub(1).map(|i| crate::buddy::Wear::ALL[i]);
+            assert_eq!(w.values.settings.buddy_wear, wear);
+        }
+        // One with its own hat takes no crown, and keeps what was picked.
+        w.values.settings.buddy = place("wizard") as u8 + 1;
+        w.values.settings.buddy_wear = Some(crate::buddy::Wear::Bow);
+        let (x, y) = middle(&w, Control::BuddyWear, 1, WEAR_CHOICES);
+        assert!(!w.clickable_at(x, y));
+        w.press(x, y);
+        assert_eq!(w.values.settings.buddy_wear, Some(crate::buddy::Wear::Bow));
+        assert!(w.draw().is_some());
     }
 
     #[test]

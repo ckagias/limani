@@ -529,6 +529,10 @@ pub struct Settings {
     /// The Buddy standing on the Dock: 0 is off, 1 and up a character from the sheet, in the order of
     /// `buddy::NAMES`.
     pub buddy: u8,
+    /// The colour of the Buddy's outfit or fur; none is its own.
+    pub buddy_colour: Option<Accent>,
+    /// What the Buddy wears, if its own hat leaves room for it.
+    pub buddy_wear: Option<crate::buddy::Wear>,
     /// The season effect over the screen: 0 is off, 1 and up a choice, in the
     /// order of `seasons::NAMES`.
     pub season: u8,
@@ -1308,6 +1312,8 @@ impl Default for Settings {
             liquid_glass: LiquidGlass::Clear,
             highlight: None,
             buddy: 0,
+            buddy_colour: None,
+            buddy_wear: None,
             season: 0,
             sidebar: SidebarSize::Medium,
             recent_count: 10,
@@ -1360,6 +1366,14 @@ impl Settings {
                 Some(settings)
             }
             crate::files::Read::Unreadable => None,
+        }
+    }
+
+    /// The Buddy's colour and accessory.
+    pub fn buddy_look(&self) -> crate::buddy::Look {
+        crate::buddy::Look {
+            colour: self.buddy_colour,
+            wear: self.buddy_wear,
         }
     }
 
@@ -1444,6 +1458,16 @@ impl Settings {
                     .iter()
                     .position(|n| *n == name)
                     .map_or(0, |i| i as u8 + 1);
+                continue;
+            }
+            if key.trim() == "buddy_color" {
+                // "original" and anything it can't be given leave it its own.
+                settings.buddy_colour = Accent::from_key(value.trim())
+                    .filter(|accent| crate::buddy::COLOURS.contains(&Some(*accent)));
+                continue;
+            }
+            if key.trim() == "buddy_wear" {
+                settings.buddy_wear = crate::buddy::Wear::from_key(value.trim());
                 continue;
             }
             if key.trim() == "season" {
@@ -1666,6 +1690,16 @@ impl Settings {
                 .checked_sub(1)
                 .and_then(|i| crate::buddy::NAMES.get(usize::from(i)))
                 .unwrap_or(&"off")
+        ));
+        text.push_str(&format!(
+            "\n# The Buddy's color: original, blue, purple, pink, red, orange, yellow, green or\n\
+             # graphite.\nbuddy_color = {}\n",
+            self.buddy_colour.map_or("original", Accent::key)
+        ));
+        text.push_str(&format!(
+            "\n# What the Buddy wears: none, crown, cap, sunglasses, headphones, scarf or bow. Those\n\
+             # with a hat of their own wear only sunglasses and a scarf.\nbuddy_wear = {}\n",
+            self.buddy_wear.map_or("none", crate::buddy::Wear::key)
         ));
         text.push_str(&format!(
             "\n# A season effect over the screen: off, auto (by the date), spring, summer, autumn or winter.\nseason = {}\n",
@@ -1925,6 +1959,8 @@ mod tests {
             liquid_glass: LiquidGlass::Tinted,
             highlight: Some(Accent::Pink),
             buddy: 4,
+            buddy_colour: Some(Accent::Green),
+            buddy_wear: Some(crate::buddy::Wear::Scarf),
             season: 1,
             sidebar: SidebarSize::Large,
             recent_count: 15,
