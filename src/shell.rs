@@ -314,6 +314,23 @@ impl Noted {
         format!("{}{dock}", u8::from(self.own))
     }
 
+    /// The note to keep and the setting to make as Limani starts, `now` being the setting.
+    fn starting(self, now: bool) -> (Option<Self>, Option<bool>) {
+        match self.dock {
+            None => (Some(self), None),
+            // The user has it that way themselves now: nothing is left to give back.
+            Some(dock) if dock == now => (None, None),
+            // What it is now is theirs, changed or not since it was given back.
+            Some(dock) => {
+                let kept = Self {
+                    own: now,
+                    dock: None,
+                };
+                (Some(kept), Some(dock))
+            }
+        }
+    }
+
     /// The note to keep and the setting to make as Limani stops, `now` being the setting.
     fn stopping(self, now: bool) -> (Option<Self>, Option<bool>) {
         // Given back already: what the setting is now is the user's doing.
@@ -346,13 +363,27 @@ fn write_noted(file: &std::path::Path, noted: Noted) {
 /// Puts the user's own auto-hide setting back, as Limani quits, is uninstalled or has
 /// crashed. Safe from any thread.
 pub fn give_back_autohide() {
+    change_noted(Noted::stopping);
+}
+
+/// Takes the Dock's auto-hide setting again, as Limani starts.
+pub fn resume_autohide() {
+    change_noted(Noted::starting);
+}
+
+/// Keeps the note and makes the setting that `change` says, of the note and the setting now.
+fn change_noted(change: fn(Noted, bool) -> (Option<Noted>, Option<bool>)) {
+    // Without Explorer the setting can't be told, and the note waits.
+    if explorer_tray().is_none() {
+        return;
+    }
     let Some(file) = autohide_file() else {
         return;
     };
     let Some(noted) = read_noted(&file) else {
         return;
     };
-    let (keep, set) = noted.stopping(taskbar_autohides());
+    let (keep, set) = change(noted, taskbar_autohides());
     match keep {
         Some(keep) => write_noted(&file, keep),
         None => {
@@ -361,28 +392,6 @@ pub fn give_back_autohide() {
     }
     if let Some(on) = set {
         apply_autohide(on);
-    }
-}
-
-/// Takes the Dock's auto-hide setting again, as Limani starts.
-pub fn resume_autohide() {
-    let Some(file) = autohide_file() else {
-        return;
-    };
-    let Some(noted) = read_noted(&file) else {
-        return;
-    };
-    if let Some(on) = noted.dock {
-        write_noted(
-            &file,
-            Noted {
-                dock: None,
-                ..noted
-            },
-        );
-        if on != taskbar_autohides() {
-            apply_autohide(on);
-        }
     }
 }
 
@@ -1030,6 +1039,28 @@ mod autohide_tests {
         assert_eq!(kept.stopping(true), (Some(kept), None));
         // Nothing to give back: the note goes, so the next one is taken afresh.
         assert_eq!(noted.stopping(false), (None, None));
+    }
+
+    #[test]
+    fn a_choice_made_while_limani_is_closed_stays_the_users() {
+        let given_back = Noted {
+            own: false,
+            dock: Some(true),
+        };
+        // Untouched: the Dock's setting is taken again.
+        let kept = Noted {
+            own: false,
+            dock: None,
+        };
+        assert_eq!(given_back.starting(false), (Some(kept), Some(true)));
+        // The user turned it on meanwhile: theirs now, and not to be turned off later.
+        assert_eq!(given_back.starting(true), (None, None));
+        // The other way round.
+        let given_back = Noted {
+            own: true,
+            dock: Some(false),
+        };
+        assert_eq!(given_back.starting(false), (None, None));
     }
 
     #[test]
