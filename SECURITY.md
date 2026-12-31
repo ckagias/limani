@@ -43,7 +43,7 @@ Replacing the taskbar takes more access than most apps need. This is what Limani
 | Your account's name | Beside Log Out in the system menu | Stays in Limani |
 | Tray icons | The menu bar, by standing in for the taskbar | Passed on to Windows unchanged |
 
-Limani goes online only when you click **Check for Updates…** in Settings, and then only to GitHub, over HTTPS. Before it runs an update, it checks that the file's SHA-256 is the one GitHub lists. Limani runs without administrator rights, and doesn't inject code into other programs. The [README](README.md#privacy) lists what it saves on your PC.
+Limani goes online only when you click **Check for Updates…** in Settings or, if you turn on **Check for updates automatically**, when you open Settings (at most once a day). Either way it talks only to GitHub, over HTTPS. Before it runs an update, it checks that the file's SHA-256 is the one GitHub lists. Limani runs without administrator rights, and doesn't inject code into other programs. The [README](README.md#privacy) lists what it saves on your PC.
 
 ## Checking a download
 

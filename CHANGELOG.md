@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **Check for updates automatically**, under General in Limani Settings, off until you turn it on. Opening Settings then asks GitHub for the latest version, at most once a day, and says **Update Available** above the sidebar's pages when there is one. Nothing is downloaded or installed until you choose to.
+
 ## [0.9.21] - 2026-12-31
 
 Fixes across the Dock, the menu bar, Spotlight and Quick Look. Uninstalling now asks what to keep, and Settings shows what's new after an update.

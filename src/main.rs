@@ -4459,6 +4459,11 @@ fn open_settings() {
                 update::check(hwnd, WM_UPDATE);
             }
         },
+        look: || {
+            if let Some(hwnd) = with_dock(|d| d.hwnd) {
+                update::look(hwnd, WM_UPDATE);
+            }
+        },
         restart,
     });
 }
@@ -5920,7 +5925,7 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_UPDATE => {
-            settings_ui::redraw();
+            settings_ui::update_checked();
             update::show_result(hwnd, WM_UPDATE);
             settings_ui::redraw();
             LRESULT(0)

@@ -79,6 +79,8 @@ pub struct Host {
     pub apply: fn(&Values, done: bool),
     /// Looks for a newer Limani.
     pub update: fn(),
+    /// Looks for one quietly, for a user who has Limani check by itself.
+    pub look: fn(),
     /// Closes the Dock and starts it again.
     pub restart: fn(),
     /// Takes on a newly chosen menu bar picture.
@@ -486,6 +488,8 @@ const PAGES: [Page; 9] = [
                         Control::Update,
                         concat!("Limani ", env!("CARGO_PKG_VERSION")),
                     ),
+                    switch(Feature::UpdateCheck, "Check for updates automatically")
+                        .keys("new version github online"),
                     Row::new(Control::Restart, "Restart Limani"),
                     Row::new(Control::RestoreDefaults, "Restore Defaults"),
                     Row::new(Control::Uninstall, "Uninstall Limani"),
@@ -1483,6 +1487,8 @@ type Wrapped = HashMap<(&'static str, u32, u32), Vec<String>>;
 enum Entry {
     Page(usize),
     Setting(usize, Control),
+    /// A newer Limani is out: above the pages, as System Settings says so.
+    Update,
 }
 
 /// Where a sidebar entry is, `top` counted from the top of the list.
@@ -1598,6 +1604,8 @@ struct Window {
     frame_tracking: bool,
     /// The what's-new card is up, over the whole window.
     news: bool,
+    /// A newer Limani is known to be out.
+    newer: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1714,6 +1722,20 @@ pub fn is_open() -> bool {
     WINDOW.with(|w| w.try_borrow().is_ok_and(|w| w.is_some()))
 }
 
+/// Shows or drops the sidebar's line for a newer Limani, once a check has ended.
+pub fn update_checked() {
+    WINDOW.with(|w| {
+        if let Ok(mut w) = w.try_borrow_mut()
+            && let Some(w) = w.as_mut()
+        {
+            w.newer = crate::update::available();
+            w.unhover_list();
+            w.clamp_scroll();
+            w.redraw();
+        }
+    });
+}
+
 /// Draws the window again if it's open, after something besides the settings changed.
 pub fn redraw() {
     WINDOW.with(|w| {
@@ -1807,6 +1829,9 @@ pub fn open(host: Host) {
         );
     }
     let values = (host.read)();
+    if values.settings.has(Feature::UpdateCheck) {
+        (host.look)();
+    }
     let page = LAST_PAGE.get().min(PAGES.len() - 1);
     WINDOW.with_borrow_mut(|w| {
         *w = Some(Window {
@@ -1844,6 +1869,7 @@ pub fn open(host: Host) {
             tracking: false,
             frame_tracking: false,
             news: crate::whats_new::take(),
+            newer: crate::update::available(),
         })
     });
     retint(true);
@@ -2319,8 +2345,11 @@ impl Window {
         let entries: Vec<(Entry, &'static str)> = if searching {
             self.results.clone()
         } else {
-            (0..LISTED)
-                .map(|i| (Entry::Page(i), PAGES[i].name))
+            let update = (self.newer && self.values.settings.has(Feature::UpdateCheck))
+                .then_some((Entry::Update, "Update Available"));
+            update
+                .into_iter()
+                .chain((0..LISTED).map(|i| (Entry::Page(i), PAGES[i].name)))
                 .collect()
         };
         let room = ((SIDEBAR - 2.0 * NAV_PAD - FOUND_INDENT - 8.0) * s) as u32;
@@ -2333,7 +2362,8 @@ impl Window {
                         let apart = if searching {
                             top > 0.0
                         } else {
-                            GROUPS.contains(&i)
+                            // The first page too, under the line for a newer Limani.
+                            GROUPS.contains(&i) || (i == 0 && top > 0.0)
                         };
                         if apart {
                             top += if searching { 6.0 } else { GROUP_GAP } * s;
@@ -2345,6 +2375,7 @@ impl Window {
                         let height = (10.0 + FOUND_LINE * lines.len() as f32) * s;
                         (lines, height)
                     }
+                    Entry::Update => (Vec::new(), self.sidebar_look().0 * s),
                 };
                 let nav = Nav {
                     entry,
@@ -2462,6 +2493,12 @@ impl Window {
                 self.show_page(page);
             }
             Entry::Setting(page, control) => self.reveal(page, control),
+            // Asks GitHub again, and offers what it has: the button on General shows it.
+            Entry::Update => {
+                self.found = None;
+                self.show_page(0);
+                (self.host.update)();
+            }
         }
         if self.searching() {
             self.picked = Some(i);
@@ -2964,6 +3001,12 @@ impl Window {
             return self.drag(x);
         }
         self.flip(hit.control);
+        if hit.control == Control::Feature(Feature::UpdateCheck)
+            && self.values.settings.has(Feature::UpdateCheck)
+        {
+            (self.host.look)();
+            self.newer = crate::update::available();
+        }
         // A switch can fold rows away, and the page grow shorter than where it's scrolled.
         self.clamp_scroll();
         self.redraw();
@@ -3458,6 +3501,24 @@ impl Window {
                     } else {
                         let size = name_size * s;
                         write(canvas, page.name, size, false, name_x, mid, 0.92, room);
+                    }
+                }
+                Entry::Update => {
+                    let (mid, size) = (top + h / 2.0, name_size * s);
+                    let room = (w - 40.0 * s) as u32;
+                    write(canvas, "Update Available", size, false, tx, mid, 0.92, room);
+                    // macOS's red badge, with its white figure.
+                    let cx = x + w - 16.0 * s;
+                    let red = Color::from_rgba8(255, 59, 48, 255);
+                    crate::render::circle(canvas, cx, mid, 8.0 * s, red);
+                    let style = text::Style {
+                        size: 11.0 * s,
+                        bold: true,
+                    };
+                    let most = (16.0 * s) as u32;
+                    if let Some((_, used)) = render("1", &style, most) {
+                        let at = cx - used as f32 / 2.0;
+                        write_white(canvas, "1", style.size, at, mid, most);
                     }
                 }
                 Entry::Setting(..) => {
@@ -6367,6 +6428,7 @@ mod tests {
                 read: || unreachable!(),
                 apply: |_, _| {},
                 update: || {},
+                look: || {},
                 restart: || {},
                 mark: || {},
             },
@@ -6397,7 +6459,27 @@ mod tests {
             tracking: false,
             frame_tracking: false,
             news: false,
+            newer: false,
         }
+    }
+
+    #[test]
+    fn a_newer_version_heads_the_sidebar_only_while_checking_is_on() {
+        let mut w = window();
+        w.newer = true;
+        // Off, as it is to begin with: nothing above the pages.
+        assert_eq!(w.nav()[0].entry, Entry::Page(0));
+        w.values.settings.features.set(Feature::UpdateCheck, true);
+        let nav = w.nav();
+        assert_eq!(nav.len(), LISTED + 1);
+        assert_eq!(nav[0].entry, Entry::Update);
+        assert_eq!(nav[1].entry, Entry::Page(0));
+        assert!(nav[1].top >= nav[0].height + GROUP_GAP - 0.5);
+        // Opening it goes to General, where the button shows the check.
+        w.page = 1;
+        w.history = vec![1];
+        w.open_entry(0);
+        assert_eq!(w.page, 0);
     }
 
     #[test]

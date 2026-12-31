@@ -115,7 +115,7 @@ A feature gets a switch only where macOS has one, or where Windows users need it
 - Don't block the message loop. Anything slow (reading the disk, icons, the network state) runs on a thread of its own.
 - Don't wait for other apps: one that has stopped responding would freeze the Dock. Use `ShowWindowAsync` and `SWP_ASYNCWINDOWPOS` on their windows.
 - Wait for events rather than checking on a timer. Limani should be asleep while nothing happens.
-- Stay local: no telemetry, no accounts, and no network connections besides the update button's.
+- Stay local: no telemetry, no accounts, and no network connections besides the update check's.
 
 ### Commits
 
