@@ -6105,8 +6105,16 @@ fn choose_mark(hwnd: HWND, below: POINT) {
             crate::custom_icons::clear(key);
             custom
         }
-        2 => crate::shell::pick_icon(hwnd)
-            .is_some_and(|picture| crate::custom_icons::set(key, picture.as_ref())),
+        2 => crate::shell::pick_icon(hwnd).is_some_and(|picture| {
+            let set = crate::custom_icons::set(key, picture.as_ref());
+            if !set {
+                tell(
+                    "That picture couldn't be used",
+                    "The menu bar keeps the icon it had. Try a PNG or ICO file.",
+                );
+            }
+            set
+        }),
         _ => false,
     };
     if changed {
