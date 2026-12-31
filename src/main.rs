@@ -2241,10 +2241,24 @@ impl Dock {
         let own = std::env::current_exe()
             .ok()
             .map(|path| path.to_string_lossy().to_lowercase());
-        let closed: Vec<dock_list::Kept> = self
+        let gone: Vec<&apps::App> = self
             .running_unpinned
             .iter()
             .filter(|app| !running.iter().any(|r| r.key() == app.key()))
+            .collect();
+        // With other desktops' windows left out of the Dock, an app away on one of those is
+        // gone from here without having closed.
+        let elsewhere = if gone.is_empty() || self.settings.has(Feature::OtherDesktops) {
+            Vec::new()
+        } else {
+            running::taskbar_windows(true)
+        };
+        let (away, gone): (Vec<&apps::App>, Vec<&apps::App>) = gone
+            .into_iter()
+            .partition(|app| elsewhere.iter().any(|w| app.owns(w)));
+        let away: Vec<apps::App> = away.into_iter().cloned().collect();
+        let closed: Vec<dock_list::Kept> = gone
+            .into_iter()
             .filter(|app| app.exe.is_none() || app.exe != own)
             .filter_map(apps::App::to_kept)
             .collect();
@@ -2257,7 +2271,8 @@ impl Dock {
         if self.list.recent != before {
             self.list.save();
         }
-        self.running_unpinned = running.to_vec();
+        // Those away are watched still, to be noted when they do close.
+        self.running_unpinned = running.iter().cloned().chain(away).collect();
     }
 
     /// Apps that have started since the last look go to the front of the recent items. The
