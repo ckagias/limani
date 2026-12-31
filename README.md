@@ -108,7 +108,7 @@ In Limani Settings, click **Check for Updates…** under General. If there's a n
 <summary>Uninstall</summary>
 <br>
 
-Any of these works. Each asks first, then brings the taskbar back and deletes Limani and its settings. A note you've written for the Notes widget stays, in `%APPDATA%\Limani`:
+Any of these works. Each asks whether to keep your settings and notes or remove everything, then brings the taskbar back:
 
 - In Windows Settings → Apps → Installed apps, uninstall **Limani** (if you used the setup file).
 - In Limani Settings, click **Uninstall…** under General.

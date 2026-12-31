@@ -45,6 +45,17 @@ pub enum Mode {
     Update,
 }
 
+/// What an uninstall leaves of the folder of settings.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Keep {
+    Nothing,
+    /// A note with something in it, the user's own writing: what a quiet uninstall leaves, as
+    /// it can't ask.
+    Note,
+    /// All of it, for another install.
+    Settings,
+}
+
 /// What this run of the program is for, if not to be the Dock; and whether to do it without
 /// asking (`--quiet`).
 pub fn mode() -> Option<(Mode, bool)> {
@@ -90,20 +101,22 @@ pub fn run(mode: Mode, quiet: bool) -> bool {
         return false;
     };
     let mut mode = mode;
+    let mut keep = Keep::Note;
     if !quiet {
         let answer = match mode {
             Mode::Install => ask_install(&places),
-            Mode::Uninstall => ask_uninstall(),
+            Mode::Uninstall => Answer::Other,
             Mode::Update => Answer::Confirm,
         };
         match answer {
             Answer::Confirm => {}
             Answer::Cancel => return true,
+            // Uninstall, asked for from the start or from the question about installing.
             Answer::Other => {
-                if ask_uninstall() != Answer::Confirm {
+                let Some(chosen) = ask_uninstall() else {
                     return true;
-                }
-                mode = Mode::Uninstall;
+                };
+                (mode, keep) = (Mode::Uninstall, chosen);
             }
         }
     }
@@ -124,12 +137,16 @@ pub fn run(mode: Mode, quiet: bool) -> bool {
             done.is_ok()
         }
         Mode::Uninstall => {
-            let done = uninstall_everything(&places);
+            let done = uninstall_everything(&places, keep);
             match &done {
                 Ok(_) => tell(
                     quiet,
                     "Limani was uninstalled.",
-                    "The Windows taskbar is back.",
+                    if keep == Keep::Settings {
+                        "The Windows taskbar is back. Your settings are kept for next time."
+                    } else {
+                        "The Windows taskbar is back."
+                    },
                 ),
                 Err(error) => tell(quiet, "Limani couldn't be fully uninstalled.", error),
             }
@@ -169,20 +186,31 @@ fn ask_install(places: &Places) -> Answer {
     })
 }
 
-fn ask_uninstall() -> Answer {
-    crate::alert::choose(Alert {
-        title: "Are you sure you want to uninstall Limani?".to_owned(),
+/// Asks whether to uninstall, and what to leave behind; None to stay installed.
+fn ask_uninstall() -> Option<Keep> {
+    let answer = crate::alert::choose(Alert {
+        title: "Uninstall Limani?".to_owned(),
         message: Box::new(|_| {
-            "The Windows taskbar comes back, and Limani and its settings are deleted. A note \
-             you've written stays."
+            "The Windows taskbar comes back. Keep your settings, Dock and notes for next \
+             time, or remove everything?"
                 .to_owned()
         }),
-        confirm: "Uninstall",
+        // Return picks this one: the choice that loses nothing.
+        confirm: "Keep Settings",
         cancel: Some("Cancel"),
-        other: None,
+        other: Some("Remove Everything"),
         countdown: None,
         icon: icon(),
-    })
+    });
+    keep_for(answer)
+}
+
+fn keep_for(answer: Answer) -> Option<Keep> {
+    match answer {
+        Answer::Confirm => Some(Keep::Settings),
+        Answer::Other => Some(Keep::Nothing),
+        Answer::Cancel => None,
+    }
 }
 
 fn tell(quiet: bool, title: &str, detail: &str) {
@@ -332,7 +360,7 @@ impl Places {
     /// Takes away everything but this very program, `own`, which can't delete itself while it
     /// runs: returns whether it's one of the `copies` to delete. Goes on past anything that
     /// fails, and says what did; the entry in Installed apps then stays, to try again.
-    fn uninstall(&self, copies: &[PathBuf], own: &Path) -> (bool, Result<(), String>) {
+    fn uninstall(&self, copies: &[PathBuf], own: &Path, keep: Keep) -> (bool, Result<(), String>) {
         let mut failed = Vec::new();
         unsafe {
             let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, &self.run, w!("Limani"));
@@ -346,7 +374,10 @@ impl Places {
             }
         };
         delete(&self.shortcut, std::fs::remove_file(&self.shortcut));
-        delete(&self.data, retry(|| delete_data(&self.data)));
+        delete(&self.data, retry(|| delete_data(&self.data, keep)));
+        // Left by an install that didn't finish.
+        let unfinished = self.dir.join("limani.new");
+        delete(&unfinished, std::fs::remove_file(&unfinished));
         let mut own_too = false;
         for copy in copies {
             if same_path(copy, own) {
@@ -368,11 +399,13 @@ impl Places {
     }
 }
 
-/// Deletes Limani's folder of settings, all but a note that has something in it: that is the
-/// user's own writing.
-fn delete_data(folder: &Path) -> io::Result<()> {
+/// Deletes what `keep` doesn't keep of Limani's folder of settings.
+fn delete_data(folder: &Path, keep: Keep) -> io::Result<()> {
+    if keep == Keep::Settings {
+        return Ok(());
+    }
     let note = folder.join("notes.txt");
-    if !std::fs::metadata(&note).is_ok_and(|n| n.len() > 0) {
+    if keep == Keep::Nothing || !std::fs::metadata(&note).is_ok_and(|n| n.len() > 0) {
         return std::fs::remove_dir_all(folder);
     }
     for entry in std::fs::read_dir(folder)? {
@@ -446,7 +479,7 @@ pub fn runs_installed() -> bool {
 
 /// Uninstalls all but this very program, which is returned for `delete_once_closed` where
 /// it's one of Limani's copies.
-fn uninstall_everything(places: &Places) -> Result<Option<PathBuf>, String> {
+fn uninstall_everything(places: &Places, keep: Keep) -> Result<Option<PathBuf>, String> {
     let own = std::env::current_exe().map_err(|e| e.to_string())?;
     // Every copy known of: the installed one, the one started at login and any running, which
     // is how a copy that was only unzipped somewhere is found.
@@ -461,7 +494,7 @@ fn uninstall_everything(places: &Places) -> Result<Option<PathBuf>, String> {
     shell::show_taskbar_now();
     shell::restore_other_taskbars();
     shell::give_back_autohide();
-    let (own_too, done) = places.uninstall(&copies, &own);
+    let (own_too, done) = places.uninstall(&copies, &own, keep);
     done.map(|()| own_too.then_some(own))
 }
 
@@ -603,7 +636,9 @@ mod tests {
         std::fs::create_dir_all(folder.join("icons")).unwrap();
         std::fs::write(folder.join("settings.ini"), "a = 1").unwrap();
         std::fs::write(folder.join("notes.txt"), "milk").unwrap();
-        delete_data(&folder).unwrap();
+        delete_data(&folder, Keep::Settings).unwrap();
+        assert!(folder.join("settings.ini").exists() && folder.join("icons").exists());
+        delete_data(&folder, Keep::Note).unwrap();
         let left: Vec<_> = std::fs::read_dir(&folder)
             .unwrap()
             .map(|e| e.unwrap().file_name())
@@ -611,8 +646,20 @@ mod tests {
         assert_eq!(left, ["notes.txt"]);
         // An empty one goes with the rest.
         std::fs::write(folder.join("notes.txt"), "").unwrap();
-        delete_data(&folder).unwrap();
+        delete_data(&folder, Keep::Note).unwrap();
         assert!(!folder.exists());
+        // Removing everything takes a written one too.
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("notes.txt"), "milk").unwrap();
+        delete_data(&folder, Keep::Nothing).unwrap();
+        assert!(!folder.exists());
+    }
+
+    #[test]
+    fn only_a_choice_uninstalls_and_return_keeps_the_settings() {
+        assert_eq!(keep_for(Answer::Confirm), Some(Keep::Settings));
+        assert_eq!(keep_for(Answer::Other), Some(Keep::Nothing));
+        assert_eq!(keep_for(Answer::Cancel), None);
     }
 
     #[test]
@@ -692,7 +739,7 @@ mod tests {
 
         // The installed copy is the one running: all but it goes.
         let copies = [places.exe(), old.clone()];
-        let (own_too, done) = places.uninstall(&copies, &places.exe());
+        let (own_too, done) = places.uninstall(&copies, &places.exe(), Keep::Nothing);
         done.unwrap();
         assert!(own_too && places.exe().exists());
         assert!(!old.exists() && !places.shortcut.exists() && !places.data.exists());
