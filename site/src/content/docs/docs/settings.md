@@ -71,7 +71,7 @@ Changes apply at once. The same settings are kept in `%APPDATA%\Limani\settings.
 ## Shortcuts & Switcher
 
 - What a tap of the Windows key opens, and an extra shortcut for Spotlight.
-- Switches for Win+S, clipboard history, the Dock's number keys, the [app switcher](../app-switcher/), cycling windows, Force Quit, hiding apps, [Quick Look](../quick-look/) and [screenshots](../screenshots/).
+- Switches for Win+S, opening Limani Settings (Win+Shift+D), clipboard history, the Dock's number keys, the [app switcher](../app-switcher/), cycling windows, Force Quit, hiding apps, [Quick Look](../quick-look/) and [screenshots](../screenshots/).
 
 ![Shortcuts and switcher settings](../../../../../docs/settings-shortcuts.webp)
 

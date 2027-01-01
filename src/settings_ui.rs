@@ -31,8 +31,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, HTCAPTION, HTCLIENT, IsIconic, SW_MINIMIZE,
-    SW_RESTORE, SW_SHOWNORMAL, SetForegroundWindow, ShowWindow, WA_INACTIVE, WINDOW_EX_STYLE,
-    WM_ACTIVATE, WM_CAPTURECHANGED, WM_CHAR, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN,
+    SW_RESTORE, SW_SHOWNORMAL, ShowWindow, WA_INACTIVE, WINDOW_EX_STYLE, WM_ACTIVATE,
+    WM_CAPTURECHANGED, WM_CHAR, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN,
     WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST,
     WM_PAINT, WM_SHOWWINDOW, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER,
     WNDCLASSEXW, WS_CAPTION, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
@@ -807,6 +807,10 @@ const PAGES: [Page; 10] = [
                     switch(Feature::NumberHotkeys, "Open Dock apps by number")
                         .note("Win+1 to 9 and Win+0")
                         .icon(Sign::Numbers),
+                    switch(Feature::SettingsShortcut, "Open Limani Settings")
+                        .note("Win+Shift+D")
+                        .keys("preferences options")
+                        .icon(Sign::Gear),
                 ],
             ),
             card(
@@ -1981,8 +1985,8 @@ pub fn open(host: Host) {
             if IsIconic(hwnd).as_bool() {
                 let _ = ShowWindow(hwnd, SW_RESTORE);
             }
-            let _ = SetForegroundWindow(hwnd);
         }
+        crate::running::activate(hwnd);
         return;
     }
     register_class();
@@ -2082,8 +2086,9 @@ pub fn open(host: Host) {
     retint(true);
     unsafe {
         let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
-        let _ = SetForegroundWindow(hwnd);
     }
+    // A plain request is ignored after a keyboard shortcut, whose keys went to another app.
+    crate::running::activate(hwnd);
     // Windows may leave another app in front: then the stage waits until this one is.
     WINDOW.with_borrow_mut(|w| {
         if let Some(w) = w.as_mut() {

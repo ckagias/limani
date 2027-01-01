@@ -16,6 +16,7 @@ description: "Every shortcut, and what Windows uses the same keys for."
 | Win+Alt+H | Hide every other app | None |
 | Win+Shift+3, 4, 5 | [Screenshots](../screenshots/) (with Ctrl: to the clipboard) | New windows of taskbar apps 3 to 5 |
 | Ctrl+Alt+Esc | Force Quit | None |
+| Win+Shift+D | Limani Settings | None |
 | Space (File Explorer) | [Quick Look](../quick-look/) | None |
 
 **Ctrl+Esc** is never taken: it still opens Start.

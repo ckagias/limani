@@ -99,6 +99,7 @@ pub enum Feature {
     SeasonIdle,
     SeasonDesktop,
     UpdateCheck,
+    SettingsShortcut,
 }
 
 /// Each feature's key in the settings file, whether it starts on, and the file's comment.
@@ -127,7 +128,7 @@ const fn off(feature: Feature, key: &'static str, comment: &'static str) -> Feat
 }
 
 /// Every feature, in the order the settings file lists them; `Feature as usize` indexes it.
-pub const FEATURES: [FeatureInfo; 65] = [
+pub const FEATURES: [FeatureInfo; 66] = [
     on(
         Feature::ShowPreviews,
         "show_previews",
@@ -452,6 +453,11 @@ pub const FEATURES: [FeatureInfo; 65] = [
         Feature::UpdateCheck,
         "check_for_updates",
         "when Settings opens, at most once a day, Limani asks GitHub whether a newer version is out and says so above the sidebar's pages; it downloads and installs nothing by itself",
+    ),
+    on(
+        Feature::SettingsShortcut,
+        "settings_shortcut",
+        "Win+Shift+D opens Limani Settings",
     ),
 ];
 

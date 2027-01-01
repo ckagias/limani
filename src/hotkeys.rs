@@ -1,7 +1,8 @@
 //! Keyboard shortcuts the dock takes over from Windows: Win+1…9 and Win+0 open the dock's
 //! first ten apps (Win+Shift+number a new window of one), as the taskbar's do for its buttons,
 //! Win+S opens Spotlight instead of Windows Search, and a tap of the Windows key alone opens
-//! Apps (or Spotlight) instead of the Start menu (Ctrl+Esc still opens Start). With the app
+//! Apps (or Spotlight) instead of the Start menu (Ctrl+Esc still opens Start). Win+Shift+D
+//! opens Limani Settings. With the app
 //! switcher on, Alt+Tab opens Limani's switcher instead of Windows'. While a full-screen app
 //! (a game or video) is in front, every key but Force Quit's (Ctrl+Alt+Esc) stays Windows' own. A low-level keyboard hook
 //! catches the keys before Windows does, on a thread of its own; the hook only notes them and
@@ -16,8 +17,8 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
-    VIRTUAL_KEY, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_H, VK_LEFT, VK_LMENU, VK_LWIN, VK_MENU, VK_Q,
-    VK_RETURN, VK_RIGHT, VK_RMENU, VK_RWIN, VK_S, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
+    VIRTUAL_KEY, VK_CONTROL, VK_D, VK_DOWN, VK_ESCAPE, VK_H, VK_LEFT, VK_LMENU, VK_LWIN, VK_MENU,
+    VK_Q, VK_RETURN, VK_RIGHT, VK_RMENU, VK_RWIN, VK_S, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, GetForegroundWindow, GetMessageW, HHOOK, KBDLLHOOKSTRUCT, MSG, PostMessageW,
@@ -71,10 +72,12 @@ pub enum Shortcut {
     ScreenshotToolbar,
     /// Space in File Explorer's file list: Quick Look opens or closes. Esc closes it too.
     QuickLook,
+    /// Win+Shift+D: Limani Settings.
+    Settings,
 }
 
 impl Shortcut {
-    const ALL: [Shortcut; 9] = [
+    const ALL: [Shortcut; 10] = [
         Shortcut::NextWindow,
         Shortcut::PreviousWindow,
         Shortcut::ForceQuit,
@@ -84,6 +87,7 @@ impl Shortcut {
         Shortcut::ScreenshotArea,
         Shortcut::ScreenshotToolbar,
         Shortcut::QuickLook,
+        Shortcut::Settings,
     ];
 
     pub fn code(self) -> usize {
@@ -110,6 +114,8 @@ pub struct Shortcuts {
     pub hide: bool,
     pub screenshots: bool,
     pub quick_look: bool,
+    /// Win+Shift+D opens Limani Settings.
+    pub settings: bool,
     /// An extra shortcut that opens Spotlight.
     pub custom: Option<Chord>,
 }
@@ -132,6 +138,7 @@ static SHORTCUTS: Mutex<Shortcuts> = Mutex::new(Shortcuts {
     hide: false,
     screenshots: false,
     quick_look: false,
+    settings: false,
     custom: None,
 });
 /// The Settings window is waiting for a new shortcut to be pressed, so the one set doesn't
@@ -509,6 +516,8 @@ fn shortcut_key(vk: u32, scan: u32) -> Option<Shortcut> {
         }
     } else if on.force_quit && vk == VK_ESCAPE.0 as u32 && ctrl && alt && !shift && !win {
         Shortcut::ForceQuit
+    } else if on.settings && vk == VK_D.0 as u32 && win && shift && !ctrl && !alt {
+        Shortcut::Settings
     } else if on.hide && vk == VK_H.0 as u32 && win && !ctrl && !shift {
         if alt {
             Shortcut::HideOthers
