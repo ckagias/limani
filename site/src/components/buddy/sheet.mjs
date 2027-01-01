@@ -78,8 +78,17 @@ writeFileSync(
 const side = list('SIDE_VIEW');
 const sideWalk = list('SIDE_WALK');
 const floaters = list('FLOATERS');
+// A floater drawn from the side (the anglerfish) swims: it drifts, and also turns the way it goes
 const kind = (name) =>
-  floaters.includes(name) ? 'float' : side.includes(name) ? 'side' : sideWalk.includes(name) ? 'sidewalk' : 'front';
+  floaters.includes(name)
+    ? side.includes(name)
+      ? 'swim'
+      : 'float'
+    : side.includes(name)
+      ? 'side'
+      : sideWalk.includes(name)
+        ? 'sidewalk'
+        : 'front';
 // How far the middle of what's drawn in the resting picture is right of the middle of the picture
 const off = (rows) => {
   const drawn = rows.slice(0, SIDE).flatMap((line) => [...line].flatMap((letter, x) => (letter === '.' ? [] : [x])));
