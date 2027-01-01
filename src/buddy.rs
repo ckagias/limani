@@ -34,6 +34,8 @@ pub const NAMES: [&str; 20] = [
     "statue",
 ];
 mod art;
+/// How many of its own pixels wide and high a Buddy's picture is.
+pub use art::SIDE;
 mod looks;
 
 /// Something a Buddy can wear, in the order of `looks::WORN`.
@@ -998,9 +1000,7 @@ impl Buddy {
             lift
         };
         // The side views look the way they walk; the others look straight out.
-        let flip = self.facing_left
-            && (SIDE_VIEW.contains(&NAMES[index])
-                || (face >= WALK && SIDE_WALK.contains(&NAMES[index])));
+        let flip = self.facing_left && turns(index, face >= WALK);
         // No room for a picture overhead under the screen's top edge: none on the menu bar.
         let gone = |(emote, at)| emote_at(emote, now.duration_since(at)).is_none();
         if self.on_bar || self.emote.is_some_and(gone) {
@@ -1277,6 +1277,17 @@ fn enlarged(picture: &Pixmap, px: u32) -> Option<Pixmap> {
         None,
     );
     Some(large)
+}
+
+/// Whether character `index`'s picture is drawn turned round while it faces left, `walking`
+/// or standing.
+pub fn turns(index: usize, walking: bool) -> bool {
+    SIDE_VIEW.contains(&NAMES[index]) || (walking && SIDE_WALK.contains(&NAMES[index]))
+}
+
+/// Whether character `index` hovers off the ground.
+pub fn floats(index: usize) -> bool {
+    FLOATERS.contains(&NAMES[index])
 }
 
 /// The Buddy's window: it takes the pointer where the picture isn't see-through, and tells
