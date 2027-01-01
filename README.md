@@ -84,6 +84,8 @@ You need Windows 11 on an x64 PC.
 2. Windows may warn you, because Limani isn't signed. Click **More info**, then **Run anyway**.
 3. Click **Install**. The taskbar hides, and the Dock takes its place; the menu bar comes down when the pointer reaches the top of the screen.
 
+Or install it with winget: `winget install ckagias.Limani`.
+
 Limani opens when you sign in; **Limani Settings**, in the menu at the top left, can change that.
 
 **To get the taskbar back,** right-click an empty part of the Dock and choose **Quit Limani**. The taskbar is only hidden, so it comes straight back. It also comes back if Limani crashes: a second, sleeping `limani.exe` is there to see to it.

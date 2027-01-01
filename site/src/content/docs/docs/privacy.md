@@ -18,7 +18,9 @@ In `%APPDATA%\Limani`:
 - The Notes widget's note.
 - The outputs you've ticked as headphones.
 - When Limani last checked for updates, and the version it found.
+- The last version whose news you've seen.
 - Copies of the pictures you've chosen as icons.
 - Your own "Show my taskbar on all displays" choice while Limani has it off, so it can be put back.
+- Your own taskbar auto-hide choice once Limani has changed it, so it can be put back.
 
 The [clipboard history](../clipboard-history/) stays in memory and is never written to disk. The [music visualizer](../menu-bar/) listens to what the PC plays only while something plays and the bar shows, and keeps or sends none of it.
