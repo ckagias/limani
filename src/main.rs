@@ -2404,6 +2404,7 @@ impl Dock {
             hide: s.has(Feature::HideShortcuts),
             screenshots: s.has(Feature::Screenshots),
             quick_look: s.has(Feature::QuickLook),
+            settings: s.has(Feature::SettingsShortcut),
             custom: s.spotlight_shortcut,
         });
         clipboard::set_on(self.menubar.main().hwnd, s.has(Feature::ClipboardHistory));
@@ -7754,6 +7755,7 @@ fn run_shortcut(shortcut: hotkeys::Shortcut, ctrl: bool) {
         Shortcut::ScreenshotArea => screenshot::take(screenshot::Kind::Area, ctrl),
         Shortcut::ScreenshotToolbar => screenshot::take(screenshot::Kind::Toolbar, ctrl),
         Shortcut::QuickLook => quicklook::toggle(),
+        Shortcut::Settings => open_settings(),
     }
 }
 

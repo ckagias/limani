@@ -125,6 +125,7 @@ Any of these works. Each asks whether to keep your settings and notes or remove 
 | Space (File Explorer) | Quick Look |
 | Alt+\` | The front app's next window |
 | Ctrl+Alt+Esc | Force Quit |
+| Win+Shift+D | Limani Settings |
 
 <details>
 <summary>More shortcuts</summary>
