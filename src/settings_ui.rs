@@ -1070,6 +1070,47 @@ const SEASON_NAMES: [&str; 6] = ["Off", "Auto", "Spring", "Summer", "Autumn", "W
 
 /// The Buddy picker: Off and each character, one cell each, and the side of a picture.
 const BUDDY_CHOICES: usize = crate::buddy::NAMES.len() + 1;
+/// The order the picker shows them in, after Off: the people and the creatures of stories, then
+/// the animals. The settings file keeps names, and `NAMES` the order of the art.
+const ROSTER: [&str; crate::buddy::NAMES.len()] = [
+    "knight",
+    "wizard",
+    "santa",
+    "elf",
+    "redhood",
+    "dracula",
+    "headless",
+    "reaper",
+    "statue",
+    "ghost",
+    "diver",
+    "robot",
+    "mimic",
+    "dragon",
+    "cerberus",
+    "raven",
+    "cat",
+    "capybara",
+    "bunny",
+    "otter",
+    "axolotl",
+    "frog",
+    "turtle",
+    "penguin",
+    "gull",
+    "octopus",
+    "anglerfish",
+];
+
+/// What the `buddy` setting is for the picker's cell `cell`: 0, off, for the first.
+fn in_cell(cell: usize) -> u8 {
+    cell.checked_sub(1)
+        .and_then(|i| {
+            let name = ROSTER.get(i)?;
+            crate::buddy::NAMES.iter().position(|n| n == name)
+        })
+        .map_or(0, |index| index as u8 + 1)
+}
 const BUDDY_CELL: f32 = 60.0;
 /// How many sit in a row, and so how many rows there are, and how far one row is from the next.
 const BUDDY_PER_ROW: usize = 7;
@@ -1079,6 +1120,13 @@ const BUDDY_STRIDE: f32 = 60.0;
 const NAME_UNDER: f32 = 8.0;
 /// The corners of what is lit as chosen in the sidebar and on the Buddy's page.
 const CHOSEN_ROUND: f32 = 7.0;
+/// The top and bottom of what is lit behind a chosen Buddy or accessory, close round what is
+/// drawn: a picture's first rows are mostly empty, and the name ends a little under its middle.
+fn chosen_span(picture_top: f32, px: u32, s: f32) -> (f32, f32) {
+    let tall = (crate::buddy::SIDE * px) as f32;
+    let top = picture_top + 3.0 * px as f32 - 3.0 * s;
+    (top, picture_top + tall + (NAME_UNDER + 11.0) * s)
+}
 /// The room around the Buddies in their card.
 const ROSTER_PAD: f32 = 4.0;
 /// The accessory picker's height.
@@ -3080,7 +3128,7 @@ impl Window {
         match control {
             Control::Appearance => settings.appearance = Appearance::ALL[i],
             Control::LiquidGlass => settings.liquid_glass = LiquidGlass::ALL[i],
-            Control::Buddy => settings.buddy = i as u8,
+            Control::Buddy => settings.buddy = in_cell(i),
             Control::BuddyColour => settings.buddy_colour = crate::buddy::COLOURS[i],
             Control::BuddyWear => {
                 settings.buddy_wear = i.checked_sub(1).map(|i| crate::buddy::Wear::ALL[i]);
@@ -5005,19 +5053,19 @@ impl Window {
         for i in 0..WEAR_CHOICES {
             let wear = i.checked_sub(1).map(|i| crate::buddy::Wear::ALL[i]);
             let cx = area.left() + cell * (i as f32 + 0.5);
-            let y = area.top().round();
             let fits = self.wearable(i);
             let fade = if fits { dim } else { dim * 0.6 };
             let chosen = wear == worn;
             if chosen {
                 let mut fill = crate::theme::accent(255);
                 fill.apply_opacity(dim);
+                let (top, bottom) = chosen_span(picture_top, px, s);
                 crate::render::fill_rounded(
                     canvas,
                     cx - cell / 2.0 + 2.0 * s,
-                    y - 2.0 * s,
+                    top,
                     cell - 4.0 * s,
-                    66.0 * s,
+                    bottom - top,
                     CHOSEN_ROUND * s,
                     fill,
                 );
@@ -5060,23 +5108,27 @@ impl Window {
             let (row, column) = (i / BUDDY_PER_ROW, i % BUDDY_PER_ROW);
             let cx = area.left() + cell * (column as f32 + 0.5);
             let top = area.top() + row as f32 * BUDDY_STRIDE * s;
-            let chosen = usize::from(self.values.settings.buddy) == i;
+            let value = in_cell(i);
+            let chosen = self.values.settings.buddy == value;
+            let picture_top = (top + s + above).round();
             if chosen {
+                let (from, to) = chosen_span(picture_top, px, s);
+                // Never into the rows above and below.
+                let (from, to) = (from.max(top + s), to.min(top + (BUDDY_STRIDE - 1.0) * s));
                 crate::render::fill_rounded(
                     canvas,
                     cx - cell / 2.0 + 2.0 * s,
-                    top + s,
+                    from,
                     cell - 4.0 * s,
-                    (BUDDY_STRIDE - 2.0) * s,
+                    to - from,
                     CHOSEN_ROUND * s,
                     crate::theme::accent(255),
                 );
             }
-            let picture_top = (top + s + above).round();
             let name = if i == 0 {
                 // Off: an empty square with a slash through it.
-                let side = tall;
-                let (x, y) = ((cx - side / 2.0).round(), picture_top);
+                let side = tall - 4.0 * px as f32;
+                let (x, y) = ((cx - side / 2.0).round(), picture_top + 4.0 * px as f32);
                 let line = if chosen { white(0.7) } else { ink(0.25) };
                 ring(canvas, x, y, side, side, 8.0 * s, 1.5 * s, line);
                 let mut slash = PathBuilder::new();
@@ -5098,11 +5150,12 @@ impl Window {
                 "Off"
             } else {
                 let look = crate::buddy::Look::default();
-                if let Some(picture) = crate::buddy::picture(i - 1, 0, look, px) {
+                let index = usize::from(value.saturating_sub(1));
+                if let Some(picture) = crate::buddy::picture(index, 0, look, px) {
                     let left = (cx - picture.width() as f32 / 2.0).round();
                     crate::render::blit(canvas, &picture, left, picture_top, 1.0);
                 }
-                crate::buddy::NAMES[i - 1]
+                crate::buddy::NAMES[index]
             };
             let mut label = name.to_owned();
             if let Some(first) = label.get_mut(0..1) {
@@ -7639,7 +7692,7 @@ mod tests {
                             assert_eq!(w.values.settings.liquid_glass, LiquidGlass::ALL[i])
                         }
                         Control::Buddy => {
-                            assert_eq!(usize::from(w.values.settings.buddy), i)
+                            assert_eq!(w.values.settings.buddy, in_cell(i))
                         }
                         Control::Season => {
                             assert_eq!(usize::from(w.values.settings.season), i)
@@ -8477,6 +8530,13 @@ mod tests {
                 assert!(before != alone, "nothing moved");
             }
         }
+    }
+
+    #[test]
+    fn the_picker_shows_every_buddy_once() {
+        let mut shown: Vec<u8> = (0..BUDDY_CHOICES).map(in_cell).collect();
+        shown.sort_unstable();
+        assert!(shown.into_iter().eq(0..BUDDY_CHOICES as u8));
     }
 
     #[test]

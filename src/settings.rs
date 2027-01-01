@@ -1453,7 +1453,11 @@ impl Settings {
                 continue;
             }
             if key.trim() == "buddy" {
-                let name = value.trim();
+                // The shiba of earlier versions is the capybara now.
+                let name = match value.trim() {
+                    "shiba" => "capybara",
+                    name => name,
+                };
                 settings.buddy = crate::buddy::NAMES
                     .iter()
                     .position(|n| *n == name)
@@ -1685,7 +1689,7 @@ impl Settings {
             self.liquid_glass.key()
         ));
         text.push_str(&format!(
-            "\n# The Buddy on the Dock: off, knight, wizard, santa, elf, gull, cat, turtle, shiba, bunny,\n# penguin, ghost, frog, octopus, dracula, redhood, otter, axolotl,\n# robot, dragon or statue.\nbuddy = {}\n",
+            "\n# The Buddy on the Dock: off, knight, wizard, santa, elf, gull, cat, turtle, capybara, bunny,\n# penguin, ghost, frog, octopus, dracula, redhood, otter, axolotl,\n# robot, dragon, statue, mimic, cerberus, anglerfish, reaper, diver,\n# raven or headless.\nbuddy = {}\n",
             self.buddy
                 .checked_sub(1)
                 .and_then(|i| crate::buddy::NAMES.get(usize::from(i)))
@@ -1820,6 +1824,13 @@ impl Drop for SettingsWatch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn whoever_had_the_shiba_gets_the_capybara() {
+        let old = Settings::parse("buddy = shiba").buddy;
+        assert_eq!(old, Settings::parse("buddy = capybara").buddy);
+        assert_ne!(old, 0);
+    }
 
     #[test]
     fn a_save_says_whether_it_was_written() {
