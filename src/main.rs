@@ -34,6 +34,7 @@ mod genie;
 mod glass;
 mod glyphs;
 mod guard;
+mod harbour;
 mod hotkeys;
 mod icon_helper;
 mod icons;

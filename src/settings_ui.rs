@@ -7,11 +7,11 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use tiny_skia::{
-    Color, FillRule, GradientStop, LineCap, LineJoin, LinearGradient, Paint, PathBuilder, Pixmap,
-    Point, Rect, SpreadMode, Stroke, Transform,
+    Color, FillRule, FilterQuality, GradientStop, IntRect, LineCap, LineJoin, LinearGradient,
+    Paint, PathBuilder, Pixmap, PixmapPaint, Point, Rect, SpreadMode, Stroke, Transform,
 };
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
@@ -20,7 +20,7 @@ use windows::Win32::Graphics::Dwm::{
 };
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, ClientToScreen, DIB_RGB_COLORS, EndPaint,
-    InvalidateRect, PAINTSTRUCT, ScreenToClient, SetDIBitsToDevice,
+    HDC, InvalidateRect, PAINTSTRUCT, ScreenToClient, SetDIBitsToDevice,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -28,6 +28,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     TrackMouseEvent, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE,
     VK_HOME, VK_MENU, VK_NEXT, VK_PRIOR, VK_RETURN, VK_SHIFT, VK_UP,
 };
+use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, HTCAPTION, HTCLIENT, IsIconic, SW_MINIMIZE,
     SW_RESTORE, SW_SHOWNORMAL, SetForegroundWindow, ShowWindow, WA_INACTIVE, WINDOW_EX_STYLE,
@@ -42,10 +43,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_SETTINGCHANGE, WS_MAXIMIZEBOX, WS_THICKFRAME,
 };
 use windows::Win32::UI::WindowsAndMessaging::{SM_CXICON, SM_CXSMICON};
+use windows::Win32::UI::WindowsAndMessaging::{
+    SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
+};
 use windows::core::w;
 
 use crate::corners::Action;
 use crate::field::{Change, Field, Place};
+use crate::harbour;
 use crate::render::Canvas;
 use crate::render::rounded_rect;
 use crate::settings::{
@@ -246,7 +251,11 @@ impl Control {
     fn is_wide(self) -> bool {
         matches!(
             self,
-            Control::Corners | Control::DockPreview | Control::BuddyPreview | Control::Season
+            Control::Corners
+                | Control::DockPreview
+                | Control::Buddy
+                | Control::BuddyPreview
+                | Control::Season
         )
     }
 
@@ -491,13 +500,13 @@ const PAGES: [Page; 10] = [
         glyph: Glyph::Gear,
         tile: ((161, 161, 166), (110, 110, 115)),
         cards: &[
-            card(
-                "Limani",
+            // The harbor, with the version and the update check on it.
+            untitled(&[Row::new(
+                Control::Update,
+                concat!("Limani ", env!("CARGO_PKG_VERSION")),
+            )]),
+            untitled(
                 &[
-                    Row::new(
-                        Control::Update,
-                        concat!("Limani ", env!("CARGO_PKG_VERSION")),
-                    ),
                     switch(Feature::UpdateCheck, "Check for updates automatically")
                         .keys("new version github online"),
                     Row::new(Control::Restart, "Restart Limani"),
@@ -570,7 +579,6 @@ const PAGES: [Page; 10] = [
         cards: &[
             untitled(&[Row::new(Control::BuddyPreview, "Buddy preview")]),
             untitled(&[Row::new(Control::Buddy, "Buddy")
-                .note("A small friend that lives on the Dock.")
                 .keys("companion mascot pet character")]),
             card(
                 "Make It Yours",
@@ -892,16 +900,24 @@ const SIDEBAR: f32 = 200.0;
 /// the window.
 const HEADER: f32 = 52.0;
 /// Where the traffic lights' top left is.
-const LIGHTS: (f32, f32) = (18.0, 18.0);
+const LIGHTS: (f32, f32) = (21.0, 21.0);
 /// The sidebar's pages: their height and the space beside them.
 const NAV_ROW: f32 = 32.0;
-const NAV_PAD: f32 = 10.0;
+const NAV_PAD: f32 = 16.0;
+/// The space right of a sidebar row, and the width of one.
+const NAV_END: f32 = 10.0;
+const NAV_WIDE: f32 = SIDEBAR - NAV_PAD - NAV_END;
 const GROUP_GAP: f32 = 12.0;
 /// The search field's height, under the traffic lights.
 const SEARCH: f32 = 28.0;
 /// Where the list of pages starts, under the search field, and the room kept below it.
 const LIST_TOP: f32 = HEADER + SEARCH + 10.0;
-const FOOT: f32 = 32.0;
+const FOOT: f32 = 40.0;
+/// The sidebar floats: how far it stands in from the window's edges, and its corners.
+const PANEL_INSET: f32 = 8.0;
+const PANEL_RADIUS: f32 = 18.0;
+/// The corners of a card, and of the pictures that fill one.
+const CARD_RADIUS: f32 = 18.0;
 /// A setting found by a search: its text size, from one line of its name to the next, and
 /// where the name starts in its entry, past the pages' icons.
 const FOUND_SIZE: f32 = 12.0;
@@ -923,6 +939,21 @@ const NEWS_FOOT: f32 = 10.0;
 const CARET_TIMER: usize = 1;
 /// Moves the clock's preview on, each second, while the clock's page is shown.
 const CLOCK_TIMER: usize = 2;
+/// Moves the Buddy and the water on, while its page is in front.
+const STAGE_TIMER: usize = 3;
+const STAGE_MS: u32 = 15;
+/// The Buddy's page, its place in `PAGES`.
+const BUDDY_PAGE: usize = 2;
+/// The height of the Buddy's stage, and of the picture at the top of General.
+const STAGE: f32 = 192.0;
+const HERO: f32 = 150.0;
+/// How far down that picture the button stands, under the name and the version.
+const HERO_BUTTON_TOP: f32 = 76.0;
+/// The harbor at the sidebar's foot: its height, how far its bottom stands above the
+/// window's, and how many of its own pixels from the bottom have something in them.
+const SHORE: f32 = 164.0;
+const SHORE_FOOT: f32 = 40.0;
+const SHORE_HIGH: f32 = 50.0;
 /// The page's margin left and right of its cards.
 const GUTTER: f32 = 24.0;
 /// How far a row's name stands in from its card's edge, and a sub row's.
@@ -1008,11 +1039,7 @@ const STACK_BELOW: f32 = 610.0;
 fn stacks(control: Control, card_width: f32, scale: f32) -> bool {
     matches!(
         control,
-        Control::Scene(_)
-            | Control::BarBackground
-            | Control::Buddy
-            | Control::BuddyWear
-            | Control::SeasonOver
+        Control::Scene(_) | Control::BarBackground | Control::BuddyWear | Control::SeasonOver
     ) && card_width < STACK_BELOW * scale
 }
 
@@ -1044,11 +1071,18 @@ const SEASON_NAMES: [&str; 6] = ["Off", "Auto", "Spring", "Summer", "Autumn", "W
 /// The Buddy picker: Off and each character, one cell each, and the side of a picture.
 const BUDDY_CHOICES: usize = crate::buddy::NAMES.len() + 1;
 const BUDDY_CELL: f32 = 60.0;
-const BUDDY_SAMPLE: f32 = 36.0;
 /// How many sit in a row, and so how many rows there are, and how far one row is from the next.
 const BUDDY_PER_ROW: usize = 7;
 const BUDDY_ROWS: usize = BUDDY_CHOICES.div_ceil(BUDDY_PER_ROW);
-const BUDDY_STRIDE: f32 = BUDDY_SAMPLE + 6.0 + PICK_NAME + 6.0;
+const BUDDY_STRIDE: f32 = 60.0;
+/// How far under a Buddy's picture the middle of its name is.
+const NAME_UNDER: f32 = 8.0;
+/// The corners of what is lit as chosen in the sidebar and on the Buddy's page.
+const CHOSEN_ROUND: f32 = 7.0;
+/// The room around the Buddies in their card.
+const ROSTER_PAD: f32 = 4.0;
+/// The accessory picker's height.
+const WEAR_HIGH: f32 = 62.0;
 /// The accessory picker: none and each one, in cells as wide as the Buddies'.
 const WEAR_CHOICES: usize = crate::buddy::Wear::ALL.len() + 1;
 /// The accent picker: each dot's cell and the dot's radius.
@@ -1072,22 +1106,19 @@ fn picker(control: Control) -> (f32, f32, f32) {
             LOOK_CELL * LiquidGlass::ALL.len() as f32,
             LOOK.1 + 6.0 + PICK_NAME,
         ),
+        // As wide as its card (`picture_width`).
         Control::Buddy => (
-            12.0,
+            ROSTER_PAD,
             BUDDY_CELL * BUDDY_PER_ROW as f32,
             BUDDY_ROWS as f32 * BUDDY_STRIDE,
         ),
-        Control::BuddyPreview => (
-            12.0,
-            settings_scenes::BUDDY_PREVIEW.0,
-            settings_scenes::BUDDY_PREVIEW.1,
-        ),
+        Control::BuddyPreview => (0.0, BUDDY_CELL * BUDDY_PER_ROW as f32, STAGE),
         Control::BuddyColour => (
             8.0,
             DOT_CELL * crate::buddy::COLOURS.len() as f32,
             2.0 * DOT + 4.0 + PICK_NAME,
         ),
-        Control::BuddyWear => (12.0, BUDDY_CELL * WEAR_CHOICES as f32, BUDDY_STRIDE),
+        Control::BuddyWear => (6.0, BUDDY_CELL * WEAR_CHOICES as f32, WEAR_HIGH),
         Control::Season => (
             12.0,
             SEASON_CELL * SEASON_NAMES.len() as f32,
@@ -1471,7 +1502,8 @@ fn render(text: &str, style: &text::Style, max_width: u32) -> Drawn {
     if let Some(found) = TEXTS.with_borrow(|texts| texts.get(&key).cloned()) {
         return found;
     }
-    let made = text::render(text, style, max_width).map(|(picture, used)| (Rc::new(picture), used));
+    let made = text::render(text, style, max_width)
+        .map(|(picture, used)| (Rc::new(cropped(picture, used)), used));
     TEXTS.with_borrow_mut(|texts| {
         if texts.len() >= MOST_TEXTS {
             texts.clear();
@@ -1479,6 +1511,67 @@ fn render(text: &str, style: &text::Style, max_width: u32) -> Drawn {
         texts.insert(key, made.clone());
     });
     made
+}
+
+/// `picture` without most of the clear room right of its text, which takes `used` of it: a
+/// drawn text is as wide as the room it was given, often several times the words.
+fn cropped(picture: Pixmap, used: u32) -> Pixmap {
+    // Two more, for a letter that leans past its place.
+    let width = used.saturating_add(2).min(picture.width());
+    IntRect::from_xywh(0, 0, width, picture.height())
+        .filter(|_| width < picture.width())
+        .and_then(|area| picture.clone_rect(area))
+        .unwrap_or(picture)
+}
+
+type BackdropKey = (u32, u32, bool, (u8, u8, u8));
+
+thread_local! {
+    /// The sidebar's shadow and fill as last drawn, while the window is open.
+    static BACKDROP: RefCell<Option<(BackdropKey, Pixmap)>> = const { RefCell::new(None) };
+}
+
+/// The sidebar's panel for a window `height` high at scale `s`, its shadow round it and clear
+/// beyond.
+fn backdrop(s: f32, height: f32) -> Option<Pixmap> {
+    let (x, y) = (PANEL_INSET * s, PANEL_INSET * s);
+    let (w, h) = ((SIDEBAR - PANEL_INSET) * s, height - 2.0 * y);
+    let r = PANEL_RADIUS * s;
+    // Wide enough for the shadow's outermost ring.
+    let across = ((SIDEBAR + 8.0) * s).ceil() as u32;
+    let mut picture = Pixmap::new(across, height.round().max(1.0) as u32)?;
+    // Its shadow: a few faint rings, one outside the other.
+    let dark = crate::theme::dark();
+    for ring_at in 0..5 {
+        let out = (ring_at as f32 + 0.5) * s;
+        let alpha = (5 - ring_at) * if dark { 9 } else { 3 };
+        let (wide, high) = (w + 2.0 * out, h + 2.0 * out);
+        let (ox, oy) = (x - out, y - out + 2.0 * s);
+        let shade = Color::from_rgba8(0, 0, 0, alpha);
+        ring(&mut picture, ox, oy, wide, high, r + out, s, shade);
+    }
+    let panel = rounded_rect(x, y, w, h, r)?;
+    picture.fill_shape(&panel, &crate::render::paint(rgb(sidebar_bg())));
+    // A little colour falling on it from the top left.
+    let tint = |alpha| Color::from_rgba8(90, 90, 190, alpha);
+    if let Some(shader) = LinearGradient::new(
+        Point::from_xy(x, y),
+        Point::from_xy(x + h * 0.12, y + h * 0.45),
+        vec![
+            GradientStop::new(0.0, tint(if dark { 72 } else { 40 })),
+            GradientStop::new(1.0, tint(0)),
+        ],
+        SpreadMode::Pad,
+        Transform::identity(),
+    ) {
+        let paint = Paint {
+            shader,
+            anti_alias: true,
+            ..Paint::default()
+        };
+        picture.fill_shape(&panel, &paint);
+    }
+    Some(picture)
 }
 
 /// Sent when the pointer leaves, once asked for with `TrackMouseEvent`.
@@ -1511,6 +1604,20 @@ fn card_fill() -> Color {
 }
 
 /// Text, lines and faint fills at `alpha`: white in dark, a near-black in light.
+/// `colour` as it looks on the page's background, solid.
+fn over_content(colour: Color) -> Color {
+    let (r, g, b) = content();
+    let a = colour.alpha();
+    let mix = |over: f32, under: u8| over * a + f32::from(under) / 255.0 * (1.0 - a);
+    Color::from_rgba(
+        mix(colour.red(), r),
+        mix(colour.green(), g),
+        mix(colour.blue(), b),
+        1.0,
+    )
+    .unwrap_or(colour)
+}
+
 fn ink(alpha: f32) -> Color {
     crate::theme::ink((alpha * 255.0).round() as u8)
 }
@@ -1652,6 +1759,10 @@ struct Window {
     news: bool,
     /// A newer Limani is known to be out.
     newer: bool,
+    /// How far the Buddy's stage has played, in milliseconds.
+    stage_ms: u64,
+    /// When `stage_ms` was last brought up to date.
+    stage_at: Instant,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1916,6 +2027,8 @@ pub fn open(host: Host) {
             frame_tracking: false,
             news: crate::whats_new::take(),
             newer: crate::update::available(),
+            stage_ms: 0,
+            stage_at: Instant::now(),
         })
     });
     retint(true);
@@ -1923,6 +2036,13 @@ pub fn open(host: Host) {
         let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
         let _ = SetForegroundWindow(hwnd);
     }
+    // Windows may leave another app in front: then the stage waits until this one is.
+    WINDOW.with_borrow_mut(|w| {
+        if let Some(w) = w.as_mut() {
+            w.active = unsafe { GetForegroundWindow() } == hwnd;
+            w.stir();
+        }
+    });
 }
 
 impl Window {
@@ -2134,6 +2254,29 @@ impl Window {
                     }
                     continue;
                 }
+                if row.control == Control::Update {
+                    let h = HERO * s;
+                    let w = BUTTON.0 * s;
+                    let x = ((left + right - w) / 2.0).round();
+                    let target =
+                        Rect::from_xywh(x, y + HERO_BUTTON_TOP * s, w, BUTTON.1 * s).unwrap();
+                    rows.push(Placed {
+                        control: row.control,
+                        row: Rect::from_ltrb(left, y, right, y + h).unwrap(),
+                        target,
+                        index,
+                        indent: INDENT,
+                        sign: None,
+                        check: false,
+                        sign_at: 0.0,
+                        label: row.label,
+                        room: (right - x).max(1.0) as u32,
+                        lines: Vec::new(),
+                    });
+                    index += 1;
+                    y += h;
+                    continue;
+                }
                 // The control stays level with the name, however long the caption.
                 let mid = y + ROW / 2.0 * s;
                 let end = right - INDENT * s;
@@ -2143,6 +2286,12 @@ impl Window {
                 let stacked = stacks(row.control, right - left, s);
                 let target = if row.control.is_picker() {
                     let (above, w, h) = picker(row.control);
+                    // The Buddy's stage and the Buddies fill their card.
+                    let w = match row.control {
+                        Control::BuddyPreview => (right - left) / s,
+                        Control::Buddy => (right - left) / s - 2.0 * ROSTER_PAD,
+                        _ => w,
+                    };
                     // The hot corners' picture stands in the middle of the card, and so do
                     // pictures with no room beside their name, under it.
                     let x = if row.control.is_wide() || stacked {
@@ -2367,12 +2516,65 @@ impl Window {
         self.found = None;
         self.picked = None;
         LAST_PAGE.set(listed(page));
+        // Only the page in front keeps its texts: every page's at once would be megabytes.
+        TEXTS.with_borrow_mut(HashMap::clear);
         if page == CLOCK {
             crate::win::start_timer(self.hwnd, CLOCK_TIMER, 1000);
         } else {
             crate::win::stop_timer(self.hwnd, CLOCK_TIMER);
         }
+        self.stir();
         self.redraw();
+    }
+
+    /// Runs the stage's timer while the Buddy's page is in front, unless Windows' animation
+    /// effects are off, and stops it otherwise.
+    fn stir(&self) {
+        // The tests' window has no handle.
+        if self.hwnd.is_invalid() {
+            return;
+        }
+        if self.page == BUDDY_PAGE && self.active && animations() {
+            crate::win::start_timer(self.hwnd, STAGE_TIMER, STAGE_MS);
+        } else {
+            crate::win::stop_timer(self.hwnd, STAGE_TIMER);
+        }
+    }
+
+    /// Moves the stage on by the time that has passed: Windows' timers run late by what they
+    /// like, so counting them would slow the stroll. A long gap, as after another app was in
+    /// front, counts for little.
+    fn tick_stage(&mut self) {
+        let most = Duration::from_millis(100);
+        let passed = self.stage_at.elapsed();
+        if passed > most {
+            self.stage_at = Instant::now();
+            self.stage_ms += most.as_millis() as u64;
+        } else {
+            // Whole milliseconds, what is left of one kept for the next.
+            let ms = passed.as_millis() as u64;
+            self.stage_at += Duration::from_millis(ms);
+            self.stage_ms += ms;
+        }
+    }
+
+    /// Where the stage is on the window, in whole pixels: left, top, width and height.
+    fn stage_place(&self) -> Option<(i32, i32, u32, u32)> {
+        if self.page != BUDDY_PAGE {
+            return None;
+        }
+        let laid = self.layout();
+        let stage = laid
+            .rows
+            .iter()
+            .find(|p| p.control == Control::BuddyPreview)?;
+        let top = HEADER * self.scale - self.scroll + stage.target.top();
+        Some((
+            stage.target.left().round() as i32,
+            top.round() as i32,
+            stage.target.width().round() as u32,
+            stage.target.height().round() as u32,
+        ))
     }
 
     /// The arrow at `(x, y)`: the back one (`true`) or the forward one.
@@ -2403,7 +2605,7 @@ impl Window {
                 .chain((0..LISTED).map(|i| (Entry::Page(i), PAGES[i].name)))
                 .collect()
         };
-        let room = ((SIDEBAR - 2.0 * NAV_PAD - FOUND_INDENT - 8.0) * s) as u32;
+        let room = ((NAV_WIDE - FOUND_INDENT - 8.0) * s) as u32;
         let mut top = 0.0;
         entries
             .into_iter()
@@ -2463,7 +2665,7 @@ impl Window {
     fn entry_at(&self, x: f32, y: f32) -> Option<usize> {
         let s = self.scale;
         if x < NAV_PAD * s
-            || x > (SIDEBAR - NAV_PAD) * s
+            || x > (SIDEBAR - NAV_END) * s
             || y < LIST_TOP * s
             || y >= LIST_TOP * s + self.list_height()
         {
@@ -2480,7 +2682,7 @@ impl Window {
         let s = self.scale;
         !self.news
             && x >= NAV_PAD * s
-            && x < (SIDEBAR - NAV_PAD) * s
+            && x < (SIDEBAR - NAV_END) * s
             && y >= HEADER * s
             && y < (HEADER + SEARCH) * s
     }
@@ -2489,7 +2691,7 @@ impl Window {
     fn on_clear(&self, x: f32, y: f32) -> bool {
         !self.search.is_empty()
             && self.in_search(x, y)
-            && x >= (SIDEBAR - NAV_PAD - 26.0) * self.scale
+            && x >= (SIDEBAR - NAV_END - 26.0) * self.scale
     }
 
     /// Gives the search field the keyboard, or takes it back.
@@ -3403,8 +3605,8 @@ impl Window {
             news.card.width(),
             news.card.height(),
         );
-        crate::render::fill_rounded(canvas, x, y, w, h, 12.0 * s, rgb(content()));
-        ring(canvas, x, y, w, h, 12.0 * s, 1.0, ink(0.14));
+        crate::render::fill_rounded(canvas, x, y, w, h, CARD_RADIUS * s, rgb(content()));
+        ring(canvas, x, y, w, h, CARD_RADIUS * s, 1.0, ink(0.14));
 
         let (cx, pad) = (x + w / 2.0, NEWS_PAD * s);
         let mut top = y + pad;
@@ -3494,23 +3696,41 @@ impl Window {
         let s = self.scale;
         let id = Transform::identity();
         if let Some(side) = Rect::from_xywh(0.0, 0.0, SIDEBAR * s, self.height) {
-            canvas.fill_rect(side, &crate::render::paint(rgb(sidebar_bg())), id, None);
+            canvas.fill_rect(side, &crate::render::paint(rgb(content())), id, None);
         }
-        if let Some(line) = Rect::from_xywh(SIDEBAR * s - 1.0, 0.0, 1.0, self.height) {
-            canvas.fill_rect(line, &crate::render::paint(ink(0.09)), id, None);
-        }
-        self.draw_list(canvas);
-        // What's scrolled past the list's ends goes under these.
-        let list_end = LIST_TOP * s + self.list_height();
-        for (top, height) in [(0.0, LIST_TOP * s), (list_end, self.height - list_end)] {
-            if let Some(strip) = Rect::from_xywh(0.0, top, SIDEBAR * s - 1.0, height) {
-                canvas.fill_rect(strip, &crate::render::paint(rgb(sidebar_bg())), id, None);
+        let (x, y) = (PANEL_INSET * s, PANEL_INSET * s);
+        let (w, h) = ((SIDEBAR - PANEL_INSET) * s, self.height - 2.0 * y);
+        let r = PANEL_RADIUS * s;
+        let dark = crate::theme::dark();
+        let Some(panel) = rounded_rect(x, y, w, h, r) else {
+            return;
+        };
+        // Its shadow and fill are the slowest part of the window to draw, and rarely change.
+        let key = (self.height.to_bits(), s.to_bits(), dark, sidebar_bg());
+        BACKDROP.with_borrow_mut(|kept| {
+            if kept.as_ref().is_none_or(|(of, _)| *of != key) {
+                *kept = backdrop(s, self.height).map(|picture| (key, picture));
             }
+            if let Some((_, picture)) = kept {
+                crate::render::blit(canvas, picture, 0.0, 0.0, 1.0);
+            }
+        });
+        self.draw_shore(canvas);
+        canvas.stroke_shape(
+            &panel,
+            &crate::render::paint(ink(if dark { 0.14 } else { 0.1 })),
+            &Stroke::default(),
+        );
+        // The list is drawn on its own, so what's scrolled past its ends is cut off.
+        let (across, down) = (SIDEBAR * s, self.list_height());
+        if let Some(mut list) = Pixmap::new(across.round() as u32, down.max(1.0).round() as u32) {
+            self.draw_list(&mut list);
+            crate::render::blit(canvas, &list, 0.0, LIST_TOP * s, 1.0);
         }
         self.draw_lights(canvas);
         self.draw_search(canvas);
         // Limani and its version at the foot of the sidebar.
-        let foot = self.height - 18.0 * s;
+        let foot = self.height - 26.0 * s;
         write(
             canvas,
             "Limani",
@@ -3532,7 +3752,7 @@ impl Window {
                 version,
                 11.0 * s,
                 false,
-                (SIDEBAR - NAV_PAD - 8.0) * s - used as f32,
+                (SIDEBAR - NAV_END - 8.0) * s - used as f32,
                 foot,
                 0.55,
                 (100.0 * s) as u32,
@@ -3540,17 +3760,53 @@ impl Window {
         }
     }
 
+    /// The harbor at the sidebar's foot, the Buddy that's picked on its quay. It gives way
+    /// when the list reaches down to it.
+    fn draw_shore(&self, canvas: &mut Pixmap) {
+        let s = self.scale;
+        let px = ((2.0 * s).floor() as u32).max(1);
+        let bottom = (self.height - SHORE_FOOT * s).round();
+        if LIST_TOP * s + self.nav_height() > bottom - SHORE_HIGH * px as f32 {
+            return;
+        }
+        let (width, height) = (
+            ((SIDEBAR - PANEL_INSET) * s).round() as u32,
+            (SHORE * s).round() as u32,
+        );
+        let across = width.div_ceil(px) as i32;
+        let view = harbour::View {
+            dark: crate::theme::dark(),
+            ms: 0,
+            sky: false,
+            boat: across * 24 / 100,
+        };
+        let Some(mut shore) = harbour::picture(width, height, px, &view) else {
+            return;
+        };
+        let settings = &self.values.settings;
+        if let Some(picture) = usize::from(settings.buddy)
+            .checked_sub(1)
+            .and_then(|index| crate::buddy::picture(index, 0, settings.buddy_look(), px))
+        {
+            let x = across * 44 / 100 * px as i32;
+            let y = height as i32 - 8 * px as i32 - picture.height() as i32;
+            crate::render::blit(&mut shore, &picture, x as f32, y as f32, 1.0);
+        }
+        crate::render::blit(canvas, &shore, PANEL_INSET * s, bottom - height as f32, 1.0);
+    }
+
     /// The sidebar's entries, the one shown filled with the accent.
     fn draw_list(&self, canvas: &mut Pixmap) {
         let s = self.scale;
         let searching = self.searching();
         let nav = self.nav();
-        let (x, w) = (NAV_PAD * s, (SIDEBAR - 2.0 * NAV_PAD) * s);
+        let (x, w) = (NAV_PAD * s, NAV_WIDE * s);
         let (_, tile, name_size) = self.sidebar_look();
         let tile = tile * s;
         let tx = x + 6.0 * s;
         for (i, n) in nav.iter().enumerate() {
-            let (top, h) = (LIST_TOP * s + n.top - self.nav_scroll, n.height);
+            let (top, h) = (n.top - self.nav_scroll, n.height);
+            let round = CHOSEN_ROUND * s;
             let chosen = if searching {
                 self.picked == Some(i)
             } else {
@@ -3558,15 +3814,15 @@ impl Window {
             };
             if chosen {
                 let fill = crate::theme::accent(255);
-                crate::render::fill_rounded(canvas, x, top, w, h, 7.0 * s, fill);
+                crate::render::fill_rounded(canvas, x, top, w, h, round, fill);
             } else if self.hover == Hover::Entry(i) {
-                crate::render::fill_rounded(canvas, x, top, w, h, 7.0 * s, ink(0.08));
+                crate::render::fill_rounded(canvas, x, top, w, h, round, ink(0.08));
             }
             match n.entry {
                 Entry::Page(page) => {
                     let page = &PAGES[page];
                     draw_tile(canvas, page, tx, top + (h - tile) / 2.0, tile);
-                    let (name_x, room) = (tx + tile + 8.0 * s, (w - tile - 20.0 * s) as u32);
+                    let (name_x, room) = (tx + tile + 8.0 * s, (w - tile - 14.0 * s) as u32);
                     let mid = top + h / 2.0;
                     if chosen {
                         write_white(canvas, page.name, name_size * s, name_x, mid, room);
@@ -3609,13 +3865,13 @@ impl Window {
             }
         }
         if searching && nav.is_empty() {
-            let (mid, room) = ((LIST_TOP + 16.0) * s, w as u32);
+            let (mid, room) = (16.0 * s, w as u32);
             write(canvas, "No Results", 13.0 * s, false, tx, mid, 0.55, room);
         }
         let (view, total) = (self.list_height(), self.nav_height());
         if total > view + 0.5 {
             let length = (view * view / total).max(24.0 * s);
-            let at = LIST_TOP * s + (view - length) * (self.nav_scroll / (total - view));
+            let at = (view - length) * (self.nav_scroll / (total - view));
             crate::render::fill_rounded(
                 canvas,
                 (SIDEBAR - 7.0) * s,
@@ -3633,8 +3889,8 @@ impl Window {
     fn draw_search(&self, canvas: &mut Pixmap) {
         let s = self.scale;
         let (x, y) = (NAV_PAD * s, HEADER * s);
-        let (w, h) = ((SIDEBAR - 2.0 * NAV_PAD) * s, SEARCH * s);
-        let Some(shape) = rounded_rect(x, y, w, h, 8.0 * s) else {
+        let (w, h) = (NAV_WIDE * s, SEARCH * s);
+        let Some(shape) = rounded_rect(x, y, w, h, h / 2.0) else {
             return;
         };
         canvas.fill_shape(&shape, &crate::render::paint(card_fill()));
@@ -3724,11 +3980,15 @@ impl Window {
                     );
                 }
             }
-            if let Some(shape) =
-                rounded_rect(r.left(), top + r.top(), r.width(), r.height(), 10.0 * s)
-            {
-                canvas.fill_shape(&shape, &crate::render::paint(card_fill()));
-                canvas.stroke_shape(&shape, &crate::render::paint(ink(0.09)), &Stroke::default());
+            let (x, y) = (r.left(), top + r.top());
+            let round = CARD_RADIUS * s;
+            let filled = laid.rows.iter().any(|p| {
+                matches!(p.control, Control::Update | Control::BuddyPreview)
+                    && p.row.top() == r.top()
+            });
+            if !filled {
+                let fill = over_content(card_fill());
+                crate::render::fill_rounded(canvas, x, y, r.width(), r.height(), round, fill);
             }
             if let Some(intro) = &panel.intro {
                 let (x, mid) = (r.left() + INDENT * s, top + r.top() + ROW / 2.0 * s);
@@ -3766,6 +4026,10 @@ impl Window {
                 Some(_) => (p.target.left() - 9.0 * s, p.target.width() + 18.0 * s),
                 None => (p.row.left(), p.row.width()),
             };
+            if p.control == Control::Update {
+                self.draw_hero(canvas, p, top);
+                continue;
+            }
             if self.found == Some(p.control) {
                 crate::render::fill_rounded(
                     canvas,
@@ -3935,14 +4199,6 @@ impl Window {
                     let fill = if hot { rgb((255, 105, 95)) } else { rgb(RED) };
                     self.draw_button(canvas, target, "Uninstall…", fill, true, dim)
                 }
-                Control::Update => self.draw_button(
-                    canvas,
-                    target,
-                    crate::update::button(),
-                    ink(if hot { 0.32 } else { 0.22 }),
-                    false,
-                    dim,
-                ),
                 Control::Restart => self.draw_button(
                     canvas,
                     target,
@@ -4553,18 +4809,180 @@ impl Window {
         );
     }
 
-    /// The Buddy as it is set up, on a strip of the screen.
-    fn draw_buddy_preview(&self, canvas: &mut Pixmap, area: Rect) {
+    /// The picture at the top of General: the harbor, with Limani's name, its version and the
+    /// button that looks for a newer one. `p` is its row, and `top` the page's top.
+    fn draw_hero(&self, canvas: &mut Pixmap, p: &Placed, top: f32) {
         let s = self.scale;
-        let settings = &self.values.settings;
-        let Some(picture) = settings_scenes::buddy_preview(s, settings, crate::theme::dark())
-        else {
+        let (x, y) = (p.row.left().round(), (top + p.row.top()).round());
+        let (width, height) = (p.row.width().round() as u32, p.row.height().round() as u32);
+        let px = ((3.0 * s).floor() as u32).max(1);
+        let view = harbour::View {
+            dark: crate::theme::dark(),
+            ms: 0,
+            sky: true,
+            boat: width.div_ceil(px) as i32 * 24 / 100,
+        };
+        let Some(mut hero) = harbour::picture(width, height, px, &view) else {
             return;
         };
-        let (x, y) = (area.left().round(), area.top().round());
-        crate::render::blit(canvas, &picture, x, y, 1.0);
-        let (w, h) = (picture.width() as f32, picture.height() as f32);
-        ring(canvas, x, y, w, h, 6.0 * s, 1.0, ink(0.12));
+        let room = width;
+        // Each line in the middle of the picture, as the button is.
+        let middle = |used: u32| ((width as f32 - used as f32) / 2.0).round();
+        let name = text::Style {
+            size: 34.0 * s,
+            bold: true,
+        };
+        if let Some((glyphs, used)) = text::render_serif("Limani", &name, room) {
+            over_picture(&mut hero, &glyphs, name.size, middle(used), 36.0 * s);
+        }
+        let said = crate::update::note().unwrap_or(concat!("Version ", env!("CARGO_PKG_VERSION")));
+        let style = text::Style {
+            size: 12.5 * s,
+            bold: false,
+        };
+        if let Some((glyphs, used)) = render(said, &style, room) {
+            over_picture(&mut hero, &glyphs, style.size, middle(used), 62.0 * s);
+        }
+        // The button: dark glass over the picture, whatever the theme.
+        let at = p.target.left() - x;
+        let (top_at, w, h) = (HERO_BUTTON_TOP * s, p.target.width(), p.target.height());
+        let dim = if self.enabled(p.control) { 1.0 } else { 0.5 };
+        let hot = self.hover == Hover::Control(p.control);
+        let glass = Color::from_rgba8(10, 12, 30, if hot { 200 } else { 150 });
+        crate::render::fill_rounded(&mut hero, at, top_at, w, h, h / 2.0, glass);
+        ring(&mut hero, at, top_at, w, h, h / 2.0, 1.0, white(0.2));
+        if let Some((glyphs, used)) = render(crate::update::button(), &style, w as u32) {
+            let tx = at + (w - used as f32) / 2.0;
+            let ty = top_at + (h - glyphs.height() as f32) / 2.0 - lift(style.size);
+            crate::render::blit(&mut hero, &glyphs, tx, ty, dim);
+        }
+        // A search led here.
+        if self.found == Some(p.control) {
+            let (w, h, out) = (width as f32, height as f32, 1.5 * s);
+            ring(
+                &mut hero,
+                out,
+                out,
+                w - 2.0 * out,
+                h - 2.0 * out,
+                CARD_RADIUS * s - out,
+                3.0 * s,
+                crate::theme::accent(255),
+            );
+        }
+        round_off(&mut hero, CARD_RADIUS * s, None);
+        crate::render::blit(canvas, &hero, x, y, 1.0);
+    }
+
+    /// The stage `width` by `height` pixels: the harbor, a Dock on its quay, and the Buddy
+    /// that's picked strolling along it under its name.
+    fn stage_picture(&self, width: u32, height: u32) -> Option<Pixmap> {
+        let s = self.scale;
+        let (w, h) = (width as f32, height as f32);
+        let px = ((3.0 * s + 0.4).floor() as u32).max(1);
+        let moving = animations();
+        let ms = if moving { self.stage_ms } else { 0 };
+        let view = harbour::View {
+            dark: crate::theme::dark(),
+            ms,
+            sky: true,
+            boat: width.div_ceil(px) as i32 * 24 / 100,
+        };
+        let mut stage = harbour::picture(width, height, px, &view)?;
+
+        // A Dock of glass, with colored tiles for its icons.
+        const ICONS: [u32; 10] = [
+            0x5a5a62, 0x4284f4, 0xfbbc04, 0x9b6cda, 0x36a878, 0xec5b79, 0xfb8434, 0x3cc0d4,
+            0x808ae4, 0xc86cac,
+        ];
+        let (dock_w, dock_h) = ((440.0 * s).min(w - 24.0 * s), 42.0 * s);
+        let (x, y) = ((w - dock_w) / 2.0, h - 10.0 * s - dock_h);
+        let round = CARD_RADIUS * s;
+        let pane = white(if view.dark { 0.14 } else { 0.34 });
+        crate::render::fill_rounded(&mut stage, x, y, dock_w, dock_h, round, pane);
+        ring(&mut stage, x, y, dock_w, dock_h, round, 1.0, white(0.3));
+        let (side, gap) = (30.0 * s, 7.0 * s);
+        let count = (((dock_w - 16.0 * s + gap) / (side + gap)) as usize).min(ICONS.len());
+        let row = count as f32 * (side + gap) - gap;
+        for (i, &colour) in ICONS.iter().take(count).enumerate() {
+            let at = (w - row) / 2.0 + i as f32 * (side + gap);
+            let colour =
+                Color::from_rgba8((colour >> 16) as u8, (colour >> 8) as u8, colour as u8, 255);
+            let top = y + (dock_h - side) / 2.0;
+            crate::render::fill_rounded(&mut stage, at, top, side, side, 10.0 * s, colour);
+        }
+
+        let settings = &self.values.settings;
+        let index = usize::from(settings.buddy).checked_sub(1);
+        if let Some(index) = index {
+            let floats = crate::buddy::floats(index);
+            let reach = (w * 0.26).min(w / 2.0 - 80.0 * s).max(0.0);
+            let (away, face, left) = if moving {
+                stroll(ms, reach)
+            } else {
+                (0.0, 0, false)
+            };
+            let face = if floats { 0 } else { face };
+            let lift = if floats {
+                (4.0 + 2.0 * (ms as f32 / 400.0).sin().round() * 2.0) * s
+            } else {
+                0.0
+            };
+            if let Some(picture) = crate::buddy::picture(index, face, settings.buddy_look(), 1) {
+                let big = px as f32;
+                let across = picture.width() as f32 * big;
+                let from = (w / 2.0 + away - across / 2.0).round();
+                let top = (h - 51.0 * s - picture.height() as f32 * big - lift).round();
+                // Turned round by drawing it from its right edge leftwards.
+                let turn = left && crate::buddy::turns(index, face >= crate::buddy::WALK);
+                let (along, from) = if turn {
+                    (-big, from + across)
+                } else {
+                    (big, from)
+                };
+                stage.draw_pixmap(
+                    0,
+                    0,
+                    picture.as_ref(),
+                    &PixmapPaint {
+                        quality: FilterQuality::Nearest,
+                        ..PixmapPaint::default()
+                    },
+                    Transform::from_row(along, 0.0, 0.0, big, from, top),
+                    None,
+                );
+            }
+        }
+        let mut name = index
+            .map_or("No Buddy", |i| crate::buddy::NAMES[i])
+            .to_owned();
+        if let Some(first) = name.get_mut(0..1) {
+            first.make_ascii_uppercase();
+        }
+        let style = text::Style {
+            size: 17.0 * s,
+            bold: true,
+        };
+        if let Some((glyphs, _)) = render(&name, &style, (200.0 * s) as u32) {
+            over_picture(&mut stage, &glyphs, style.size, 18.0 * s, 25.0 * s);
+        }
+        Some(stage)
+    }
+
+    /// The stage as it stands on the page, with nothing clear: what's put on the window when
+    /// only the stage has moved.
+    fn stage_over_page(&self, width: u32, height: u32) -> Option<Pixmap> {
+        let mut stage = self.stage_picture(width, height)?;
+        round_off(&mut stage, CARD_RADIUS * self.scale, Some(content()));
+        Some(stage)
+    }
+
+    fn draw_buddy_preview(&self, canvas: &mut Pixmap, area: Rect) {
+        let (width, height) = (area.width().round() as u32, area.height().round() as u32);
+        if let Some(mut stage) = self.stage_picture(width, height) {
+            round_off(&mut stage, CARD_RADIUS * self.scale, None);
+            crate::render::blit(canvas, &stage, area.left(), area.top(), 1.0);
+        }
     }
 
     /// None, and the Buddy wearing each accessory, over its name. One it has no room for shows
@@ -4572,8 +4990,10 @@ impl Window {
     fn draw_wear(&self, canvas: &mut Pixmap, area: Rect, dim: f32) {
         let s = self.scale;
         let cell = area.width() / WEAR_CHOICES as f32;
-        let side = (BUDDY_SAMPLE * s).round();
         let px = (s.round() as u32).max(1);
+        // As in the roster, in the middle of the accent's 66 points, which start 2 above.
+        let tall = (crate::buddy::SIDE * px) as f32;
+        let picture_top = (area.top() + 31.0 * s - (tall + NAME_UNDER * 2.0 * s) / 2.0).round();
         let settings = &self.values.settings;
         // While it's off the cat stands in, greyed out.
         let index = usize::from(settings.buddy)
@@ -4585,9 +5005,23 @@ impl Window {
         for i in 0..WEAR_CHOICES {
             let wear = i.checked_sub(1).map(|i| crate::buddy::Wear::ALL[i]);
             let cx = area.left() + cell * (i as f32 + 0.5);
-            let (x, y) = ((cx - side / 2.0).round(), area.top().round());
+            let y = area.top().round();
             let fits = self.wearable(i);
             let fade = if fits { dim } else { dim * 0.6 };
+            let chosen = wear == worn;
+            if chosen {
+                let mut fill = crate::theme::accent(255);
+                fill.apply_opacity(dim);
+                crate::render::fill_rounded(
+                    canvas,
+                    cx - cell / 2.0 + 2.0 * s,
+                    y - 2.0 * s,
+                    cell - 4.0 * s,
+                    66.0 * s,
+                    CHOSEN_ROUND * s,
+                    fill,
+                );
+            }
             let picture = match wear {
                 Some(wear) if !fits => crate::buddy::accessory(wear, px * 2),
                 _ => {
@@ -4600,51 +5034,51 @@ impl Window {
             };
             if let Some(picture) = picture {
                 let left = (cx - picture.width() as f32 / 2.0).round();
-                let top = (y + (side - picture.height() as f32) / 2.0).round();
+                let top = (picture_top + (tall - picture.height() as f32) / 2.0).round();
                 crate::render::blit(canvas, &picture, left, top, fade);
             }
-            let chosen = wear == worn;
+            let label = wear.map_or("None", crate::buddy::Wear::label);
+            let mid = picture_top + tall + NAME_UNDER * s;
             if chosen {
-                let out = 3.0 * s;
-                let mut colour = crate::theme::accent_switch(255);
-                colour.apply_opacity(dim);
-                ring(
-                    canvas,
-                    x - out,
-                    y - out,
-                    side + 2.0 * out,
-                    side + 2.0 * out,
-                    10.0 * s,
-                    2.5 * s,
-                    colour,
-                );
+                write_white_centred(canvas, label, 10.5 * s, true, cx, mid, fade);
+            } else {
+                let limit = area.right() + INDENT * s;
+                write_centred(canvas, label, 10.5 * s, false, cx, mid, limit, 0.55 * fade);
             }
-            write_centred(
-                canvas,
-                wear.map_or("None", crate::buddy::Wear::label),
-                10.5 * s,
-                chosen,
-                cx,
-                area.top() + (BUDDY_SAMPLE + 6.0 + PICK_NAME / 2.0) * s,
-                area.right() + INDENT * s,
-                if chosen { 0.92 } else { 0.55 } * fade,
-            );
         }
     }
 
-    /// Off, and each character's face, over its name, the chosen one ringed in the accent.
+    /// Off, and each character's face, over its name, the chosen one on the accent.
     fn draw_buddies(&self, canvas: &mut Pixmap, area: Rect) {
         let s = self.scale;
         let cell = area.width() / BUDDY_PER_ROW as f32;
-        let side = (BUDDY_SAMPLE * s).round();
+        let px = (s.round() as u32).max(1);
+        // A picture and the name just under it, together in the middle of the cell.
+        let tall = (crate::buddy::SIDE * px) as f32;
+        let above = (((BUDDY_STRIDE - 2.0) * s - tall - NAME_UNDER * 2.0 * s) / 2.0).max(0.0);
         for i in 0..BUDDY_CHOICES {
             let (row, column) = (i / BUDDY_PER_ROW, i % BUDDY_PER_ROW);
             let cx = area.left() + cell * (column as f32 + 0.5);
             let top = area.top() + row as f32 * BUDDY_STRIDE * s;
-            let (x, y) = ((cx - side / 2.0).round(), top.round());
+            let chosen = usize::from(self.values.settings.buddy) == i;
+            if chosen {
+                crate::render::fill_rounded(
+                    canvas,
+                    cx - cell / 2.0 + 2.0 * s,
+                    top + s,
+                    cell - 4.0 * s,
+                    (BUDDY_STRIDE - 2.0) * s,
+                    CHOSEN_ROUND * s,
+                    crate::theme::accent(255),
+                );
+            }
+            let picture_top = (top + s + above).round();
             let name = if i == 0 {
                 // Off: an empty square with a slash through it.
-                ring(canvas, x, y, side, side, 8.0 * s, 1.5 * s, ink(0.25));
+                let side = tall;
+                let (x, y) = ((cx - side / 2.0).round(), picture_top);
+                let line = if chosen { white(0.7) } else { ink(0.25) };
+                ring(canvas, x, y, side, side, 8.0 * s, 1.5 * s, line);
                 let mut slash = PathBuilder::new();
                 slash.move_to(x + side * 0.3, y + side * 0.7);
                 slash.line_to(x + side * 0.7, y + side * 0.3);
@@ -4655,7 +5089,7 @@ impl Window {
                     };
                     canvas.stroke_path(
                         &slash,
-                        &crate::render::paint(ink(0.25)),
+                        &crate::render::paint(line),
                         &stroke,
                         Transform::identity(),
                         None,
@@ -4663,43 +5097,24 @@ impl Window {
                 }
                 "Off"
             } else {
-                let px = (s.round() as u32).max(1);
                 let look = crate::buddy::Look::default();
                 if let Some(picture) = crate::buddy::picture(i - 1, 0, look, px) {
                     let left = (cx - picture.width() as f32 / 2.0).round();
-                    crate::render::blit(canvas, &picture, left, y, 1.0);
+                    crate::render::blit(canvas, &picture, left, picture_top, 1.0);
                 }
                 crate::buddy::NAMES[i - 1]
             };
-            let chosen = usize::from(self.values.settings.buddy) == i;
-            if chosen {
-                let out = 3.0 * s;
-                let colour = crate::theme::accent_switch(255);
-                ring(
-                    canvas,
-                    x - out,
-                    y - out,
-                    side + 2.0 * out,
-                    side + 2.0 * out,
-                    10.0 * s,
-                    2.5 * s,
-                    colour,
-                );
-            }
             let mut label = name.to_owned();
             if let Some(first) = label.get_mut(0..1) {
                 first.make_ascii_uppercase();
             }
-            write_centred(
-                canvas,
-                &label,
-                11.0 * s,
-                chosen,
-                cx,
-                top + (BUDDY_SAMPLE + 6.0 + PICK_NAME / 2.0) * s,
-                area.right() + INDENT * s,
-                if chosen { 0.92 } else { 0.55 },
-            );
+            let mid = picture_top + tall + NAME_UNDER * s;
+            if chosen {
+                write_white_centred(canvas, &label, 11.0 * s, true, cx, mid, 1.0);
+            } else {
+                let limit = area.right() + INDENT * s;
+                write_centred(canvas, &label, 11.0 * s, false, cx, mid, limit, 0.55);
+            }
         }
     }
 
@@ -5087,7 +5502,7 @@ impl Window {
         let (x, y, w, h) = (area.left(), area.top(), area.width(), area.height());
         let mut fill = fill;
         fill.apply_opacity(opacity);
-        crate::render::fill_rounded(canvas, x, y, w, h, 6.0 * s, fill);
+        crate::render::fill_rounded(canvas, x, y, w, h, h / 2.0, fill);
         let style = text::Style {
             size: 12.5 * s,
             bold: false,
@@ -5165,7 +5580,7 @@ impl Window {
             c
         };
         let (x, y, w, h) = (area.left(), area.top(), area.width(), area.height());
-        crate::render::fill_rounded(canvas, x, y, w, h, 6.0 * s, fade(ink(0.1)));
+        crate::render::fill_rounded(canvas, x, y, w, h, h / 2.0, fade(ink(0.1)));
         let each = w / names.len() as f32;
         let on = self.segment_on(control);
         let style = text::Style {
@@ -5182,7 +5597,7 @@ impl Window {
                     y + inset,
                     each - 2.0 * inset,
                     h - 2.0 * inset,
-                    4.5 * s,
+                    h / 2.0 - inset,
                     fade(crate::theme::accent_switch(255)),
                 );
             }
@@ -5220,7 +5635,7 @@ impl Window {
         };
         if hot {
             let (x, w) = (left - 8.0 * s, area.right() - left + 11.0 * s);
-            crate::render::fill_rounded(canvas, x, y, w, h, 6.0 * s, fade(ink(0.08)));
+            crate::render::fill_rounded(canvas, x, y, w, h, h / 2.0, fade(ink(0.08)));
         }
         let top = cy - glyphs.height() as f32 / 2.0 - lift(style.size);
         crate::render::blit_text(canvas, &glyphs, left, top, 0.92 * opacity);
@@ -5232,17 +5647,45 @@ impl Window {
         let hwnd = self.hwnd;
         let mut ps = PAINTSTRUCT::default();
         let dc = unsafe { BeginPaint(hwnd, &mut ps) };
-        if let Some(canvas) = self.draw() {
-            // Windows wants blue, green, red; the picture is opaque, so no alpha to undo.
-            let mut bits = canvas.data().to_vec();
+        self.paint_to(dc, ps.rcPaint);
+        unsafe {
+            let _ = EndPaint(hwnd, &ps);
+        }
+    }
+
+    /// Puts on `dc` what `dirty` asks for.
+    fn paint_to(&self, dc: HDC, dirty: RECT) {
+        // The stage's timer asks for the stage alone: the rest stays as it is.
+        let on_stage = self.stage_place().filter(|&(x, y, width, height)| {
+            let header = (HEADER * self.scale).ceil() as i32;
+            !self.news
+                && dirty.left >= x
+                && dirty.right <= x + width as i32
+                && dirty.top >= y.max(header)
+                && dirty.bottom <= y + height as i32
+        });
+        let (picture, x, y, from) = match on_stage {
+            Some((x, y, width, height)) => {
+                // What's under the header stays under it.
+                let from = ((HEADER * self.scale).ceil() as i32 - y).max(0) as u32;
+                (self.stage_over_page(width, height), x, y, from)
+            }
+            None => (self.draw(), 0, 0, 0),
+        };
+        if let Some(mut canvas) = picture {
+            // Windows wants blue, green, red; the picture is opaque, so no alpha to undo. It's
+            // turned where it is: a copy would be the window's size again.
+            let skip = from.min(canvas.height()) as usize * canvas.width() as usize * 4;
+            let (width, lines) = (canvas.width(), canvas.height().saturating_sub(from));
+            let bits = &mut canvas.data_mut()[skip..];
             for pixel in bits.chunks_exact_mut(4) {
                 pixel.swap(0, 2);
             }
             let info = BITMAPINFO {
                 bmiHeader: BITMAPINFOHEADER {
                     biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                    biWidth: canvas.width() as i32,
-                    biHeight: -(canvas.height() as i32),
+                    biWidth: width as i32,
+                    biHeight: -(lines as i32),
                     biPlanes: 1,
                     biBitCount: 32,
                     biCompression: BI_RGB.0,
@@ -5253,22 +5696,19 @@ impl Window {
             unsafe {
                 SetDIBitsToDevice(
                     dc,
+                    x,
+                    y + from as i32,
+                    width,
+                    lines,
                     0,
                     0,
-                    canvas.width(),
-                    canvas.height(),
                     0,
-                    0,
-                    0,
-                    canvas.height(),
+                    lines,
                     bits.as_ptr().cast(),
                     &info,
                     DIB_RGB_COLORS,
                 );
             }
-        }
-        unsafe {
-            let _ = EndPaint(hwnd, &ps);
         }
     }
 }
@@ -5331,6 +5771,100 @@ fn write_white(canvas: &mut Pixmap, text: &str, size: f32, x: f32, mid: f32, max
     if let Some((glyphs, _)) = render(text, &style, max_width.max(1)) {
         let y = mid - glyphs.height() as f32 / 2.0 - lift(size);
         crate::render::blit(canvas, &glyphs, x, y, 1.0);
+    }
+}
+
+/// Writes `text` in white, centred on `cx` as `write_centred` does.
+fn write_white_centred(
+    canvas: &mut Pixmap,
+    text: &str,
+    size: f32,
+    bold: bool,
+    cx: f32,
+    mid: f32,
+    opacity: f32,
+) {
+    let style = text::Style { size, bold };
+    if let Some((glyphs, used)) = render(text, &style, (size * 12.0) as u32) {
+        let y = mid - glyphs.height() as f32 / 2.0 - lift(size);
+        crate::render::blit(canvas, &glyphs, cx - used as f32 / 2.0, y, opacity);
+    }
+}
+
+/// Writes a drawn text in white with its shadow, its left at `x` and its middle at `mid`.
+fn over_picture(canvas: &mut Pixmap, glyphs: &Pixmap, size: f32, x: f32, mid: f32) {
+    let y = mid - glyphs.height() as f32 / 2.0 - lift(size);
+    let shade = crate::render::tinted(glyphs, (0, 0, 0));
+    let off = (size / 14.0).round().max(1.0);
+    // A halo all round, and more below, so the words read over a light sky too.
+    for (dx, dy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
+        crate::render::blit(canvas, &shade, x + dx, y + dy, 0.3);
+    }
+    crate::render::blit(canvas, &shade, x + off, y + off, 0.45);
+    crate::render::blit(canvas, glyphs, x, y, 1.0);
+}
+
+/// Whether Windows' animation effects are on.
+fn animations() -> bool {
+    let mut on = windows::core::BOOL::from(true);
+    unsafe {
+        let _ = SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some((&raw mut on).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        );
+    }
+    on.as_bool()
+}
+
+/// Rounds `picture`'s corners to radius `round`, letting `under` show outside them, or
+/// nothing. Only the corners are gone over.
+fn round_off(picture: &mut Pixmap, round: f32, under: Option<(u8, u8, u8)>) {
+    let (w, h) = (picture.width() as usize, picture.height() as usize);
+    let round = round.min(w as f32 / 2.0).min(h as f32 / 2.0).max(0.0);
+    let side = (round.ceil() as usize).min(w).min(h);
+    let under = under.map_or([0; 4], |(r, g, b)| [r, g, b, 255]);
+    let data = picture.data_mut();
+    for y in 0..side {
+        for x in 0..side {
+            let off = (round - x as f32 - 0.5).hypot(round - y as f32 - 0.5);
+            // How much of the pixel is inside the curve.
+            let inside = (round - off + 0.5).clamp(0.0, 1.0);
+            if inside >= 1.0 {
+                continue;
+            }
+            for (column, row) in [
+                (x, y),
+                (w - 1 - x, y),
+                (x, h - 1 - y),
+                (w - 1 - x, h - 1 - y),
+            ] {
+                let pixel = &mut data[(row * w + column) * 4..][..4];
+                for (c, &other) in pixel.iter_mut().zip(&under) {
+                    *c = (f32::from(*c) * inside + f32::from(other) * (1.0 - inside)).round() as u8;
+                }
+            }
+        }
+    }
+}
+
+/// Where the Buddy is on its stage `ms` into its stroll, which goes `reach` either side of
+/// the middle: how far from the middle, its picture, and whether it faces left.
+fn stroll(ms: u64, reach: f32) -> (f32, u32, bool) {
+    let c = ms % 12_000;
+    let step = crate::buddy::WALK + (ms / 125 % 4) as u32;
+    let between = |from: f32, to: f32, start: u64, lasts: u64| {
+        from + (to - from) * (c - start) as f32 / lasts as f32
+    };
+    match c {
+        0..3000 => (0.0, u32::from(c % 1500 >= 1340), false),
+        3000..5500 => (between(0.0, reach, 3000, 2500), step, false),
+        // It smiles at the far end.
+        5500..6500 => (reach, 2, false),
+        6500..10_500 => (between(reach, -reach, 6500, 4000), step, true),
+        10_500..11_000 => (-reach, 0, true),
+        _ => (between(-reach, 0.0, 11_000, 1000), step, false),
     }
 }
 
@@ -6344,6 +6878,29 @@ unsafe extern "system" fn settings_proc(
             });
             LRESULT(0)
         }
+        WM_TIMER if wparam.0 == STAGE_TIMER => {
+            WINDOW.with_borrow_mut(|w| {
+                let Some(w) = w.as_mut().filter(|w| !w.news) else {
+                    return;
+                };
+                let Some((x, y, width, height)) = w.stage_place() else {
+                    return;
+                };
+                w.tick_stage();
+                let area = RECT {
+                    left: x,
+                    top: y.max((HEADER * w.scale).ceil() as i32),
+                    right: x + width as i32,
+                    bottom: y + height as i32,
+                };
+                if area.bottom > area.top {
+                    unsafe {
+                        let _ = InvalidateRect(Some(w.hwnd), Some(&area), false);
+                    }
+                }
+            });
+            LRESULT(0)
+        }
         WM_TIMER if wparam.0 == CARET_TIMER => {
             WINDOW.with_borrow_mut(|w| {
                 if let Some(w) = w.as_mut() {
@@ -6368,6 +6925,7 @@ unsafe extern "system" fn settings_proc(
             FULL.set(None);
             WINDOW.with_borrow_mut(|w| *w = None);
             TEXTS.with_borrow_mut(HashMap::clear);
+            BACKDROP.with_borrow_mut(|kept| *kept = None);
             settings_scenes::forget();
             COPIED.store(false, std::sync::atomic::Ordering::Relaxed);
             crate::running::own_window_changed();
@@ -6416,6 +6974,7 @@ unsafe extern "system" fn settings_proc(
                         && w.active != active
                     {
                         w.active = active;
+                        w.stir();
                         if w.typing {
                             w.blink(active);
                         }
@@ -6645,6 +7204,10 @@ fn register_class() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows::Win32::Graphics::Gdi::{
+        CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, HBITMAP, HGDIOBJ,
+        SelectObject,
+    };
 
     fn window() -> Window {
         Window {
@@ -6688,6 +7251,8 @@ mod tests {
             frame_tracking: false,
             news: false,
             newer: false,
+            stage_ms: 0,
+            stage_at: Instant::now(),
         }
     }
 
@@ -7454,7 +8019,8 @@ mod tests {
             for p in &laid.rows {
                 assert!(p.row.bottom() <= laid.bottom);
                 assert!(p.target.right() <= (WIDTH - GUTTER) * w.scale);
-                assert!(p.target.left() > SIDEBAR + GUTTER);
+                // The Buddy's stage fills its card from edge to edge.
+                assert!(p.target.left() >= SIDEBAR + GUTTER);
             }
         }
     }
@@ -7817,5 +8383,109 @@ mod tests {
             }
         }
         crate::theme::set_dark(true);
+    }
+
+    /// A picture the size of the window to paint into, without a window.
+    struct Screen {
+        dc: HDC,
+        bitmap: HBITMAP,
+        bits: *const u8,
+        len: usize,
+    }
+
+    impl Screen {
+        fn new(w: &Window) -> Screen {
+            let (width, height) = (w.width as i32, w.height as i32);
+            let info = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: width,
+                    biHeight: -height,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let dc = unsafe { CreateCompatibleDC(None) };
+            let mut bits = std::ptr::null_mut();
+            let bitmap =
+                unsafe { CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0) }
+                    .unwrap();
+            unsafe { SelectObject(dc, HGDIOBJ(bitmap.0)) };
+            Screen {
+                dc,
+                bitmap,
+                bits: bits.cast(),
+                len: (width * height * 4) as usize,
+            }
+        }
+
+        fn shown(&self) -> Vec<u8> {
+            unsafe {
+                let _ = GdiFlush();
+                std::slice::from_raw_parts(self.bits, self.len).to_vec()
+            }
+        }
+    }
+
+    impl Drop for Screen {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = DeleteDC(self.dc);
+                let _ = DeleteObject(HGDIOBJ(self.bitmap.0));
+            }
+        }
+    }
+
+    #[test]
+    fn the_stage_drawn_alone_lands_where_the_whole_window_would_put_it() {
+        let mut w = window();
+        w.page = BUDDY_PAGE;
+        w.values.settings.buddy = 6;
+        // Small enough that the page scrolls, and the stage goes under the header.
+        (w.width, w.height) = MIN_SIZE;
+        let screen = Screen::new(&w);
+        let whole = RECT {
+            left: 0,
+            top: 0,
+            right: w.width as i32,
+            bottom: w.height as i32,
+        };
+        for scroll in [0.0, 60.0] {
+            w.scroll = scroll;
+            w.stage_ms = 0;
+            w.paint_to(screen.dc, whole);
+            let before = screen.shown();
+            w.stage_ms = 4200;
+            let (x, y, width, height) = w.stage_place().unwrap();
+            let stage = RECT {
+                left: x,
+                top: y.max(HEADER as i32),
+                right: x + width as i32,
+                bottom: y + height as i32,
+            };
+            w.paint_to(screen.dc, stage);
+            let alone = screen.shown();
+            w.paint_to(screen.dc, whole);
+            let all = screen.shown();
+            // To within a rounding at the corners.
+            let off = alone.iter().zip(&all).filter(|(a, b)| a.abs_diff(**b) > 2);
+            assert_eq!(off.count(), 0, "scrolled {scroll}");
+            if animations() {
+                assert!(before != alone, "nothing moved");
+            }
+        }
+    }
+
+    #[test]
+    fn the_buddys_stroll_goes_out_and_back() {
+        assert_eq!(stroll(0, 100.0), (0.0, 0, false));
+        assert_eq!(stroll(5500, 100.0), (100.0, 2, false));
+        let (away, face, left) = stroll(8500, 100.0);
+        assert!(away.abs() < 1.0 && left && face >= crate::buddy::WALK);
+        assert_eq!(stroll(10_500, 100.0), (-100.0, 0, true));
+        assert_eq!(stroll(12_000, 100.0), stroll(0, 100.0));
     }
 }

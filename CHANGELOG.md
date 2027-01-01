@@ -10,10 +10,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - **Check for updates automatically**, under General in Limani Settings, off until you turn it on. Opening Settings then asks GitHub for the latest version, at most once a day, and says **Update Available** above the sidebar's pages when there is one. Nothing is downloaded or installed until you choose to.
 - Seven more Buddies: Dracula, Little Red Riding Hood, an otter, an axolotl, a robot, a baby dragon and a hooded statue.
-- **Make the Buddy your own**, on its page in Limani Settings: give its outfit or fur one of eight colors, and a crown, cap, sunglasses, headphones, scarf or bow, with a preview of it standing and walking. Buddies with a hat of their own take only the sunglasses and the scarf.
+- **Make the Buddy your own**, on its page in Limani Settings: give its outfit or fur one of eight colors, and a crown, cap, sunglasses, headphones, scarf or bow, with a preview of it strolling along a Dock. Buddies with a hat of their own take only the sunglasses and the scarf.
 
 ### Changed
 
+- Limani Settings has a new look. The sidebar floats as a rounded panel, with the harbor Limani is named for at its foot and your Buddy on the quay; cards and buttons are rounder; General opens on a picture of the harbor with the version and the update check; and on the Buddy's page the Buddy strolls a Dock by the water.
 - The Buddy has its own page in Limani Settings, under Appearance in the sidebar, where its picker was on the Appearance page itself.
 - The knight Buddy is redrawn, in charred armor with a glowing visor and a burning sword.
 - The other twelve Buddies from before are redrawn with more detail, and the gull now wears a sailor's cap.

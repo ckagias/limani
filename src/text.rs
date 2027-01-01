@@ -31,6 +31,11 @@ pub fn render(text: &str, style: &Style, max_width: u32) -> Option<(Pixmap, u32)
     draw(text, style, max_width, false, w!("Segoe UI Variable Text"))
 }
 
+/// Renders `text` as [`render`] does, in the serif of Limani's name on General.
+pub fn render_serif(text: &str, style: &Style, max_width: u32) -> Option<(Pixmap, u32)> {
+    draw(text, style, max_width, false, w!("Sitka Display"))
+}
+
 /// Renders `text` as [`render`] does, in a font whose letters are all one width, for code.
 pub fn render_mono(text: &str, style: &Style, max_width: u32) -> Option<(Pixmap, u32)> {
     draw(text, style, max_width, false, w!("Consolas"))
