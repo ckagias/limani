@@ -1115,6 +1115,18 @@ fn in_cell(cell: usize) -> u8 {
         })
         .map_or(0, |index| index as u8 + 1)
 }
+/// What a Buddy is called in Settings: its name in `buddy::NAMES` with a capital, but for the
+/// one whose name there is two words run together. Red Riding Hood in full overflows its cell.
+fn buddy_label(name: &str) -> String {
+    if name == "redhood" {
+        return "Red Hood".to_owned();
+    }
+    let mut label = name.to_owned();
+    if let Some(first) = label.get_mut(0..1) {
+        first.make_ascii_uppercase();
+    }
+    label
+}
 const BUDDY_CELL: f32 = 60.0;
 /// How many sit in a row, and so how many rows there are, and how far one row is from the next.
 const BUDDY_PER_ROW: usize = 7;
@@ -5006,12 +5018,10 @@ impl Window {
                 );
             }
         }
-        let mut name = index
-            .map_or("No Buddy", |i| crate::buddy::NAMES[i])
-            .to_owned();
-        if let Some(first) = name.get_mut(0..1) {
-            first.make_ascii_uppercase();
-        }
+        let name = index.map_or_else(
+            || "No Buddy".to_owned(),
+            |i| buddy_label(crate::buddy::NAMES[i]),
+        );
         let style = text::Style {
             size: 17.0 * s,
             bold: true,
@@ -5162,10 +5172,7 @@ impl Window {
                 }
                 crate::buddy::NAMES[index]
             };
-            let mut label = name.to_owned();
-            if let Some(first) = label.get_mut(0..1) {
-                first.make_ascii_uppercase();
-            }
+            let label = buddy_label(name);
             let mid = picture_top + tall + NAME_UNDER * s;
             if chosen {
                 write_white_centred(canvas, &label, 11.0 * s, true, cx, mid, 1.0);
