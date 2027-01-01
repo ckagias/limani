@@ -7,6 +7,7 @@ import buddy from '@pictures/buddy-0.9.18.webp';
 import spotlight from '@pictures/spotlight-settings.webp';
 import stats from '@pictures/system-stats.webp';
 import side from '@pictures/dock-side.webp';
+import settings from '@pictures/settings-general.webp';
 import { repo, version } from '../lib/site';
 
 type Release = { version: string; date: string; groups: { name: string; items: string[] }[] };
@@ -45,6 +46,7 @@ const titles: Record<string, string> = {
   '0.9.0': 'First release',
 };
 const pictures: Record<string, { src: ImageMetadata; alt: string; wide?: boolean }[]> = {
+  '0.9.22': [{ src: settings, alt: 'The new Limani Settings, with the harbor at the top of General' }],
   '0.9.18': [
     { src: seasons, alt: 'The four seasons over the desktop, each with a Buddy on the Dock', wide: true },
     { src: buddy, alt: 'The knight Buddy standing on the Dock', wide: true },
