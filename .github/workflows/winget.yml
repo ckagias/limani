@@ -15,7 +15,7 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
-      # v2, pinned to its commit: the step is given a token that can write to public repositories
+      # v2, pinned to its commit. The action still installs the newest komac, which gets the token.
       - uses: vedantmgoyal9/winget-releaser@b7370d4d152efdce803a26cc6ca9eee58cb2ad54
         with:
           identifier: ckagias.Limani
