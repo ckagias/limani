@@ -5,7 +5,7 @@ description: "What Limani keeps on your PC and when it goes online."
 
 ## When it goes online
 
-Limani runs on your PC. It goes online only when you click **Check for Updates…** in Settings, to ask GitHub for the latest release and, if you agree, download it. Web searches from [Spotlight](../spotlight/) open in your browser.
+Limani runs on your PC. It goes online only to ask GitHub for the latest release, when you click **Check for Updates…** in Settings or, with **Check for updates automatically** on, when you open Settings. It downloads an update only if you agree. Web searches from [Spotlight](../spotlight/) open in your browser.
 
 ## What it keeps
 

@@ -5,7 +5,7 @@ description: "Move to a newer version, or remove Limani."
 
 ## Update
 
-In **Limani Settings**, under **General**, click **Check for Updates…**. If there's a newer version, **Update** downloads and installs it, and your settings stay. If you use the zip, it takes you to the download instead. The next time you open Settings after an update, it shows what's new, once.
+In **Limani Settings**, under **General**, click **Check for Updates…**. If there's a newer version, **Update** downloads and installs it, and your settings stay. If you use the zip, it takes you to the download instead. The next time you open Settings after an update, it shows what's new, once. To be told about a new version, turn on **Check for updates automatically**.
 
 ## Uninstall
 
