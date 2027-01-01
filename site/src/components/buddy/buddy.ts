@@ -27,7 +27,7 @@ const SPEED = 90;
 /** How high a hop goes, in the art's own pixels. */
 const HOP_HIGH = 4;
 
-type Kind = 'front' | 'side' | 'sidewalk' | 'float';
+type Kind = 'front' | 'side' | 'sidewalk' | 'float' | 'swim';
 type Spot = 'left' | 'right' | 'home';
 type Act =
   | { do: 'rest'; for: number }
@@ -96,6 +96,10 @@ class Actor {
     wait: number,
   ) {
     this.act = rest(wait);
+  }
+
+  private get floats() {
+    return this.kind === 'float' || this.kind === 'swim';
   }
 
   private get walkway() {
@@ -168,7 +172,7 @@ class Actor {
     this.script = [];
     this.x = NaN;
     this.since = this.t;
-    this.draw(NEUTRAL, this.spot('home'), this.kind === 'float' ? 2 : 0);
+    this.draw(NEUTRAL, this.spot('home'), this.floats ? 2 : 0);
   }
 
   tick(elapsed: number) {
@@ -210,9 +214,9 @@ class Actor {
         break;
       case 'walk':
         // A floater glides: it keeps its resting picture and just slides along
-        if (this.kind !== 'float') face = WALK + (Math.floor(since / STEP_EVERY) % 4);
+        if (!this.floats) face = WALK + (Math.floor(since / STEP_EVERY) % 4);
     }
-    if (this.kind === 'float') {
+    if (this.floats) {
       const high = 2 + Math.sin((this.t / DRIFT_EVERY) * Math.PI * 2);
       // While it glides it moves in whole art pixels, so it doesn't jitter against the slide
       lift += this.act.do === 'walk' ? Math.round(high) : high;
@@ -222,7 +226,8 @@ class Actor {
 
   private draw(face: number, at: number, lift: number) {
     // The side views look the way they walk; the others look straight out
-    const flip = this.left && (this.kind === 'side' || (face >= WALK && this.kind === 'sidewalk'));
+    const flip =
+      this.left && (this.kind === 'side' || this.kind === 'swim' || (face >= WALK && this.kind === 'sidewalk'));
     const x = snap(at);
     const y = -snap(lift * this.k);
     const key = `${face} ${x} ${y} ${flip}`;
