@@ -1590,7 +1590,10 @@ mod tests {
     #[test]
     fn a_hat_of_its_own_leaves_room_for_sunglasses_and_a_scarf() {
         for (index, name) in NAMES.iter().enumerate() {
-            let hatted = ["knight", "wizard", "santa", "elf", "redhood", "statue"].contains(name);
+            let hatted = [
+                "knight", "wizard", "santa", "elf", "gull", "redhood", "statue",
+            ]
+            .contains(name);
             for wear in Wear::ALL {
                 let fits = !hatted || matches!(wear, Wear::Sunglasses | Wear::Scarf);
                 assert_eq!(wear.fits(index), fits, "{name} {}", wear.key());
