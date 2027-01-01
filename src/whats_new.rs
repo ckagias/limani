@@ -7,12 +7,12 @@ use crate::update::Version;
 
 /// The version the highlights are of; a version without its own shows no card. At a release,
 /// both change together.
-pub const VERSION: &str = "0.9.21";
+pub const VERSION: &str = "0.9.22";
 pub const HIGHLIGHTS: [&str; 4] = [
-    "Spotlight's calculator gets more sums right, and search finds Greek names without accents.",
-    "The Dock and menu bar follow a change of display scale, and music no longer hides tray icons.",
-    "Quick Look opens desktop files with Space, and wraps long lines of text.",
-    "Uninstalling asks whether to keep your settings or remove everything.",
+    "Limani Settings has a new look, with the harbor Limani is named for.",
+    "Twenty-seven Buddies on their own page, with colors and accessories to make one yours.",
+    "Win+Shift+D opens Limani Settings from anywhere.",
+    "Limani can check for updates by itself, once you turn that on under General.",
 ];
 
 /// The release's page, with everything that changed.
