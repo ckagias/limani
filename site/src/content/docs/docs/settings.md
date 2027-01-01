@@ -9,7 +9,7 @@ Changes apply at once. The same settings are kept in `%APPDATA%\Limani\settings.
 
 ## General
 
-- Check for updates, restart Limani, restore the defaults or uninstall it.
+- Check for updates, by hand or automatically, restart Limani, restore the defaults or uninstall it.
 - **Open Limani at login**.
 - **Export Settings** to a file, **Import Settings** from one, or copy **Diagnostics**: the versions, screens and settings, to paste when asking for help.
 
@@ -20,10 +20,14 @@ Changes apply at once. The same settings are kept in `%APPDATA%\Limani\settings.
 - Light, dark or following Windows' mode.
 - [Glass](../glass/), and whether it is Clear or Tinted.
 - Accent color and text highlight color.
-- [Buddy](../buddy/) and [Seasons](../seasons/).
+- [Seasons](../seasons/).
 - Sidebar icon size, and tinting the window with your wallpaper's color.
 
 ![Appearance settings](../../../../../docs/settings-appearance.webp)
+
+## Buddy
+
+- Which [Buddy](../buddy/) lives on the Dock, its color and what it wears.
 
 ## Desktop & Dock
 

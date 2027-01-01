@@ -1,5 +1,5 @@
 // The Buddy's behaviour, as src/buddy.rs does it: it rests, walks along its bar and back, blinks,
-// smiles, naps and hops, and reacts to the pointer. Here thirteen live on a shelf, and the one
+// smiles, naps and hops, and reacts to the pointer. Here twenty-seven live on a shelf, and the one
 // picked also lives on the demo's Dock, which it leaves while the pointer is in it.
 
 import { isPaused, onPause, still } from '../landing/pause';

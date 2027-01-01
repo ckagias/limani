@@ -13,4 +13,6 @@ On a Dock down the left or right side it sits on the top end of the bar instead,
 
 ## Choosing one
 
-It is off until you pick one in **Settings → Appearance**. There are thirteen: knight, wizard, Santa, elf, gull, cat, turtle, shiba, bunny, penguin, ghost, frog and octopus.
+It is off until you pick one in **Settings → Buddy**. There are twenty-seven: knight, wizard, Santa, elf, gull, cat, turtle, capybara, bunny, penguin, ghost, frog, octopus, Dracula, Little Red Riding Hood, otter, axolotl, robot, baby dragon, hooded statue, mimic, Cerberus pup, anglerfish, pocket reaper, deep diver, raven and headless horseman.
+
+On the same page you can give its outfit or fur one of eight colors, and a crown, cap, sunglasses, headphones, scarf or bow. Buddies with a hat of their own take only the sunglasses and the scarf.

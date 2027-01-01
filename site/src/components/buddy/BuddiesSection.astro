@@ -1,11 +1,14 @@
 ---
-// The thirteen Buddies on a shelf like the Dock. sheet.png and sheet.json come from sheet.mjs.
+// The Buddies on a shelf like the Dock. sheet.png and sheet.json come from sheet.mjs.
 import Section from '../landing/Section.astro';
 import sheet from './sheet.png';
 import characters from './sheet.json';
 import { url } from '../../lib/site';
 
-const named = characters.map((c, row) => ({ ...c, row, label: c.name[0].toUpperCase() + c.name.slice(1) }));
+// Where the sheet's name is not the one to show
+const shown: Record<string, string> = { redhood: 'Red Hood' };
+
+const named = characters.map((c, row) => ({ ...c, row, label: shown[c.name] ?? c.name[0].toUpperCase() + c.name.slice(1) }));
 ---
 
 <Section id="buddies">
@@ -13,7 +16,7 @@ const named = characters.map((c, row) => ({ ...c, row, label: c.name[0].toUpperC
     <div class="grid head">
       <h2>Pick a Buddy for your Dock</h2>
       <div class="text">
-        <p class="lead">A pixel character that walks your Dock and naps. Try one of thirteen in the demo.</p>
+        <p class="lead">A pixel character that walks your Dock and naps. Try one of twenty-seven in the demo.</p>
         <p><a class="link" href={url('docs/buddy/')}>Read about the Buddy</a></p>
       </div>
     </div>
@@ -141,21 +144,21 @@ const named = characters.map((c, row) => ({ ...c, row, label: c.name[0].toUpperC
     background: var(--action);
   }
 
-  /* Thirteen on full shelves: 4+3+3+3 on a phone, 5+4+4 on a tablet, 7+6 on a desktop */
+  /* Twenty-seven on full shelves: 6×4+3 on a phone, 3×5+3×4 on a tablet, three of 9 on a desktop */
   @media (max-width: 639px) {
     .shelves {
       grid-template-columns: repeat(12, minmax(0, 1fr));
     }
     li {
-      grid-column: span 4;
-    }
-    li:nth-child(-n + 4) {
       grid-column: span 3;
     }
-    li:is(:nth-child(1), :nth-child(5), :nth-child(8), :nth-child(11)) {
+    li:nth-child(n + 25) {
+      grid-column: span 4;
+    }
+    li:nth-child(4n + 1) {
       --start: var(--r-large);
     }
-    li:is(:nth-child(4), :nth-child(7), :nth-child(10), :nth-child(13)) {
+    li:is(:nth-child(4n), :last-child) {
       --end: var(--r-large);
     }
   }
@@ -164,33 +167,27 @@ const named = characters.map((c, row) => ({ ...c, row, label: c.name[0].toUpperC
       grid-template-columns: repeat(20, minmax(0, 1fr));
     }
     li {
-      grid-column: span 5;
-    }
-    li:nth-child(-n + 5) {
       grid-column: span 4;
     }
-    li:is(:nth-child(1), :nth-child(6), :nth-child(10)) {
+    li:nth-child(n + 16) {
+      grid-column: span 5;
+    }
+    li:is(:nth-child(1), :nth-child(6), :nth-child(11), :nth-child(16), :nth-child(20), :nth-child(24)) {
       --start: var(--r-large);
     }
-    li:is(:nth-child(5), :nth-child(9), :nth-child(13)) {
+    li:is(:nth-child(5), :nth-child(10), :nth-child(15), :nth-child(19), :nth-child(23), :nth-child(27)) {
       --end: var(--r-large);
     }
   }
   @media (min-width: 1024px) {
     .shelves {
       --k: 3px;
-      grid-template-columns: repeat(42, minmax(0, 1fr));
+      grid-template-columns: repeat(9, minmax(0, 1fr));
     }
-    li {
-      grid-column: span 7;
-    }
-    li:nth-child(-n + 7) {
-      grid-column: span 6;
-    }
-    li:is(:nth-child(1), :nth-child(8)) {
+    li:nth-child(9n + 1) {
       --start: var(--r-large);
     }
-    li:is(:nth-child(7), :nth-child(13)) {
+    li:nth-child(9n) {
       --end: var(--r-large);
     }
   }
@@ -227,7 +224,7 @@ const named = characters.map((c, row) => ({ ...c, row, label: c.name[0].toUpperC
     width: calc(var(--k) * 32);
     height: calc(var(--k) * 32);
     background-image: var(--sheet);
-    background-size: calc(var(--k) * 288) calc(var(--k) * 416);
+    background-size: calc(var(--k) * 288) calc(var(--k) * 864);
     background-position: calc(var(--k) * -32 * var(--f, 0)) calc(var(--k) * -32 * var(--row));
     background-repeat: no-repeat;
     image-rendering: pixelated;

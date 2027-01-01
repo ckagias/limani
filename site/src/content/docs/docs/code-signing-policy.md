@@ -18,7 +18,7 @@ Limani's releases aren't signed yet. GitHub Actions builds a release from the [p
 
 This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.
 
-Limani goes online only when you click **Check for Updates…**, to ask GitHub for the latest release and, if you agree, download it. [GitHub's privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement) covers that request. Web searches from Spotlight open in your browser. [Privacy](../privacy/) lists what Limani keeps on your PC.
+Limani goes online only to ask GitHub for the latest release, when you click **Check for Updates…** or, with **Check for updates automatically** on, when you open Settings. It downloads an update only if you agree. [GitHub's privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement) covers that request. Web searches from Spotlight open in your browser. [Privacy](../privacy/) lists what Limani keeps on your PC.
 
 ## What it changes in Windows
 
