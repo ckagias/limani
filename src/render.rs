@@ -638,19 +638,43 @@ pub fn circle(canvas: &mut Pixmap, cx: f32, cy: f32, r: f32, colour: Color) {
     }
 }
 
-/// Draws `image` with its top left at `(x, y)`, rounded to whole pixels.
+/// Draws `image` with its top left at `(x, y)`, rounded to whole pixels. Done here and not by
+/// tiny-skia, whose picture drawing takes some 10 ms for a window's worth of pixels.
 pub fn blit(canvas: &mut Pixmap, image: &Pixmap, x: f32, y: f32, opacity: f32) {
-    canvas.draw_pixmap(
-        x.round() as i32,
-        y.round() as i32,
-        image.as_ref(),
-        &PixmapPaint {
-            opacity,
-            ..PixmapPaint::default()
-        },
-        Transform::identity(),
-        None,
-    );
+    let (x, y) = (x.round() as i32, y.round() as i32);
+    let alpha = (opacity.clamp(0.0, 1.0) * 255.0).round() as u32;
+    let (across, down) = (canvas.width() as i32, canvas.height() as i32);
+    let (wide, high) = (image.width() as i32, image.height() as i32);
+    let (left, right) = (x.max(0), x.saturating_add(wide).min(across));
+    let (top, bottom) = (y.max(0), y.saturating_add(high).min(down));
+    if alpha == 0 || left >= right || top >= bottom {
+        return;
+    }
+    let count = (right - left) as usize * 4;
+    let from = image.data();
+    let to = canvas.data_mut();
+    // A share of 255, rounded to the nearest.
+    let part = |value: u8, of: u32| (u32::from(value) * of + 127) / 255;
+    for row in top..bottom {
+        let source = ((row - y) * wide + left - x) as usize * 4;
+        let target = (row * across + left) as usize * 4;
+        let (source, _) = from[source..source + count].as_chunks::<4>();
+        let (target, _) = to[target..target + count].as_chunks_mut::<4>();
+        for (new, old) in source.iter().zip(target) {
+            // Premultiplied, so a clear pixel adds nothing and a solid one hides what's there.
+            if new[3] == 0 {
+                continue;
+            }
+            if new[3] == 255 && alpha == 255 {
+                *old = *new;
+                continue;
+            }
+            let under = 255 - part(new[3], alpha);
+            for (old, &new) in old.iter_mut().zip(new) {
+                *old = (part(new, alpha) + part(*old, under)) as u8;
+            }
+        }
+    }
 }
 
 /// Draws text from `crate::text` (white, its alpha the letters) with its top left at `(x, y)`,
@@ -870,6 +894,33 @@ pub fn rounded_picture(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn blit_draws_as_tiny_skia_does() {
+        // See-through, solid and clear pixels, over an edge of the canvas on every side.
+        let mut image = Pixmap::new(12, 12).unwrap();
+        for (i, pixel) in image.pixels_mut().iter_mut().enumerate() {
+            let alpha = [0, 90, 255][i % 3];
+            let part = |k: usize| ((i * k) % (alpha as usize + 1)) as u8;
+            *pixel = PremultipliedColorU8::from_rgba(part(7), part(11), part(13), alpha).unwrap();
+        }
+        for opacity in [1.0, 0.55, 0.0] {
+            for (x, y) in [(-5, -3), (4, 2), (15, 13), (40, 40)] {
+                let mut ours = Pixmap::new(20, 18).unwrap();
+                ours.fill(Color::from_rgba8(40, 120, 200, 180));
+                let mut theirs = ours.clone();
+                blit(&mut ours, &image, x as f32, y as f32, opacity);
+                let paint = PixmapPaint {
+                    opacity,
+                    ..PixmapPaint::default()
+                };
+                theirs.draw_pixmap(x, y, image.as_ref(), &paint, Transform::identity(), None);
+                let far = ours.data().iter().zip(theirs.data());
+                let off = far.filter(|(a, b)| a.abs_diff(**b) > 2).count();
+                assert_eq!(off, 0, "at {x},{y}, opacity {opacity}");
+            }
+        }
+    }
 
     #[test]
     #[ignore = "timing, not a check: run with --nocapture"]
