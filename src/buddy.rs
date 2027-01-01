@@ -28,10 +28,34 @@ use crate::surface::Surface;
 use art::Emote;
 
 /// The characters on the sheet, top to bottom.
-pub const NAMES: [&str; 20] = [
-    "knight", "wizard", "santa", "elf", "gull", "cat", "turtle", "shiba", "bunny", "penguin",
-    "ghost", "frog", "octopus", "dracula", "redhood", "otter", "axolotl", "robot", "dragon",
+pub const NAMES: [&str; 27] = [
+    "knight",
+    "wizard",
+    "santa",
+    "elf",
+    "gull",
+    "cat",
+    "turtle",
+    "capybara",
+    "bunny",
+    "penguin",
+    "ghost",
+    "frog",
+    "octopus",
+    "dracula",
+    "redhood",
+    "otter",
+    "axolotl",
+    "robot",
+    "dragon",
     "statue",
+    "mimic",
+    "cerberus",
+    "anglerfish",
+    "reaper",
+    "diver",
+    "raven",
+    "headless",
 ];
 mod art;
 /// How many of its own pixels wide and high a Buddy's picture is.
@@ -156,11 +180,9 @@ const COMES_BACK_AFTER: Duration = Duration::from_millis(1200);
 const TRIP_EVERY: Duration = Duration::from_secs(90);
 const FIRST_TRIP: Duration = Duration::from_secs(20);
 /// The characters seen from the side: they face the way they walk.
-const SIDE_VIEW: [&str; 2] = ["gull", "turtle"];
+const SIDE_VIEW: [&str; 5] = ["gull", "turtle", "anglerfish", "capybara", "raven"];
 /// Seen from the front at rest, but from the side while walking: only their walking pictures turn.
-const SIDE_WALK: [&str; 7] = [
-    "cat", "shiba", "bunny", "frog", "otter", "axolotl", "dragon",
-];
+const SIDE_WALK: [&str; 6] = ["cat", "bunny", "frog", "otter", "axolotl", "dragon"];
 /// How long the heart of a click or the bolt of the charger shows, and how far a picture over
 /// its head rises at most, in the art's pixels.
 const HEART_FOR: Duration = Duration::from_millis(1400);
@@ -208,7 +230,7 @@ const SPEED: f32 = 90.0;
 /// How high a hop goes, in the art's own pixels.
 const HOP_HIGH: f32 = 4.0;
 /// The characters that hover: they never touch the Dock, and drift up and down as they stay.
-const FLOATERS: [&str; 2] = ["ghost", "statue"];
+const FLOATERS: [&str; 4] = ["ghost", "statue", "anglerfish", "reaper"];
 /// How long one drift up and down takes.
 const DRIFT_EVERY: Duration = Duration::from_millis(2600);
 /// Each of the four walking pictures lasts this long.
@@ -1602,7 +1624,8 @@ mod tests {
     fn a_hat_of_its_own_leaves_room_for_sunglasses_and_a_scarf() {
         for (index, name) in NAMES.iter().enumerate() {
             let hatted = [
-                "knight", "wizard", "santa", "elf", "gull", "redhood", "statue",
+                "knight", "wizard", "santa", "elf", "gull", "redhood", "statue", "reaper", "diver",
+                "headless",
             ]
             .contains(name);
             for wear in Wear::ALL {
