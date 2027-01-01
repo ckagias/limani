@@ -13,6 +13,16 @@ Only your own account is changed, and no administrator is needed.
 
 Limani opens when you sign in. **Limani Settings**, in the menu at the top left, can change that.
 
+## With winget
+
+Run this in a terminal. It installs Limani and starts it:
+
+```powershell
+winget install ckagias.Limani
+```
+
+A new version can reach winget a little after its release.
+
 ## Without installing
 
 Download the zip from the [latest release](https://github.com/ckagias/limani/releases/latest), unzip it anywhere and run `limani.exe`.

@@ -51,6 +51,10 @@ const next = [
         </div>
       ))}
     </div>
+    <div class="card term winget">
+      <p class="bar">Or install with winget</p>
+      <div class="line"><code>winget install ckagias.Limani</code><button type="button" data-copy="winget install ckagias.Limani">Copy</button></div>
+    </div>
     <p class="small">
       <a href={notes}>Release notes</a>
       <a href={`${repo}/releases`}>Older versions</a>
@@ -140,6 +144,7 @@ const next = [
   .choice li { display: flex; gap: var(--s-3); }
   .choice li::before { content: '✓' / ''; color: var(--muted); }
   .choice .btn { flex: 1; }
+  .winget { max-width: 920px; margin: var(--gap) auto 0; }
   .small { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--s-5); max-width: none; margin-top: var(--s-6); font-size: var(--t-small); }
   .screens { display: grid; grid-template-columns: 1fr 1fr; gap: var(--gap); max-width: 1080px; margin-inline: auto; }
   .smart { display: flex; flex-direction: column; gap: var(--s-3); padding: var(--s-6); border-radius: var(--r-frame); background: #0a5ea8; color: #fff; font: 14px/1.5 'Segoe UI', system-ui, sans-serif; user-select: none; }

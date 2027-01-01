@@ -1,0 +1,24 @@
+# Publishing a release opens a pull request in microsoft/winget-pkgs that adds the new version,
+# from the ckagias/winget-pkgs fork. It needs the WINGET_TOKEN secret: a classic token with the
+# public_repo and workflow scopes. If it was missing or had expired, save a new one and run the
+# job again from the Actions page.
+name: Winget
+
+on:
+  release:
+    types: [released]
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      # v2, pinned to its commit: the step is given a token that can write to public repositories
+      - uses: vedantmgoyal9/winget-releaser@b7370d4d152efdce803a26cc6ca9eee58cb2ad54
+        with:
+          identifier: ckagias.Limani
+          # the setup file only, not the zip
+          installers-regex: '-setup\.exe$'
+          token: ${{ secrets.WINGET_TOKEN }}
