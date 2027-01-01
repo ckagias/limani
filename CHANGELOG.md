@@ -6,11 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.9.22] - 2027-01-01
+
+A new look for Settings, and more Buddies to make your own. Win+Shift+D opens Settings, and Limani can be installed with winget.
+
 ### Added
 
 - **Check for updates automatically**, under General in Limani Settings, off until you turn it on. Opening Settings then asks GitHub for the latest version, at most once a day, and says **Update Available** above the sidebar's pages when there is one. Nothing is downloaded or installed until you choose to.
 - **Win+Shift+D opens Limani Settings** from anywhere, with a switch under Shortcuts & Switcher. Over a full-screen game or video the keys stay Windows' own.
-- Limani can be installed with winget: `winget install ckagias.Limani`.
+- Limani can be installed with winget, by running `winget install ckagias.Limani`.
 - Fourteen more Buddies: Dracula, Little Red Riding Hood, an otter, an axolotl, a robot, a baby dragon, a hooded statue, a mimic, a Cerberus pup, an anglerfish, a pocket reaper, a deep diver, a raven and a headless horseman.
 - **Make the Buddy your own**, on its page in Limani Settings: give its outfit or fur one of eight colors, and a crown, cap, sunglasses, headphones, scarf or bow, with a preview of it strolling along a Dock. Buddies with a hat of their own take only the sunglasses and the scarf.
 
@@ -530,7 +534,8 @@ The first release, a pre-release: every main feature is in, and some are new. Pl
 
 - A settings window with a switch for every feature, kept in `%APPDATA%\Limani\settings.ini`
 
-[Unreleased]: https://github.com/ckagias/limani/compare/v0.9.21...HEAD
+[Unreleased]: https://github.com/ckagias/limani/compare/v0.9.22...HEAD
+[0.9.22]: https://github.com/ckagias/limani/compare/v0.9.21...v0.9.22
 [0.9.21]: https://github.com/ckagias/limani/compare/v0.9.20...v0.9.21
 [0.9.20]: https://github.com/ckagias/limani/compare/v0.9.19...v0.9.20
 [0.9.19]: https://github.com/ckagias/limani/compare/v0.9.18...v0.9.19
